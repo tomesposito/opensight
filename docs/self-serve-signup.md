@@ -32,6 +32,16 @@ return 404. Form, resend and slug routes require the exact site origin
 The form accepts `displayName`, optional `slug`, `adminName`, `adminEmail` and
 `challengeToken`. Verification accepts `token`; resend accepts `email`.
 
+Hosted signup and operator provisioning also accept the optional [waiting-list
+discovery fields](access-requests.md#endpoint-contract), `hearAbout` and
+`hearAboutPrompt` (#342). Signup saves the answers when requested and copies
+them to the workspace on provisioning, including after a queue delay.
+Operators can read both fields on `GET /api/host/tenants` and
+`GET /api/host/tenants/{tenantId}`. Unanswered fields return null.
+Local first-run offers sample data or connects to an existing workspace.
+Self-hosted single-node installations create workspaces through the same
+operator provisioning flow.
+
 `OPENSIGHT_SIGNUP_BLOCKLIST_FILE` names an operator-maintained newline-separated
 domain file (comments start with `#`). It is read on each request; missing or
 unreadable configuration fails closed. Gmail/Googlemail dots and plus aliases
