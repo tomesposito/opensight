@@ -26,12 +26,17 @@ function referenceTenantDatabase(path) {
   const backing = new DatabaseSync(path);
   const pool = {
     async connect() {
+      let scope;
       return {
         async query(sql, values = []) {
           if (sql === 'RESET ALL' || sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
           if (sql.includes('pg_roles')) return { rows: [] };
-          if (sql.includes('set_config')) return { rows: [{}] };
-          return { rows: backing.prepare(sql.replace(/\$\d+/g, '?')).all(...values) };
+          if (sql.includes('set_config')) { scope = values; return { rows: [{}] }; }
+          const rows = backing.prepare(sql.replace(/\$\d+/g, '?')).all(...values);
+          // Emulate RLS: a scoped tenant connection only ever sees its own
+          // scope's rows, whatever the statement asked for.
+          if (scope && sql.includes('h1_resources')) return { rows: rows.filter(r => r.tenant_id === scope[0] && r.namespace_id === scope[1]) };
+          return { rows };
         },
         release() {},
       };
@@ -54,24 +59,39 @@ async function startupFixture(t, body) {
   const files = new StoredTableFiles(root);
   const key = JSON.stringify(['tenant-one', 'one', 'admin', 'prep', 'ds-one']);
   const retained = await writeGeneration(files, key, [1]);
+  const keyTwo = JSON.stringify(['tenant-two', 'two', 'admin', 'prep', 'ds-two']);
+  const retainedTwo = await writeGeneration(files, keyTwo, [3]);
   const orphan = await writeGeneration(files, 'deleted-dataset', [2]);
-  await f.db.transaction(c => c.query(
-    "INSERT INTO h1_resources (tenant_id, namespace_id, kind, owner_id, resource_id, body, version) VALUES ('tenant-one', 'one', 'prepared-dataset', 'admin', 'ds-one', ?, 1)",
-    [body ?? JSON.stringify({ materialization: { generation: retained.generation } })]));
+  await f.db.transaction(async c => {
+    await c.query(
+      "INSERT INTO h1_resources (tenant_id, namespace_id, kind, owner_id, resource_id, body, version) VALUES ('tenant-one', 'one', 'prepared-dataset', 'admin', 'ds-one', ?, 1)",
+      [body ?? JSON.stringify({ materialization: { generation: retained.generation } })]);
+    await c.query(
+      "INSERT INTO h1_resources (tenant_id, namespace_id, kind, owner_id, resource_id, body, version) VALUES ('tenant-two', 'two', 'prepared-dataset', 'admin', 'ds-two', ?, 1)",
+      [JSON.stringify({ materialization: { generation: retainedTwo.generation } })]);
+  });
   const tenant = referenceTenantDatabase(f.path);
   const env = { ...f.env, OPENSIGHT_STORED_TABLES_PATH: root };
   const start = () => createHostedApiServer({ membershipDatabase: f.db, tenantDatabase: tenant, env,
     mailTransport: new StubMailTransport(),
     security: { authenticate: async req => req.headers.authorization === 'one' ? { namespaceId: 'one', userId: 'admin' } : undefined } });
-  return { start, root, key, retained, orphan };
+  return { start, root, key, retained, keyTwo, retainedTwo, orphan };
 }
 
-test('Issue #355 startup with the reference tenant adapter sweeps orphans and keeps the retained generation', async t => {
-  const { start, root, key, retained, orphan } = await startupFixture(t);
+test('Issue #355 startup with the reference tenant adapter sweeps orphans and keeps retained generations in every scope', async t => {
+  const { start, root, key, retained, keyTwo, retainedTwo, orphan } = await startupFixture(t);
   const server = await start();
   t.after(() => drainHostedServer(server));
   assert.equal(await exists(fileFor(root, key, retained.generation)), true);
+  assert.equal(await exists(fileFor(root, keyTwo, retainedTwo.generation)), true);
   assert.equal(await exists(fileFor(root, 'deleted-dataset', orphan.generation)), false);
+});
+
+test('Issue #355 a double-encoded prepared-dataset body fails startup closed and sweeps nothing', async t => {
+  const { start, root, key, retained, orphan } = await startupFixture(t, JSON.stringify(JSON.stringify({ materialization: { generation: 'x' } })));
+  await assert.rejects(start(), { code: 'STORED_TABLE_INVENTORY_INCOMPLETE' });
+  assert.equal(await exists(fileFor(root, key, retained.generation)), true);
+  assert.equal(await exists(fileFor(root, 'deleted-dataset', orphan.generation)), true);
 });
 
 test('Issue #355 an unreadable prepared-dataset body fails startup closed and sweeps nothing', async t => {

@@ -216,18 +216,29 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
     // metadata body fails startup closed instead of silently dropping that
     // dataset's pointer and sweeping its retained generation.
     try {
-      const scopes = await options.membershipDatabase.transaction(c => c.query('SELECT tenant_id, namespace_id FROM h1_namespaces'));
+      const scopes = await options.membershipDatabase.transaction(async c => {
+        // h1_namespaces carries forced RLS: a membership role without bypass
+        // would otherwise read a silently empty scope list and the sweep
+        // would treat every generation as orphaned. row_security = off makes
+        // a filtered read raise instead (same pattern as serverless-backup).
+        if (options.membershipDatabase.dialect === 'postgres') await c.query('SET LOCAL row_security = off');
+        return c.query('SELECT tenant_id, namespace_id FROM h1_namespaces');
+      });
       const keep = new Map<string, string[]>();
       for (const scope of scopes) {
+        const tenantId = String(scope.tenant_id), namespaceId = String(scope.namespace_id);
         const rows = await options.tenantDatabase.transaction(
-          c => c.query("SELECT tenant_id, namespace_id, owner_id, resource_id, body FROM h1_resources WHERE kind = 'prepared-dataset'"),
-          { tenantId: String(scope.tenant_id), namespaceId: String(scope.namespace_id) });
+          c => c.query("SELECT tenant_id, namespace_id, owner_id, resource_id, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'prepared-dataset'", [tenantId, namespaceId]),
+          { tenantId, namespaceId });
         for (const row of rows) {
-          let generation: unknown;
-          try {
-            generation = (JSON.parse(String(row.body)) as { materialization?: { generation?: unknown } }).materialization?.generation;
-          } catch { throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503); }
-          if (typeof generation === 'string') keep.set(JSON.stringify([String(row.tenant_id), String(row.namespace_id), String(row.owner_id), 'prep', String(row.resource_id)]), [generation]);
+          let parsed: unknown;
+          try { parsed = JSON.parse(String(row.body)); } catch { throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503); }
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
+          const materialization = (parsed as { materialization?: unknown }).materialization;
+          if (materialization === undefined) continue;
+          if (!materialization || typeof materialization !== 'object' || typeof (materialization as { generation?: unknown }).generation !== 'string'
+            || !(materialization as { generation: string }).generation) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
+          keep.set(JSON.stringify([String(row.tenant_id), String(row.namespace_id), String(row.owner_id), 'prep', String(row.resource_id)]), [(materialization as { generation: string }).generation]);
         }
       }
       await data.data.storedFiles.sweep(keep);
