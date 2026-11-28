@@ -553,6 +553,21 @@ for (const name of footerPages) {
   check(pageFooter?.includes('<a href="/legal/privacy/">Privacy</a>'), `${name}: footer must link the Privacy page`);
 }
 const signup = readArtifact('signup/index.html');
+for (const [prefix, form] of [['access', access], ['signup', signup]]) {
+  check(form?.includes(`<label for="${prefix}-source">How did you hear about OpenSight? (optional)</label>`), `${prefix}: discovery question`);
+  const source = form?.match(/<select\b([^>]*name="hearAbout"[^>]*)>([\s\S]*?)<\/select>/);
+  const options = [...(source?.[2] ?? '').matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map(match => [match[1], match[2]]);
+  check(!source?.[1].includes('required') && JSON.stringify(options) === JSON.stringify([
+    ['', ''], ['github', 'GitHub'], ['ai-assistant', 'An AI assistant (ChatGPT, Gemini, or similar)'],
+    ['search', 'Search'], ['docs', 'Docs or a comparison page'], ['invited', 'Invited by another user'],
+    ['community', 'Community post'], ['other', 'Other'],
+  ]), `${prefix}: optional discovery sources`);
+  check(form?.includes(`id="${prefix}-prompt-field" hidden`) && form.includes(`<label for="${prefix}-prompt">What did you ask it? (optional)</label>`), `${prefix}: conditional AI prompt`);
+  const prompt = form?.match(/<input\b[^>]*name="hearAboutPrompt"[^>]*>/)?.[0];
+  check(prompt?.includes('maxlength="500"') && !prompt.includes('required') && prompt.includes('disabled')
+    && prompt.includes('placeholder="e.g. free BI tool that can import QuickSight dashboards"'), `${prefix}: optional prompt input`);
+  check(prompt?.includes(`aria-describedby="${prefix}-prompt-help"`) && form.includes(`id="${prefix}-prompt-help">The exact words help us show up when other teams ask the same thing.</`), `${prefix}: prompt helper`);
+}
 check(signup.includes('<a href="/legal/terms/">terms</a>'), 'signup: terms line must link the Terms page');
 check(signup.includes('<a href="/legal/privacy/">privacy policy</a>'), 'signup: terms line must link the Privacy page');
 check(!pricing.includes('SLA'), 'pricing: the SLA promise must not return (removed 2026-11-06)');

@@ -71,6 +71,23 @@ test('192 C: create derives labels until edited, paid selection is a second requ
   assert.ok(ui.root.findByProps({ href: '#operator-tenant/new-tenant' }));
 });
 
+test('operator creation asks once and sends the optional prompt only for the AI assistant', async t => {
+  const ui = await mount(t, OperatorTenants, call => call.method === 'GET' ? response({ tenants: [] }) : failure('TENANT_SLUG_CONFLICT', 409));
+  await connect(ui); await formValues(ui);
+  const source = field(ui, 'How did you hear about OpenSight? (optional)');
+  assert.deepEqual(source.findAllByType('option').map(option => option.children.join('')), [
+    '', 'GitHub', 'An AI assistant (ChatGPT, Gemini, or similar)', 'Search', 'Docs or a comparison page', 'Invited by another user', 'Community post', 'Other',
+  ]);
+  const prompt = () => ui.root.findAllByProps({ name: 'hearAboutPrompt' });
+  assert.equal(source.props.required, undefined); assert.equal(prompt().length, 0);
+  await change(source, 'ai-assistant');
+  assert.equal(prompt().length, 1); assert.equal(prompt()[0].props.maxLength, 500);
+  await change(prompt()[0], '  Import a dashboard  '); await submit(ui, 'Create tenant');
+  assert.equal(ui.calls.at(-1).input.hearAbout, 'ai-assistant'); assert.equal(ui.calls.at(-1).input.hearAboutPrompt, 'Import a dashboard');
+  await change(source, 'github'); assert.equal(prompt().length, 0); await submit(ui, 'Create tenant');
+  assert.equal(ui.calls.at(-1).input.hearAbout, 'github'); assert.ok(!('hearAboutPrompt' in ui.calls.at(-1).input));
+});
+
 test('192 C: creation errors preserve values, name fields, and reuse the same idempotency key', async t => {
   let error = failure('TENANT_SLUG_CONFLICT', 409);
   const ui = await mount(t, OperatorTenants, call => call.method === 'GET' ? response({ tenants: [] }) : error);
