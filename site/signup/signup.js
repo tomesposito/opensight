@@ -6,6 +6,14 @@
   const key = document.querySelector('meta[name="signup-challenge-site-key"]').content;
   let challengeToken = '', timer, generation = 0, slugEdited = false, pending = false;
   const slug = document.getElementById('slug'), name = document.getElementById('ws'), availability = document.getElementById('slug-status');
+  const source = form.elements.hearAbout, prompt = form.elements.hearAboutPrompt;
+  function updatePrompt() {
+    const hidden = source.value !== 'ai-assistant';
+    document.getElementById('signup-prompt-field').hidden = hidden;
+    prompt.disabled = hidden;
+  }
+  source.addEventListener('change', updatePrompt);
+  updatePrompt();
   const messages = { SIGNUP_RATE_LIMITED: 'Too many attempts. Please try again in an hour.', SIGNUP_PERMANENT_EMAIL_REQUIRED: 'Use a work or permanent email address to start a trial.', SIGNUP_CHALLENGE_REQUIRED: 'Please complete the verification challenge.', RESOURCE_NOT_FOUND: 'Self-serve signup is not open yet. Talk to us to request hosted access.' };
   async function request(path, body) {
     const response = await fetch(api + path, { method: body === undefined ? 'GET' : 'POST', credentials: 'omit', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -22,7 +30,14 @@
   name.addEventListener('input', () => { if (!slugEdited) { slug.value = name.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64).replace(/-+$/g, ''); checkSlug(); } });
   form.addEventListener('submit', async event => {
     event.preventDefault(); if (pending || !challengeToken) return; pending = true; submit.disabled = true;
-    try { const data = Object.fromEntries(new FormData(form)); const result = await request('/api/signup', { ...data, challengeToken }); status.textContent = result.message; resend.hidden = false; }
+    try {
+      const { displayName, slug, adminName, adminEmail } = Object.fromEntries(new FormData(form));
+      const data = { displayName, slug, adminName, adminEmail, challengeToken };
+      if (source.value) data.hearAbout = source.value;
+      if (source.value === 'ai-assistant' && prompt.value.trim()) data.hearAboutPrompt = prompt.value.trim();
+      const result = await request('/api/signup', data);
+      status.textContent = result.message; resend.hidden = false;
+    }
     catch (e) { status.textContent = e.message; }
     finally { pending = false; challengeToken = ''; window.turnstile?.reset(); }
   });

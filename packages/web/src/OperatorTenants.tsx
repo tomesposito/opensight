@@ -6,6 +6,7 @@ function CreateTenant({ request, work, cancel, refresh }: { request: OperatorReq
   const [displayName, setDisplayName] = useState(''), [name, setName] = useState(''), [slug, setSlug] = useState('');
   const [nameEdited, setNameEdited] = useState(false), [slugEdited, setSlugEdited] = useState(false);
   const [adminName, setAdminName] = useState(''), [email, setEmail] = useState(''), [tier, setTier] = useState<Tier>('free');
+  const [hearAbout, setHearAbout] = useState(''), [hearAboutPrompt, setHearAboutPrompt] = useState('');
   const [idempotency] = useState(() => crypto.randomUUID()), [fields, setFields] = useState<Record<string, string>>({});
   const [created, setCreated] = useState<{ tenantId: string; url?: string; notice?: string }>();
   const fieldError = (field: string) => fields[field] && <span className="operator-field-error" role="alert">{fields[field]}</span>;
@@ -19,7 +20,8 @@ function CreateTenant({ request, work, cancel, refresh }: { request: OperatorReq
       <form aria-label="Create tenant" onSubmit={event => { event.preventDefault(); void work.run(async () => {
         setFields({});
         try {
-          const result = await request<{ tenantId: string }>('tenants', 'POST', { displayName, name, ...(slug ? { slug } : {}), administrator: { name: adminName, email } }, idempotency);
+          const result = await request<{ tenantId: string }>('tenants', 'POST', { displayName, name, ...(slug ? { slug } : {}), administrator: { name: adminName, email },
+            ...(hearAbout ? { hearAbout } : {}), ...(hearAbout === 'ai-assistant' && hearAboutPrompt.trim() ? { hearAboutPrompt: hearAboutPrompt.trim() } : {}) }, idempotency);
           setCreated(result);
           if (tier !== 'free') {
             try { const link = await request<{ url: string }>(`tenants/${result.tenantId}/billing/payment-link`, 'POST', { tier }); setCreated({ ...result, url: link.url }); }
@@ -42,6 +44,19 @@ function CreateTenant({ request, work, cancel, refresh }: { request: OperatorReq
           <label>Slug<input maxLength={64} pattern="[a-z0-9]+(-[a-z0-9]+)*" value={slug} aria-invalid={!!fields.slug} onChange={event => { setSlugEdited(true); setSlug(event.target.value); }} />{fieldError('slug')}<small>Auto-derived; editable. Lowercase letters, numbers and hyphens. Must be unique.</small></label><div />
           <label>Administrator name<input required maxLength={512} value={adminName} aria-invalid={!!fields['administrator.name']} onChange={event => setAdminName(event.target.value)} />{fieldError('administrator.name')}</label>
           <label>Administrator email<input type="email" required value={email} aria-invalid={!!fields['administrator.email']} onChange={event => setEmail(event.target.value)} />{fieldError('administrator.email')}<small>The invitation is emailed to this address.</small></label>
+          <label>How did you hear about OpenSight? (optional)<select name="hearAbout" value={hearAbout} aria-invalid={!!fields.hearAbout} onChange={event => setHearAbout(event.target.value)}>
+            <option value=""></option>
+            <option value="github">GitHub</option>
+            <option value="ai-assistant">An AI assistant (ChatGPT, Gemini, or similar)</option>
+            <option value="search">Search</option>
+            <option value="docs">Docs or a comparison page</option>
+            <option value="invited">Invited by another user</option>
+            <option value="community">Community post</option>
+            <option value="other">Other</option>
+          </select>{fieldError('hearAbout')}</label>
+          {hearAbout === 'ai-assistant' && <label>What did you ask it? (optional)<input name="hearAboutPrompt" maxLength={500} value={hearAboutPrompt} aria-invalid={!!fields.hearAboutPrompt}
+            placeholder="e.g. free BI tool that can import QuickSight dashboards" aria-describedby="tenant-prompt-help" onChange={event => setHearAboutPrompt(event.target.value)} />
+            {fieldError('hearAboutPrompt')}<small id="tenant-prompt-help">The exact words help us show up when other teams ask the same thing.</small></label>}
         </div><fieldset className="operator-plans"><legend>Starting plan</legend><div>{(Object.keys(tiers) as Tier[]).map(value => <label key={value}><input type="radio" name="starting-plan" value={value} checked={tier === value} onChange={() => setTier(value)} />{tiers[value]}</label>)}</div>
           <p>The tenant is created with operator-configured quotas. With a paid plan selected, the next step generates a payment link. The paid plan starts when the customer pays.</p>
         </fieldset></fieldset>

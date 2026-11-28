@@ -7,7 +7,7 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS h1_tenants (
     tenant_id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('provisioning','active','suspended','deleting','deleted')),
     version INTEGER NOT NULL CHECK (version > 0), tombstone TEXT, placement TEXT, limit_policy TEXT,
-    display_name TEXT, slug TEXT UNIQUE,
+    display_name TEXT, slug TEXT UNIQUE, hear_about TEXT, hear_about_prompt TEXT,
     CHECK ((state = 'deleted') = (tombstone IS NOT NULL)))`,
   `CREATE TABLE IF NOT EXISTS h1_namespaces (
     namespace_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL UNIQUE REFERENCES h1_tenants(tenant_id), name TEXT NOT NULL,
@@ -56,7 +56,7 @@ export async function ensureTenantNaming(c: SqlConnection, dialect: 'sqlite' | '
   const columns = await c.query(dialect === 'postgres'
     ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'h1_tenants'"
     : 'PRAGMA table_info(h1_tenants)');
-  for (const column of ['display_name', 'slug']) {
+  for (const column of ['display_name', 'slug', 'hear_about', 'hear_about_prompt']) {
     if (!columns.some(row => row.name === column)) await c.query(`ALTER TABLE h1_tenants ADD COLUMN ${column} TEXT`);
   }
   await c.query('CREATE UNIQUE INDEX IF NOT EXISTS h1_tenants_slug ON h1_tenants(slug)');

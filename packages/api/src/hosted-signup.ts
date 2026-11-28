@@ -9,6 +9,7 @@ import { deriveWorkspaceSlug, parseWorkspaceSlug } from './workspace-naming.js';
 import type { MailTransport } from './mail.js';
 import { appendOperatorAudit } from './operator-audit.js';
 import { escapeHtml } from './reports.js';
+import { parseHearAbout, storedHearAbout } from './hear-about.js';
 
 export const SIGNUP_ACCEPTED = Object.freeze({ received: true, message: 'Check your email for the next step.' });
 export const SIGNUP_QUEUED = Object.freeze({ queued: true, message: "Signups are opening in batches; we'll email you when your workspace is ready." });
@@ -43,6 +44,16 @@ function label(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > 120 || /[\x00-\x1f\x7f-\x9f]/.test(raw)) throw new MetadataError('SIGNUP_INVALID', 400);
   return raw.trim();
 }
+/** Also used by offline maintenance, where the optional signup store may be absent. */
+export async function upgradeSignupAnswers(c: SqlConnection, dialect: Database['dialect']): Promise<void> {
+  const columns = await c.query(dialect === 'postgres'
+    ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'h10_signups'"
+    : 'PRAGMA table_info(h10_signups)');
+  if (!columns.length) return;
+  for (const column of ['hear_about', 'hear_about_prompt']) {
+    if (!columns.some(row => row.name === column)) await c.query(`ALTER TABLE h10_signups ADD COLUMN ${column} TEXT`);
+  }
+}
 export async function initializeSignups(db: Database): Promise<void> {
   await db.transaction(async c => {
     await c.query(`CREATE TABLE IF NOT EXISTS h10_signups (
@@ -50,7 +61,8 @@ export async function initializeSignups(db: Database): Promise<void> {
       display_name TEXT NOT NULL, slug TEXT NOT NULL, admin_name TEXT NOT NULL,
       token_digest TEXT NOT NULL UNIQUE, token_secret TEXT NOT NULL, expires_at TEXT NOT NULL,
       state TEXT NOT NULL DEFAULT 'pending', created_ip TEXT NOT NULL, created_at TEXT NOT NULL,
-      verified_at TEXT, tenant_id TEXT, trial_started_at TEXT, queued_at TEXT)`);
+      verified_at TEXT, tenant_id TEXT, trial_started_at TEXT, queued_at TEXT, hear_about TEXT, hear_about_prompt TEXT)`);
+    await upgradeSignupAnswers(c, db.dialect);
     await c.query(`CREATE TABLE IF NOT EXISTS h10_signup_settings (id INTEGER PRIMARY KEY, paused INTEGER NOT NULL)`);
     await c.query('INSERT INTO h10_signup_settings VALUES (1,0) ON CONFLICT (id) DO NOTHING');
   });
@@ -95,6 +107,7 @@ export class HostedSignup {
     const slug = parseWorkspaceSlug(input.slug) ?? deriveWorkspaceSlug(displayName);
     if (!slug) throw new MetadataError('SIGNUP_INVALID', 400);
     if (await this.blocked(email)) throw new MetadataError('SIGNUP_PERMANENT_EMAIL_REQUIRED', 400);
+    const answers = parseHearAbout(input, 'SIGNUP_INVALID');
     if (typeof input.challengeToken !== 'string' || input.challengeToken.length > 4096 || !await this.verifyChallenge(input.challengeToken, ip)) throw new MetadataError('SIGNUP_CHALLENGE_REQUIRED', 403);
     const result = await this.db.transaction(async c => {
       await c.query('UPDATE h10_signup_settings SET id = id WHERE id = 1');
@@ -107,8 +120,8 @@ export class HostedSignup {
       if (known || prior?.trial_started_at) return { known: true };
       if (prior) return { known: false }; // Resend is the bounded retry path.
       const id = randomUUID(), token = randomBytes(32).toString('base64url'), now = new Date(this.clock()).toISOString();
-      await c.query(`INSERT INTO h10_signups (id, normalized_email, email, display_name, slug, admin_name, token_digest, token_secret, expires_at, created_ip, created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)`, [id, digest(normalized), email, displayName, slug, adminName, digest(token), seal(token, this.config.encryptionKey, `signup:${id}`), new Date(this.clock() + DAY_MS).toISOString(), digest(ip), now]);
+      await c.query(`INSERT INTO h10_signups (id, normalized_email, email, display_name, slug, admin_name, token_digest, token_secret, expires_at, created_ip, created_at, hear_about, hear_about_prompt)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [id, digest(normalized), email, displayName, slug, adminName, digest(token), seal(token, this.config.encryptionKey, `signup:${id}`), new Date(this.clock() + DAY_MS).toISOString(), digest(ip), now, answers.hearAbout, answers.hearAboutPrompt]);
       await appendOperatorAudit(c, { action: 'signup.requested', subject: id, detail: { slug } }, this.clock());
       return { known: false, row: (await c.query('SELECT * FROM h10_signups WHERE id = ?', [id]))[0] };
     });
@@ -150,7 +163,8 @@ export class HostedSignup {
   }
   async provision(row: SqlRow): Promise<{ invitationToken: string; tenantId: string } | typeof SIGNUP_QUEUED> {
     try {
-      const op = await this.provisioning.provision(`signup-${row.id}`, { name: String(row.display_name), displayName: String(row.display_name), slug: String(row.slug), administrator: { name: String(row.admin_name), email: String(row.email) } }, {
+      const op = await this.provisioning.provision(`signup-${row.id}`, { name: String(row.display_name), displayName: String(row.display_name), slug: String(row.slug),
+        ...storedHearAbout(row), administrator: { name: String(row.admin_name), email: String(row.email) } }, {
         via: 'self_serve_signup', beforeCreate: async c => {
           const current = (await c.query('SELECT * FROM h10_signups WHERE id = ?', [row.id!]))[0]!;
           if (current.token_digest !== row.token_digest) throw new MetadataError('SIGNUP_TOKEN_INVALID', 400);

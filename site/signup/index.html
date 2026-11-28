@@ -26,8 +26,8 @@
   .card p.lede { color: #52617a; font-size: 14.5px; margin: 7px 0 24px; }
   label { display: block; font-size: 13.5px; font-weight: 600; margin: 17px 0 7px; }
   label:first-of-type { margin-top: 0; }
-  input { width: 100%; padding: 11px 13px; border: 1.5px solid #d5dcea; border-radius: 9px; font-size: 15px; color: #0F172A; background: #fbfcfe; }
-  input:focus { outline: 2px solid #3B82F6; border-color: transparent; }
+  input, select { width: 100%; padding: 11px 13px; border: 1.5px solid #d5dcea; border-radius: 9px; font-size: 15px; color: #0F172A; background: #fbfcfe; }
+  input:focus, select:focus { outline: 2px solid #3B82F6; border-color: transparent; }
   .slugrow { display: flex; align-items: stretch; gap: 0; }
   .slugrow .prefix { display: flex; align-items: center; padding: 0 11px; background: #eef3fd; border: 1.5px solid #d5dcea; border-right: none; border-radius: 9px 0 0 9px; color: #52617a; font-size: 14px; white-space: nowrap; }
   .slugrow input { border-radius: 0 9px 9px 0; }
@@ -71,6 +71,22 @@
     <label for="email">Work email</label>
     <input id="email" name="adminEmail" placeholder="jordan@acme.example" type="email" autocomplete="email" required maxlength="254">
     <p class="hint">You'll be the workspace's first administrator. You can invite your team once you're in.</p>
+    <label for="signup-source">How did you hear about OpenSight? (optional)</label>
+    <select id="signup-source" name="hearAbout">
+      <option value=""></option>
+      <option value="github">GitHub</option>
+      <option value="ai-assistant">An AI assistant (ChatGPT, Gemini, or similar)</option>
+      <option value="search">Search</option>
+      <option value="docs">Docs or a comparison page</option>
+      <option value="invited">Invited by another user</option>
+      <option value="community">Community post</option>
+      <option value="other">Other</option>
+    </select>
+    <div id="signup-prompt-field" hidden>
+      <label for="signup-prompt">What did you ask it? (optional)</label>
+      <input id="signup-prompt" name="hearAboutPrompt" maxlength="500" aria-describedby="signup-prompt-help" placeholder="e.g. free BI tool that can import QuickSight dashboards" disabled>
+      <p class="hint" id="signup-prompt-help">The exact words help us show up when other teams ask the same thing.</p>
+    </div>
     <div id="signup-challenge"></div><button class="cta" id="signup-submit" disabled>Create workspace</button>
     <p class="terms">By continuing you agree to the <a href="/legal/terms/">terms</a> and <a href="/legal/privacy/">privacy policy</a>. Disposable email addresses can't start a trial — use a permanent one.</p>
   <p id="signup-status" role="status"></p></form><button id="signup-resend" type="button" hidden>Resend verification email</button><p class="hint">Need help? <a href="/#request-access">Talk to us</a>.</p></section>

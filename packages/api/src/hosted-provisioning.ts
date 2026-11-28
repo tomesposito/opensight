@@ -14,8 +14,9 @@ import { appendOperatorAudit } from './operator-audit.js';
 import { applyDisposition, disposition, type JobDisposition, type JobOwnership } from './job-ownership.js';
 import { deriveWorkspaceSlug, parseWorkspaceSlug, workspaceLabel } from './workspace-naming.js';
 import type { TenantContext } from './metadata.js';
+import { parseHearAbout, type HearAboutInput } from './hear-about.js';
 
-export interface OnboardingInput { name: string; displayName: string; slug?: string; administrator: { email: string; name: string } }
+export interface OnboardingInput extends HearAboutInput { name: string; displayName: string; slug?: string; administrator: { email: string; name: string } }
 export interface InvitationInput { email: string; name: string; role: Role }
 export interface PendingInvitation { id: string; namespaceId: string; email: string; name: string; role: Role; expiresAt: string }
 export interface InvitationDispatch {
@@ -65,7 +66,10 @@ export class HostedProvisioning {
   async provision(key: string, raw: OnboardingInput, lifecycle?: { via: 'self_serve_signup'; beforeCreate(c: SqlConnection): Promise<void>; onCreated(c: SqlConnection, tenantId: string): Promise<void> }): Promise<TenantOperation> {
     const name = label(raw.name, 'name'), displayName = label(raw.displayName, 'displayName');
     const slug = parseWorkspaceSlug(raw.slug) ?? deriveWorkspaceSlug(displayName);
-    const input = { name, displayName, slug, administrator: { email: normalizedEmail(raw.administrator.email), name: label(raw.administrator.name, 'administrator.name') } };
+    const answers = parseHearAbout(raw, 'METADATA_INVALID');
+    // Omitting unanswered fields preserves request hashes for retries across the upgrade.
+    const input = { name, displayName, slug, ...(answers.hearAbout ? answers : {}),
+      administrator: { email: normalizedEmail(raw.administrator.email), name: label(raw.administrator.name, 'administrator.name') } };
     const operationId = operatorOperationId(key), hash = checksum({ action: 'onboard', input });
     if (!this.mail.configured) throw new MetadataError('SMTP_NOT_CONFIGURED', 503);
     await this.database.transaction(async c => {
@@ -77,8 +81,9 @@ export class HostedProvisioning {
       if (prior) { if (prior.request_hash !== hash) throw new MetadataError('OPERATION_ID_REUSED'); return; }
       await lifecycle?.beforeCreate(c);
       const tenantId = randomUUID(), namespaceId = randomUUID(), userId = randomUUID();
-      const inserted = await c.query(`INSERT INTO h1_tenants (tenant_id,state,version,display_name,slug)
-        VALUES (?,'provisioning',1,?,?) ON CONFLICT (slug) DO NOTHING RETURNING tenant_id`, [tenantId, input.displayName, input.slug]);
+      const inserted = await c.query(`INSERT INTO h1_tenants (tenant_id,state,version,display_name,slug,hear_about,hear_about_prompt)
+        VALUES (?,'provisioning',1,?,?,?,?) ON CONFLICT (slug) DO NOTHING RETURNING tenant_id`,
+      [tenantId, input.displayName, input.slug, answers.hearAbout, answers.hearAboutPrompt]);
       if (!inserted.length) throw new MetadataError('TENANT_SLUG_CONFLICT', 409);
       await c.query('INSERT INTO h1_namespaces VALUES (?,?,?)', [namespaceId, tenantId, input.name]);
       await c.query('INSERT INTO h1_revisions VALUES (?,?,1,1,1)', [tenantId, namespaceId]);
