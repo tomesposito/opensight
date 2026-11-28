@@ -227,6 +227,24 @@ npm run dev --workspace @opensight/web</code></pre>
           <label for="access-note">What do you want to use OpenSight for?</label>
           <textarea id="access-note" name="note" rows="4" maxlength="1000"></textarea>
         </div>
+        <div class="access-field">
+          <label for="access-source">How did you hear about OpenSight? (optional)</label>
+          <select id="access-source" name="hearAbout">
+            <option value=""></option>
+            <option value="github">GitHub</option>
+            <option value="ai-assistant">An AI assistant (ChatGPT, Gemini, or similar)</option>
+            <option value="search">Search</option>
+            <option value="docs">Docs or a comparison page</option>
+            <option value="invited">Invited by another user</option>
+            <option value="community">Community post</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div class="access-field" id="access-prompt-field" hidden>
+          <label for="access-prompt">What did you ask it? (optional)</label>
+          <input id="access-prompt" name="hearAboutPrompt" maxlength="500" aria-describedby="access-prompt-help" placeholder="e.g. free BI tool that can import QuickSight dashboards" disabled>
+          <small id="access-prompt-help">The exact words help us show up when other teams ask the same thing.</small>
+        </div>
         <button class="btn btn-primary" type="submit" disabled>Request access</button>
         <p id="access-success" class="access-message" role="status" hidden>Thanks — your request is in. We set up hosted workspaces by hand, so expect an invitation by email when yours is ready.</p>
         <p id="access-error" class="access-message access-error" role="alert" hidden>That didn't go through. Check your connection and try again.</p>

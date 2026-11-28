@@ -47,7 +47,7 @@ test('public submission stores normalized pending PII; only the operator list re
   assert.match(stored.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.equal(new Date(stored.createdAt).toISOString(), stored.createdAt);
   assert.deepEqual(stored, { id: stored.id, createdAt: stored.createdAt, name: 'Synthetic Applicant', email: 'applicant@example.com',
-    organization: 'Example Organization', note: 'Example use case', status: 'pending', notifiedAt: null });
+    organization: 'Example Organization', note: 'Example use case', hearAbout: null, hearAboutPrompt: null, status: 'pending', notifiedAt: null });
   assert.deepEqual(f.mail.messages, []);
 });
 

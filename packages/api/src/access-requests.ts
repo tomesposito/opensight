@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { MetadataError, type Database } from './metadata-db.js';
 import { emailAddress, type MailTransport } from './mail.js';
 import { escapeHtml } from './reports.js';
+import { parseHearAbout, storedHearAbout, type HearAbout, type HearAboutInput } from './hear-about.js';
 
-export interface AccessRequest {
+export interface AccessRequest extends HearAbout {
   id: string; name: string; email: string; organization: string | null; note: string | null;
   createdAt: string; status: string; notifiedAt: string | null;
 }
@@ -12,7 +13,7 @@ export async function initializeAccessRequests(db: Database): Promise<void> {
     await c.query(`CREATE TABLE IF NOT EXISTS h8_access_requests (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, organization TEXT, note TEXT,
       created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', notified_at TEXT,
-      notify_claim_token TEXT, notify_claim_expires_at TEXT)`);
+      notify_claim_token TEXT, notify_claim_expires_at TEXT, hear_about TEXT, hear_about_prompt TEXT)`);
     // Additive upgrades for tables created before notifications (issue #177)
     // and before notification claims (issue #232). Some callers pass a
     // transaction-scoped Database whose dialect is not set, so probe for
@@ -21,7 +22,9 @@ export async function initializeAccessRequests(db: Database): Promise<void> {
     // AI-warning code in hosted-usage.ts already uses on both dialects).
     for (const [column, savepoint] of [['notified_at', 'opensight_notified_at_check'],
       ['notify_claim_token', 'opensight_notify_claim_token_check'],
-      ['notify_claim_expires_at', 'opensight_notify_claim_expires_check']] as const) {
+      ['notify_claim_expires_at', 'opensight_notify_claim_expires_check'],
+      ['hear_about', 'opensight_hear_about_check'],
+      ['hear_about_prompt', 'opensight_hear_about_prompt_check']] as const) {
       await c.query(`SAVEPOINT ${savepoint}`);
       let hasColumn = true;
       try {
@@ -43,7 +46,7 @@ function field(value: unknown, max: number, required = false): string | null {
   if (trimmed.length > max || required && !trimmed.length) return invalid();
   return trimmed || null;
 }
-export async function storeAccessRequest(db: Database, input: {
+export async function storeAccessRequest(db: Database, input: HearAboutInput & {
   name: unknown; email: unknown; organization?: unknown; note?: unknown; now: number;
 }): Promise<AccessRequest> {
   const name = field(input.name, 120, true)!;
@@ -52,17 +55,18 @@ export async function storeAccessRequest(db: Database, input: {
     || /\s/.test(email) || !/^[^@]+@[^@.]+(?:\.[^@.]+)+$/.test(email)) invalid();
   const organization = field(input.organization, 160), note = field(input.note, 1000);
   const createdAt = new Date(input.now).toISOString();
-  const request: AccessRequest = { id: randomUUID(), name, email, organization, note, createdAt, status: 'pending', notifiedAt: null };
+  const answers = parseHearAbout(input, 'ACCESS_REQUEST_INVALID');
+  const request: AccessRequest = { id: randomUUID(), name, email, organization, note, ...answers, createdAt, status: 'pending', notifiedAt: null };
   await db.transaction(c => c.query(`INSERT INTO h8_access_requests
-    (id, name, email, organization, note, created_at, status) VALUES (?,?,?,?,?,?,?)`,
-  [request.id, name, email, organization, note, createdAt, request.status]));
+    (id, name, email, organization, note, hear_about, hear_about_prompt, created_at, status) VALUES (?,?,?,?,?,?,?,?,?)`,
+  [request.id, name, email, organization, note, answers.hearAbout, answers.hearAboutPrompt, createdAt, request.status]));
   return request;
 }
 export async function listAccessRequests(db: Database): Promise<AccessRequest[]> {
   return db.transaction(async c => (await c.query('SELECT * FROM h8_access_requests ORDER BY created_at DESC, id DESC')).map(row => ({
     id: String(row.id), name: String(row.name), email: String(row.email),
     organization: row.organization === null ? null : String(row.organization), note: row.note === null ? null : String(row.note),
-    createdAt: String(row.created_at), status: String(row.status),
+    ...storedHearAbout(row), createdAt: String(row.created_at), status: String(row.status),
     notifiedAt: row.notified_at === null || row.notified_at === undefined ? null : String(row.notified_at),
   })));
 }
@@ -144,6 +148,8 @@ export async function notifyAccessRequests(db: Database, mail: MailTransport, to
       `<p><strong>${escapeHtml(String(row.name))}</strong> (${escapeHtml(String(row.email))}) requested hosted OpenSight access.</p>`,
       row.organization ? `<p>Organization: ${escapeHtml(String(row.organization))}</p>` : '',
       row.note ? `<p>Note: ${escapeHtml(String(row.note))}</p>` : '',
+      row.hear_about ? `<p>How did you hear about OpenSight? ${escapeHtml(String(row.hear_about))}</p>` : '',
+      row.hear_about_prompt ? `<p>What did you ask it? ${escapeHtml(String(row.hear_about_prompt))}</p>` : '',
       `<p>Requested at ${escapeHtml(String(row.created_at))}. Review all requests with GET /api/host/access-requests and provision by hand (D-79).</p>`,
     ].join('');
     try {

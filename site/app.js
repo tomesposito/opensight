@@ -8,6 +8,14 @@
     var button = form.querySelector('button[type="submit"]');
     var success = document.querySelector('#access-success');
     var error = document.querySelector('#access-error');
+    var source = form.elements.hearAbout;
+    function updatePrompt() {
+      var hidden = source.value !== 'ai-assistant';
+      form.querySelector('#access-prompt-field').hidden = hidden;
+      form.elements.hearAboutPrompt.disabled = hidden;
+    }
+    source.addEventListener('change', updatePrompt);
+    updatePrompt();
     form.addEventListener('submit', async function (event) {
       event.preventDefault();
       if (button.disabled) return;
@@ -18,8 +26,8 @@
       try {
         var fields = new FormData(form);
         var body = { name: fields.get('name').trim(), email: fields.get('email').trim() };
-        ['organization', 'note'].forEach(function (key) {
-          var value = fields.get(key).trim();
+        ['organization', 'note', 'hearAbout', 'hearAboutPrompt'].forEach(function (key) {
+          var value = (fields.get(key) || '').trim();
           if (value) body[key] = value;
         });
         var response = await fetch('https://app.getopensight.org/api/access-requests', {
@@ -28,6 +36,7 @@
         });
         if (response.status !== 201) throw new Error('Access request was not received');
         form.reset();
+        updatePrompt();
         success.hidden = false;
       } catch (_) {
         error.hidden = false;

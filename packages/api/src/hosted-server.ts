@@ -334,9 +334,10 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
           throw error;
         });
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)
-          || Object.keys(raw).some(key => !['name', 'email', 'organization', 'note'].includes(key))) throw new MetadataError('ACCESS_REQUEST_INVALID', 400);
+          || Object.keys(raw).some(key => !['name', 'email', 'organization', 'note', 'hearAbout', 'hearAboutPrompt'].includes(key))) throw new MetadataError('ACCESS_REQUEST_INVALID', 400);
         const input = raw as Record<string, unknown>;
-        await storeAccessRequest(options.membershipDatabase, { name: input.name, email: input.email, organization: input.organization, note: input.note, now: Date.now() });
+        await storeAccessRequest(options.membershipDatabase, { name: input.name, email: input.email, organization: input.organization, note: input.note,
+          hearAbout: input.hearAbout, hearAboutPrompt: input.hearAboutPrompt, now: Date.now() });
         send(response, 201, { received: true });
         // The request is durable before this runs; notification is best-effort
         // and can never fail or roll back the submission (issue #177).
