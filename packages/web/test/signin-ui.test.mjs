@@ -55,6 +55,18 @@ test('Issue #63: credentials advance locally; only a six-digit TOTP submits, wit
   assert.equal(ui.renderer.root.findByProps({id:'signin-code'}).props.value,'');
 });
 
+test('Issue #344: lifetime help says reload restores sign-in until the deadline, for both remember-me choices', async t => {
+  const ui=await mount(t, createElement(SignIn, {onSignIn:async ()=>{}, onRetry(){}, onDemo(){}}));
+  const help=()=>ui.renderer.root.findByProps({id:'signin-lifetime'}).props.children.join('');
+  assert.match(help(), /Sign out after 15 minutes\./);
+  assert.match(help(), /does not end sign-in: you are signed back in automatically until that session deadline\./);
+  assert.doesNotMatch(help(), /ends sign-in\./);
+  await act(() => ui.renderer.root.findAllByType('input').find(n=>n.props.type==='checkbox' && n.props['aria-describedby']).props.onChange({target:{checked:true}}));
+  assert.match(help(), /up to 600 minutes\./);
+  assert.match(help(), /does not end sign-in: you are signed back in automatically until that session deadline\./);
+  assert.doesNotMatch(help(), /ends sign-in\./);
+});
+
 test('Issue #63: back clears password and TOTP; rejected login clears code and keeps generic credentials error', async t => {
   const ui=await mount(t, createElement(SignIn, {onSignIn:async ()=>{throw new ApiError('private account status',401,'AUTHENTICATION_FAILED');}, onRetry(){}, onDemo(){}}));
   await credentials(ui); await field(ui,'signin-code','123456'); await submit(ui);

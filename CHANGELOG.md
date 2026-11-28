@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- The hosted sign-in screen's lifetime help no longer says reloading or closing the page ends sign-in (#344): since session restore (#282), both remember-me choices are signed back in automatically until the original session deadline (15 minutes, or the configured session up to 600 minutes).
+
 - Reduce authenticated dashboard request work in the CloudFront viewer by dispatching through the relevant shared route family and using constant-time header-policy lookup (#347).
 
 - Restore hosted Lambda startup by resolving ZIP inflation through the dependency's explicit Node module entry point; release images now check startup with Lambda's experimental module features disabled (#332).
