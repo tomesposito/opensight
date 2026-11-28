@@ -208,17 +208,42 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
     // Startup reconciliation (#309): generations orphaned by a crash around a
     // hosted publish or delete have no publish/delete left to recover them,
     // so sweep once here against every referenced materialization pointer.
+    // The inventory must be complete before anything is swept (#355): the
+    // restricted tenant connection rejects unscoped transactions
+    // (TENANT_CONTEXT_REQUIRED), so enumerate the tenant scopes through the
+    // operator/membership database and read each scope with a scoped tenant
+    // transaction, the same pattern hostedReadiness uses. An unreadable
+    // metadata body fails startup closed instead of silently dropping that
+    // dataset's pointer and sweeping its retained generation.
     try {
-      const rows = await options.tenantDatabase.transaction(c => c.query("SELECT tenant_id, namespace_id, owner_id, resource_id, body FROM h1_resources WHERE kind = 'prepared-dataset'"));
+      const scopes = await options.membershipDatabase.transaction(async c => {
+        // h1_namespaces carries forced RLS: a membership role without bypass
+        // would otherwise read a silently empty scope list and the sweep
+        // would treat every generation as orphaned. row_security = off makes
+        // a filtered read raise instead (same pattern as serverless-backup).
+        if (options.membershipDatabase.dialect === 'postgres') await c.query('SET LOCAL row_security = off');
+        return c.query('SELECT tenant_id, namespace_id FROM h1_namespaces');
+      });
       const keep = new Map<string, string[]>();
-      for (const row of rows) {
-        try {
-          const generation = (JSON.parse(String(row.body)) as { materialization?: { generation?: unknown } }).materialization?.generation;
-          if (typeof generation === 'string') keep.set(JSON.stringify([String(row.tenant_id), String(row.namespace_id), String(row.owner_id), 'prep', String(row.resource_id)]), [generation]);
-        } catch { /* an unreadable body references nothing recoverable here */ }
+      for (const scope of scopes) {
+        const tenantId = String(scope.tenant_id), namespaceId = String(scope.namespace_id);
+        const rows = await options.tenantDatabase.transaction(
+          c => c.query("SELECT tenant_id, namespace_id, owner_id, resource_id, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'prepared-dataset'", [tenantId, namespaceId]),
+          { tenantId, namespaceId });
+        for (const row of rows) {
+          let parsed: unknown;
+          try { parsed = JSON.parse(String(row.body)); } catch { throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503); }
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
+          const materialization = (parsed as { materialization?: unknown }).materialization;
+          if (materialization === undefined) continue;
+          if (!materialization || typeof materialization !== 'object' || typeof (materialization as { generation?: unknown }).generation !== 'string'
+            || !(materialization as { generation: string }).generation) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
+          keep.set(JSON.stringify([String(row.tenant_id), String(row.namespace_id), String(row.owner_id), 'prep', String(row.resource_id)]), [(materialization as { generation: string }).generation]);
+        }
       }
       await data.data.storedFiles.sweep(keep);
     } catch (error) {
+      if (error instanceof MetadataError && error.code === 'STORED_TABLE_INVENTORY_INCOMPLETE') throw error;
       if (!/no such table|does not exist/i.test(error instanceof Error ? error.message : '')) throw error;
     }
   }
