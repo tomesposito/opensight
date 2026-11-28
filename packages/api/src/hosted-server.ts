@@ -208,17 +208,31 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
     // Startup reconciliation (#309): generations orphaned by a crash around a
     // hosted publish or delete have no publish/delete left to recover them,
     // so sweep once here against every referenced materialization pointer.
+    // The inventory must be complete before anything is swept (#355): the
+    // restricted tenant connection rejects unscoped transactions
+    // (TENANT_CONTEXT_REQUIRED), so enumerate the tenant scopes through the
+    // operator/membership database and read each scope with a scoped tenant
+    // transaction, the same pattern hostedReadiness uses. An unreadable
+    // metadata body fails startup closed instead of silently dropping that
+    // dataset's pointer and sweeping its retained generation.
     try {
-      const rows = await options.tenantDatabase.transaction(c => c.query("SELECT tenant_id, namespace_id, owner_id, resource_id, body FROM h1_resources WHERE kind = 'prepared-dataset'"));
+      const scopes = await options.membershipDatabase.transaction(c => c.query('SELECT tenant_id, namespace_id FROM h1_namespaces'));
       const keep = new Map<string, string[]>();
-      for (const row of rows) {
-        try {
-          const generation = (JSON.parse(String(row.body)) as { materialization?: { generation?: unknown } }).materialization?.generation;
+      for (const scope of scopes) {
+        const rows = await options.tenantDatabase.transaction(
+          c => c.query("SELECT tenant_id, namespace_id, owner_id, resource_id, body FROM h1_resources WHERE kind = 'prepared-dataset'"),
+          { tenantId: String(scope.tenant_id), namespaceId: String(scope.namespace_id) });
+        for (const row of rows) {
+          let generation: unknown;
+          try {
+            generation = (JSON.parse(String(row.body)) as { materialization?: { generation?: unknown } }).materialization?.generation;
+          } catch { throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503); }
           if (typeof generation === 'string') keep.set(JSON.stringify([String(row.tenant_id), String(row.namespace_id), String(row.owner_id), 'prep', String(row.resource_id)]), [generation]);
-        } catch { /* an unreadable body references nothing recoverable here */ }
+        }
       }
       await data.data.storedFiles.sweep(keep);
     } catch (error) {
+      if (error instanceof MetadataError && error.code === 'STORED_TABLE_INVENTORY_INCOMPLETE') throw error;
       if (!/no such table|does not exist/i.test(error instanceof Error ? error.message : '')) throw error;
     }
   }
