@@ -47,7 +47,7 @@ test('public submission stores normalized pending PII; only the operator list re
   assert.match(stored.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.equal(new Date(stored.createdAt).toISOString(), stored.createdAt);
   assert.deepEqual(stored, { id: stored.id, createdAt: stored.createdAt, name: 'Synthetic Applicant', email: 'applicant@example.com',
-    organization: 'Example Organization', note: 'Example use case', status: 'pending', notifiedAt: null });
+    organization: 'Example Organization', note: 'Example use case', hearAbout: null, hearAboutPrompt: null, status: 'pending', notifiedAt: null });
   assert.deepEqual(f.mail.messages, []);
 });
 
@@ -60,13 +60,33 @@ test('initializer is repeatable, optional blanks become null, and list is newest
   assert.equal(earlier.organization, null); assert.equal(later.note, null);
 });
 
+test('operator queue and notification include only the supplied discovery answers', async t => {
+  const f = await setup(t, 20, { notifyTo: 'ops@example.com' });
+  for (const [source, prompt] of [['ai-assistant', 'Show <BI> & charts'], ['github', 'Discard this'], ['', 'Discard this']]) {
+    const name = source || 'skipped';
+    const result = await f.request(path, { body: { ...valid, name, hearAbout: source, hearAboutPrompt: prompt } });
+    assert.deepEqual(result.body, { received: true });
+    const list = await f.request('/api/host/access-requests', { method: 'GET', body: null, headers: f.operator });
+    const row = list.body.requests.find(row => row.name === name);
+    assert.equal(row.hearAbout, source || null);
+    assert.equal(row.hearAboutPrompt, source === 'ai-assistant' ? prompt : null);
+    const html = f.mail.messages.find(message => message.subject.endsWith(name)).html;
+    assert.equal(html.includes('How did you hear about OpenSight?'), Boolean(source));
+    assert.equal(html.includes('What did you ask it?'), source === 'ai-assistant');
+    assert.doesNotMatch(html, /Discard this|<BI>/);
+    if (source === 'ai-assistant') assert.match(html, /Show &lt;BI&gt; &amp; charts/);
+  }
+});
+
 test('invalid fields and body shapes produce 400 ACCESS_REQUEST_INVALID without storing anything', async t => {
   const f = await setup(t, 100);
   const cases = [{ email: valid.email }, { ...valid, name: '  ' }, { ...valid, name: 42 },
     { name: 'Example' }, ...['bad', 'a@@example.com', 'a@localhost', 'a@.com', 'a@ex ample.com', 'a\t@example.com', 'a@example.com\n', 'a@ex\u0000ample.com'].map(email => ({ ...valid, email })),
     { ...valid, name: 'n'.repeat(121) }, { ...valid, email: 'e'.repeat(243) + '@example.com' },
     { ...valid, organization: 'o'.repeat(161) }, { ...valid, note: 'n'.repeat(1001) },
-    { ...valid, organization: null }, { ...valid, note: [] }, { ...valid, status: 'provisioned' }, [], 'invalid'];
+    { ...valid, organization: null }, { ...valid, note: [] }, { ...valid, status: 'provisioned' },
+    ...['advertisement', 'a'.repeat(41), 1].map(hearAbout => ({ ...valid, hearAbout })),
+    ...['p'.repeat(501), 1].map(hearAboutPrompt => ({ ...valid, hearAbout: 'ai-assistant', hearAboutPrompt })), [], 'invalid'];
   for (const body of cases) error(await f.request(path, { body }), 400, 'ACCESS_REQUEST_INVALID');
   for (const raw of ['null', '{}', '{', '']) error(await f.request(path, { raw }), 400, 'ACCESS_REQUEST_INVALID');
   assert.deepEqual(await listAccessRequests(f.db), []);
@@ -286,6 +306,11 @@ test('initializer adds notified_at to a pre-notification table without losing ro
   await initializeAccessRequests(f.db); await initializeAccessRequests(f.db);
   const [row] = await listAccessRequests(f.db);
   assert.equal(row.id, 'legacy-1'); assert.equal(row.notifiedAt, null);
+  assert.equal(row.hearAbout, null); assert.equal(row.hearAboutPrompt, null);
+  const prompt = 'p'.repeat(500);
+  const next = await storeAccessRequest(f.db, { ...valid, hearAbout: 'ai-assistant', hearAboutPrompt: prompt, now: Date.now() });
+  const stored = (await listAccessRequests(f.db)).find(row => row.id === next.id);
+  assert.equal(stored.hearAbout, 'ai-assistant'); assert.equal(stored.hearAboutPrompt, prompt);
 });
 
 test('concurrent notification calls claim first: each pending row is sent exactly once through a non-deduping transport (issue #232)', async t => {

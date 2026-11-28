@@ -32,7 +32,7 @@ test('serverless backup restores a held target with advanced epoch, no old membe
 });
 test('access requests survive backup and restore, while pre-capture backups restore an empty list', async t => {
  const f = await fixture(t);
- const request = await storeAccessRequest(f.db, { name: 'Synthetic Applicant', email: 'applicant@example.com', now: Date.now() });
+ const request = await storeAccessRequest(f.db, { name: 'Synthetic Applicant', email: 'applicant@example.com', hearAbout: 'ai-assistant', hearAboutPrompt: 'Import dashboards', now: Date.now() });
  const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now()+3600000, ['a'.repeat(32)], 'sqlite');
  const registry = { ...f.registry, backups: { [snapshot.id]: checksum(snapshot) } };
  assert.deepEqual(snapshot.tables.h8_access_requests.map(row => row.id), [request.id]);
@@ -50,6 +50,27 @@ test('access requests survive backup and restore, while pre-capture backups rest
  assert.equal((await migrateRegistered(legacy.db, legacy.env, oldSnapshot, oldRegistry, operation, 'sqlite')).replayed, true);
  assert.deepEqual(await listAccessRequests(legacy.db), []);
 });
+test('registered migration preserves populated requests and tenants from before discovery capture', async t => {
+  const f = await fixture(t);
+  const request = await storeAccessRequest(f.db, { name: 'Legacy', email: 'legacy@example.test', now: Date.now() });
+  await f.db.transaction(async c => {
+    for (const table of ['h8_access_requests', 'h1_tenants']) {
+      await c.query(`ALTER TABLE ${table} DROP COLUMN hear_about`);
+      await c.query(`ALTER TABLE ${table} DROP COLUMN hear_about_prompt`);
+    }
+    for (const col of ['notified_at', 'notify_claim_token', 'notify_claim_expires_at']) await c.query(`ALTER TABLE h8_access_requests DROP COLUMN ${col}`);
+  });
+  const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now()+3600000, ['a'.repeat(32)], 'sqlite');
+  const registry = { ...f.registry, epoch: 1, backups: { [snapshot.id]: checksum(snapshot) } };
+  const { migrateRegistered } = await import('../dist/serverless-backup.js'), operation = randomUUID();
+  const migrate = () => migrateRegistered(f.db, f.env, snapshot, registry, operation, 'sqlite');
+  assert.equal((await migrate()).replayed, false);
+  assert.equal((await migrate()).replayed, true);
+  assert.deepEqual(await listAccessRequests(f.db), [request]);
+  await f.db.transaction(c => c.query("UPDATE h8_access_requests SET hear_about = 'other' WHERE id = ?", [request.id]));
+  await assert.rejects(migrate, { code: 'MIGRATION_PRESERVATION_FAILED' });
+});
+
 test('serverless recovery rejects later tenant deletion, retired keys, missing registration/history and stale epochs before target writes',async t=>{
  const f=await fixture(t);
  for(const patch of [{deletedTenants:['tenant-one']},{retiredKeyVersions:['a'.repeat(32)]},{backups:{}},{completeThroughEpoch:0},{epoch:1},{fence:-1}]) {

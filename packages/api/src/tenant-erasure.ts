@@ -16,7 +16,8 @@ export async function hasErasureTable(c: SqlConnection, table: string): Promise<
   }
   await c.query('RELEASE SAVEPOINT erasure_optional_table'); return present;
 }
-const signupScrub = "email <> '' OR display_name <> '' OR slug <> '' OR admin_name <> '' OR token_secret <> '' OR created_ip <> ''";
+const answerScrub = 'hear_about IS NOT NULL OR hear_about_prompt IS NOT NULL';
+const signupScrub = `email <> '' OR display_name <> '' OR slug <> '' OR admin_name <> '' OR token_secret <> '' OR created_ip <> '' OR ${answerScrub}`;
 
 export interface TenantDeletionOptions { dryRun?: boolean; confirmTenantId?: string }
 export interface ErasureCount {
@@ -39,7 +40,7 @@ export const tenantDeletionTables = [
 // Shared people survive. Unrelated orphan identities are not this tenant's data.
 export const exclusiveIdentities = `SELECT m.subject FROM h2_memberships m WHERE m.tenant_id = ?
   AND NOT EXISTS (SELECT 1 FROM h2_memberships other WHERE other.subject = m.subject AND other.tenant_id <> ?)`;
-export const tenantScrub = 'placement IS NOT NULL OR limit_policy IS NOT NULL OR display_name IS NOT NULL OR slug IS NOT NULL';
+export const tenantScrub = `placement IS NOT NULL OR limit_policy IS NOT NULL OR display_name IS NOT NULL OR slug IS NOT NULL OR ${answerScrub}`;
 export async function erasureCount(c: SqlConnection, table: string, predicate: string, args: readonly string[]): Promise<number> {
   const count = Number((await c.query(`SELECT COUNT(*) AS count FROM ${table} WHERE ${predicate}`, args))[0]?.count);
   if (!Number.isSafeInteger(count) || count < 0) throw new MetadataError('TENANT_ERASURE_INVENTORY_INVALID', 503);
@@ -112,12 +113,13 @@ export async function purgeTenantRows(c: SqlConnection, tenantId: string): Promi
   for (const table of tenantDeletionTables) await c.query(`DELETE FROM ${table} WHERE tenant_id = ?`, [tenantId]);
   for (const table of optionalTenantDeletionTables) if (await hasErasureTable(c, table)) await c.query(`DELETE FROM ${table} WHERE tenant_id = ?`, [tenantId]);
   // Keep only the hashed one-trial identity and lifecycle facts; erase signup PII.
-  if (await hasErasureTable(c, 'h10_signups')) await c.query("UPDATE h10_signups SET email = '', display_name = '', slug = '', admin_name = '', token_secret = '', created_ip = '' WHERE tenant_id = ?", [tenantId]);
+  if (await hasErasureTable(c, 'h10_signups')) await c.query(`UPDATE h10_signups SET email = '', display_name = '', slug = '', admin_name = '', token_secret = '', created_ip = '',
+    hear_about = NULL, hear_about_prompt = NULL WHERE tenant_id = ?`, [tenantId]);
   for (const subject of subjects) await c.query('DELETE FROM h2_login_selections WHERE subject = ?', [subject]);
   await c.query('DELETE FROM h2_memberships WHERE tenant_id = ?', [tenantId]);
   for (const subject of subjects) await c.query('DELETE FROM h2_identities WHERE subject = ?', [subject]);
   await c.query("UPDATE h1_namespaces SET name = 'deleted' WHERE tenant_id = ? AND name <> 'deleted'", [tenantId]);
-  await c.query(`UPDATE h1_tenants SET placement = NULL, limit_policy = NULL, display_name = NULL, slug = NULL
+  await c.query(`UPDATE h1_tenants SET placement = NULL, limit_policy = NULL, display_name = NULL, slug = NULL, hear_about = NULL, hear_about_prompt = NULL
     WHERE tenant_id = ? AND (${tenantScrub})`, [tenantId]);
   return subjects;
 }

@@ -492,6 +492,29 @@ test('Issue 192 B: operator browser provisioning routes are narrowly allowed and
   assert.equal((await request('/api/host/tenants', { headers: { ...key, origin: 'https://foreign.example' } })).body.errorCode, 'UNTRUSTED_ORIGIN');
 });
 
+test('operator-created workspaces expose discovery answers on list and detail, and normalize retries', async t => {
+  const f = await authFixture(t), { request, operator } = await serving(t, f);
+  const headers = { ...operator, 'idempotency-key': 'source-test' };
+  const raw = { ...f.input, displayName: 'Discovery test' };
+  const create = fields => request('/api/host/tenants', { method: 'POST', headers, body: { ...raw, ...fields } });
+  for (const [fields, field] of [[{ hearAbout: 'bad' }, 'hearAbout'], [{ hearAbout: 'ai-assistant', hearAboutPrompt: 'p'.repeat(501) }, 'hearAboutPrompt']]) {
+    const result = await create(fields);
+    assert.equal(result.status, 400); assert.deepEqual(result.body, { errorCode: 'METADATA_INVALID', field });
+  }
+  const answers = { hearAbout: 'ai-assistant', hearAboutPrompt: 'Find dashboard tools' };
+  const created = await create(answers);
+  assert.equal(created.status, 201);
+  assert.equal((await create(answers)).body.tenantId, created.body.tenantId);
+  assert.equal((await create({ ...answers, hearAboutPrompt: 'Another question' })).body.errorCode, 'OPERATION_ID_REUSED');
+  const list = (await request('/api/host/tenants', { headers: operator })).body.tenants;
+  const detail = await request(`/api/host/tenants/${created.body.tenantId}`, { headers: operator });
+  for (const row of [list.find(row => row.tenantId === created.body.tenantId), detail.body]) {
+    assert.equal(row.hearAbout, answers.hearAbout); assert.equal(row.hearAboutPrompt, answers.hearAboutPrompt);
+  }
+  const skipped = list.find(row => row.tenantId === f.tenant.tenantId);
+  assert.equal(skipped.hearAbout, null); assert.equal(skipped.hearAboutPrompt, null);
+});
+
 test('Issue 192 B: list, detail, named validation, paid tier, membership counts and tombstones', async t => {
   const f = await authFixture(t), { request, operator } = await serving(t, f), headers = { ...operator, origin: f.config.origin };
   const create = input => request('/api/host/tenants', { method: 'POST', headers: { ...headers, 'idempotency-key': 'ui-create' }, body: input });

@@ -318,7 +318,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         if (route === '/api/signup/slug') { send(response, 200, await signup.slug(url.searchParams.get('slug'), ip)); return; }
         if (route === '/api/signup/verify') { const input = await body(request, ['token']); const result = await signup.verify(input.token); send(response, 'queued' in result ? 202 : 201, result); return; }
         if (route === '/api/signup/resend') { const input = await body(request, ['email']); send(response, 202, await signup.resend(input.email, ip)); return; }
-        const input = await body(request, ['displayName', 'slug', 'adminName', 'adminEmail', 'challengeToken']);
+        const input = await body(request, ['displayName', 'slug', 'adminName', 'adminEmail', 'challengeToken', 'hearAbout', 'hearAboutPrompt']);
         send(response, 202, await signup.request(input, ip)); return;
       }
       if (path === '/api/signup/checkout' && (!signup || !signupCfg.enabled)) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
@@ -334,9 +334,10 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
           throw error;
         });
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)
-          || Object.keys(raw).some(key => !['name', 'email', 'organization', 'note'].includes(key))) throw new MetadataError('ACCESS_REQUEST_INVALID', 400);
+          || Object.keys(raw).some(key => !['name', 'email', 'organization', 'note', 'hearAbout', 'hearAboutPrompt'].includes(key))) throw new MetadataError('ACCESS_REQUEST_INVALID', 400);
         const input = raw as Record<string, unknown>;
-        await storeAccessRequest(options.membershipDatabase, { name: input.name, email: input.email, organization: input.organization, note: input.note, now: Date.now() });
+        await storeAccessRequest(options.membershipDatabase, { name: input.name, email: input.email, organization: input.organization, note: input.note,
+          hearAbout: input.hearAbout, hearAboutPrompt: input.hearAboutPrompt, now: Date.now() });
         send(response, 201, { received: true });
         // The request is durable before this runs; notification is best-effort
         // and can never fail or roll back the submission (issue #177).
@@ -391,8 +392,9 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         if (path === '/api/host/tenants') {
           method(request, response, ['GET', 'POST']);
           if (request.method === 'GET') { send(response, 200, { tenants: await provisioning.operator.tenants() }); return; }
-          const input = await body(request, ['name', 'displayName', 'slug', 'administrator']), administrator = object(input.administrator, ['email', 'name']);
-          const result = await provisioning.provision(idempotency(request), { name: input.name as string, displayName: input.displayName as string, slug: input.slug as string | undefined, administrator: { email: administrator.email as string, name: administrator.name as string } });
+          const input = await body(request, ['name', 'displayName', 'slug', 'administrator', 'hearAbout', 'hearAboutPrompt']), administrator = object(input.administrator, ['email', 'name']);
+          const result = await provisioning.provision(idempotency(request), { name: input.name as string, displayName: input.displayName as string, slug: input.slug as string | undefined,
+            hearAbout: input.hearAbout, hearAboutPrompt: input.hearAboutPrompt, administrator: { email: administrator.email as string, name: administrator.name as string } });
           send(response, 201, { ...result, state: (await provisioning.operator.tenant(result.tenantId)).state }); return;
         }
         const operation = /^\/api\/host\/operations\/([A-Za-z0-9_-]+)$/.exec(path);
@@ -728,7 +730,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       const errorCode = dataError ? error.code : error instanceof MetadataError || error instanceof SecurityError ? error.code : error instanceof RequestError ? 'HOSTED_REQUEST_INVALID' : 'HOSTED_INTERNAL_ERROR';
       const quotaMessage = error instanceof AIError ? error.message : publicQuotaMessage(error);
       const field = error instanceof MetadataError && error.code === 'METADATA_INVALID' && error.detail && typeof error.detail === 'object' && 'field' in error.detail
-        && typeof error.detail.field === 'string' && ['name', 'displayName', 'slug', 'administrator.name', 'administrator.email'].includes(error.detail.field) ? error.detail.field : undefined;
+        && typeof error.detail.field === 'string' && ['name', 'displayName', 'slug', 'administrator.name', 'administrator.email', 'hearAbout', 'hearAboutPrompt'].includes(error.detail.field) ? error.detail.field : undefined;
       send(response, status, { errorCode, ...(field ? { field } : {}), ...(quotaMessage === undefined ? {} : { Message: quotaMessage }) });
     }).finally(async () => {
       try {

@@ -10,8 +10,14 @@ import { HostedProvisioning, operatorOperationId } from '../dist/hosted-provisio
 import { HostedBilling, initializeBilling } from '../dist/hosted-billing.js';
 import { HostedSignup, initializeSignups, normalizeSignupEmail, SIGNUP_ACCEPTED } from '../dist/hosted-signup.js';
 import { readOperatorAudit } from '../dist/operator-audit.js';
+import { initializeMetadata } from '../dist/metadata-schema.js';
 const input = (email = 'jane.doe+trial@gmail.com') => ({ displayName: 'Example reports', slug: 'example-reports', adminName: 'Jane', adminEmail: email, challengeToken: 'stub-ok' });
 const token = mail => mail.messages.at(-1).html.match(/#signup=([\w-]+)/)[1];
+async function storedAnswers(db, table, key, value) {
+  const rows = await db.transaction(c => c.query(`SELECT hear_about, hear_about_prompt FROM ${table} WHERE ${key} = ?`, [value]));
+  assert.equal(rows.length, 1);
+  return [rows[0].hear_about, rows[0].hear_about_prompt];
+}
 async function fixture(t) {
   const f = await database(t); await initializeBilling(f.db); await initializeSignups(f.db);
   let now = Date.UTC(2026, 10, 6); const clock = () => now;
@@ -25,6 +31,30 @@ async function fixture(t) {
 test('197 signup: known provider normalization only', () => {
   assert.equal(normalizeSignupEmail('Jane.Doe+test@googlemail.com'), 'janedoe@gmail.com');
   assert.equal(normalizeSignupEmail('Jane.Doe+test@example.test'), 'jane.doe+test@example.test');
+});
+test('upgrading preserves pending signups and carries new answers through verification', async t => {
+  const f = await fixture(t);
+  await f.signup.request(input(), 'ip');
+  const oldToken = token(f.mail);
+  await f.db.transaction(async c => {
+    for (const table of ['h10_signups', 'h1_tenants']) {
+      await c.query(`ALTER TABLE ${table} DROP COLUMN hear_about`);
+      await c.query(`ALTER TABLE ${table} DROP COLUMN hear_about_prompt`);
+    }
+  });
+  await initializeMetadata(f.db); await initializeSignups(f.db); await initializeSignups(f.db);
+  const old = await f.signup.verify(oldToken);
+  const detail = id => storedAnswers(f.db, 'h1_tenants', 'tenant_id', id);
+  assert.deepEqual(await detail(old.tenantId), [null, null]);
+
+  for (const [source, prompt, expected] of [['ai-assistant', 'Compare BI tools', 'Compare BI tools'], ['github', 'discard', null], ['ai-assistant', '  ', null]]) {
+    const slug = `workspace-${f.mail.messages.length}`, email = `${slug}@example.test`;
+    await f.signup.request({ ...input(email), slug, hearAbout: source, hearAboutPrompt: prompt }, slug);
+    const answers = [source, expected];
+    assert.deepEqual(await storedAnswers(f.db, 'h10_signups', 'email', email), answers);
+    const verified = await f.signup.verify(token(f.mail));
+    assert.deepEqual(await detail(verified.tenantId), answers);
+  }
 });
 test('197 signup: concurrent verification uses existing operation once; trial starts on verify; consumed token cannot be reused', async t => {
   const f = await fixture(t); assert.deepEqual(await f.signup.request(input(), 'ip'), SIGNUP_ACCEPTED);
@@ -75,7 +105,10 @@ test('197 signup HTTP: default off is 404; enabled routes enforce site origin an
   const mail = new StubMailTransport(), { request } = await serveH8(t, f, { mailTransport: mail, signupChallengeVerifier: async () => true });
   assert.equal((await request('/api/signup', { method: 'POST', body: input(), headers: { origin: 'https://evil.test' } })).status, 403);
   const headers = { origin: 'https://getopensight.org' };
-  const unknown = await request('/api/signup', { method: 'POST', body: input(), headers });
+  const invalid = await request('/api/signup', { method: 'POST', body: { ...input(), hearAbout: 'unknown' }, headers });
+  assert.deepEqual(invalid, { status: 400, body: { errorCode: 'SIGNUP_INVALID' } });
+  const unknown = await request('/api/signup', { method: 'POST', body: { ...input(), hearAbout: 'ai-assistant', hearAboutPrompt: 'BI tools' }, headers });
+  assert.deepEqual(await storedAnswers(f.db, 'h10_signups', 'email', input().adminEmail), ['ai-assistant', 'BI tools']);
   const known = await request('/api/signup', { method: 'POST', body: input('one@example.test'), headers });
   assert.equal(unknown.status, 202); assert.deepEqual(unknown, known);
   assert.deepEqual((await request('/api/signup/slug?slug=available', { headers })).body, { available: true });
@@ -86,7 +119,7 @@ test('197 operator: cap queues verified signups, preserves tokens, resumes later
   const f = await fixture(t); f.config.volumeCap = 1;
   let now = Date.UTC(2026, 10, 6); const ops = new SignupOperator(f.db, f.signup, f.billing, () => now);
   await f.signup.request(input('first@example.test'), 'first-ip'); const first = token(f.mail);
-  await f.signup.request({ ...input('second@example.test'), slug: 'second' }, 'second-ip'); const second = token(f.mail);
+  await f.signup.request({ ...input('second@example.test'), slug: 'second', hearAbout: 'ai-assistant', hearAboutPrompt: 'Import dashboards' }, 'second-ip'); const second = token(f.mail);
   await f.signup.verify(first); const queued = await f.signup.verify(second); assert.equal(queued.queued, true);
   let status = await ops.status(); assert.equal(status.trialsToday, 1); assert.equal(status.trialsLast24h, 1); assert.equal(status.queued, 1); assert.equal(status.pausedAtCap, true);
   await ops.setPaused(true); now += 86400001; f.advance(86400001);
@@ -94,6 +127,7 @@ test('197 operator: cap queues verified signups, preserves tokens, resumes later
   f.config.enabled = false; await ops.setPaused(false); assert.equal((await ops.status()).queued, 1);
   f.config.enabled = true; await ops.drain(); status = await ops.status(); assert.equal(status.queued, 0); assert.equal(status.trialsLast24h, 1);
   assert.equal((await f.db.transaction(c => c.query('SELECT * FROM h1_tenants'))).length, 2);
+  assert.deepEqual(await storedAnswers(f.db, 'h1_tenants', 'slug', 'second'), ['ai-assistant', 'Import dashboards']);
   const audits = await readOperatorAudit(f.db, { limit: 100 }); assert.ok(audits.some(a => a.action === 'signup.paused')); assert.ok(audits.some(a => a.action === 'signup.resumed'));
 });
 test('197 operator: IP soft cap queues fourth trial and durable erasure keeps hashed lifetime identity', async t => {
@@ -104,7 +138,7 @@ test('197 operator: IP soft cap queues fourth trial and durable erasure keeps ha
   const f = await fixture(t); await migrateReference(f.db, referenceEnv, 'sqlite');
   const ops = new SignupOperator(f.db, f.signup, f.billing, () => Date.UTC(2026, 10, 6)); let firstTenant;
   for (let n = 0; n < 4; n++) {
-    await f.signup.request({ ...input(`person${n}@example.test`), slug: `workspace-${n}` }, 'shared-ip');
+    await f.signup.request({ ...input(`person${n}@example.test`), slug: `workspace-${n}`, hearAbout: 'ai-assistant', hearAboutPrompt: 'Find BI tools' }, 'shared-ip');
     const result = await f.signup.verify(token(f.mail));
     if (!n) firstTenant = result.tenantId;
     assert.equal('queued' in result, n === 3);
@@ -115,6 +149,8 @@ test('197 operator: IP soft cap queues fourth trial and durable erasure keeps ha
   assert.equal(remaining.filter(r => ['delete', 'scrub'].includes(r.action)).reduce((n, r) => n + r.count, 0), 0);
   const ledger = (await f.db.transaction(c => c.query('SELECT * FROM h10_signups WHERE tenant_id = ?', [firstTenant])))[0];
   assert.match(ledger.normalized_email, /^[a-f0-9]{64}$/); assert.equal(ledger.email, '');
+  assert.equal(ledger.hear_about, null); assert.equal(ledger.hear_about_prompt, null);
+  assert.deepEqual(await storedAnswers(f.db, 'h1_tenants', 'tenant_id', firstTenant), [null, null]);
   const before = (await f.db.transaction(c => c.query('SELECT * FROM h10_signups'))).length;
   assert.deepEqual(await f.signup.request(input('person0@example.test'), 'new-ip'), SIGNUP_ACCEPTED);
   assert.equal((await f.db.transaction(c => c.query('SELECT * FROM h10_signups'))).length, before);

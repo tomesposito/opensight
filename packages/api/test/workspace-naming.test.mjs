@@ -71,13 +71,13 @@ test('Issue #146 item 1: Postgres upgrade guards each column and installs the un
   const c = { async query(sql) {
     statements.push(sql);
     if (sql.includes('information_schema.columns')) { assert.match(sql, /current_schema\(\)/); return [...columns].map(name => ({ name })); }
-    const match = /ALTER TABLE h1_tenants ADD COLUMN (display_name|slug) TEXT$/.exec(sql);
+    const match = /ALTER TABLE h1_tenants ADD COLUMN (display_name|slug|hear_about|hear_about_prompt) TEXT$/.exec(sql);
     if (match) { assert.equal(columns.has(match[1]), false); columns.add(match[1]); }
     else assert.equal(sql, 'CREATE UNIQUE INDEX IF NOT EXISTS h1_tenants_slug ON h1_tenants(slug)');
     return [];
   } };
   await ensureTenantNaming(c, 'postgres'); await ensureTenantNaming(c, 'postgres');
-  assert.equal(statements.filter(sql => sql.startsWith('ALTER')).length, 2);
+  assert.equal(statements.filter(sql => sql.startsWith('ALTER')).length, 4);
   assert.equal(statements.filter(sql => sql.startsWith('CREATE UNIQUE')).length, 2);
 });
 

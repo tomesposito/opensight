@@ -176,6 +176,12 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
       for (const table of preserved) {
         let baseline: SqlRow[] = table === 'h1_tenants' && upgraded && !namedWorkspaces(sourceInventory)
           ? snapshot.tables[table]!.map(row => ({ ...row, display_name: null, slug: null })) : snapshot.tables[table]!;
+        if (upgraded && (table === 'h1_tenants' || table === 'h8_access_requests')) {
+          baseline = baseline.map(row => ({ hear_about: null, hear_about_prompt: null, ...row }));
+        }
+        if (upgraded && table === 'h8_access_requests') {
+          baseline = baseline.map(row => ({ notified_at: null, notify_claim_token: null, notify_claim_expires_at: null, ...row }));
+        }
         if (table === 'analytics_events' && upgraded) baseline = baseline.map(row => ({ delivered_at: null, quarantine_reason: null, ...row }));
         if (table === 'h7_deliveries' && upgraded) baseline = baseline.map(row => ({ total_attempts: row.attempts!, retry_sequences: 0, ...row }));
         if (fingerprint(await c.query(`SELECT * FROM ${table} LIMIT 100001`)) !== fingerprint(baseline)) denied('MIGRATION_PRESERVATION_FAILED');
