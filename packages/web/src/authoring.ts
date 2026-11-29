@@ -206,7 +206,7 @@ export const kpiTargetFieldId = (visual: AuthorVisual): string | undefined => vi
 /** Effective aggregation of one author measure binding: a governed metric
  *  contributes its declared default aggregation; any other field is SUM. */
 export const authorMeasureAggregation = (name: string, dataset?: AuthorDataset): string =>
-  dataset?.metrics?.find(m => metricColumn(m.id) === name)?.defaultAggregation ?? 'SUM';
+  (dataset?.metrics ? resolveMetricPublication(name, dataset.metrics)?.defaultAggregation : undefined) ?? 'SUM';
 /** A trended KPI groups its measures by period, so the primary measure and
  *  the target must both aggregate as SUM — the restriction the native planner
  *  and the compiler already enforce. One shared eligibility check for

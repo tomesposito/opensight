@@ -220,6 +220,6 @@ test('resolveMetricPublication selects the pinned version, else the current (hig
     assert.equal(resolveMetricPublication('__metric_other', metrics), undefined);
     assert.equal(resolveMetricPublication('revenue', metrics), undefined);
   }
-  assert.equal(metricColumn('test', 2), '__metric_net@v2');
-  assert.equal(metricColumn('test'), '__metric_net');
+  assert.equal(metricColumn('net', 2), '__metric_net@v2');
+  assert.equal(metricColumn('net'), '__metric_net');
 });

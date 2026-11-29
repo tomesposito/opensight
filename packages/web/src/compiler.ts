@@ -1353,7 +1353,8 @@ function detailedTooltipFormatter(model: VisualModel, rows: Row[], cell: (row: R
     for (const extra of extras) {
       const name = extra.label ?? fieldName(extra.field, model.formatting);
       const label = detail.aggregations ? `${TOOLTIP_AGGREGATION_WORD[extra.aggregation]} of ${name}` : name;
-      lines.push(`${richTextEscape(label)}: ${richTextEscape(displayCell(cell(row, extra.field)))}`);
+      const governed = model.formatting?.metricFormats?.[extra.field.column];
+      lines.push(`${richTextEscape(label)}: ${richTextEscape(formatMetric(cell(row, extra.field), governed) ?? displayCell(cell(row, extra.field)))}`);
     }
     return lines.join('\n');
   };
@@ -1442,7 +1443,8 @@ function waterfallTooltipFormatter(model: VisualModel, rows: Row[], cell: (row: 
     for (const extra of extras) {
       const name = extra.label ?? fieldName(extra.field, model.formatting);
       const label = detail.aggregations ? `${TOOLTIP_AGGREGATION_WORD[extra.aggregation]} of ${name}` : name;
-      lines.push(`${richTextEscape(label)}: ${richTextEscape(displayCell(cell(row, extra.field)))}`);
+      const governed = model.formatting?.metricFormats?.[extra.field.column];
+      lines.push(`${richTextEscape(label)}: ${richTextEscape(formatMetric(cell(row, extra.field), governed) ?? displayCell(cell(row, extra.field)))}`);
     }
     return lines.join('\n');
   };

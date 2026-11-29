@@ -1,4 +1,4 @@
-import { metricColumn } from '@opensight/query-engine/browser';
+import { resolveMetricPublication } from '@opensight/query-engine/browser';
 import { normalizeInsight, rebindInsight, uniqueValuesOnly, topBottomMoversTimeColumn, validateInsightConfiguration } from './insight-configuration.js';
 import { unresolvedVisualFieldDiagnostics } from './unresolved-fields.js';
 import { declaration, type AuthorParameter } from './parameters.js';
@@ -21,7 +21,7 @@ function insightDimensionWell(name: string, visual: AuthorVisual, calculations: 
 
 /** Measure well for one author field, mirroring serializeVisual's measure fields. */
 function insightMeasureWell(name: string, visual: AuthorVisual, dataset?: AuthorDataset): unknown {
-  return { numericalMeasureField: { fieldId: insightMeasureId(visual, name), column: { dataSetIdentifier: 'sales_data', columnName: name }, aggregationFunction: { simpleNumericalAggregation: dataset?.metrics?.find(m => metricColumn(m.id) === name)?.defaultAggregation ?? 'SUM' } } };
+  return { numericalMeasureField: { fieldId: insightMeasureId(visual, name), column: { dataSetIdentifier: 'sales_data', columnName: name }, aggregationFunction: { simpleNumericalAggregation: (dataset?.metrics ? resolveMetricPublication(name, dataset.metrics)?.defaultAggregation : undefined) ?? 'SUM' } } };
 }
 
 /** Compiler-shaped Field for one author dimension name. */
@@ -83,7 +83,7 @@ export function buildAuthorQuery(visual: AuthorVisual, calculations: readonly Ca
     ({ fieldId: name, columnName: name, ...(dataFields(calculations, dataset).find(f => f.name === name)?.type === 'DATETIME' ? { granularity: visual.dateGrain ?? 'MONTH' } : {}) });
   return {
     dimensions: [...dimensions.map(dimensionDescriptor), ...facetNames.map(dimensionDescriptor), ...breakdownNames.map(dimensionDescriptor)],
-    measures: [...measures.map((name, index) => ({ fieldId: index >= visual.measures.length ? kpiTargetFieldId(visual)! : name, columnName: name, aggregation: (index >= visual.measures.length ? visual.targetAggregation : undefined) ?? dataset?.metrics?.find(m => metricColumn(m.id) === name)?.defaultAggregation ?? 'SUM' })),
+    measures: [...measures.map((name, index) => ({ fieldId: index >= visual.measures.length ? kpiTargetFieldId(visual)! : name, columnName: name, aggregation: (index >= visual.measures.length ? visual.targetAggregation : undefined) ?? (dataset?.metrics ? resolveMetricPublication(name, dataset.metrics)?.defaultAggregation : undefined) ?? 'SUM' })),
       // A uniqueValues-only insight groups by category alone; the planner still
       // requires one explicit measure, so carry a COUNT like buildDistinctQuery
       // does — it is discarded by the compiler, never shown as narrative data.
