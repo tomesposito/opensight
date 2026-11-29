@@ -100,10 +100,16 @@ export async function initializeUsage(db: Database): Promise<void> {
 }
 export async function resourceBytes(c: SqlConnection, scope: Scope): Promise<number> {
   const args = [scope.tenantId, scope.namespaceId];
-  const rows = await c.query('SELECT owner_id, resource_id, kind, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?', args);
+  // One statement gives gauge readers a single snapshot across pointer swaps,
+  // even outside the tenant write lock under PostgreSQL READ COMMITTED.
+  const rows = await c.query(`SELECT owner_id, resource_id, kind, body, NULL AS generation, NULL AS bytes
+    FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?
+    UNION ALL SELECT owner_id, resource_id, 'retained-generation', NULL, generation, bytes
+    FROM h1_retained_generations WHERE tenant_id = ? AND namespace_id = ?`, [...args, ...args]);
   const current = new Set<string>();
   let bytes = 0;
   for (const row of rows) {
+    if (row.kind === 'retained-generation') continue;
     bytes += Buffer.byteLength(String(row.body), 'utf8');
     if (row.kind !== 'prepared-dataset') continue;
     // Legacy resources can have only a pointer and a publish reservation.
@@ -116,9 +122,8 @@ export async function resourceBytes(c: SqlConnection, scope: Scope): Promise<num
       if (body.materialization?.generation) current.add(JSON.stringify([row.owner_id, row.resource_id, body.materialization.generation]));
     } catch { /* body already counted */ }
   }
-  const retained = await c.query('SELECT owner_id, resource_id, generation, bytes FROM h1_retained_generations WHERE tenant_id = ? AND namespace_id = ?', args);
-  for (const row of retained) {
-    if (!current.has(JSON.stringify([row.owner_id, row.resource_id, row.generation]))) bytes += Number(row.bytes);
+  for (const row of rows) {
+    if (row.kind === 'retained-generation' && !current.has(JSON.stringify([row.owner_id, row.resource_id, row.generation]))) bytes += Number(row.bytes);
   }
   return bytes;
 }

@@ -127,19 +127,27 @@ export class StoredTableFiles {
     let entries: string[] = [];
     try { entries = await readdir(this.dir(key)); } catch (error) { if (!missingFile(error)) throw error; }
     const retained = new Map<string, number>();
-    for (const entry of entries) {
-      const match = /^([a-f0-9-]{36})\.parquet$/.exec(entry);
-      if (!match || keep.has(match[1]!)) continue;
-      const generation = match[1]!, path = this.path(key, generation);
-      const { size } = await stat(path);
-      if (this.readers.has(key)) {
-        this.retired.set(path, key);
-        retained.set(generation, size);
-      } else {
-        await rm(path, { force: true });
-        this.retired.delete(path);
-        removed += size;
+    const unlinked: string[] = [];
+    try {
+      for (const entry of entries) {
+        const match = /^([a-f0-9-]{36})\.parquet$/.exec(entry);
+        if (!match || keep.has(match[1]!)) continue;
+        const generation = match[1]!, path = this.path(key, generation);
+        const { size } = await stat(path);
+        if (this.readers.has(key)) {
+          this.retired.set(path, key);
+          retained.set(generation, size);
+        } else {
+          await rm(path, { force: true });
+          this.retired.delete(path);
+          removed += size;
+          unlinked.push(generation);
+        }
       }
+    } catch (error) {
+      // An incomplete inventory proves only the specific successful unlinks.
+      if (unlinked.length) await this.accounting?.unlinked(key, unlinked);
+      throw error;
     }
     await this.accounting?.reconciled(key, retained);
     if (retained.size || entries.includes('retired-generations.json')) await this.saveJournal(key, [...retained.keys()]);
@@ -258,14 +266,18 @@ export class StoredTableFiles {
     await this.enqueue(key, async () => {
       if (this.readers.has(key)) return;
       const settled: string[] = [];
-      for (const [path, owner] of this.retired) if (owner === key) {
-        await rm(path, { force: true });
-        settled.push(basename(path, '.parquet'));
-      }
-      if (settled.length) {
-        await this.accounting?.unlinked(key, settled);
-        await this.saveJournal(key, (await this.journal(key)).filter(g => !settled.includes(g)));
-        for (const generation of settled) this.retired.delete(this.path(key, generation));
+      try {
+        for (const [path, owner] of this.retired) if (owner === key) {
+          await rm(path, { force: true });
+          settled.push(basename(path, '.parquet'));
+        }
+      } finally {
+        // A later unlink can fail after earlier files have already gone.
+        if (settled.length) {
+          await this.accounting?.unlinked(key, settled);
+          await this.saveJournal(key, (await this.journal(key)).filter(g => !settled.includes(g)));
+          for (const generation of settled) this.retired.delete(this.path(key, generation));
+        }
       }
     });
   }
