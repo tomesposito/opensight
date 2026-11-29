@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Insight anomaly work is now budgeted over the computations that will actually run, before any of them starts: a period-to-date or forecast computation placed first no longer sorts the series or forecasts before an oversized anomaly workload is rejected, and anomaly computations a custom narrative never references no longer count against the budget (#364).
+
 - Author visual exports now come from the card that displays the visual on both rendering paths: a standard fixture-preview card registers its compiled table so its CSV/Excel download matches the rows it shows instead of reporting that no data has loaded, and a live card whose visual fails compilation no longer exports raw untransformed rows — export is cleared, matching the error the card displays (#363).
 
 - Join fan-out diagnostics now sum every key group that matches an opposing key under the database's cross-type equality, so two distinct high-precision keys that both equal one floating-point key correctly report a multiplicity of 2 and trigger the fan-out warning instead of reporting 1 (#362).

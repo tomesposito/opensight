@@ -26,7 +26,11 @@ export const UNIQUE_VALUES_MAX_TEXT_CHARS = 1000;
  * distinct anomaly measure, points × ceil(log2(points)) for the two median
  * sorts plus points per anomaly computation on that measure for its filter
  * scan; the pre-check uses the row count as the point-count upper bound, so
- * it runs before the chronological preparation sorts anything.
+ * it runs before the chronological preparation sorts anything. The active
+ * computations are determined first and the combined budget is checked
+ * before the execution loop, so no dated computation (period-to-date,
+ * forecast) runs ahead of the rejection, and anomaly computations a custom
+ * template never references are not counted (issue #364).
  */
 export const ANOMALY_MAX_SERIES_POINTS = 100_000;
 export const ANOMALY_MAX_WORK_UNITS = 8_000_000;
@@ -154,12 +158,12 @@ export function insightNarrative(rows: readonly InsightRow[], input: InsightInpu
   // only the direction/sensitivity filter scan stays per computation.
   interface AnomalySeries { dated: { row: InsightRow; date: Date }[]; points: { date: Date; n: number; deviation: number }[]; center: number; spread: number }
   const anomalySeriesCache = new Map<number, AnomalySeries>();
-  let anomalyBudgetChecked = false;
-  const checkAnomalyBudget = () => {
-    if (anomalyBudgetChecked) return;
-    anomalyBudgetChecked = true;
+  // The budget counts only the ACTIVE anomaly computations (issue #364):
+  // ones a custom template never references never execute, so they must not
+  // reject a narrative they are not part of.
+  const checkAnomalyBudget = (active: typeof requests) => {
     const perMeasure = new Map<number, number>();
-    for (const request of requests) if (request.kind === 'anomaly') perMeasure.set(request.measure, (perMeasure.get(request.measure) ?? 0) + 1);
+    for (const request of active) if (request.kind === 'anomaly') perMeasure.set(request.measure, (perMeasure.get(request.measure) ?? 0) + 1);
     if (!perMeasure.size) return;
     const points = rows.length;
     if (points > ANOMALY_MAX_SERIES_POINTS) insightFail('INSIGHT_ANOMALY_WORK_EXCEEDED', `anomaly series of ${points} points exceeds the ${ANOMALY_MAX_SERIES_POINTS}-point budget`);
@@ -186,7 +190,13 @@ export function insightNarrative(rows: readonly InsightRow[], input: InsightInpu
     try { return aggregateValue('sum', groups.map(r => r.values[index]!)) as number | null; }
     catch { return insightFail('INSIGHT_VALUE_INVALID', 'nonfinite total'); }
   };
-  const paragraphs = requests.filter(request => !template || referenced.has(request.id)).filter(request => rows.length || request.kind === 'periodToDate' || request.kind === 'anomaly').map(request => {
+  // Determine the active computations first and check their combined anomaly
+  // budget BEFORE entering the execution loop (issue #364): a period-to-date
+  // or forecast computation placed first must not sort the full series or run
+  // forecasting before an oversized anomaly workload is rejected.
+  const activeRequests = requests.filter(request => !template || referenced.has(request.id)).filter(request => rows.length || request.kind === 'periodToDate' || request.kind === 'anomaly');
+  checkAnomalyBudget(activeRequests);
+  const paragraphs = activeRequests.map(request => {
     const name = request.kind === 'uniqueValues' ? '' : fieldName(input.measures[request.measure]!, input.formatting), total = request.kind === 'forecast' || request.kind === 'periodToDate' || request.kind === 'uniqueValues' || request.kind === 'topBottomMovers' || request.kind === 'anomaly' ? null : sum(request.measure);
     const numeric = rows.filter(r => r.values[request.measure] !== null);
     const output = published.get(request.id)!;
@@ -329,10 +339,10 @@ export function insightNarrative(rows: readonly InsightRow[], input: InsightInpu
       }
       if (excluded) parts.push(text(` ${excluded} categor${excluded === 1 ? 'y' : 'ies'} excluded (no value in both periods${request.sortOrder === 'PERCENT_DIFFERENCE' ? ' or no computable percent change' : ''}).`));
     } else if (request.kind === 'anomaly') {
-      // Validate the documented work budget before any anomaly sorting
-      // (issue #317); the pre-check uses the row count, so it precedes the
-      // chronological preparation as well.
-      checkAnomalyBudget();
+      // The documented work budget was already validated over the active
+      // computations before the execution loop ran (issues #317, #364); the
+      // pre-check uses the row count, so it precedes the chronological
+      // preparation as well.
       // Decode every period before excluding nulls, so duplicate or invalid
       // periods cannot disappear behind a missing measure. The preparation
       // and the median/MAD statistics are shared per measure (issue #317).
