@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Join fan-out diagnostics now sum every key group that matches an opposing key under the database's cross-type equality, so two distinct high-precision keys that both equal one floating-point key correctly report a multiplicity of 2 and trigger the fan-out warning instead of reporting 1 (#362).
+
 - Hosted storage usage and publish quotas now count each stored dataset generation while readers still hold it. Its bytes become available again as soon as the last reader releases it or recovery removes the file (#361).
 
 - MySQL, MariaDB, and Redshift queries now replace text cells over 16 KiB, or a lower configured byte limit, with a marker before sending results to the driver. Queries still process every row (#360).
