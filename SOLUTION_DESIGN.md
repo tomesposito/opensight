@@ -2180,6 +2180,16 @@ registered-backup normalization and immutable runner reconciliation specified in
 exact and newly added values must be null; all other preservation gates remain.
 
 
+### Phase 5 dependency maintenance (2026-11-29; #349–#354)
+
+Integrate the requested Dependabot dependency updates while retaining exact lockfile
+resolution, permitted licenses and the approved tslib exception. Keep the action
+inventory synchronized with the pinned setup-node workflow reference. Every embed
+build, including the API build in a clean offline checkout, prepares the existing
+pinned fixture files before bundling a full-app surface. This generates local
+fixtures only and preserves fixture hash validation and hosted security behavior.
+Verify the combined dependency tree with the full root test suite and rebuilt demo.
+
 ### Phase 5 AWS/GitHub readiness (2026-11-21; #110, #117, #209, #236)
 
 Before the next deployment, complete the existing operator handoffs using the

@@ -1,6 +1,11 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
+import { prepareFixtures } from './prepare-fixtures.mjs';
+
+// API builds reach the full-app entry before the web workspace prepares fixtures.
+// Regenerate the pinned inputs even when ignored outputs from an earlier build exist.
+await writeFile(new URL('../src/fixtures.generated.json', import.meta.url), `${JSON.stringify(await prepareFixtures(), null, 2)}\n`);
 
 // Build two independent single-file entries: the hosted renderer (verified API data)
 // and the explicitly offline appearance fixture (synthetic states only).
