@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { resolve, join, basename } from 'node:path';
 import { artifactColumns, artifactSample, decodeArtifactSample, readArtifactParquet, writeArtifactParquet, type ArtifactSample } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
 import type { PrepColumn } from '@opensight/bundle-parser/prep';
@@ -50,6 +50,11 @@ export function checkStoredQuota(limitBytes: number, usedBytes: number, requeste
     nextReclamationAt: null, overdueCount: 0, pendingCleanup: [], protectedObjects: [], protectedBytes: 0 }, requestedBytes);
 }
 const generationPattern = /^[a-f0-9-]{36}$/;
+export interface StoredFileAccounting {
+  unlinked(key: string, generations: readonly string[]): Promise<void>;
+  reconciled(key: string, retained: ReadonlyMap<string, number>): Promise<void>;
+}
+const missingFile = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT';
 /** Immutable generations. The owning durable metadata store atomically changes
  * the pointer only after fsync. One process owns a local store (AutomationStore's
  * contract); leases prevent replacing a table from unlinking an active read.
@@ -65,7 +70,7 @@ export class StoredTableFiles {
   private readonly retired = new Map<string, string>();
   private readonly busy = new Set<string>();
   private readonly journalChains = new Map<string, Promise<void>>();
-  constructor(private readonly root?: string) {}
+  constructor(private readonly root?: string, private readonly accounting?: StoredFileAccounting) {}
   requireDurable(): void { if (!this.root) throw new MetadataError('STORED_DURABLE_STORE_REQUIRED', 503); }
   /** Whether a durable store directory is configured. Reconciliation is a
    * no-op without one: there are no files on disk to recover. */
@@ -119,29 +124,25 @@ export class StoredTableFiles {
    * retired and deleted when its last lease releases. Returns bytes removed. */
   private async reconcileDir(key: string, keep: ReadonlySet<string>): Promise<number> {
     let removed = 0;
-    let entries: string[];
-    try { entries = await readdir(this.dir(key)); } catch { return 0; }
-    const journaled = new Set(await this.journal(key));
-    let journalChanged = false;
+    let entries: string[] = [];
+    try { entries = await readdir(this.dir(key)); } catch (error) { if (!missingFile(error)) throw error; }
+    const retained = new Map<string, number>();
     for (const entry of entries) {
       const match = /^([a-f0-9-]{36})\.parquet$/.exec(entry);
       if (!match || keep.has(match[1]!)) continue;
-      const path = join(this.dir(key), entry);
+      const generation = match[1]!, path = this.path(key, generation);
+      const { size } = await stat(path);
       if (this.readers.has(key)) {
-        if (!this.retired.has(path)) { this.retired.set(path, key); }
-        if (!journaled.has(match[1]!)) { journaled.add(match[1]!); journalChanged = true; }
-        continue;
+        this.retired.set(path, key);
+        retained.set(generation, size);
+      } else {
+        await rm(path, { force: true });
+        this.retired.delete(path);
+        removed += size;
       }
-      try { removed += (await stat(path)).size; } catch { /* already gone */ }
-      await rm(path, { force: true });
-      if (journaled.delete(match[1]!)) journalChanged = true;
     }
-    // Journal entries whose files no longer exist are settled.
-    for (const generation of [...journaled]) {
-      if (keep.has(generation)) { journaled.delete(generation); journalChanged = true; continue; }
-      try { await stat(this.path(key, generation)); } catch { journaled.delete(generation); journalChanged = true; }
-    }
-    if (journalChanged) await this.saveJournal(key, [...journaled]);
+    await this.accounting?.reconciled(key, retained);
+    if (retained.size || entries.includes('retired-generations.json')) await this.saveJournal(key, [...retained.keys()]);
     return removed;
   }
   /** Recover generations orphaned around a metadata swap for one key: keep
@@ -161,12 +162,12 @@ export class StoredTableFiles {
     let removed = 0;
     const expected = new Map<string, { key: string; keep: Set<string> }>();
     for (const [key, generations] of keepByKey) expected.set(createHash('sha256').update(key).digest('hex'), { key, keep: new Set(generations) });
-    let dirs: string[];
-    try { dirs = await readdir(resolve(this.root!)); } catch { return 0; }
+    let dirs: string[] = [];
+    try { dirs = await readdir(resolve(this.root!)); } catch (error) { if (!missingFile(error)) throw error; }
+    // A crash after unlink may leave a metadata charge without a directory.
+    for (const { key, keep } of expected.values()) removed += await this.enqueue(key, () => this.reconcileDir(key, keep));
     for (const dir of dirs) {
-      if (!/^[a-f0-9]{64}$/.test(dir)) continue;
-      const found = expected.get(dir);
-      if (found) { removed += await this.enqueue(found.key, () => this.reconcileDir(found.key, found.keep)); continue; }
+      if (!/^[a-f0-9]{64}$/.test(dir) || expected.has(dir)) continue;
       // Unknown key: no metadata references anything under this directory.
       const path = join(resolve(this.root!), dir);
       let entries: string[];
@@ -255,13 +256,22 @@ export class StoredTableFiles {
     if (remaining) { this.readers.set(key, remaining); return; }
     this.readers.delete(key);
     await this.enqueue(key, async () => {
+      if (this.readers.has(key)) return;
       const settled: string[] = [];
       for (const [path, owner] of this.retired) if (owner === key) {
-        await rm(path, { force: true }); this.retired.delete(path);
-        settled.push(path.slice(path.lastIndexOf('/') + 1, -'.parquet'.length));
+        await rm(path, { force: true });
+        settled.push(basename(path, '.parquet'));
       }
-      if (settled.length) await this.saveJournal(key, (await this.journal(key)).filter(g => !settled.includes(g)));
+      if (settled.length) {
+        await this.accounting?.unlinked(key, settled);
+        await this.saveJournal(key, (await this.journal(key)).filter(g => !settled.includes(g)));
+        for (const generation of settled) this.retired.delete(this.path(key, generation));
+      }
     });
+  }
+  /** A failed pointer swap never exposed this new generation to a reader. */
+  async discardUnpublished(key: string, value: StoredMaterialization): Promise<void> {
+    await rm(this.path(key, value.generation), { force: true });
   }
   /** Returns true when the generation was unlinked now, false when its
    * deletion was deferred behind an active lease (journaled durably). */
@@ -278,6 +288,8 @@ export class StoredTableFiles {
         return false;
       }
       await rm(path, { force: true });
+      await this.accounting?.unlinked(key, [value.generation]);
+      this.retired.delete(path);
       const journaled = await this.journal(key);
       if (journaled.includes(value.generation)) await this.saveJournal(key, journaled.filter(g => g !== value.generation));
       return true;

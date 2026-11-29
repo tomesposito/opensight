@@ -174,8 +174,12 @@ export class V1Routes {
         } }); return true;
       }
       if (assets.matches(path, request.method)) {
+        const deletion = request.method === 'DELETE' && /^\/api\/v1\/datasets\/([A-Za-z0-9_-]+)$/.exec(path);
         await assets.route(request, response, path, { scope: context, transaction: async (write, work, receipt) => {
-          await recheck(); return this.routes.data.sources.metadata.assetTransaction(context, write, work, receipt);
+          await recheck();
+          const commit = () => this.routes.data.sources.metadata.assetTransaction(context, write, work, receipt);
+          return write && deletion && this.routes.data.storedFiles.durable
+            ? this.routes.prep.deleteStored(context, deletion[1]!, commit) : commit();
         } }); return true;
       }
       if (/^\/api\/v1\/dashboards(?:\/|$)/.test(path) || /^\/api\/v1\/analyses\/[^/]+\/publish$/.test(path)) {

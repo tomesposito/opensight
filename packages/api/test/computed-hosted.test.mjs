@@ -10,7 +10,7 @@ const settings = { mode: 'STORED', intervalMinutes: null };
 async function fixture(t) {
   const f = await sourceFixture(t);
   const setup = () => {
-    const data = new HostedData(f.sources, undefined, f.budgets); data.storedFiles = new StoredTableFiles(join(dirname(f.path), 'tables'));
+    const data = new HostedData(f.sources, undefined, f.budgets); data.storedFiles = new StoredTableFiles(join(dirname(f.path), 'tables'), f.metadata.retainedGenerations);
     const prep = new HostedPrep(data); return { data, prep };
   };
   const source = await f.sources.upload(await f.login(), upload()), { data, prep } = setup();

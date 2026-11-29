@@ -1,6 +1,6 @@
 import { migrationRecord, type MigrationWrite } from './migration-model.js';
 import { projectDefinition } from '@opensight/bundle-parser';
-import { retainGeneration } from './retained-generations.js';
+import { retainGeneration, RetainedGenerations } from './retained-generations.js';
 import { checkStoredQuota, storedMaterialization, type StoredMaterialization } from './stored-tables.js';
 import { AssetCatalog, assetKey } from './asset-model.js';
 import { MetricCatalog, metricRecord } from './metric-model.js';
@@ -31,7 +31,10 @@ function resource(row: SqlRow): MetadataResource {
 export class TenantMetadata {
   readonly #contexts = new WeakSet<TenantContext>();
   readonly #writeGuards = new WeakMap<TenantContext, MetadataWriteGuard>();
-  constructor(private readonly tenantDatabase: Database, private readonly membershipDatabase: Database, readonly usage?: HostedUsage) {}
+  readonly retainedGenerations: RetainedGenerations;
+  constructor(private readonly tenantDatabase: Database, private readonly membershipDatabase: Database, readonly usage?: HostedUsage) {
+    this.retainedGenerations = new RetainedGenerations(tenantDatabase, () => this.usage);
+  }
 
   async authenticate<T>(credential: T, verify: (credential: T) => Promise<{ namespaceId: string; userId: string } | undefined>): Promise<TenantContext> {
     const identity = await verify(credential);
@@ -454,6 +457,7 @@ export class TenantMetadata {
       for (const r of removed) {
         const refs = await c.query('SELECT kind FROM h1_links WHERE tenant_id = ? AND namespace_id = ? AND target_kind = ? AND target_owner = ? AND target_id = ?', [...scopeValues(context), r.kind, r.ownerId ?? '', r.id]);
         if (refs.length) throw new MetadataError('ASSET_DELETE_REFERENCED', 409);
+        if (r.kind === 'prepared-dataset') await this.retainDeletedGeneration(c, context, r, r.body);
         await c.query(`DELETE FROM h1_resources WHERE ${predicates}`, keyValues(context, r));
       }
       if (removed.some(r => r.kind === 'prepared-dataset') || changed.some(r => r.kind === 'metric' || r.kind === 'prep-template')) await c.query('UPDATE h1_revisions SET configuration = configuration + 1 WHERE tenant_id = ? AND namespace_id = ?', scopeValues(context));
@@ -461,6 +465,11 @@ export class TenantMetadata {
       await receipt?.(result).persist?.(c);
       return result;
     }, write);
+  }
+  private async retainDeletedGeneration(c: SqlConnection, scope: Scope, key: ResourceKey, body: JsonObject): Promise<void> {
+    if (body.materialization === undefined) return;
+    const { generation, bytes } = storedMaterialization(body.materialization);
+    await retainGeneration(c, scope, key.ownerId!, key.id, generation, bytes);
   }
   async batch(context: TenantContext, edits: readonly MetadataEdit[], expectedRevisions?: Revisions): Promise<void> {
     this.assertContext(context);
@@ -477,13 +486,15 @@ export class TenantMetadata {
         if (!hasCapability(user.role as Parameters<typeof hasCapability>[0], capability)) throw new MetadataError('METADATA_WRITE_FORBIDDEN', 403);
         if (edit.expectedVersion === 0 && edit.body !== null) await insertResource(c, context, key, edit.body);
         else {
-          const columns = key.kind === 'prepared-dataset' && edit.body !== null ? 'version, body' : 'version';
+          const columns = key.kind === 'prepared-dataset' ? 'version, body' : 'version';
           const [existing] = await c.query(`SELECT ${columns} FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
           if (!existing) missing();
           if (Number(existing.version) !== edit.expectedVersion) throw new MetadataError('METADATA_CONFLICT');
           await c.query(`DELETE FROM h1_links WHERE ${predicates}`, keyValues(context, key));
-          if (edit.body === null) await c.query(`DELETE FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
-          else {
+          if (edit.body === null) {
+            if (key.kind === 'prepared-dataset') await this.retainDeletedGeneration(c, context, key, object(JSON.parse(String(existing.body))));
+            await c.query(`DELETE FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
+          } else {
             const body = object(edit.body);
             if (key.kind === 'prepared-dataset') {
               // A refresh can change both fields without advancing the recipe version.

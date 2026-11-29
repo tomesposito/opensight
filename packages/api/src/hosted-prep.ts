@@ -2,6 +2,7 @@ import { visualBindings } from './visual-bindings.js';
 import { compilePrepJoinSample, PrepJoinBudget, PREP_JOIN_SAMPLE_LIMIT, type PrepJoinDiagnostics } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
 import { tableDownload, tableDownloadFormat, type TableDownload } from './table-download.js';
+import { storedFileKey } from './retained-generations.js';
 import { storedMaterialization, storedFailure, storedStatus, storedCapacity } from './stored-tables.js';
 import { lookupMetrics, metricQuery, metricDefinition } from './metric-consumption.js';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
@@ -27,7 +28,7 @@ export class HostedPrep {
   downloadsEnabled = true;
   constructor(readonly data: HostedData, private readonly jobs?: JobStore) {}
   private key(context: TenantContext, id: string) { return { kind: 'prepared-dataset' as const, id: identifier(id), ownerId: context.userId }; }
-  private cacheKey(context: TenantContext, id: string) { return JSON.stringify([context.tenantId, context.namespaceId, context.userId, 'prep', id]); }
+  private cacheKey(context: TenantContext, id: string) { return storedFileKey(context, context.userId, id); }
   private async stored(context: TenantContext, id: string, recipeOwner?: string) {
     const r = recipeOwner === undefined ? await this.data.sources.metadata.get(context, this.key(context, id))
       : await this.data.sources.metadata.dashboardRecipe(context, recipeOwner, id);
@@ -219,7 +220,10 @@ export class HostedPrep {
     }
     await this.data.sources.metadata.assertRevisions(context, rev); return { datasets, unavailable };
   }
-  async remove(context: TenantContext, id: string, expectedVersion: number) {
+  remove(context: TenantContext, id: string, expectedVersion: number) {
+    return this.deleteStored(context, id, () => this.data.sources.metadata.remove(context, this.key(context, id), expectedVersion));
+  }
+  async deleteStored<T>(context: TenantContext, id: string, commit: () => Promise<T>): Promise<T> {
     const key = this.cacheKey(context, id);
     let metadataRemoved = false;
     const work = async () => {
@@ -228,7 +232,7 @@ export class HostedPrep {
       // cleanup below must never be the one deletion retires or reconciles
       // against.
       const stored = await this.stored(context, id);
-      await this.data.sources.metadata.remove(context, this.key(context, id), expectedVersion);
+      const result = await commit();
       metadataRemoved = true;
       await this.data.storedFiles.remove(key, stored.materialization);
       if (this.data.storedFiles.durable) {
@@ -243,10 +247,10 @@ export class HostedPrep {
         catch (error) { if (!(error instanceof MetadataError && error.code === 'RESOURCE_NOT_FOUND')) throw error; }
         await this.data.storedFiles.reconcileKey(key, keep);
       }
+      return result;
     };
     try {
-      if (this.data.storedFiles.durable) await this.data.storedFiles.exclusive(key, work);
-      else await work();
+      return await (this.data.storedFiles.durable ? this.data.storedFiles.exclusive(key, work) : work());
     } finally {
       // The metadata deletion may already have committed when a later step
       // (e.g. the keep-set read) fails: the cache entry must not survive it.
@@ -417,7 +421,7 @@ export class HostedPrep {
           }, graph.revisions);
         } catch (error) {
           if (committed) throw error;
-          if (value) await this.data.storedFiles.remove(key, value);
+          if (value) await this.data.storedFiles.discardUnpublished(key, value);
           try { await this.data.sources.metadata.materialization(context, id, stored.version, { reserve: 0, ...(stored.materialization ? { value: storedFailure(stored.materialization, error), expectedGeneration: stored.materialization.generation } : {}) }); }
           catch (recordError) {
             // A generation conflict rejects the bundled reserve release too:
