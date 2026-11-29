@@ -220,18 +220,31 @@ export class HostedPrep {
     await this.data.sources.metadata.assertRevisions(context, rev); return { datasets, unavailable };
   }
   async remove(context: TenantContext, id: string, expectedVersion: number) {
-    const stored = await this.stored(context, id);
-    await this.data.sources.metadata.remove(context, this.key(context, id), expectedVersion);
-    await this.data.storedFiles.remove(this.cacheKey(context, id), stored.materialization);
-    if (this.data.storedFiles.durable) {
-      // Recover any sibling generation orphaned around an earlier swap
-      // (#309). If the dataset was concurrently recreated, keep its live
-      // generation; deployments without a stored-files directory skip this.
-      let keep: string[] = [];
-      try { const again = await this.stored(context, id); if (again.materialization) keep = [again.materialization.generation]; } catch { /* deleted: nothing is referenced */ }
-      await this.data.storedFiles.reconcileKey(this.cacheKey(context, id), keep);
-    }
-    await this.data.cache?.invalidate(this.cacheKey(context, id));
+    const key = this.cacheKey(context, id);
+    const work = async () => {
+      // The pointer is read inside the same per-key exclusion publication
+      // uses (#357): a generation committed between a pre-lock read and the
+      // cleanup below must never be the one deletion retires or reconciles
+      // against.
+      const stored = await this.stored(context, id);
+      await this.data.sources.metadata.remove(context, this.key(context, id), expectedVersion);
+      await this.data.storedFiles.remove(key, stored.materialization);
+      if (this.data.storedFiles.durable) {
+        // Recover any sibling generation orphaned around an earlier swap
+        // (#309). If the dataset was concurrently recreated, keep its live
+        // generation; deployments without a stored-files directory skip this.
+        // Only a confirmed missing resource counts as absence (#357): any
+        // other read error aborts the cleanup instead of reconciling against
+        // a guessed empty keep set, which would delete live generations.
+        let keep: string[] = [];
+        try { const again = await this.stored(context, id); if (again.materialization) keep = [again.materialization.generation]; }
+        catch (error) { if (!(error instanceof MetadataError && error.code === 'RESOURCE_NOT_FOUND')) throw error; }
+        await this.data.storedFiles.reconcileKey(key, keep);
+      }
+    };
+    if (this.data.storedFiles.durable) await this.data.storedFiles.exclusive(key, work);
+    else await work();
+    await this.data.cache?.invalidate(key);
   }
   async joinDiagnostics(context: TenantContext, id: string, input: unknown) {
     const raw = object(structuredClone(input), ['pipeline', 'through']);
@@ -385,13 +398,17 @@ export class HostedPrep {
             value = await this.data.storedFiles.write(key, output, this.materializationStamp(id, stored.version, graph, consumed), capacity);
             await this.data.sources.metadata.materialization(context, id, stored.version, { value, reserve: 0, expectedDependencies }, graph.revisions);
             committed = true;
-            const unlinked = await this.data.storedFiles.remove(key, stored.materialization);
-            if (!unlinked && stored.materialization) {
+            // Retire the generation read under this lock (`fresh`), not the
+            // pointer captured before it (`stored`): a publish that committed
+            // in between left an intermediate generation current, and retiring
+            // the stale pointer would orphan it on disk (#357).
+            const unlinked = await this.data.storedFiles.remove(key, fresh.materialization);
+            if (!unlinked && fresh.materialization) {
               // The previous generation is leased and stays on disk: keep its
               // bytes charged as the reservation until a later publish's
               // reconciliation settles it, instead of dropping them from
               // storage accounting at commit (#309 review).
-              try { await this.data.sources.metadata.materialization(context, id, stored.version, { reserve: stored.materialization.bytes }, graph.revisions); } catch { /* accounting only; the publish itself committed */ }
+              try { await this.data.sources.metadata.materialization(context, id, stored.version, { reserve: fresh.materialization.bytes }, graph.revisions); } catch { /* accounting only; the publish itself committed */ }
             }
             return { ...storedStatus(value), downloadsEnabled: this.downloadsEnabled, version: stored.version };
           }, graph.revisions);
