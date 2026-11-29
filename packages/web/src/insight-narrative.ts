@@ -161,7 +161,7 @@ export function insightNarrative(rows: readonly InsightRow[], input: InsightInpu
   // The budget counts only the ACTIVE anomaly computations (issue #364):
   // ones a custom template never references never execute, so they must not
   // reject a narrative they are not part of.
-  const checkAnomalyBudget = (active: readonly typeof requests) => {
+  const checkAnomalyBudget = (active: typeof requests) => {
     const perMeasure = new Map<number, number>();
     for (const request of active) if (request.kind === 'anomaly') perMeasure.set(request.measure, (perMeasure.get(request.measure) ?? 0) + 1);
     if (!perMeasure.size) return;
