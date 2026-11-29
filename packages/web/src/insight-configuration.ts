@@ -157,8 +157,15 @@ function bindingShape(raw: unknown, measure: boolean): { variant: string; field:
   const field = insightObject(value), column = insightObject(field.column);
   allowed(field, ['fieldId', 'column', ...(measure ? ['aggregationFunction'] : variant === 'dateDimensionField' ? ['dateGranularity'] : [])]);
   allowed(column, ['columnName', 'dataSetIdentifier']);
-  if (typeof field.fieldId !== 'string' || typeof column.columnName !== 'string') insightFail('INSIGHT_FIELD_UNBOUND', 'fieldId and columnName must be strings');
-  if (column.dataSetIdentifier !== undefined && typeof column.dataSetIdentifier !== 'string') insightFail('INSIGHT_FIELD_UNBOUND', 'dataSetIdentifier must be a string');
+  // All three identifiers must be present and non-blank, exactly as the
+  // compiler's field reader requires them as supplied: rebinding must not
+  // overwrite a blank field/column name or an absent dataset identifier
+  // with valid author wells and query a configuration the compiler would
+  // reject (#359).
+  const identifier = (value: unknown, name: string): void => {
+    if (typeof value !== 'string' || !value.trim()) insightFail('INSIGHT_FIELD_UNBOUND', `${name} must be a nonempty string`);
+  };
+  identifier(field.fieldId, 'fieldId'); identifier(column.columnName, 'columnName'); identifier(column.dataSetIdentifier, 'dataSetIdentifier');
   if (variant === 'dateDimensionField' && field.dateGranularity !== undefined && !['DAY', 'MONTH', 'QUARTER', 'YEAR'].includes(field.dateGranularity as string))
     insightFail('INSIGHT_FIELD_UNBOUND', 'dateGranularity must be DAY, MONTH, QUARTER or YEAR');
   if (measure) {

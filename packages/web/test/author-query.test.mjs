@@ -283,6 +283,15 @@ for (const [kind, slots] of Object.entries(insightSlots)) {
         ['missing columnName', (raw, field) => { delete field.column.columnName; return raw; }],
         ['non-string columnName', (raw, field) => { field.column.columnName = 1; return raw; }],
         ['non-string dataset', (raw, field) => { field.column.dataSetIdentifier = 1; return raw; }],
+        // Incomplete identifiers the compiler rejects as supplied must fail
+        // here too, before rebinding can overwrite them with author wells (#359).
+        ['blank fieldId', (raw, field) => { field.fieldId = ''; return raw; }],
+        ['whitespace fieldId', (raw, field) => { field.fieldId = '  '; return raw; }],
+        ['blank columnName', (raw, field) => { field.column.columnName = ''; return raw; }],
+        ['whitespace columnName', (raw, field) => { field.column.columnName = '  '; return raw; }],
+        ['missing dataset', (raw, field) => { delete field.column.dataSetIdentifier; return raw; }],
+        ['blank dataset', (raw, field) => { field.column.dataSetIdentifier = ''; return raw; }],
+        ['whitespace dataset', (raw, field) => { field.column.dataSetIdentifier = '  '; return raw; }],
       ];
       if (measure) mutations.push(
         ['missing aggregation', (raw, field) => { delete field.aggregationFunction; return raw; }],
