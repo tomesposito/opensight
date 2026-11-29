@@ -1,6 +1,7 @@
 import { migrationRecord, type MigrationWrite } from './migration-model.js';
 import { projectDefinition } from '@opensight/bundle-parser';
-import { checkStoredQuota, type StoredMaterialization } from './stored-tables.js';
+import { retainGeneration, RetainedGenerations } from './retained-generations.js';
+import { checkStoredQuota, storedMaterialization, type StoredMaterialization } from './stored-tables.js';
 import { AssetCatalog, assetKey } from './asset-model.js';
 import { MetricCatalog, metricRecord } from './metric-model.js';
 import { changeDashboard, changeDashboardGrants, describeDashboard, dashboardVersion, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
@@ -10,7 +11,7 @@ import { MetadataError, missing, type Database, type SqlConnection, type SqlRow 
 import { identifier, insertLinks, insertResource, object, resourceKey, resourceKinds, resourceLinks, type MetadataKind, type MetadataResource, type ResourceKey, type Scope } from './metadata-resources.js';
 import type { JsonObject } from './mapping.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
-import type { HostedUsage } from './hosted-usage.js';
+import { resourceBytes, type HostedUsage } from './hosted-usage.js';
 import { sourceBody } from './source-schema.js';
 import type { RetryCommit } from './retry-store.js';
 
@@ -30,7 +31,10 @@ function resource(row: SqlRow): MetadataResource {
 export class TenantMetadata {
   readonly #contexts = new WeakSet<TenantContext>();
   readonly #writeGuards = new WeakMap<TenantContext, MetadataWriteGuard>();
-  constructor(private readonly tenantDatabase: Database, private readonly membershipDatabase: Database, readonly usage?: HostedUsage) {}
+  readonly retainedGenerations: RetainedGenerations;
+  constructor(private readonly tenantDatabase: Database, private readonly membershipDatabase: Database, readonly usage?: HostedUsage) {
+    this.retainedGenerations = new RetainedGenerations(tenantDatabase, () => this.usage);
+  }
 
   async authenticate<T>(credential: T, verify: (credential: T) => Promise<{ namespaceId: string; userId: string } | undefined>): Promise<TenantContext> {
     const identity = await verify(credential);
@@ -128,20 +132,25 @@ export class TenantMetadata {
         if (!Number.isSafeInteger(update.reserve) || update.reserve < 0) throw new MetadataError('METADATA_INVALID', 400);
         body.storedReservationBytes = update.reserve;
       }
-      if (update.value) body.materialization = JSON.parse(JSON.stringify(update.value)) as JsonObject;
-      resourceLinks(key, body);
-      if (update.reserve !== undefined && update.reserve > 0) {
-        // Current generation bytes and any pending reservation coexist on
-        // disk during a publish, so the resource already accounts for their
-        // sum, and the new reservation is requested on top of the current
-        // generation — not as a max() replacement for it (#309).
-        const currentBytes = Number(object(current.body.materialization ?? {}).bytes ?? 0);
-        const previous = currentBytes + Number(current.body.storedReservationBytes ?? 0);
-        const used = this.usage ? await this.usage.storageBytes(c, context) : 0;
-        const metadataDelta = Buffer.byteLength(JSON.stringify(body)) - Buffer.byteLength(JSON.stringify(current.body));
-        checkStoredQuota(this.usage?.entitlement(context).storageBytes ?? Number.MAX_SAFE_INTEGER, Math.max(0, used - previous + metadataDelta), currentBytes + update.reserve);
+      if (update.value) {
+        if (current.body.materialization !== undefined) {
+          const previous = storedMaterialization(current.body.materialization);
+          if (previous.generation !== update.value.generation) {
+            // Transfer the old pointer's charge in the same commit as the swap.
+            // Both a deferred unlink and a crash before remove() leave it billed.
+            await retainGeneration(c, context, context.userId, id, previous.generation, previous.bytes);
+          }
+        }
+        body.materialization = JSON.parse(JSON.stringify(update.value)) as JsonObject;
       }
+      resourceLinks(key, body);
       await c.query(`UPDATE h1_resources SET body = ? WHERE ${predicates}`, [JSON.stringify(body), ...keyValues(context, key)]);
+      if (update.reserve !== undefined && update.reserve > 0) {
+        // Read the same gauge used for reporting, including this transaction's
+        // proposed reservation. A refusal rolls back the write before execution.
+        const total = this.usage ? await this.usage.storageBytes(c, context) : await resourceBytes(c, context);
+        checkStoredQuota(this.usage?.entitlement(context).storageBytes ?? Number.MAX_SAFE_INTEGER, total - update.reserve, update.reserve);
+      }
       await appendMetadataEvent(c, context, 'prepared.materialization.changed');
     }, true);
   }
@@ -448,6 +457,7 @@ export class TenantMetadata {
       for (const r of removed) {
         const refs = await c.query('SELECT kind FROM h1_links WHERE tenant_id = ? AND namespace_id = ? AND target_kind = ? AND target_owner = ? AND target_id = ?', [...scopeValues(context), r.kind, r.ownerId ?? '', r.id]);
         if (refs.length) throw new MetadataError('ASSET_DELETE_REFERENCED', 409);
+        if (r.kind === 'prepared-dataset') await this.retainDeletedGeneration(c, context, r, r.body);
         await c.query(`DELETE FROM h1_resources WHERE ${predicates}`, keyValues(context, r));
       }
       if (removed.some(r => r.kind === 'prepared-dataset') || changed.some(r => r.kind === 'metric' || r.kind === 'prep-template')) await c.query('UPDATE h1_revisions SET configuration = configuration + 1 WHERE tenant_id = ? AND namespace_id = ?', scopeValues(context));
@@ -455,6 +465,11 @@ export class TenantMetadata {
       await receipt?.(result).persist?.(c);
       return result;
     }, write);
+  }
+  private async retainDeletedGeneration(c: SqlConnection, scope: Scope, key: ResourceKey, body: JsonObject): Promise<void> {
+    if (body.materialization === undefined) return;
+    const { generation, bytes } = storedMaterialization(body.materialization);
+    await retainGeneration(c, scope, key.ownerId!, key.id, generation, bytes);
   }
   async batch(context: TenantContext, edits: readonly MetadataEdit[], expectedRevisions?: Revisions): Promise<void> {
     this.assertContext(context);
@@ -471,13 +486,15 @@ export class TenantMetadata {
         if (!hasCapability(user.role as Parameters<typeof hasCapability>[0], capability)) throw new MetadataError('METADATA_WRITE_FORBIDDEN', 403);
         if (edit.expectedVersion === 0 && edit.body !== null) await insertResource(c, context, key, edit.body);
         else {
-          const columns = key.kind === 'prepared-dataset' && edit.body !== null ? 'version, body' : 'version';
+          const columns = key.kind === 'prepared-dataset' ? 'version, body' : 'version';
           const [existing] = await c.query(`SELECT ${columns} FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
           if (!existing) missing();
           if (Number(existing.version) !== edit.expectedVersion) throw new MetadataError('METADATA_CONFLICT');
           await c.query(`DELETE FROM h1_links WHERE ${predicates}`, keyValues(context, key));
-          if (edit.body === null) await c.query(`DELETE FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
-          else {
+          if (edit.body === null) {
+            if (key.kind === 'prepared-dataset') await this.retainDeletedGeneration(c, context, key, object(JSON.parse(String(existing.body))));
+            await c.query(`DELETE FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
+          } else {
             const body = object(edit.body);
             if (key.kind === 'prepared-dataset') {
               // A refresh can change both fields without advancing the recipe version.

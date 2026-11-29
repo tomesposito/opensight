@@ -1,6 +1,7 @@
 import { McpOAuth } from './mcp/oauth.js';
 import { serveMcp } from './mcp/server.js';
 import { downloadAdmission, workspaceDownloads } from './table-download.js';
+import { storedFileKey } from './retained-generations.js';
 import { StoredTableFiles } from './stored-tables.js';
 import { hostedS3Settings } from './source-s3-config.js';
 import { HostedAIReceipts, initializeAiAnswerReceipts } from './hosted-ai-receipts.js';
@@ -34,7 +35,7 @@ import { initializeAuth } from './auth-schema.js';
 import { equal } from './auth-crypto.js';
 import { hostedConfig } from './hosted-config.js';
 import { HostedProvisioning } from './hosted-provisioning.js';
-import { MetadataError, type Database } from './metadata-db.js';
+import { MetadataError, type Database, type SqlRow } from './metadata-db.js';
 import { TenantMetadata, type TenantContext } from './metadata.js';
 import type { TenantBudgets } from './budgets.js';
 import { identifier, object } from './metadata-resources.js';
@@ -203,7 +204,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
   const jobs = invocation?.jobs ?? new JobStore(options.membershipDatabase, metadata);
   const data = invocation?.data ?? new HostedDataRoutes(new HostedData(new HostedSources(metadata, config.encryptionKey.toString('base64'), sourceEndpoints(options.env), Date.now, undefined, hostedS3Settings(options.env)), undefined, budgets, undefined, undefined, analytics), jobs);
   data.prep.downloadsEnabled = workspaceDownloads(options.env ?? process.env);
-  if (!invocation) data.data.storedFiles = new StoredTableFiles((options.env ?? process.env).OPENSIGHT_STORED_TABLES_PATH);
+  if (!invocation) data.data.storedFiles = new StoredTableFiles((options.env ?? process.env).OPENSIGHT_STORED_TABLES_PATH, metadata.retainedGenerations);
   if (!invocation && data.data.storedFiles.durable) {
     // Startup reconciliation (#309): generations orphaned by a crash around a
     // hosted publish or delete have no publish/delete left to recover them,
@@ -227,24 +228,31 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       const keep = new Map<string, string[]>();
       for (const scope of scopes) {
         const tenantId = String(scope.tenant_id), namespaceId = String(scope.namespace_id);
-        const rows = await options.tenantDatabase.transaction(
-          c => c.query("SELECT tenant_id, namespace_id, owner_id, resource_id, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'prepared-dataset'", [tenantId, namespaceId]),
-          { tenantId, namespaceId });
+        const scopeKey = (row: SqlRow) => storedFileKey({ tenantId, namespaceId }, String(row.owner_id), String(row.resource_id));
+        const [rows, retired] = await options.tenantDatabase.transaction(async c => [
+          await c.query("SELECT tenant_id, namespace_id, owner_id, resource_id, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'prepared-dataset'", [tenantId, namespaceId]),
+          // Deleted datasets can still own files and charges at process exit.
+          await c.query('SELECT DISTINCT owner_id, resource_id FROM h1_retained_generations WHERE tenant_id = ? AND namespace_id = ?', [tenantId, namespaceId]),
+        ] as const, { tenantId, namespaceId });
+        for (const row of retired) keep.set(scopeKey(row), []);
         for (const row of rows) {
           let parsed: unknown;
           try { parsed = JSON.parse(String(row.body)); } catch { throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503); }
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
           const materialization = (parsed as { materialization?: unknown }).materialization;
-          if (materialization === undefined) continue;
+          if (materialization === undefined) {
+            if (Number((parsed as { storedReservationBytes?: unknown }).storedReservationBytes) > 0) keep.set(scopeKey(row), []);
+            continue;
+          }
           if (!materialization || typeof materialization !== 'object' || typeof (materialization as { generation?: unknown }).generation !== 'string'
             || !(materialization as { generation: string }).generation) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
-          keep.set(JSON.stringify([String(row.tenant_id), String(row.namespace_id), String(row.owner_id), 'prep', String(row.resource_id)]), [(materialization as { generation: string }).generation]);
+          keep.set(scopeKey(row), [(materialization as { generation: string }).generation]);
         }
       }
       await data.data.storedFiles.sweep(keep);
     } catch (error) {
       if (error instanceof MetadataError && error.code === 'STORED_TABLE_INVENTORY_INCOMPLETE') throw error;
-      if (!/no such table|does not exist/i.test(error instanceof Error ? error.message : '')) throw error;
+      if (!/no such table: h1_(namespaces|resources)\b|relation "h1_(namespaces|resources)" does not exist/i.test(error instanceof Error ? error.message : '')) throw error;
     }
   }
   const ai = invocation?.ai ?? new HostedAI(data, config.encryptionKey.toString('base64'), options.env ?? process.env, usage?.aiMeter(), options.ai, new HostedAIReceipts(options.membershipDatabase));

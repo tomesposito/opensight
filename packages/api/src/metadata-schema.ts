@@ -1,6 +1,6 @@
 import type { Database, SqlConnection } from './metadata-db.js';
 
-export const metadataTables = ['tenants', 'namespaces', 'revisions', 'resources', 'links', 'operations', 'outbox', 'migrations'] as const;
+export const metadataTables = ['tenants', 'namespaces', 'revisions', 'resources', 'links', 'retained_generations', 'operations', 'outbox', 'migrations'] as const;
 
 /** The same composite constraints run in SQLite and Postgres. Portable IDs are values, never paths. */
 const schema = [
@@ -62,6 +62,25 @@ export async function ensureTenantNaming(c: SqlConnection, dialect: 'sqlite' | '
   await c.query('CREATE UNIQUE INDEX IF NOT EXISTS h1_tenants_slug ON h1_tenants(slug)');
 }
 
+/** A deleted recipe may still have leased files, so the charge belongs to the
+ * namespace and survives removal or recreation of its resource row. */
+export async function ensureRetainedGenerations(c: SqlConnection, dialect: 'sqlite' | 'postgres'): Promise<void> {
+  await c.query(`CREATE TABLE IF NOT EXISTS h1_retained_generations (
+    tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, owner_id TEXT NOT NULL, resource_id TEXT NOT NULL,
+    generation TEXT NOT NULL, bytes BIGINT NOT NULL CHECK (bytes > 0),
+    PRIMARY KEY (tenant_id, namespace_id, owner_id, resource_id, generation),
+    FOREIGN KEY (tenant_id, namespace_id) REFERENCES h1_namespaces(tenant_id, namespace_id))`);
+  if (dialect === 'postgres') await scopeMetadataTable(c, 'retained_generations');
+}
+
+async function scopeMetadataTable(c: SqlConnection, table: typeof metadataTables[number]): Promise<void> {
+  await c.query(`ALTER TABLE h1_${table} ENABLE ROW LEVEL SECURITY`);
+  await c.query(`ALTER TABLE h1_${table} FORCE ROW LEVEL SECURITY`);
+  await c.query(`DROP POLICY IF EXISTS h1_scope ON h1_${table}`);
+  await c.query(`CREATE POLICY h1_scope ON h1_${table} USING (tenant_id = current_setting('opensight.tenant_id', true) AND namespace_id = current_setting('opensight.namespace_id', true))
+    WITH CHECK (tenant_id = current_setting('opensight.tenant_id', true) AND namespace_id = current_setting('opensight.namespace_id', true))`);
+}
+
 export async function initializeMetadata(database: Database, dialect: 'sqlite' | 'postgres' = 'sqlite'): Promise<void> {
   await database.transaction(async c => {
     for (const sql of schema) await c.query(sql);
@@ -73,12 +92,9 @@ export async function initializeMetadata(database: Database, dialect: 'sqlite' |
       await c.query('DROP POLICY IF EXISTS h1_scope ON h1_tenants');
       await c.query("CREATE POLICY h1_scope ON h1_tenants USING (tenant_id = current_setting('opensight.tenant_id', true)) WITH CHECK (tenant_id = current_setting('opensight.tenant_id', true))");
     }
-    if (dialect === 'postgres') for (const table of metadataTables.filter(t => !['tenants', 'migrations'].includes(t))) {
-      await c.query(`ALTER TABLE h1_${table} ENABLE ROW LEVEL SECURITY`);
-      await c.query(`ALTER TABLE h1_${table} FORCE ROW LEVEL SECURITY`);
-      await c.query(`DROP POLICY IF EXISTS h1_scope ON h1_${table}`);
-      await c.query(`CREATE POLICY h1_scope ON h1_${table} USING (tenant_id = current_setting('opensight.tenant_id', true) AND namespace_id = current_setting('opensight.namespace_id', true))
-        WITH CHECK (tenant_id = current_setting('opensight.tenant_id', true) AND namespace_id = current_setting('opensight.namespace_id', true))`);
+    await ensureRetainedGenerations(c, dialect);
+    if (dialect === 'postgres') for (const table of metadataTables.filter(t => !['tenants', 'migrations', 'retained_generations'].includes(t))) {
+      await scopeMetadataTable(c, table);
     }
   });
 }

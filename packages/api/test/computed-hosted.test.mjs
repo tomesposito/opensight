@@ -4,13 +4,14 @@ import { dirname, join } from 'node:path';
 import { sourceFixture, upload } from './source-helpers.mjs';
 import { HostedData } from '../dist/hosted-data.js';
 import { HostedPrep } from '../dist/hosted-prep.js';
-import { StoredTableFiles } from '../dist/stored-tables.js';
+import { HostedUsage, initializeUsage, resourceBytes } from '../dist/hosted-usage.js';
+import { StoredTableFiles, storedCapacity } from '../dist/stored-tables.js';
 import { BlazeTable } from '../dist/blaze.js';
 const settings = { mode: 'STORED', intervalMinutes: null };
 async function fixture(t) {
   const f = await sourceFixture(t);
   const setup = () => {
-    const data = new HostedData(f.sources, undefined, f.budgets); data.storedFiles = new StoredTableFiles(join(dirname(f.path), 'tables'));
+    const data = new HostedData(f.sources, undefined, f.budgets); data.storedFiles = new StoredTableFiles(join(dirname(f.path), 'tables'), f.metadata.retainedGenerations);
     const prep = new HostedPrep(data); return { data, prep };
   };
   const source = await f.sources.upload(await f.login(), upload()), { data, prep } = setup();
@@ -444,7 +445,7 @@ test('publish retires the generation read under its lock, not a superseded pre-l
   // commit swaps in a second generation, and a reader takes a lease on it.
   // The competing generation is committed directly (the replaceChild style
   // of the #306 tests) with deliberately different content, so its encoded
-  // size differs from the first generation's: the reservation assertion
+  // size differs from the first generation's: the retained charge assertion
   // below can then tell the two generations' bytes apart (#357 review).
   const exclusive = data.storedFiles.exclusive.bind(data.storedFiles);
   const held = Promise.withResolvers(), gate = Promise.withResolvers();
@@ -467,13 +468,94 @@ test('publish retires the generation read under its lock, not a superseded pre-l
   assert.ok(interleaved); assert.ok(second);
   const third = (await metadata.get(c, key)).body.materialization;
   assert.notEqual(third.generation, second.generation);
-  // The publish retired the generation read under its lock (the second):
-  // leased, so its unlink was deferred and its bytes — not the superseded
-  // first generation's — stay charged as the reservation until release.
-  assert.equal(Number((await metadata.get(c, key)).body.storedReservationBytes), second.bytes);
+  // The charge follows the intermediate generation selected under the lock.
+  assert.equal(Number((await metadata.get(c, key)).body.storedReservationBytes), 0);
+  const charges = await f.db.transaction(conn => conn.query(
+    'SELECT bytes FROM h1_retained_generations WHERE tenant_id = ? AND namespace_id = ? AND owner_id = ? AND resource_id = ? AND generation = ?',
+    [c.tenantId, c.namespaceId, c.userId, id, second.generation]));
+  assert.deepEqual(charges.map(row => row.bytes), [second.bytes]);
   gate.resolve();
   assert.equal((await reading).rowCount, 1); // the lease read the second generation intact
   // Release settled the deferred unlink: nothing of the second remains.
   await assert.rejects(data.storedFiles.read(fileKey, second, data.limits(c)), { code: 'STORED_ARTIFACT_INVALID' });
   assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(r => r.amount), [10, 20, 30]);
+});
+
+async function leasedDataset(t) {
+  const f = await fixture(t), c = await f.login(), id = 'computed';
+  const pointer = async () => (await f.metadata.get(c, storedKey(c, id))).body.materialization;
+  const usage = () => f.db.transaction(connection => resourceBytes(connection, c));
+  const fileKey = JSON.stringify([c.tenantId, c.namespaceId, c.userId, 'prep', id]);
+  const lease = work => f.data.storedFiles.readCurrent(fileKey, async () => {
+    const value = await pointer();
+    await work(value);
+    return value;
+  }, f.data.limits(c));
+  await f.prep.execute(c, id, 'publish');
+  return { ...f, c, id, pointer, usage, fileKey, lease };
+}
+
+test('successive publishes charge every leased generation until the final release (#361)', async t => {
+  const f = await leasedDataset(t), files = f.data.storedFiles;
+  let beforeRelease, retiredBytes;
+  const read = await f.lease(async first => {
+    await f.prep.execute(f.c, f.id, 'publish');
+    await f.lease(async second => {
+      await f.prep.execute(f.c, f.id, 'refresh');
+      const current = await f.pointer();
+      assert.equal(new Set([first.generation, second.generation, current.generation]).size, 3);
+      // Repeated remove and reconcile must be idempotent while files are leased.
+      assert.equal(await files.remove(f.fileKey, second), false);
+      await files.reconcileKey(f.fileKey, [current.generation]);
+      retiredBytes = first.bytes + second.bytes;
+      const rows = await f.db.transaction(c => c.query('SELECT body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?', [f.c.tenantId, f.c.namespaceId]));
+      const metadataBytes = rows.reduce((total, row) => total + Buffer.byteLength(row.body), 0);
+      beforeRelease = await f.usage();
+      assert.equal(beforeRelease, metadataBytes + current.bytes + retiredBytes);
+      assert.equal(await files.pendingBytes(f.fileKey), retiredBytes);
+    });
+    assert.equal(await f.usage(), beforeRelease, 'another reader still owns the lease');
+  });
+  assert.equal(read.rowCount, 3);
+  assert.equal(await f.usage(), beforeRelease - retiredBytes);
+  assert.equal(await files.pendingBytes(f.fileKey), 0);
+});
+
+test('retained bytes refuse a publish until the final unlink makes the same reservation fit (#361)', async t => {
+  const f = await leasedDataset(t);
+  await initializeUsage(f.db);
+  await f.lease(async first => {
+    await f.prep.execute(f.c, f.id, 'refresh');
+    const current = await f.pointer(), capacity = storedCapacity(f.data.limits(f.c));
+    const storageBytes = await f.usage() - first.bytes + capacity + String(capacity).length - 1;
+    f.metadata.usage = new HostedUsage(f.db, { defaults: { apiCalls: 100, computeAttempts: 100, storageBytes }, tenants: {} });
+    const load = t.mock.method(f.prep, 'load');
+    await assert.rejects(f.prep.execute(f.c, f.id, 'publish'), error => {
+      assert.equal(error.code, 'USAGE_LIMIT_EXCEEDED');
+      assert.equal(error.detail.overageBytes, first.bytes);
+      return true;
+    });
+    assert.equal(load.mock.callCount(), 0);
+    assert.equal((await f.pointer()).generation, current.generation);
+  });
+  assert.equal((await f.prep.execute(f.c, f.id, 'publish')).state, 'current');
+});
+
+test('deleting a leased dataset keeps its files charged across same-id recreation until release (#361)', async t => {
+  const f = await leasedDataset(t);
+  let beforeRelease, retainedBytes;
+  await f.lease(async first => {
+    await f.prep.execute(f.c, f.id, 'refresh');
+    const old = await f.metadata.get(f.c, storedKey(f.c, f.id));
+    retainedBytes = first.bytes + old.body.materialization.bytes;
+    await f.prep.remove(f.c, f.id, old.version);
+    const rows = await f.db.transaction(c => c.query('SELECT body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?', [f.c.tenantId, f.c.namespaceId]));
+    assert.equal(await f.usage(), rows.reduce((total, row) => total + Buffer.byteLength(row.body), retainedBytes));
+    await f.prep.save(f.c, f.id, { pipeline: old.body.resource.opensightPrep, name: 'Recreated', expectedVersion: 0 });
+    await f.prep.configure(f.c, f.id, { ...settings, expectedVersion: 1 });
+    await f.prep.execute(f.c, f.id, 'publish');
+    beforeRelease = await f.usage();
+  });
+  assert.equal(await f.usage(), beforeRelease - retainedBytes);
+  assert.equal((await f.prep.execute(f.c, f.id, 'rows')).rowCount, 3);
 });

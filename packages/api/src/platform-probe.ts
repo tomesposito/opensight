@@ -156,7 +156,7 @@ async function bootstrap(scope: InvocationScope, aws: InvocationAws, source: Nod
         await grants.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${name}"`);
         await grants.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${name}"`);
       } else {
-        await grants.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON h1_tenants, h1_namespaces, h1_revisions, h1_resources, h1_links, h1_operations, h1_outbox TO "${name}"`);
+        await grants.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON h1_tenants, h1_namespaces, h1_revisions, h1_resources, h1_links, h1_retained_generations, h1_operations, h1_outbox TO "${name}"`);
         await grants.query(`GRANT SELECT ON sr_control TO "${name}"`);
       }
     }

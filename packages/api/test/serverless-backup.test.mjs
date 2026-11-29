@@ -367,3 +367,16 @@ test('#282 refresh inventory recognizes pre-restore snapshots and migrates witho
   assert.equal((await restoreServerless(f.target, snapshot, { ...registry, epoch: 2 }, 'sqlite')).state, 'held');
   assert.deepEqual(await f.target.transaction(c => c.query('SELECT * FROM h2_refresh_tokens')), []);
 });
+
+test('registered migration accepts backups from before per-generation accounting (#361)', async t => {
+  const f = await fixture(t);
+  await f.db.transaction(c => c.query('DROP TABLE h1_retained_generations'));
+  const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+  assert.equal(Object.hasOwn(snapshot.tables, 'h1_retained_generations'), false);
+  const registry = { ...f.registry, epoch: snapshot.epoch, backups: { [snapshot.id]: checksum(snapshot) } };
+  const { migrateRegistered } = await import('../dist/serverless-backup.js');
+  const id = randomUUID();
+  assert.equal((await migrateRegistered(f.db, f.env, snapshot, registry, id, 'sqlite')).replayed, false);
+  assert.deepEqual(await f.db.transaction(c => c.query('SELECT * FROM h1_retained_generations')), []);
+  assert.equal((await migrateRegistered(f.db, f.env, snapshot, registry, id, 'sqlite')).replayed, true);
+});
