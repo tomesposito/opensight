@@ -1,6 +1,6 @@
 import { validOProvenance } from './o-provenance.js';
 import { formatMetric } from './governed-metrics.js';
-import { parseKpiOptions, formatNumber, groupedPeriodDate, shiftDate, resultDate, metricCombination, metricId, type PublishedMetric } from '@opensight/query-engine/browser';
+import { parseKpiOptions, formatNumber, groupedPeriodDate, shiftDate, resultDate, metricCombination, parseMetricReference, resolveMetricPublication, type PublishedMetric } from '@opensight/query-engine/browser';
 import { computeForecast, forecastConfigValid, MIN_FORECAST_POINTS, prepareChronological, type ForecastConfig } from './forecast.js';
 import { convertDefinition } from './definition-converter.js';
 import { InsightError, projectInsightBody, normalizeInsight, uniqueValuesOnly, topBottomMoversOnly } from './insight-configuration.js';
@@ -787,9 +787,11 @@ export function normalizeVisual(source: Input['source'], definition: Input['defi
 }
 
 function measureCombination(field: Field, metrics: readonly PublishedMetric[] = []): MeasureCombination {
-  const id = metricId(field.column);
-  if (id !== undefined) {
-    const metric = metrics.find(metric => metric.id === id);
+  if (parseMetricReference(field.column) !== undefined) {
+    // #358: combination semantics come from the publication the field's exact
+    // reference selects (pinned version, else the current publication) —
+    // never from whichever publication of the same metric happens to be first.
+    const metric = resolveMetricPublication(field.column, metrics);
     return metric ? metricCombination(metric) : 'NONE';
   }
   switch (field.aggregation) {
