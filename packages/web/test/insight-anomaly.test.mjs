@@ -182,21 +182,37 @@ test('anomaly work budget fails closed before sorting and never truncates silent
   assert.match(total.text, /^Total revenue: /);
 });
 
+// Count chronological preparations by the ChronologicalEntry shape
+// ({ item, date, index }) that prepareChronological sorts — the one sort a
+// dated preparation performs (issue #364's counting assertion).
+const countChronologicalSorts = fn => {
+  const original = Array.prototype.sort;
+  let count = 0, thrown;
+  Array.prototype.sort = function (...args) {
+    if (this.length && this[0] && typeof this[0] === 'object' && 'date' in this[0] && 'index' in this[0]) count++;
+    return original.apply(this, args);
+  };
+  try { fn(); } catch (e) { thrown = e; } finally { Array.prototype.sort = original; }
+  return { count, thrown };
+};
+
 test('anomaly budget is checked before any dated computation runs (issue #364)', () => {
-  // One period does not decode: if a dated computation placed first ran its
-  // chronological preparation, the narrative would fail with
-  // INSIGHT_TIME_REQUIRED instead. The budget rejection must come first, so
-  // no chronological sort (and no forecast) happens on rejection.
   const over = rowsOf(Array.from({ length: ANOMALY_MAX_SERIES_POINTS + 1 }, (_, i) => i % 7));
-  over[over.length - 1] = { category: 'bad', values: [1] };
   const datedFirst = [
     { periodToDate: { computationId: 'ptd', periodTimeGranularity: 'YEAR' } },
     { forecast: { computationId: 'fc', forecastProperties: { periodsForward: 1, seasonality: 'NONE' } } },
   ];
   for (const first of datedFirst) {
-    assert.throws(() => insightNarrative(over, { category: time, measures: [measure], computations: { computations: [first, { anomaly: { computationId: 'a' } }] } }), error('INSIGHT_ANOMALY_WORK_EXCEEDED'));
-    assert.throws(() => insightNarrative(over, { category: time, measures: [measure], computations: { computations: [{ anomaly: { computationId: 'a' } }, first] } }), error('INSIGHT_ANOMALY_WORK_EXCEEDED'));
+    for (const computations of [[first, { anomaly: { computationId: 'a' } }], [{ anomaly: { computationId: 'a' } }, first]]) {
+      const { count, thrown } = countChronologicalSorts(() => insightNarrative(over, { category: time, measures: [measure], computations: { computations } }));
+      assert.ok(error('INSIGHT_ANOMALY_WORK_EXCEEDED')(thrown));
+      assert.equal(count, 0, 'rejection must happen before any chronological sort');
+    }
   }
+  // Error precedence agrees: with a period that does not decode, the budget
+  // error still wins over the dated preparation's INSIGHT_TIME_REQUIRED.
+  const undecodable = [...over.slice(0, -1), { category: 'bad', values: [1] }];
+  assert.throws(() => insightNarrative(undecodable, { category: time, measures: [measure], computations: { computations: [datedFirst[0], { anomaly: { computationId: 'a' } }] } }), error('INSIGHT_ANOMALY_WORK_EXCEEDED'));
 });
 
 test('anomaly budget counts only the computations a custom template executes (issue #364)', () => {
@@ -213,6 +229,10 @@ test('anomaly budget counts only the computations a custom template executes (is
   // Without a template every anomaly computation is active and the same
   // configuration still rejects.
   assert.throws(() => insightNarrative(atCap, { category: time, measures: [measure], computations: { computations } }), error('INSIGHT_ANOMALY_WORK_EXCEEDED'));
+  // A template does not skip the budget either: one referencing every
+  // anomaly computation makes them all active and still rejects.
+  const allReferenced = ['active', ...computations.slice(1).map(c => c.anomaly.computationId)].map(id => `{${id}.itemsCount}`).join(' ');
+  assert.throws(() => insightNarrative(atCap, { category: time, measures: [measure], computations: { computations, customNarrative: { narrative: allReferenced } } }), error('INSIGHT_ANOMALY_WORK_EXCEEDED'));
 });
 
 test('an admitted mixed narrative shares one preparation and matches the single computations (issue #364)', () => {
@@ -222,7 +242,10 @@ test('an admitted mixed narrative shares one preparation and matches the single 
     { forecast: { computationId: 'fc', forecastProperties: { periodsForward: 1, seasonality: 'NONE' } } },
     { anomaly: { computationId: 'a' } },
   ];
-  const mixed = insightNarrative(rows, { category: time, measures: [measure], computations: { computations } });
+  let mixed;
+  const { count, thrown } = countChronologicalSorts(() => { mixed = insightNarrative(rows, { category: time, measures: [measure], computations: { computations } }); });
+  assert.equal(thrown, undefined);
+  assert.equal(count, 1, 'the mixed narrative prepares the series exactly once, shared by all three dated computations');
   const singles = computations.map(single => insightNarrative(rows, { category: time, measures: [measure], computations: { computations: [single] } }).text);
   assert.deepEqual(mixed.paragraphs.map(p => p.parts.map(part => part.text).join('')), singles);
 });
