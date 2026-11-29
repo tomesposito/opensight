@@ -9,7 +9,7 @@ import { evaluateSqlPlan } from './evaluate.js';
 import { fail, QueryEngineError } from './validation.js';
 import type { PlanRequest, QueryResult, ResultRow, ResultValue } from './types.js';
 import { mysqlSessionSql, mysqlVariantSql, type MySqlVariant } from './mysql-session.js';
-import { resultBudget, type ResultBudgetOptions } from './result-budget.js';
+import { boundResultCells, resultBudget, type ResultBudgetOptions } from './result-budget.js';
 
 export interface MySqlExecuteOptions extends ResultBudgetOptions {
   config: unknown;
@@ -41,15 +41,15 @@ function value(raw: unknown, numeric: boolean): ResultValue {
 export async function executeMySql(request: PlanRequest, options: MySqlExecuteOptions): Promise<QueryResult> {
   const variant = options.connectorId ?? 'mysql';
   const planned = planVisual(request, { dialect: 'mysql' }); // Security and SQL validation precede any socket.
-  const plan = { ...planned, sql: mysqlVariantSql(planned.sql, variant) };
   const config = validateConnectorConfig(variant, options?.config);
   const env = resolveEnvironment(config, options.environment ?? process.env);
   const port = Number(env.portEnv);
   if (!/^\d+$/.test(env.portEnv!) || !Number.isInteger(port) || port < 1 || port > 65535) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.portEnv', 'Expected port 1–65535');
-  if (plan.tableSchema !== env.databaseEnv) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.databaseEnv', 'Planned database must match configured database');
+  if (planned.tableSchema !== env.databaseEnv) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.databaseEnv', 'Planned database must match configured database');
   const insecure = options.allowInsecureLoopback === true;
   if (insecure && !['127.0.0.1', '::1'].includes(env.hostEnv!)) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.hostEnv', 'Unencrypted connections are restricted to loopback');
   const intake = resultBudget(options, 'mysql');
+  const plan = boundResultCells({ ...planned, sql: mysqlVariantSql(planned.sql, variant) }, options);
   let client: Connection | undefined;
   let stream: Readable | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;

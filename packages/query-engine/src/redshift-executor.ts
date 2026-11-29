@@ -5,7 +5,7 @@ import { evaluateSqlPlan } from './evaluate.js';
 import { QueryEngineError } from './validation.js';
 import { redshiftResultValue, redshiftType } from './redshift-sql.js';
 import type { PlanRequest, QueryResult, ResultRow } from './types.js';
-import { resultBudget, type ResultBudgetOptions } from './result-budget.js';
+import { boundResultCells, resultBudget, type ResultBudgetOptions } from './result-budget.js';
 
 export interface RedshiftExecuteOptions extends ResultBudgetOptions {
   config: unknown;
@@ -17,7 +17,7 @@ export interface RedshiftExecuteOptions extends ResultBudgetOptions {
 /** Pin session SQL separately from Postgres: no backend PID, transaction or cursor assumptions. */
 export const redshiftSessionSql = ["SET TIME ZONE 'UTC'", 'SET enable_case_sensitive_identifier TO true', 'SET statement_timeout TO 10000'] as const;
 export async function executeRedshift(request: PlanRequest, options: RedshiftExecuteOptions): Promise<QueryResult> {
-  const plan = planVisual(request, { dialect: 'redshift' });
+  const planned = planVisual(request, { dialect: 'redshift' });
   const config = validateConnectorConfig('redshift-manual', options?.config);
   const environment = options.environment ?? process.env;
   const env = Object.fromEntries(Object.entries(config).map(([key, name]) => {
@@ -27,10 +27,11 @@ export async function executeRedshift(request: PlanRequest, options: RedshiftExe
   }));
   const port = Number(env.portEnv);
   if (!/^\d+$/.test(env.portEnv!) || !Number.isInteger(port) || port < 1 || port > 65535) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.portEnv', 'Expected port 1–65535');
-  if (plan.tableDatabase !== env.databaseEnv) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.databaseEnv', 'Planned database must match configured database');
+  if (planned.tableDatabase !== env.databaseEnv) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.databaseEnv', 'Planned database must match configured database');
   const insecure = options.allowInsecureLoopback === true;
   if (insecure && !['127.0.0.1', '::1'].includes(env.hostEnv!)) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.hostEnv', 'Unencrypted connections are restricted to loopback');
   const intake = resultBudget(options, 'redshift');
+  const plan = boundResultCells(planned, options);
   let client: Client | undefined;
   let closing: Promise<void> | undefined, timer: ReturnType<typeof setTimeout> | undefined;
   const close = () => closing ??= client?.end().catch(() => {});

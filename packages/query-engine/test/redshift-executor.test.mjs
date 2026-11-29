@@ -4,6 +4,7 @@ import { Client, Query, types } from 'pg';
 import { setTimeout as delay } from 'node:timers/promises';
 import { executeRedshift, executeConnector } from '@opensight/query-engine';
 import { redshiftHarness } from './redshift-harness.mjs';
+import { cellPayloadFixture, expectedCellRows } from './connector-cell-fixture.mjs';
 import { request, calculation } from './helpers.mjs';
 const config = { hostEnv: 'DB_HOST', portEnv: 'DB_PORT', databaseEnv: 'DB_NAME', userEnv: 'DB_USER', passwordEnv: 'DB_PASSWORD' };
 const environment = { DB_HOST: '127.0.0.1', DB_PORT: '5439', DB_NAME: 'synthetic_sales', DB_USER: 'synthetic', DB_PASSWORD: 'synthetic-password' };
@@ -14,6 +15,7 @@ function redshiftRequest(id = 'revenue-by-region') {
 }
 test('Redshift library executor uses real pg wire binding, exact session SQL, manual metadata and a separate database/schema', async t => {
   const harness = await redshiftHarness(t, { evaluate(sql, values) {
+    assert.match(sql, /^SELECT CASE WHEN OCTET_LENGTH\("region"\) > 16384 THEN '\[cell too large\]' ELSE "region" END AS "region", "revenue"\s+FROM \(WITH /);
     assert.match(sql, /FROM "public"\."sales"/); assert.match(sql, /"region" = \$1/); assert.deepEqual(values, ['East']);
     return { fields: [{ name: 'region', oid: 1043 }, { name: 'revenue', oid: 1700 }], rows: [['East', '9007199254740993']] };
   } });
@@ -24,6 +26,17 @@ test('Redshift library executor uses real pg wire binding, exact session SQL, ma
   assert.deepEqual(harness.sessions, ["SET TIME ZONE 'UTC'", 'SET enable_case_sensitive_identifier TO true', 'SET statement_timeout TO 10000']);
   assert.equal(harness.startups[0].database, 'synthetic_sales'); assert.deepEqual(harness.errors, []);
   assert.equal(types.getTypeParser(1700), parser);
+});
+test('Redshift sends a bounded UTF-8 payload for an oversized grouped cell', async t => {
+  const r = redshiftRequest(); r.analysis.Definition.FilterGroups = [];
+  const payload = cellPayloadFixture(t);
+  const harness = await redshiftHarness(t, { evaluate(sql) {
+    return { fields: [{ name: 'region', oid: 1043 }, { name: 'revenue', oid: 1700 }], rows: payload(sql) };
+  } });
+  const result = await executeRedshift(r, { ...options, environment: { ...environment, DB_PORT: String(harness.port) } });
+  assert.equal(harness.queries.at(-1), result.plan.sql);
+  assert.deepEqual(result.rows, expectedCellRows);
+  assert.deepEqual(harness.errors, []);
 });
 test('Redshift config, database mismatch, unsupported SQL and security reject before connecting', async t => {
   const connect = t.mock.method(Client.prototype, 'connect', async () => { throw new Error('must not connect'); });
@@ -105,6 +118,7 @@ test('Redshift post-processing uses all bounded source rows and rejects overflow
   const r = redshiftRequest(); calculation(r, 'percentOfTotal(sum({revenue}))'); r.analysis.Definition.FilterGroups = [];
   const harness = await redshiftHarness(t, { evaluate(sql) {
     assert.doesNotMatch(sql, /\bLIMIT\b/i);
+    assert.match(sql, /ELSE "category" END AS "category", "revenue", "profit"\s+FROM \(SELECT /);
     return { fields: [{ name: 'region', oid: 1043 }, { name: 'revenue', oid: 1700 }], rows: [['East', '1'], ['West', '3']] };
   } });
   const bounded = { ...options, maxRows: 2, maxBytes: 10, environment: { ...environment, DB_PORT: String(harness.port) } };
