@@ -356,29 +356,40 @@ test('#308 hosted download holds admission until its transmission callback compl
   }
 });
 test('delete cleanup cannot remove a generation a recreated dataset publishes during it (#357)', async t => {
-  const f = await fixture(t), { prep, metadata, data } = f, c = await f.login();
+  const f = await fixture(t), { prep, metadata } = f, c = await f.login();
   const id = 'computed', key = storedKey(c, id);
   await prep.execute(c, id, 'publish');
   const before = await metadata.get(c, key);
-  const reconcile = data.storedFiles.reconcileKey.bind(data.storedFiles);
-  let interleaved = false, blocked = false;
-  data.storedFiles.reconcileKey = async (...args) => {
-    if (!interleaved) {
-      interleaved = true;
-      // The delete has already read its (empty) keep set. Recreate the
-      // dataset and try to publish before the cleanup reconciles: deletion
-      // holds the same per-key exclusion as publication, so the publish
-      // cannot commit a generation the pending reconcile would then delete.
-      await prep.save(c, id, { name: 'Recreated', pipeline: before.body.resource.opensightPrep, expectedVersion: 0 });
-      await prep.configure(c, id, { ...settings, expectedVersion: 1 });
-      await assert.rejects(prep.execute(c, id, 'publish'), { code: 'STORED_REFRESH_IN_PROGRESS' });
-      blocked = true;
+  // Recreate the dataset in the middle of the delete: once the metadata
+  // removal lands, save + configure a fresh dataset under the same id.
+  const removeMetadata = metadata.remove.bind(metadata);
+  let recreated = false;
+  metadata.remove = async (...args) => {
+    const result = await removeMetadata(...args);
+    await prep.save(c, id, { name: 'Recreated', pipeline: before.body.resource.opensightPrep, expectedVersion: 0 });
+    await prep.configure(c, id, { ...settings, expectedVersion: 1 });
+    recreated = true;
+    return result;
+  };
+  // The delete's next pointer read is its keep-set read. Attempt the
+  // recreated dataset's publish at exactly that moment: deletion must
+  // already hold the same per-key exclusion as publication — acquired
+  // before the keep set is read, not just around the reconcile — so the
+  // publish cannot commit a generation the pending cleanup would delete.
+  // The outcome is captured, not asserted here: on the pre-fix code this
+  // read sits inside a catch-all, which would swallow an assertion too.
+  const stored = prep.stored.bind(prep);
+  let attempt;
+  prep.stored = async (...args) => {
+    if (recreated && !attempt) {
+      attempt = prep.execute(c, id, 'publish').then(() => 'committed', (error) => String(error.code));
+      await attempt;
     }
-    return reconcile(...args);
+    return stored(...args);
   };
   await prep.remove(c, id, before.version);
-  data.storedFiles.reconcileKey = reconcile;
-  assert.ok(interleaved); assert.ok(blocked);
+  metadata.remove = removeMetadata; prep.stored = stored;
+  assert.ok(recreated); assert.equal(await attempt, 'STORED_REFRESH_IN_PROGRESS');
   // Once the delete settles, the recreated dataset publishes and reads back.
   assert.equal((await prep.execute(c, id, 'publish')).state, 'current');
   assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(r => r.amount), [10, 20, 30]);
@@ -407,20 +418,37 @@ test('publish retires the generation read under its lock, not a superseded pre-l
   const f = await fixture(t), { prep, metadata, data } = f, c = await f.login();
   const id = 'computed', key = storedKey(c, id);
   await prep.execute(c, id, 'publish');
-  const snapshot = await prep.stored(c, id), first = snapshot.materialization;
-  await prep.execute(c, id, 'refresh'); // commits a second generation, retires the first
-  const second = (await metadata.get(c, key)).body.materialization;
-  assert.notEqual(second.generation, first.generation);
-  // A publish that captured the first generation before acquiring its lock
-  // must retire the second — the pointer read under the lock — when it
-  // commits the third, instead of orphaning it on disk.
-  const stored = prep.stored.bind(prep); let calls = 0;
-  prep.stored = async (...args) => { calls++; return calls === 1 ? snapshot : stored(...args); };
+  const first = (await metadata.get(c, key)).body.materialization;
+  const fileKey = JSON.stringify([c.tenantId, c.namespaceId, c.userId, 'prep', id]);
+  // Pause a real publish between its pre-lock pointer read (the first
+  // generation) and its lock acquisition: inside that window a competing
+  // refresh commits a second generation, and a reader takes a lease on it.
+  const exclusive = data.storedFiles.exclusive.bind(data.storedFiles);
+  const held = Promise.withResolvers(), gate = Promise.withResolvers();
+  let interleaved = false, second, reading;
+  data.storedFiles.exclusive = async (exKey, work) => {
+    if (!interleaved && exKey === fileKey) {
+      interleaved = true;
+      await prep.execute(c, id, 'refresh');
+      second = (await metadata.get(c, key)).body.materialization;
+      assert.notEqual(second.generation, first.generation);
+      reading = data.storedFiles.readCurrent(fileKey, async () => { held.resolve(); await gate.promise; return second; }, data.limits(c));
+      await held.promise;
+    }
+    return exclusive(exKey, work);
+  };
   await prep.execute(c, id, 'publish');
-  prep.stored = stored;
+  data.storedFiles.exclusive = exclusive;
+  assert.ok(interleaved); assert.ok(second);
   const third = (await metadata.get(c, key)).body.materialization;
   assert.notEqual(third.generation, second.generation);
-  const fileKey = JSON.stringify([c.tenantId, c.namespaceId, c.userId, 'prep', id]);
+  // The publish retired the generation read under its lock (the second):
+  // leased, so its unlink was deferred and its bytes — not the superseded
+  // first generation's — stay charged as the reservation until release.
+  assert.equal(Number((await metadata.get(c, key)).body.storedReservationBytes), second.bytes);
+  gate.resolve();
+  assert.equal((await reading).rowCount, 3); // the lease read the second generation intact
+  // Release settled the deferred unlink: nothing of the second remains.
   await assert.rejects(data.storedFiles.read(fileKey, second, data.limits(c)), { code: 'STORED_ARTIFACT_INVALID' });
   assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(r => r.amount), [10, 20, 30]);
 });
