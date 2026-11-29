@@ -10,7 +10,7 @@ import { MetadataError, missing, type Database, type SqlConnection, type SqlRow 
 import { identifier, insertLinks, insertResource, object, resourceKey, resourceKinds, resourceLinks, type MetadataKind, type MetadataResource, type ResourceKey, type Scope } from './metadata-resources.js';
 import type { JsonObject } from './mapping.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
-import type { HostedUsage } from './hosted-usage.js';
+import { resourceBytes, type HostedUsage } from './hosted-usage.js';
 import { sourceBody } from './source-schema.js';
 import type { RetryCommit } from './retry-store.js';
 
@@ -130,18 +130,13 @@ export class TenantMetadata {
       }
       if (update.value) body.materialization = JSON.parse(JSON.stringify(update.value)) as JsonObject;
       resourceLinks(key, body);
-      if (update.reserve !== undefined && update.reserve > 0) {
-        // Current generation bytes and any pending reservation coexist on
-        // disk during a publish, so the resource already accounts for their
-        // sum, and the new reservation is requested on top of the current
-        // generation — not as a max() replacement for it (#309).
-        const currentBytes = Number(object(current.body.materialization ?? {}).bytes ?? 0);
-        const previous = currentBytes + Number(current.body.storedReservationBytes ?? 0);
-        const used = this.usage ? await this.usage.storageBytes(c, context) : 0;
-        const metadataDelta = Buffer.byteLength(JSON.stringify(body)) - Buffer.byteLength(JSON.stringify(current.body));
-        checkStoredQuota(this.usage?.entitlement(context).storageBytes ?? Number.MAX_SAFE_INTEGER, Math.max(0, used - previous + metadataDelta), currentBytes + update.reserve);
-      }
       await c.query(`UPDATE h1_resources SET body = ? WHERE ${predicates}`, [JSON.stringify(body), ...keyValues(context, key)]);
+      if (update.reserve !== undefined && update.reserve > 0) {
+        // Read the same gauge used for reporting, including this transaction's
+        // proposed reservation. A refusal rolls back the write before execution.
+        const total = this.usage ? await this.usage.storageBytes(c, context) : await resourceBytes(c, context);
+        checkStoredQuota(this.usage?.entitlement(context).storageBytes ?? Number.MAX_SAFE_INTEGER, total - update.reserve, update.reserve);
+      }
       await appendMetadataEvent(c, context, 'prepared.materialization.changed');
     }, true);
   }

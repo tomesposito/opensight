@@ -116,7 +116,7 @@ test('Issue #309 reconciliation is a no-op for deployments without a stored-file
 
 test('Issue #309 usage accounting counts the current generation and a pending reservation together', async () => {
   const body = JSON.stringify({ materialization: { bytes: 100 }, storedReservationBytes: 50 });
-  const c = { query: async () => [{ kind: 'prepared-dataset', body }] };
+  const c = { query: async sql => sql.includes('FROM h1_resources') ? [{ kind: 'prepared-dataset', body }] : [] };
   const bytes = await resourceBytes(c, { tenantId: 't', namespaceId: 'n' });
   assert.equal(bytes, Buffer.byteLength(body, 'utf8') + 150);
 });

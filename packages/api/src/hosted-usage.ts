@@ -99,23 +99,28 @@ export async function initializeUsage(db: Database): Promise<void> {
   });
 }
 export async function resourceBytes(c: SqlConnection, scope: Scope): Promise<number> {
-  const rows = await c.query('SELECT kind, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?', [scope.tenantId, scope.namespaceId]);
-  return rows.reduce((n, r) => {
-    // Only prepared-dataset bodies are inspected, and never fatally: usage
-    // accounting must not parse (or fail on) unrelated assets (#172).
-    let artifact = 0;
-    if (r.kind === 'prepared-dataset') {
-      try {
-        const body = JSON.parse(String(r.body)) as { materialization?: { bytes?: unknown }; storedReservationBytes?: unknown };
-        const stored = typeof body.materialization?.bytes === 'number' && Number.isSafeInteger(body.materialization.bytes) && body.materialization.bytes >= 0 ? body.materialization.bytes : 0;
-        const reserved = typeof body.storedReservationBytes === 'number' && Number.isSafeInteger(body.storedReservationBytes) && body.storedReservationBytes >= 0 ? body.storedReservationBytes : 0;
-        // The current generation and a pending replacement coexist on disk
-        // during a publish, so both count (#309; max() understated it).
-        artifact = stored + reserved;
-      } catch { artifact = 0; }
-    }
-    return n + Buffer.byteLength(String(r.body), 'utf8') + artifact;
-  }, 0);
+  const args = [scope.tenantId, scope.namespaceId];
+  const rows = await c.query('SELECT owner_id, resource_id, kind, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?', args);
+  const current = new Set<string>();
+  let bytes = 0;
+  for (const row of rows) {
+    bytes += Buffer.byteLength(String(row.body), 'utf8');
+    if (row.kind !== 'prepared-dataset') continue;
+    // Legacy resources can have only a pointer and a publish reservation.
+    // Unrelated assets and unreadable legacy bodies still pay for the body itself.
+    try {
+      const body = JSON.parse(String(row.body)) as { materialization?: { bytes?: number; generation?: string }; storedReservationBytes?: number };
+      const stored = body.materialization?.bytes, reserved = body.storedReservationBytes;
+      if (stored !== undefined && Number.isSafeInteger(stored) && stored >= 0) bytes += stored;
+      if (reserved !== undefined && Number.isSafeInteger(reserved) && reserved >= 0) bytes += reserved;
+      if (body.materialization?.generation) current.add(JSON.stringify([row.owner_id, row.resource_id, body.materialization.generation]));
+    } catch { /* body already counted */ }
+  }
+  const retained = await c.query('SELECT owner_id, resource_id, generation, bytes FROM h1_retained_generations WHERE tenant_id = ? AND namespace_id = ?', args);
+  for (const row of retained) {
+    if (!current.has(JSON.stringify([row.owner_id, row.resource_id, row.generation]))) bytes += Number(row.bytes);
+  }
+  return bytes;
 }
 /** Limits are an immutable operator snapshot. Counters survive process restarts.
  * Storage uses the caller's H1 tenant transaction; no private SQL grants are needed. */
