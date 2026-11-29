@@ -355,3 +355,72 @@ test('#308 hosted download holds admission until its transmission callback compl
     finish.resolve(); await outcome; assert.equal(f.budgets.node().running, 0);
   }
 });
+test('delete cleanup cannot remove a generation a recreated dataset publishes during it (#357)', async t => {
+  const f = await fixture(t), { prep, metadata, data } = f, c = await f.login();
+  const id = 'computed', key = storedKey(c, id);
+  await prep.execute(c, id, 'publish');
+  const before = await metadata.get(c, key);
+  const reconcile = data.storedFiles.reconcileKey.bind(data.storedFiles);
+  let interleaved = false, blocked = false;
+  data.storedFiles.reconcileKey = async (...args) => {
+    if (!interleaved) {
+      interleaved = true;
+      // The delete has already read its (empty) keep set. Recreate the
+      // dataset and try to publish before the cleanup reconciles: deletion
+      // holds the same per-key exclusion as publication, so the publish
+      // cannot commit a generation the pending reconcile would then delete.
+      await prep.save(c, id, { name: 'Recreated', pipeline: before.body.resource.opensightPrep, expectedVersion: 0 });
+      await prep.configure(c, id, { ...settings, expectedVersion: 1 });
+      await assert.rejects(prep.execute(c, id, 'publish'), { code: 'STORED_REFRESH_IN_PROGRESS' });
+      blocked = true;
+    }
+    return reconcile(...args);
+  };
+  await prep.remove(c, id, before.version);
+  data.storedFiles.reconcileKey = reconcile;
+  assert.ok(interleaved); assert.ok(blocked);
+  // Once the delete settles, the recreated dataset publishes and reads back.
+  assert.equal((await prep.execute(c, id, 'publish')).state, 'current');
+  assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(r => r.amount), [10, 20, 30]);
+});
+test('delete cleanup aborts when the keep-set read fails for any reason but a confirmed delete (#357)', async t => {
+  const f = await fixture(t), { prep, metadata, data } = f, c = await f.login();
+  const id = 'computed', key = storedKey(c, id);
+  await prep.execute(c, id, 'publish');
+  const before = await metadata.get(c, key), current = before.body.materialization;
+  // A sibling orphan generation the cleanup would normally reclaim.
+  const table = new BlazeTable(data.limits(c)); table.start(current.columns); table.row(['orphan', 1, 'generation-two']);
+  const fileKey = JSON.stringify([c.tenantId, c.namespaceId, c.userId, 'prep', id]);
+  const orphan = await data.storedFiles.write(fileKey, table, current.stamp, data.limits(c).datasetBytes + 1024 * 1024);
+  const stored = prep.stored.bind(prep); let calls = 0;
+  prep.stored = async (...args) => { calls++; if (calls === 2) throw Object.assign(new Error('metadata read failed'), { code: 'METADATA_UNAVAILABLE' }); return stored(...args); };
+  let reconciles = 0;
+  const reconcile = data.storedFiles.reconcileKey.bind(data.storedFiles);
+  data.storedFiles.reconcileKey = async (...args) => { reconciles++; return reconcile(...args); };
+  await assert.rejects(prep.remove(c, id, before.version), { code: 'METADATA_UNAVAILABLE' });
+  prep.stored = stored; data.storedFiles.reconcileKey = reconcile;
+  assert.equal(reconciles, 0);
+  // Cleanup never ran on a guessed keep set: the orphan is still on disk.
+  assert.equal((await data.storedFiles.read(fileKey, orphan, data.limits(c))).rowCount, 1);
+});
+test('publish retires the generation read under its lock, not a superseded pre-lock pointer (#357)', async t => {
+  const f = await fixture(t), { prep, metadata, data } = f, c = await f.login();
+  const id = 'computed', key = storedKey(c, id);
+  await prep.execute(c, id, 'publish');
+  const snapshot = await prep.stored(c, id), first = snapshot.materialization;
+  await prep.execute(c, id, 'refresh'); // commits a second generation, retires the first
+  const second = (await metadata.get(c, key)).body.materialization;
+  assert.notEqual(second.generation, first.generation);
+  // A publish that captured the first generation before acquiring its lock
+  // must retire the second — the pointer read under the lock — when it
+  // commits the third, instead of orphaning it on disk.
+  const stored = prep.stored.bind(prep); let calls = 0;
+  prep.stored = async (...args) => { calls++; return calls === 1 ? snapshot : stored(...args); };
+  await prep.execute(c, id, 'publish');
+  prep.stored = stored;
+  const third = (await metadata.get(c, key)).body.materialization;
+  assert.notEqual(third.generation, second.generation);
+  const fileKey = JSON.stringify([c.tenantId, c.namespaceId, c.userId, 'prep', id]);
+  await assert.rejects(data.storedFiles.read(fileKey, second, data.limits(c)), { code: 'STORED_ARTIFACT_INVALID' });
+  assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(r => r.amount), [10, 20, 30]);
+});
