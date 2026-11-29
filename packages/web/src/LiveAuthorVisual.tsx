@@ -10,8 +10,8 @@ import { buildAuthorQuery, loadAuthorRows } from './author-query.js';
 import type { AuthorRows, QueryClient } from './author-query.js';
 import { kpiTrendAggregationProblem, type AuthorVisual, type CalculatedField } from './authoring.js';
 import type { QueryRequest } from './api-client.js';
-import { clearVisualRows, storeVisualRows, storeVisualTable } from './visual-export.js';
-import { compileVisual } from './compiler.js';
+import { clearVisualRows } from './visual-export.js';
+import { registerDisplayedVisualTable } from './compiled-export.js';
 
 export const PARAMETER_DEBOUNCE_MS = 250;
 
@@ -43,22 +43,12 @@ export function LiveAuthorVisual({ visual, theme, client, calculations, paramete
     lastExecutedMetrics.current = { seen: true, metrics }; callback(metrics);
   }, [current]);
   const preview = useMemo(() => ({ ...buildAuthorVisual(visual, calculations, client?.dataset && current && 'metrics' in current && current.metrics ? { ...client.dataset, metrics: current.metrics } : client?.dataset), theme, rows: current?.rows ?? null }), [visual, current, calculations, theme, client?.dataset]);
-  // Exports must match what the visual shows (issue #314): store the compiled
-  // data-view table — sorts, category/facet limits and table/pivot ordering
-  // applied — not the raw query rows. If the preview cannot compile (the card
-  // shows the error), fall back to the raw rows so export is never worse than
-  // it was before the compiled table existed.
+  // Exports must match what the visual shows (issues #314, #363): register the
+  // displayed preview's compiled data-view table. If the preview cannot compile
+  // (the card shows the error), exportability is cleared — never fall back to
+  // raw rows that omit the visual's transformations.
   useEffect(() => {
-    if (preview.rows === null) storeVisualRows(visual.id, null);
-    else {
-      let stored = false;
-      try {
-        const compiled = compileVisual(preview);
-        storeVisualTable(visual.id, { columns: compiled.table.columns, rows: compiled.table.rows });
-        stored = true;
-      } catch { /* fall back to raw rows below */ }
-      if (!stored) storeVisualRows(visual.id, preview.rows);
-    }
+    registerDisplayedVisualTable(visual.id, preview);
     return () => { clearVisualRows(visual.id); };
   }, [visual.id, preview]);
   // Clear previous results immediately when assignments change, even before the effect runs.
