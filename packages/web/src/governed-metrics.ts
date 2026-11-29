@@ -18,12 +18,11 @@ export function metricFormatting(formatting: VisualFormatting | undefined, metri
   // see resolveMetricPublication), never to whichever publication came first.
   const current = new Map<string, PublishedMetric>();
   for (const m of metrics) if (!current.has(m.id) || m.version > current.get(m.id)!.version) current.set(m.id, m);
-  const entries = (pick: (m: PublishedMetric) => string | MetricFormat) => Object.fromEntries([
-    ...metrics.map(m => [metricColumn(m.id, m.version), pick(m)] as const),
-    ...[...current.values()].map(m => [metricColumn(m.id), pick(m)] as const),
-  ]);
-  return { ...formatting, names: { ...formatting?.names, ...entries(m => m.name) },
-    metricFormats: { ...formatting?.metricFormats, ...entries(m => m.format) } };
+  const names: Record<string, string> = {}, metricFormats: Record<string, MetricFormat> = {};
+  for (const m of metrics) { names[metricColumn(m.id, m.version)] = m.name; metricFormats[metricColumn(m.id, m.version)] = m.format; }
+  for (const m of current.values()) { names[metricColumn(m.id)] = m.name; metricFormats[metricColumn(m.id)] = m.format; }
+  return { ...formatting, names: { ...formatting?.names, ...names },
+    metricFormats: { ...formatting?.metricFormats, ...metricFormats } };
 }
 export function validMetricFormat(raw: unknown): raw is MetricFormat {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
