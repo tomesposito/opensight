@@ -471,14 +471,23 @@ export class TenantMetadata {
         if (!hasCapability(user.role as Parameters<typeof hasCapability>[0], capability)) throw new MetadataError('METADATA_WRITE_FORBIDDEN', 403);
         if (edit.expectedVersion === 0 && edit.body !== null) await insertResource(c, context, key, edit.body);
         else {
-          const existing = await c.query(`SELECT version FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
-          if (!existing[0]) missing();
-          if (Number(existing[0].version) !== edit.expectedVersion) throw new MetadataError('METADATA_CONFLICT');
+          const columns = key.kind === 'prepared-dataset' && edit.body !== null ? 'version, body' : 'version';
+          const [existing] = await c.query(`SELECT ${columns} FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
+          if (!existing) missing();
+          if (Number(existing.version) !== edit.expectedVersion) throw new MetadataError('METADATA_CONFLICT');
           await c.query(`DELETE FROM h1_links WHERE ${predicates}`, keyValues(context, key));
           if (edit.body === null) await c.query(`DELETE FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
           else {
-            const links = resourceLinks(key, edit.body);
-            await c.query(`UPDATE h1_resources SET body = ?, version = version + 1 WHERE ${predicates}`, [JSON.stringify(edit.body), ...keyValues(context, key)]);
+            const body = object(edit.body);
+            if (key.kind === 'prepared-dataset') {
+              // A refresh can change both fields without advancing the recipe version.
+              // Read them from the current row under the tenant lock.
+              const current = object(JSON.parse(String(existing.body)));
+              body.materialization = current.materialization;
+              body.storedReservationBytes = current.storedReservationBytes;
+            }
+            const links = resourceLinks(key, body);
+            await c.query(`UPDATE h1_resources SET body = ?, version = version + 1 WHERE ${predicates}`, [JSON.stringify(body), ...keyValues(context, key)]);
             await insertLinks(c, context, key, links);
           }
         }

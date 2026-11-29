@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Saving or importing a recipe during a stored-table refresh keeps the latest published rows readable and preserves the refresh's storage reservation (#356).
+
 - The reference PostgreSQL deployment now starts with durable stored tables enabled (#355): the startup sweep reads the stored-table inventory through scoped tenant transactions instead of one unscoped cross-tenant read the restricted tenant connection rejects, and an unreadable dataset body now stops startup instead of risking the sweep of a retained generation.
 
 - The hosted sign-in screen's lifetime help no longer says reloading or closing the page ends sign-in (#344): since session restore (#282), both remember-me choices are signed back in automatically until the original session deadline (15 minutes, or the configured session up to 600 minutes).

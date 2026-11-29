@@ -154,7 +154,7 @@ export class HostedPrep {
     const resource: BundleDataSet = { resourceType: 'dataset', dataSetId: identifier(id), name: raw.name, physicalTableMap: {}, importMode: 'DIRECT_QUERY', opensightPrep: pipeline };
     const previous = Number(raw.expectedVersion) > 0 ? await this.stored(context, id) : undefined;
     const execution: ExecutionSettings = previous?.execution.mode === 'STORED' ? previous.execution : graph.reason ? { mode: 'BLAZE', intervalMinutes: null } : directSettings;
-    await this.data.sources.metadata.batch(context, [{ key: this.key(context, id), body: { resource, execution, ...(previous?.materialization ? { materialization: JSON.parse(JSON.stringify(previous.materialization)) } : {}), updatedAt: new Date().toISOString() }, expectedVersion: raw.expectedVersion as number }], graph.revisions);
+    await this.data.sources.metadata.batch(context, [{ key: this.key(context, id), body: { resource, execution, updatedAt: new Date().toISOString() }, expectedVersion: raw.expectedVersion as number }], graph.revisions);
     this.data.analytics.track(context, { name: 'dataset_prep_saved' });
     await this.data.cache?.invalidate(this.cacheKey(context, id)); return { resource, version: Number(raw.expectedVersion) + 1, execution };
   }
@@ -297,7 +297,7 @@ export class HostedPrep {
     const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!, undefined, stored.execution.mode !== 'STORED');
     if (settings.mode === 'DIRECT_QUERY' && graph.reason) sourceError('BLAZE_MATERIALIZATION_REQUIRED', 409);
     if (this.jobs) await this.jobs.configurePrepared(context, id, settings, raw.expectedVersion as number, graph.revisions);
-    else await this.data.sources.metadata.batch(context, [{ key: this.key(context, id), body: { resource: stored.resource, execution: settings, ...(stored.materialization ? { materialization: JSON.parse(JSON.stringify(stored.materialization)) } : {}) }, expectedVersion: raw.expectedVersion as number }], graph.revisions);
+    else await this.data.sources.metadata.batch(context, [{ key: this.key(context, id), body: { resource: stored.resource, execution: settings }, expectedVersion: raw.expectedVersion as number }], graph.revisions);
     await this.data.cache?.invalidate(this.cacheKey(context, id)); return settings;
   }
   async dashboardVisual(context: TenantContext, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false) {
