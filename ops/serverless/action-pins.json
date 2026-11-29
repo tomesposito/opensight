@@ -35,8 +35,8 @@
     "license": "MIT"
   },
   "actions/setup-node": {
-    "ref": "v4",
-    "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+    "ref": "v7.1.0",
+    "sha": "949feb2413d6458794dcd2491c4babbbce0c15c1",
     "license": "MIT"
   }
 }
