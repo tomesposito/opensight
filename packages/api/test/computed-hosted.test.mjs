@@ -444,7 +444,7 @@ test('publish retires the generation read under its lock, not a superseded pre-l
   // commit swaps in a second generation, and a reader takes a lease on it.
   // The competing generation is committed directly (the replaceChild style
   // of the #306 tests) with deliberately different content, so its encoded
-  // size differs from the first generation's: the reservation assertion
+  // size differs from the first generation's: the retained charge assertion
   // below can then tell the two generations' bytes apart (#357 review).
   const exclusive = data.storedFiles.exclusive.bind(data.storedFiles);
   const held = Promise.withResolvers(), gate = Promise.withResolvers();
@@ -467,10 +467,12 @@ test('publish retires the generation read under its lock, not a superseded pre-l
   assert.ok(interleaved); assert.ok(second);
   const third = (await metadata.get(c, key)).body.materialization;
   assert.notEqual(third.generation, second.generation);
-  // The publish retired the generation read under its lock (the second):
-  // leased, so its unlink was deferred and its bytes — not the superseded
-  // first generation's — stay charged as the reservation until release.
-  assert.equal(Number((await metadata.get(c, key)).body.storedReservationBytes), second.bytes);
+  // The charge follows the intermediate generation selected under the lock.
+  assert.equal(Number((await metadata.get(c, key)).body.storedReservationBytes), 0);
+  const charges = await f.db.transaction(conn => conn.query(
+    'SELECT bytes FROM h1_retained_generations WHERE tenant_id = ? AND namespace_id = ? AND owner_id = ? AND resource_id = ? AND generation = ?',
+    [c.tenantId, c.namespaceId, c.userId, id, second.generation]));
+  assert.deepEqual(charges.map(row => row.bytes), [second.bytes]);
   gate.resolve();
   assert.equal((await reading).rowCount, 1); // the lease read the second generation intact
   // Release settled the deferred unlink: nothing of the second remains.

@@ -1,6 +1,7 @@
 import { migrationRecord, type MigrationWrite } from './migration-model.js';
 import { projectDefinition } from '@opensight/bundle-parser';
-import { checkStoredQuota, type StoredMaterialization } from './stored-tables.js';
+import { retainGeneration } from './retained-generations.js';
+import { checkStoredQuota, storedMaterialization, type StoredMaterialization } from './stored-tables.js';
 import { AssetCatalog, assetKey } from './asset-model.js';
 import { MetricCatalog, metricRecord } from './metric-model.js';
 import { changeDashboard, changeDashboardGrants, describeDashboard, dashboardVersion, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
@@ -128,7 +129,17 @@ export class TenantMetadata {
         if (!Number.isSafeInteger(update.reserve) || update.reserve < 0) throw new MetadataError('METADATA_INVALID', 400);
         body.storedReservationBytes = update.reserve;
       }
-      if (update.value) body.materialization = JSON.parse(JSON.stringify(update.value)) as JsonObject;
+      if (update.value) {
+        if (current.body.materialization !== undefined) {
+          const previous = storedMaterialization(current.body.materialization);
+          if (previous.generation !== update.value.generation) {
+            // Transfer the old pointer's charge in the same commit as the swap.
+            // Both a deferred unlink and a crash before remove() leave it billed.
+            await retainGeneration(c, context, context.userId, id, previous.generation, previous.bytes);
+          }
+        }
+        body.materialization = JSON.parse(JSON.stringify(update.value)) as JsonObject;
+      }
       resourceLinks(key, body);
       await c.query(`UPDATE h1_resources SET body = ? WHERE ${predicates}`, [JSON.stringify(body), ...keyValues(context, key)]);
       if (update.reserve !== undefined && update.reserve > 0) {

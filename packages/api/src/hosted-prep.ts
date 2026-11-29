@@ -406,20 +406,13 @@ export class HostedPrep {
               return { id: childId, version: graph.modes.get(childId)!.version, generation };
             });
             value = await this.data.storedFiles.write(key, output, this.materializationStamp(id, stored.version, graph, consumed), capacity);
-            await this.data.sources.metadata.materialization(context, id, stored.version, { value, reserve: 0, expectedDependencies }, graph.revisions);
+            await this.data.sources.metadata.materialization(context, id, stored.version, { value, reserve: 0, expectedGeneration: fresh.materialization?.generation ?? null, expectedDependencies }, graph.revisions);
             committed = true;
             // Retire the generation read under this lock (`fresh`), not the
             // pointer captured before it (`stored`): a publish that committed
             // in between left an intermediate generation current, and retiring
             // the stale pointer would orphan it on disk (#357).
-            const unlinked = await this.data.storedFiles.remove(key, fresh.materialization);
-            if (!unlinked && fresh.materialization) {
-              // The previous generation is leased and stays on disk: keep its
-              // bytes charged as the reservation until a later publish's
-              // reconciliation settles it, instead of dropping them from
-              // storage accounting at commit (#309 review).
-              try { await this.data.sources.metadata.materialization(context, id, stored.version, { reserve: fresh.materialization.bytes }, graph.revisions); } catch { /* accounting only; the publish itself committed */ }
-            }
+            await this.data.storedFiles.remove(key, fresh.materialization);
             return { ...storedStatus(value), downloadsEnabled: this.downloadsEnabled, version: stored.version };
           }, graph.revisions);
         } catch (error) {
