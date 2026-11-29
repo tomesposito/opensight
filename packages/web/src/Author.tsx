@@ -46,6 +46,8 @@ import { downloadBundleBytes, exportBundle, importBundleFile, importedFilterProb
 import { VisualCard, type RowGroupToggle } from './VisualCard.js';
 import { VisualActionMenu } from './VisualActionMenu.js';
 import { buildAuthorPreview, fixtureCategoryValues } from './author-preview.js';
+import { registerDisplayedVisualTable } from './compiled-export.js';
+import { clearVisualRows } from './visual-export.js';
 import { LiveAuthorVisual } from './LiveAuthorVisual.js';
 import { buildDistinctQuery, loadAuthorRows } from './author-query.js';
 import type { QueryClient } from './author-query.js';
@@ -711,7 +713,7 @@ export function CalculationDialog({ dataset, fields, onSave, onClose }: { datase
   </dialog>;
 }
 
-function AuthorCard({ visual, theme, index, count, selected, dispatch, client, calculations, filterProblem, parameters, interaction, interactive, drillNavigation, actionMenu }: {
+export function AuthorCard({ visual, theme, index, count, selected, dispatch, client, calculations, filterProblem, parameters, interaction, interactive, drillNavigation, actionMenu }: {
   theme?: AnalysisTheme; drillNavigation?: ReactNode; interaction?: VisualInteraction; interactive?: boolean; visual: AuthorVisual; index: number; count: number; selected: boolean; filterProblem?: string; dispatch: Dispatch<AuthorAction>; client?: QueryClient; calculations: CalculatedField[]; parameters: AuthorParameter[]; actionMenu?: ReactNode;
 }) {
   const problem = authorVisualProblem(visual) ?? filterProblem;
@@ -722,6 +724,14 @@ function AuthorCard({ visual, theme, index, count, selected, dispatch, client, c
   const extended = !['bar', 'line', 'pie', 'kpi', 'table'].includes(visual.kind);
   const onRowGroupToggle: RowGroupToggle = (path, collapsed) => dispatch({ type: 'pivot-row-group', id: visual.id, path, collapsed });
   const preview = useMemo(() => noFields || extended || client || interactive || parameters.length || hasCalculation || problem ? undefined : buildAuthorPreview(visual), [visual, client, interactive, problem, parameters.length, hasCalculation, extended, noFields]);
+  // The fixture preview renders directly (no LiveAuthorVisual), so it must
+  // register its own export table (issue #363): the compiled table of exactly
+  // what this card displays, cleared when compilation fails or the card goes.
+  useEffect(() => {
+    if (!preview) return;
+    registerDisplayedVisualTable(visual.id, { ...preview, theme });
+    return () => { clearVisualRows(visual.id); };
+  }, [visual.id, preview, theme]);
   const label = visual.title || `Visual ${index + 1}`;
   return <section className={`author-card${selected ? ' is-selected' : ''}`} aria-label={label} style={cardChromeStyle(visual.formatting)} onClick={() => { if (!selected) dispatch({ type: 'select', id: visual.id }); }}>
     <div className="author-card-toolbar">

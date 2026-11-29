@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rowsToCsv, tableToCsv, tableToSpreadsheetMl, storeVisualTable, storeVisualRows, getVisualTable, getVisualRows, clearVisualRows } from '../build/test/visual-export.js';
+import { act, createElement } from 'react';
+import { create } from 'react-test-renderer';
+import { rowsToCsv, tableToCsv, tableToSpreadsheetMl, storeVisualTable, storeVisualRows, getVisualTable, getVisualRows, clearVisualRows, exportVisualCsv, exportVisualExcel } from '../build/test/visual-export.js';
 import { compileVisual } from '../build/test/compiler.js';
 import { authorReducer, emptyDraft, activeSheet, serializeVisual } from '../build/test/authoring.js';
+import { AuthorCard } from '../build/test/Author.js';
+import { LiveAuthorVisual } from '../build/test/LiveAuthorVisual.js';
+import { buildAuthorPreview } from '../build/test/author-preview.js';
 
 test('issue reproduction: formula-prefixed string is text-marked', () => {
   assert.equal(rowsToCsv([{ region: '=1+1', revenue: 100 }]), "region,revenue\r\n'=1+1,100\r\n");
@@ -111,4 +116,73 @@ test('issue #314: registry distinguishes not-loaded, loaded-empty and cleared vi
   clearVisualRows('raw-adapter');
   assert.equal(getVisualTable('raw-adapter'), undefined);
   clearVisualRows('loaded-null');
+});
+
+// Issue #363: the menu actions (exportVisualCsv / exportVisualExcel, called by
+// AuthorToolbar) must work from the card that displays the visual — the fixture
+// preview card registers its compiled table, and a live card whose compilation
+// fails clears exportability instead of exporting raw rows.
+const stubDownloads = t => {
+  const downloads = [];
+  const originalCreate = URL.createObjectURL, originalRevoke = URL.revokeObjectURL, originalDocument = globalThis.document;
+  URL.createObjectURL = blob => { downloads.push(blob); return `blob:mock-${downloads.length}`; };
+  URL.revokeObjectURL = () => {};
+  globalThis.document = {
+    createElement: () => ({ href: '', download: '', click() {}, remove() {} }),
+    body: { appendChild() {}, append() {} },
+  };
+  t.after(() => { URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke; globalThis.document = originalDocument; });
+  return downloads;
+};
+const barVisual = () => selectedVisual(authorReducer(authorReducer(emptyDraft(), { type: 'add', kind: 'bar' }), { type: 'assign', field: 'region' }));
+
+test('issue #363: a rendered fixture-preview card exports its displayed compiled table via both menu actions', async t => {
+  const old = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const downloads = stubDownloads(t);
+  const visual = barVisual();
+  let renderer;
+  await act(() => { renderer = create(createElement(AuthorCard, { visual, index: 0, count: 1, selected: true, dispatch() {}, calculations: [], parameters: [] })); });
+  t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = old; });
+  const expected = compileVisual(buildAuthorPreview(visual));
+  const expectedTable = { columns: expected.table.columns, rows: expected.table.rows };
+  assert.deepEqual(getVisualTable(visual.id), expectedTable);
+  assert.equal(exportVisualCsv(visual.id, visual.title), undefined);
+  assert.equal(await downloads[0].text(), tableToCsv(expectedTable));
+  assert.equal(exportVisualExcel(visual.id, visual.title), undefined);
+  assert.equal(await downloads[1].text(), tableToSpreadsheetMl(expectedTable, visual.title || visual.id));
+  assert.equal(downloads.length, 2);
+});
+
+test('issue #363: a rendered live card exports its compiled table via both menu actions', async t => {
+  const old = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const downloads = stubDownloads(t);
+  const visual = barVisual();
+  const client = { queryDataset: async () => ({ rows: [{ region: 'B', revenue: 50 }, { region: 'A', revenue: 10 }] }) };
+  let renderer;
+  await act(() => { renderer = create(createElement(LiveAuthorVisual, { visual, calculations: [], parameters: [], client })); });
+  t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = old; });
+  await act(async () => { await new Promise(setImmediate); });
+  const table = getVisualTable(visual.id);
+  assert.ok(table && table.rows.length, 'the live card registered a compiled table');
+  assert.equal(exportVisualCsv(visual.id, visual.title), undefined);
+  assert.equal(await downloads[0].text(), tableToCsv(table));
+  assert.equal(exportVisualExcel(visual.id, visual.title), undefined);
+  assert.equal(downloads.length, 2);
+});
+
+test('issue #363: a rendered live card that fails compilation clears exportability instead of exporting raw rows', async t => {
+  const old = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const downloads = stubDownloads(t);
+  const visual = barVisual();
+  // 'bad' revenue makes compileVisual throw (see aggregation-sort tests); the
+  // card shows the compile error, so neither menu action may export raw rows.
+  const client = { queryDataset: async () => ({ rows: [{ region: 'A', revenue: 'bad' }] }) };
+  let renderer;
+  await act(() => { renderer = create(createElement(LiveAuthorVisual, { visual, calculations: [], parameters: [], client })); });
+  t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = old; });
+  await act(async () => { await new Promise(setImmediate); });
+  assert.equal(getVisualTable(visual.id), null);
+  assert.equal(exportVisualCsv(visual.id, visual.title), 'This visual has no rows to export.');
+  assert.equal(exportVisualExcel(visual.id, visual.title), 'This visual has no rows to export.');
+  assert.equal(downloads.length, 0);
 });
