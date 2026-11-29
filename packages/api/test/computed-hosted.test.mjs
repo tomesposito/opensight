@@ -379,17 +379,20 @@ test('delete cleanup cannot remove a generation a recreated dataset publishes du
   // The outcome is captured, not asserted here: on the pre-fix code this
   // read sits inside a catch-all, which would swallow an assertion too.
   const stored = prep.stored.bind(prep);
-  let attempt;
+  let attempted = false, attempt;
   prep.stored = async (...args) => {
-    if (recreated && !attempt) {
-      attempt = prep.execute(c, id, 'publish').then(() => 'committed', (error) => String(error.code));
-      await attempt;
+    if (recreated && !attempted) {
+      // The guard is set before the call: execute() re-enters stored()
+      // synchronously, and checking a not-yet-assigned promise would
+      // recurse through the wrapper until the stack blows.
+      attempted = true;
+      attempt = await prep.execute(c, id, 'publish').then(() => 'committed', (error) => String(error.code));
     }
     return stored(...args);
   };
   await prep.remove(c, id, before.version);
   metadata.remove = removeMetadata; prep.stored = stored;
-  assert.ok(recreated); assert.equal(await attempt, 'STORED_REFRESH_IN_PROGRESS');
+  assert.ok(recreated); assert.equal(attempt, 'STORED_REFRESH_IN_PROGRESS');
   // Once the delete settles, the recreated dataset publishes and reads back.
   assert.equal((await prep.execute(c, id, 'publish')).state, 'current');
   assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(r => r.amount), [10, 20, 30]);
