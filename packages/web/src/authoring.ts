@@ -1,5 +1,5 @@
 import { validOProvenance, oTitle, type OProvenance } from './o-provenance.js';
-import { parseKpiOptions, type KpiOptions, metricColumn, type PublishedMetric } from '@opensight/query-engine/browser';
+import { parseKpiOptions, type KpiOptions, metricColumn, parseMetricReference, resolveMetricPublication, type PublishedMetric } from '@opensight/query-engine/browser';
 import { metricFormatting, validMetricFormat } from './governed-metrics.js';
 import { defaultTextStyle, sheetObjectValid, serializeObjects, objectElementType, type SheetObject, type TextObject, type TextStyle } from './sheet-objects.js';
 import { rebindInsight, topBottomMoversTimeColumn, validateInsightConfiguration } from './insight-configuration.js';
@@ -206,7 +206,7 @@ export const kpiTargetFieldId = (visual: AuthorVisual): string | undefined => vi
 /** Effective aggregation of one author measure binding: a governed metric
  *  contributes its declared default aggregation; any other field is SUM. */
 export const authorMeasureAggregation = (name: string, dataset?: AuthorDataset): string =>
-  dataset?.metrics?.find(m => metricColumn(m.id) === name)?.defaultAggregation ?? 'SUM';
+  (dataset?.metrics ? resolveMetricPublication(name, dataset.metrics)?.defaultAggregation : undefined) ?? 'SUM';
 /** A trended KPI groups its measures by period, so the primary measure and
  *  the target must both aggregate as SUM — the restriction the native planner
  *  and the compiler already enforce. One shared eligibility check for
@@ -1247,10 +1247,10 @@ export function serializeVisual(visual: AuthorVisual, includeInteractions = true
       if (timeName && !visualDimensions(visual).includes(timeName)) category.push(dimensionField(timeName, visual.dateGrain, calculations, dataset));
     } catch { /* invalid configurations fail closed in the compiler */ }
   }
-  const measureField = (name: string, fieldId = name, aggregation?: AuthorVisual['targetAggregation']): BundleMeasureField => ({ numericalMeasureField: { ...columnField(name), fieldId, aggregationFunction: { simpleNumericalAggregation: aggregation ?? dataset?.metrics?.find(m => metricColumn(m.id) === name)?.defaultAggregation ?? 'SUM' } } });
+  const measureField = (name: string, fieldId = name, aggregation?: AuthorVisual['targetAggregation']): BundleMeasureField => ({ numericalMeasureField: { ...columnField(name), fieldId, aggregationFunction: { simpleNumericalAggregation: aggregation ?? (dataset?.metrics ? resolveMetricPublication(name, dataset.metrics)?.defaultAggregation : undefined) ?? 'SUM' } } });
   const values = visual.measures.map(name => measureField(name, insightMeasureId(visual, name)));
   const visibility = (show: boolean) => ({ visibility: show ? 'VISIBLE' : 'HIDDEN' });
-  visual = { ...visual, formatting: metricFormatting(visual.formatting, dataset?.metrics?.filter(m => visual.measures.includes(metricColumn(m.id)))) };
+  visual = { ...visual, formatting: metricFormatting(visual.formatting, dataset?.metrics?.filter(m => visual.measures.some(name => parseMetricReference(name)?.id === m.id))) };
   const body = { ...(visual.o ? { opensightO: visual.o } : {}), ...(visual.subtitle !== undefined ? { subtitle: { ...visibility(visual.subtitleVisible !== false), formatText: { plainText: visual.subtitle } } } : {}), ...(visual.formatting ? { opensightFormatting: visual.formatting } : {}), ...(visual.palette ? { opensightPalette: visual.palette } : {}), ...(visual.referenceLines?.length ? { opensightReferenceLines: visual.referenceLines.map(l => ({ value: l.value, label: l.label, color: l.color })) } : {}), ...(includeInteractions ? serializeInteractions(visual) : {}), visualId: visual.id, ...(visual.title.trim() || !visual.titleVisible ? { title: { ...visibility(visual.titleVisible), ...(visual.title.trim() ? { formatText: { plainText: visual.title.trim() } } : {}) } } : {}) } satisfies BundleVisualBody;
   const display = { legend: { ...visibility(visual.legend), ...(visual.formatting?.legendPosition ? { position: visual.formatting.legendPosition } : {}) }, dataLabels: visibility(visual.labels),
     tooltip: { tooltipVisibility: visual.tooltipVisible ? 'VISIBLE' : 'HIDDEN', ...(visual.tooltipType === 'detailed' && tooltipDetailKinds(visual.kind) ? { selectedTooltipType: 'DETAILED', fieldBasedTooltip: {

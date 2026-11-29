@@ -76,6 +76,20 @@ for (const [aggregation, expected] of [['SUM', 40], ['COUNT', 40], ['MIN', 10], 
     assert.deepEqual(compileVisual(value).table.rows.at(-1), ['Other', null, 16]);
   });
 }
+test('category Other uses the publication the reference selects, in either order (#358)', () => {
+  const v1 = { id: 'test', version: 1, name: 'Test', expression: '{revenue}', defaultAggregation: 'SUM', format: { style: 'number', decimalPlaces: 2 }, description: '', synonyms: [] };
+  const v2 = { ...v1, version: 2, defaultAggregation: 'AVG' };
+  for (const metrics of [[v1, v2], [v2, v1]]) {
+    const pinnedAvg = governed('AVG'); pinnedAvg.metrics = metrics;
+    wells(pinnedAvg).values[0].numericalMeasureField.column.columnName = '__metric_test@v2';
+    assert.throws(() => compileVisual(pinnedAvg), /NONADDITIVE_MEASURE_COMBINATION/);
+    const unpinned = governed('AVG'); unpinned.metrics = metrics;
+    assert.throws(() => compileVisual(unpinned), /NONADDITIVE_MEASURE_COMBINATION/);
+    const pinnedSum = governed('SUM'); pinnedSum.metrics = metrics;
+    wells(pinnedSum).values[0].numericalMeasureField.column.columnName = '__metric_test@v1';
+    assert.deepEqual(compileVisual(pinnedSum).table.rows, [['A', 100, 5], ['Other', 40, 16]]);
+  }
+});
 test('category Other uses metric expressions over binding enums and fails closed without definitions (#313)', () => {
   const value = governed('SUM', 'min({revenue})');
   assert.deepEqual(compileVisual(value).table.rows.at(-1), ['Other', 10, 16]);

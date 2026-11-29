@@ -12,8 +12,17 @@ export interface MetricList { items: MetricSummary[]; canCreate: boolean; canPub
 export interface MetricHistory { version: number; state: 'draft' | 'published'; definition: MetricDefinition; actor: string; at: string }
 export function metricFormatting(formatting: VisualFormatting | undefined, metrics: readonly PublishedMetric[] = []): VisualFormatting | undefined {
   if (!metrics.length) return formatting;
-  return { ...formatting, names: { ...formatting?.names, ...Object.fromEntries(metrics.map(m => [metricColumn(m.id), m.name])) },
-    metricFormats: { ...formatting?.metricFormats, ...Object.fromEntries(metrics.map(m => [metricColumn(m.id), m.format])) } };
+  // #358: key every publication under its exact versioned reference so a
+  // pinned field keeps its own publication's name/format. The unversioned
+  // reference belongs only to the current publication (the highest version —
+  // see resolveMetricPublication), never to whichever publication came first.
+  const current = new Map<string, PublishedMetric>();
+  for (const m of metrics) if (!current.has(m.id) || m.version > current.get(m.id)!.version) current.set(m.id, m);
+  const names: Record<string, string> = {}, metricFormats: Record<string, MetricFormat> = {};
+  for (const m of metrics) { names[metricColumn(m.id, m.version)] = m.name; metricFormats[metricColumn(m.id, m.version)] = m.format; }
+  for (const m of current.values()) { names[metricColumn(m.id)] = m.name; metricFormats[metricColumn(m.id)] = m.format; }
+  return { ...formatting, names: { ...formatting?.names, ...names },
+    metricFormats: { ...formatting?.metricFormats, ...metricFormats } };
 }
 export function validMetricFormat(raw: unknown): raw is MetricFormat {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compileVisual, normalizeVisual, CompileError } from '../build/test/compiler.js';
+import { metricFormatting } from '../build/test/governed-metrics.js';
 import { projectDefinition, convertDefinition } from '../build/test/definition-converter.js';
 const measure = (id = 'target', column = 'budget', aggregation = 'SUM') => ({ numericalMeasureField: {
   fieldId: id, column: { dataSetIdentifier: 'data', columnName: column }, aggregationFunction: { simpleNumericalAggregation: aggregation },
@@ -57,6 +58,41 @@ for (const source of ['bundle', 'api']) {
       assert.equal(c.model.targetMeasure.aggregation, aggregation);
       assert.equal(c.option.graphic[0].style.text, '0.15');
       assert.equal(c.kpiTarget.value, .3);
+    }
+  });
+}
+for (const source of ['bundle', 'api']) {
+  test(`${source}: trended KPI uses the publication the reference selects, in either order (#358)`, () => {
+    const v1 = { ...metric('sum({revenue})'), version: 1 };
+    const v2 = { ...metric('sum({profit})/sum({revenue})'), version: 2 };
+    for (const metrics of [[v1, v2], [v2, v1]]) {
+      const pinned = input(true);
+      delete config(pinned).fieldWells.targetValues;
+      config(pinned).fieldWells.values = [measure('value', '__metric_test@v2')];
+      pinned.rows = [{ period: 'A', '__metric_test@v2': .1 }, { period: 'B', '__metric_test@v2': .2 }];
+      assert.throws(() => compileVisual(dialect({ ...pinned, metrics }, source)), /NONADDITIVE_MEASURE_COMBINATION/);
+      const unpinned = input(true);
+      delete config(unpinned).fieldWells.targetValues;
+      config(unpinned).fieldWells.values = [measure('value', '__metric_test')];
+      unpinned.rows = [{ period: 'A', __metric_test: .1 }, { period: 'B', __metric_test: .2 }];
+      assert.throws(() => compileVisual(dialect({ ...unpinned, metrics }, source)), /NONADDITIVE_MEASURE_COMBINATION/);
+      const sumPinned = input(true);
+      delete config(sumPinned).fieldWells.targetValues;
+      config(sumPinned).fieldWells.values = [measure('value', '__metric_test@v1')];
+      sumPinned.rows = [{ period: 'A', '__metric_test@v1': 10 }, { period: 'B', '__metric_test@v1': 30 }];
+      assert.equal(compileVisual(dialect({ ...sumPinned, metrics }, source)).option.graphic[0].style.text, '40');
+    }
+  });
+  test(`${source}: KPI renders a pinned field with its own publication's format (#358)`, () => {
+    const v1 = { ...metric('sum({revenue})'), version: 1, format: { style: 'percent', decimalPlaces: 1 } };
+    const v2 = { ...metric('sum({revenue})'), version: 2, format: { style: 'number', decimalPlaces: 2 } };
+    for (const metrics of [[v1, v2], [v2, v1]]) {
+      const v = input();
+      config(v).fieldWells.values = [measure('value', '__metric_test@v1')];
+      delete config(v).fieldWells.targetValues;
+      v.definition.kpiVisual.opensightFormatting = metricFormatting(undefined, metrics);
+      v.rows = [{ '__metric_test@v1': .15 }];
+      assert.equal(compileVisual(dialect(v, source)).option.graphic[0].style.text, '15.0%');
     }
   });
 }

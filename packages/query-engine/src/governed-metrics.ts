@@ -1,6 +1,21 @@
 /** Stable dataset-bound references. Definitions are supplied by the trusted asset store. */
 export const METRIC_PREFIX = '__metric_';
-export const metricColumn = (id: string): string => `${METRIC_PREFIX}${id}`;
+export const metricColumn = (id: string, version?: number): string => version === undefined ? `${METRIC_PREFIX}${id}` : `${METRIC_PREFIX}${id}@v${version}`;
+/**
+ * Resolve a metric reference column to the exact publication it selects.
+ * A pinned reference (`@vN`) matches only that version. An unpinned reference
+ * selects the current publication, which is the highest published version:
+ * publishing always creates a new, higher version (see metric-model), so the
+ * current publication is the maximum version among the candidates. Returns
+ * undefined when no candidate matches — callers must fail closed.
+ */
+export function resolveMetricPublication(column: string, metrics: readonly PublishedMetric[]): PublishedMetric | undefined {
+  const reference = parseMetricReference(column);
+  if (!reference) return undefined;
+  const candidates = metrics.filter(m => m.id === reference.id);
+  if (reference.version !== undefined) return candidates.find(m => m.version === reference.version);
+  return candidates.reduce<PublishedMetric | undefined>((best, m) => best === undefined || m.version > best.version ? m : best, undefined);
+}
 export function parseMetricReference(column: string): { id: string; version?: number } | undefined {
   if (!column.startsWith(METRIC_PREFIX)) return undefined;
   const reference = column.slice(METRIC_PREFIX.length), pin = /^(.*)@v([0-9]+)$/.exec(reference);

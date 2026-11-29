@@ -2,7 +2,7 @@ import { evaluatePlan, metricCombination as browserMetricCombination } from '@op
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
-import { resolveMetricQuery, resolveMetricDefinition, parseMetricReference, metricId, queryUsesMetrics, metricColumn, metricCombination, interactiveRequest, executeLocal, planVisual } from '@opensight/query-engine';
+import { resolveMetricQuery, resolveMetricDefinition, parseMetricReference, metricId, queryUsesMetrics, metricColumn, metricCombination, resolveMetricPublication, interactiveRequest, executeLocal, planVisual } from '@opensight/query-engine';
 import { request, fixtureRoot, read } from './helpers.mjs';
 const metric = { id: 'net', version: 2, name: 'Net revenue', expression: '{revenue} - {profit}', defaultAggregation: 'AVG', format: { style: 'number', decimalPlaces: 2 }, description: '', synonyms: [] };
 const query = { dimensions: [{ fieldId: 'region', columnName: 'region' }], measures: [{ fieldId: 'net', columnName: metricColumn('net'), aggregation: 'SUM' }], filters: [] };
@@ -209,4 +209,17 @@ test('two publications and the current reference coexist on DuckDB, PostgreSQL a
   const definition = resolveMetricDefinition(base.analysis.Definition, new Map([['sales_data', history]]));
   const saved = await runAllEngines(t, { ...base, analysis: { ...base.analysis, Definition: definition } });
   assert.deepEqual(saved.duck.rows, duck.rows);
+});
+test('resolveMetricPublication selects the pinned version, else the current (highest) publication (#358)', () => {
+  const v1 = { ...metric, version: 1 }, v2 = { ...metric, version: 2, defaultAggregation: 'AVG' };
+  for (const metrics of [[v1, v2], [v2, v1]]) {
+    assert.equal(resolveMetricPublication('__metric_net@v1', metrics), v1);
+    assert.equal(resolveMetricPublication('__metric_net@v2', metrics), v2);
+    assert.equal(resolveMetricPublication('__metric_net', metrics), v2);
+    assert.equal(resolveMetricPublication('__metric_net@v3', metrics), undefined);
+    assert.equal(resolveMetricPublication('__metric_other', metrics), undefined);
+    assert.equal(resolveMetricPublication('revenue', metrics), undefined);
+  }
+  assert.equal(metricColumn('net', 2), '__metric_net@v2');
+  assert.equal(metricColumn('net'), '__metric_net');
 });

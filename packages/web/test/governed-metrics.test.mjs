@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AuthorCanvas } from '../build/test/Author.js';
 import { dataFields, emptyDraft, authorReducer, serializeVisual, validateDraft } from '../build/test/authoring.js';
 import { buildAuthorQuery } from '../build/test/author-query.js';
-import { formatMetric } from '../build/test/governed-metrics.js';
+import { formatMetric, metricFormatting } from '../build/test/governed-metrics.js';
 import { compileVisual } from '../build/test/compiler.js';
 const metric = { id: 'margin', version: 2, name: 'Margin', expression: 'sum({profit}) / sum({revenue})', defaultAggregation: 'AVG', format: { style: 'percent', decimalPlaces: 1 }, description: '', synonyms: ['profit rate'] };
 const dataset = { id: 'prepared', name: 'Sales', columns: [{ name: 'revenue', type: 'DECIMAL' }, { name: 'profit', type: 'DECIMAL' }], metrics: [metric] };
@@ -72,4 +72,17 @@ test('governed chart defaults format axis, label and tooltip without an explicit
   assert.equal(series.label.formatter({ value: .1234 }), '12.3%');
   assert.equal(series.tooltip.valueFormatter(.1234), '12.3%');
   assert.equal(compiled.option.yAxis.axisLabel.formatter(.1234), '12.3%');
+});
+test('metric formatting keys each publication under its exact reference (#358)', () => {
+  const v1 = { ...metric, version: 1, name: 'Margin v1', format: { style: 'number', decimalPlaces: 2 } };
+  const v2 = { ...metric, version: 2 };
+  for (const metrics of [[v1, v2], [v2, v1]]) {
+    const f = metricFormatting(undefined, metrics);
+    assert.deepEqual(f.metricFormats['__metric_margin@v1'], v1.format);
+    assert.deepEqual(f.metricFormats['__metric_margin@v2'], v2.format);
+    assert.deepEqual(f.metricFormats['__metric_margin'], v2.format);
+    assert.equal(f.names['__metric_margin@v1'], 'Margin v1');
+    assert.equal(f.names['__metric_margin@v2'], 'Margin');
+    assert.equal(f.names['__metric_margin'], 'Margin');
+  }
 });
