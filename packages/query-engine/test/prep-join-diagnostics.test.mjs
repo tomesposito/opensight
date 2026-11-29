@@ -92,6 +92,13 @@ for (const dialect of ['duckdb', 'postgres']) test(`${dialect}: diagnostics agre
         left: ['0.1'], right: ['0.10000000000000001'] },
       { column: 'ts', type: 'DATETIME', leftSqlType: 'DATE', rightSqlType: 'TIMESTAMP',
         left: ['2026-01-01', '2026-01-02'], right: ['2026-01-01 00:00:00', '2026-01-03 00:00:00'] },
+      // Cross-type fan-out: two distinct BIGINT keys both equal one DOUBLE key
+      // (2^53+1 rounds to 2^53), so the summed right multiplicity is 2 even
+      // though each natively grouped right key counts 1 — and vice versa.
+      { column: 'amt', type: 'DECIMAL', leftSqlType: 'DOUBLE PRECISION', rightSqlType: 'BIGINT',
+        left: ['9007199254740992'], right: ['9007199254740992', '9007199254740993'] },
+      { column: 'amt', type: 'DECIMAL', leftSqlType: 'BIGINT', rightSqlType: 'DOUBLE PRECISION',
+        left: ['9007199254740992', '9007199254740993'], right: ['9007199254740992'] },
     ];
     for (const c of cases) {
       await query(`DROP TABLE IF EXISTS "left"`); await query(`DROP TABLE IF EXISTS "right"`);
@@ -104,8 +111,16 @@ for (const dialect of ['duckdb', 'postgres']) test(`${dialect}: diagnostics agre
       const plan = compilePrepJoinSample(p, typed, 'join', { dialect });
       const diagnostics = prepJoinSampleResult(plan, await query(plan.sql, plan.parameters));
       assert.equal(diagnostics.matchedRows, actual, `${c.leftSqlType}/${c.rightSqlType}: diagnostics ${diagnostics.matchedRows} != actual join ${actual}`);
-      assert.equal(diagnostics.unmatchedLeft, c.left.length - actual, `${c.column} unmatchedLeft`);
-      assert.equal(diagnostics.unmatchedRight, c.right.length - actual, `${c.column} unmatchedRight`);
+      // Per-row match counts from the real join give the true multiplicities:
+      // a row's matching count already sums every opposing group equal to it,
+      // including groups that are distinct only in their native type.
+      const perRow = async (from, to) => (await query(`SELECT (SELECT COUNT(*) FROM "${to}" o WHERE o.${c.column} = s.${c.column}) AS cnt FROM "${from}" s`)).map(r => Number(Object.values(r)[0]));
+      const leftMatches = await perRow('left', 'right'), rightMatches = await perRow('right', 'left');
+      assert.equal(diagnostics.unmatchedLeft, leftMatches.filter(n => n === 0).length, `${c.column} unmatchedLeft`);
+      assert.equal(diagnostics.unmatchedRight, rightMatches.filter(n => n === 0).length, `${c.column} unmatchedRight`);
+      assert.equal(diagnostics.maxLeftMultiplicity, Math.max(0, ...rightMatches), `${c.column} maxLeftMultiplicity`);
+      assert.equal(diagnostics.maxRightMultiplicity, Math.max(0, ...leftMatches), `${c.column} maxRightMultiplicity`);
+      assert.equal(diagnostics.fanOut, diagnostics.maxLeftMultiplicity > 1 || diagnostics.maxRightMultiplicity > 1, `${c.column} fanOut`);
       assert.equal(diagnostics.leftTruncated, false); assert.equal(diagnostics.rightTruncated, false);
     }
   } finally { if (dialect === 'duckdb') { db.closeSync(); instance.closeSync(); } else await db.close(); }

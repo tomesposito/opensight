@@ -258,8 +258,13 @@ function compile(raw: unknown, sources: readonly PrepSource[], options: PrepComp
       `${count(`COALESCE((SELECT SUM(l.${q('n')} * r.${q('n')}) FROM ${q(l.grouped)} l JOIN ${q(r.grouped)} r ON ${eq}), 0)`)} AS ${q('matchedRows')}`,
       `${count(`COALESCE((SELECT SUM(l.${q('n')}) FROM ${q(l.grouped)} l WHERE NOT EXISTS (SELECT 1 FROM ${q(r.grouped)} r WHERE ${eq})), 0)`)} AS ${q('unmatchedLeft')}`,
       `${count(`COALESCE((SELECT SUM(r.${q('n')}) FROM ${q(r.grouped)} r WHERE NOT EXISTS (SELECT 1 FROM ${q(l.grouped)} l WHERE ${eq})), 0)`)} AS ${q('unmatchedRight')}`,
-      `${count(`COALESCE((SELECT MAX(l.${q('n')}) FROM ${q(l.grouped)} l JOIN ${q(r.grouped)} r ON ${eq}), 0)`)} AS ${q('maxLeftMultiplicity')}`,
-      `${count(`COALESCE((SELECT MAX(r.${q('n')}) FROM ${q(l.grouped)} l JOIN ${q(r.grouped)} r ON ${eq}), 0)`)} AS ${q('maxRightMultiplicity')}`,
+      // Multiplicities sum every group matching one opposing key before the
+      // maximum: groups are formed in each side's native type, so two distinct
+      // high-precision keys can both equal one floating-point key under the
+      // database's cross-type equality — taking the largest single group
+      // would report 1 for both and suppress the fan-out warning.
+      `${count(`COALESCE((SELECT MAX(${q('s')}) FROM (SELECT SUM(l.${q('n')}) AS ${q('s')} FROM ${q(l.grouped)} l JOIN ${q(r.grouped)} r ON ${eq} GROUP BY ${keyNames.map(name => `r.${name}`).join(', ')}) summed), 0)`)} AS ${q('maxLeftMultiplicity')}`,
+      `${count(`COALESCE((SELECT MAX(${q('s')}) FROM (SELECT SUM(r.${q('n')}) AS ${q('s')} FROM ${q(l.grouped)} l JOIN ${q(r.grouped)} r ON ${eq} GROUP BY ${keyNames.map(name => `l.${name}`).join(', ')}) summed), 0)`)} AS ${q('maxRightMultiplicity')}`,
       `${count(`COALESCE((SELECT SUM(${q('n')}) FROM ${q(l.grouped)}), 0)`)} AS ${q('leftRowsSampled')}`,
       `${count(`COALESCE((SELECT SUM(${q('n')}) FROM ${q(r.grouped)}), 0)`)} AS ${q('rightRowsSampled')}`,
       `${l.truncated} AS ${q('leftTruncated')}`, `${r.truncated} AS ${q('rightTruncated')}`].join(', ')}`;
