@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Hosted storage usage and publish quotas now count each stored dataset generation while readers still hold it. Its bytes become available again as soon as the last reader releases it or recovery removes the file (#361).
+
 - MySQL, MariaDB, and Redshift queries now replace text cells over 16 KiB, or a lower configured byte limit, with a marker before sending results to the driver. Queries still process every row (#360).
 
 - Insight computation bindings with a blank field or column name, or a missing or blank dataset identifier, are now rejected before author rebinding can replace them with valid wells and issue a query the compiler would have rejected as supplied (#359).
