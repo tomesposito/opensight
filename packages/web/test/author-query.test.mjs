@@ -283,6 +283,15 @@ for (const [kind, slots] of Object.entries(insightSlots)) {
         ['missing columnName', (raw, field) => { delete field.column.columnName; return raw; }],
         ['non-string columnName', (raw, field) => { field.column.columnName = 1; return raw; }],
         ['non-string dataset', (raw, field) => { field.column.dataSetIdentifier = 1; return raw; }],
+        // Incomplete identifiers the compiler rejects as supplied must fail
+        // here too, before rebinding can overwrite them with author wells (#359).
+        ['blank fieldId', (raw, field) => { field.fieldId = ''; return raw; }],
+        ['whitespace fieldId', (raw, field) => { field.fieldId = '  '; return raw; }],
+        ['blank columnName', (raw, field) => { field.column.columnName = ''; return raw; }],
+        ['whitespace columnName', (raw, field) => { field.column.columnName = '  '; return raw; }],
+        ['missing dataset', (raw, field) => { delete field.column.dataSetIdentifier; return raw; }],
+        ['blank dataset', (raw, field) => { field.column.dataSetIdentifier = ''; return raw; }],
+        ['whitespace dataset', (raw, field) => { field.column.dataSetIdentifier = '  '; return raw; }],
       ];
       if (measure) mutations.push(
         ['missing aggregation', (raw, field) => { delete field.aggregationFunction; return raw; }],
@@ -312,7 +321,7 @@ for (const [kind, slots] of Object.entries(insightSlots)) {
   });
 }
 
-test('valid imported insight bindings still follow changed author wells and preserve movers time (issue #297)', () => {
+test('valid imported insight bindings still follow changed author wells and preserve movers time (issue #297)', async () => {
   const oldDimension = (name, date = false) => {
     const raw = insightDimension(name, date), field = Object.values(raw)[0];
     field.fieldId = `imported-${name}`; field.column.dataSetIdentifier = 'old-data';
@@ -330,6 +339,11 @@ test('valid imported insight bindings still follow changed author wells and pres
     const item = { ...visual('insight'), dimension, measures, dateGrain: 'MONTH', insightConfiguration: { computations: [{ [kind]: { computationId: 'c', name: 'Imported computation', ...fields } }] } };
     const before = structuredClone(item), query = buildAuthorQuery(item);
     assert.ok(query, kind);
+    // The valid control actually issues its query, exactly once (#359).
+    let calls = 0;
+    const client = { async queryDataset() { calls++; return { rows: [] }; } };
+    await loadAuthorRows(client, query, controller().signal);
+    assert.equal(calls, 1, kind);
     assert.deepEqual(query.dimensions.map(d => d.columnName), expectedDimensions);
     assert.ok(query.dimensions.filter(d => d.columnName === 'order_date').every(d => d.granularity === 'MONTH'));
     if (measures.length) assert.deepEqual(query.measures.map(m => m.columnName), measures);
