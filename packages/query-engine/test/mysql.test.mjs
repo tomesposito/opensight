@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Connection } from 'mysql2';
 import { mysqlHarness } from './mysql-harness.mjs';
+import { cellPayloadFixture, expectedCellRows } from './connector-cell-fixture.mjs';
 import { mysqlSessionSql } from '../dist/mysql-session.js';
 import { planVisual, executeMySql, executeConnector, connectorDialect, connectors, ExpressionBinder, expressionSql, parseExpression } from '@opensight/query-engine';
 import { mysqlBindings } from '../dist/mysql-sql.js';
@@ -114,6 +115,7 @@ for (const connectorId of ['mysql', 'mariadb']) {
     wells(r).Values = [measure('revenue', 'SUM', 'sum`?')];
     const harness = await mysqlHarness(t, { evaluate(sql, values) {
       assert.deepEqual(values, [odd]); assert.equal(sql.includes(odd), false); assert.match(sql, /AS `sum``\?`/);
+      assert.match(sql, /^SELECT CASE WHEN OCTET_LENGTH\(CONVERT\(`region` USING utf8mb4\)\) > 4 THEN '\[cel' ELSE `region` END AS `region`, `sum``\?`\s+FROM \(WITH /);
       assert.match(sql, connectorId === 'mysql' ? /COLLATE utf8mb4_0900_bin = \?/ : /COLLATE utf8mb4_bin = \?/);
       return { fields: [{ name: 'region', type: 253 }, { name: 'sum`?', type: 246 }], rows: [['😀', '0001'], [null, '0002']] };
     } });
@@ -121,6 +123,18 @@ for (const connectorId of ['mysql', 'mariadb']) {
     assert.deepEqual(result.rows, [{ region: '😀', 'sum`?': 1 }, { region: null, 'sum`?': 2 }]);
     assert.deepEqual(result.provenance, { source: 'live' }); assert.deepEqual(harness.sessions, [mysqlSessionSql(connectorId)]);
     assert.equal(query.onResult, undefined); assert.deepEqual(query._rows, [[]]); assert.deepEqual(harness.errors, []);
+  });
+
+  test(`${connectorId} sends a bounded UTF-8 payload for an oversized grouped cell`, async t => {
+    const r = mysqlRequest('revenue-by-region'); r.analysis.Definition.FilterGroups = [];
+    const payload = cellPayloadFixture(t);
+    const harness = await mysqlHarness(t, { evaluate(sql) {
+      return { fields: [{ name: 'region', type: 253 }, { name: 'revenue', type: 246 }], rows: payload(sql) };
+    } });
+    const result = await executeMySql(r, { ...options, connectorId, environment: { ...environment, DB_PORT: String(harness.port) } });
+    assert.deepEqual(harness.queries, [result.plan.sql]);
+    assert.deepEqual(result.rows, expectedCellRows);
+    assert.deepEqual(harness.errors, []);
   });
 }
 
@@ -167,6 +181,7 @@ test('MySQL post-processing uses all bounded source rows and rejects overflow in
   const r = mysqlRequest('revenue-by-region'); calculation(r, 'percentOfTotal(sum({revenue}))'); r.analysis.Definition.FilterGroups = [];
   const harness = await mysqlHarness(t, { evaluate(sql) {
     assert.doesNotMatch(sql, /\bLIMIT\b/i);
+    assert.match(sql, /ELSE `category` END AS `category`, `revenue`, `profit`\s+FROM \(SELECT /);
     return { fields: [{ name: 'region', type: 253 }, { name: 'revenue', type: 246 }], rows: [['East', '1'], ['West', '3']] };
   } });
   const bounded = { ...options, maxRows: 2, maxBytes: 10, environment: { ...environment, DB_PORT: String(harness.port) } };
