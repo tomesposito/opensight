@@ -221,6 +221,7 @@ export class HostedPrep {
   }
   async remove(context: TenantContext, id: string, expectedVersion: number) {
     const key = this.cacheKey(context, id);
+    let metadataRemoved = false;
     const work = async () => {
       // The pointer is read inside the same per-key exclusion publication
       // uses (#357): a generation committed between a pre-lock read and the
@@ -228,6 +229,7 @@ export class HostedPrep {
       // against.
       const stored = await this.stored(context, id);
       await this.data.sources.metadata.remove(context, this.key(context, id), expectedVersion);
+      metadataRemoved = true;
       await this.data.storedFiles.remove(key, stored.materialization);
       if (this.data.storedFiles.durable) {
         // Recover any sibling generation orphaned around an earlier swap
@@ -248,7 +250,10 @@ export class HostedPrep {
     } finally {
       // The metadata deletion may already have committed when a later step
       // (e.g. the keep-set read) fails: the cache entry must not survive it.
-      await this.data.cache?.invalidate(key);
+      // A delete rejected before that removal (stale version, missing
+      // dataset) changed nothing, so its cache entry stays valid (#357
+      // review).
+      if (metadataRemoved) await this.data.cache?.invalidate(key);
     }
   }
   async joinDiagnostics(context: TenantContext, id: string, input: unknown) {
