@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- MySQL, MariaDB, and Redshift queries now replace text cells over 16 KiB, or a lower configured byte limit, with a marker before sending results to the driver. Queries still process every row (#360).
+
 - Insight computation bindings with a blank field or column name, or a missing or blank dataset identifier, are now rejected before author rebinding can replace them with valid wells and issue a query the compiler would have rejected as supplied (#359).
 
 - Governed-metric combination and formatting now use the publication each field's reference actually selects: a pinned version keeps its own aggregation semantics and format, and an unpinned reference uses the current publication — never whichever publication of the same metric happens to be listed first (#358).
