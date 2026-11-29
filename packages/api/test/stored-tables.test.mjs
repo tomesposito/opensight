@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StoredTableFiles } from '../dist/stored-tables.js';
@@ -119,4 +119,23 @@ test('Issue #309 usage accounting counts the current generation and a pending re
   const c = { query: async sql => sql.includes('FROM h1_resources') ? [{ kind: 'prepared-dataset', body }] : [] };
   const bytes = await resourceBytes(c, { tenantId: 't', namespaceId: 'n' });
   assert.equal(bytes, Buffer.byteLength(body, 'utf8') + 150);
+});
+
+test('a partial final unlink settles only the successfully removed generation and can be retried (#361)', async t => {
+  const { root } = await fixture(t), key = 'partial-release', settled = [];
+  const files = new StoredTableFiles(root, { unlinked: async (_key, generations) => settled.push(...generations) });
+  const first = await write(files, key, [1]), second = await write(files, key, [2]), current = await write(files, key, [3]);
+  const blocked = fileFor(root, key, second.generation);
+  await assert.rejects(files.readCurrent(key, async () => {
+    await files.remove(key, first);
+    await files.remove(key, second);
+    // A directory at the immutable file path makes the second unlink fail.
+    await rm(blocked); await mkdir(blocked);
+    return current;
+  }, blazeLimits()), { code: 'ERR_FS_EISDIR' });
+  assert.deepEqual(settled, [first.generation]);
+  assert.deepEqual(JSON.parse(await readFile(join(dirFor(root, key), 'retired-generations.json'), 'utf8')), [second.generation]);
+  await rm(blocked, { recursive: true });
+  await files.readCurrent(key, async () => current, blazeLimits());
+  assert.deepEqual(settled, [first.generation, second.generation]);
 });
