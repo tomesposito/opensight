@@ -76,7 +76,7 @@ test('insight structural validation accepts supported dimension variants without
   for (const variant of ['categoricalDimensionField', 'numericalDimensionField', 'dateDimensionField']) {
     const grains = variant === 'dateDimensionField' ? [undefined, 'DAY', 'MONTH', 'QUARTER', 'YEAR'] : [undefined];
     for (const dateGranularity of grains) {
-      const field = { fieldId: 'unassigned', column: { columnName: 'missing' }, ...(dateGranularity ? { dateGranularity } : {}) };
+      const field = { fieldId: 'unassigned', column: { columnName: 'missing', dataSetIdentifier: 'unassigned-data' }, ...(dateGranularity ? { dateGranularity } : {}) };
       const configuration = { computations: [{ uniqueValues: { computationId: 'c', category: { [variant]: field } } }] };
       assert.doesNotThrow(() => validateInsightConfiguration(configuration));
       assert.throws(() => normalizeInsight(configuration, [{ id: 'region', column: 'region' }], []), /INSIGHT_FIELD_UNBOUND/);
@@ -84,7 +84,7 @@ test('insight structural validation accepts supported dimension variants without
   }
   for (const dateGranularity of [null, 1, {}, 'WEEK']) {
     const configuration = { computations: [{ uniqueValues: { computationId: 'c', category: { dateDimensionField: {
-      fieldId: 'date', column: { columnName: 'date' }, dateGranularity,
+      fieldId: 'date', column: { columnName: 'date', dataSetIdentifier: 'unassigned-data' }, dateGranularity,
     } } } }] };
     assert.throws(() => validateInsightConfiguration(configuration), /INSIGHT_FIELD_UNBOUND/);
   }
