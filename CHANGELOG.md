@@ -19,6 +19,9 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Governed-metric combination and formatting now use the publication each field's reference actually selects: a pinned version keeps its own aggregation semantics and format, and an unpinned reference uses the current publication — never whichever publication of the same metric happens to be listed first (#358).
+
+
 - Deleting a stored dataset is now serialized with publishing it (#357): cleanup runs under the same per-key exclusion as publication, only a confirmed missing dataset counts as deleted when cleanup decides which generations to keep, and a publish retires the generation that was current under its lock — so a dataset recreated during a delete can no longer lose its published table to the delete's cleanup, and a superseded publish can no longer leave an intermediate generation orphaned on disk.
 
 - Saving or importing a recipe during a stored-table refresh keeps the latest published rows readable and preserves the refresh's storage reservation (#356).
