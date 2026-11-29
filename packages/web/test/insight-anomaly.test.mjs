@@ -181,3 +181,48 @@ test('anomaly work budget fails closed before sorting and never truncates silent
   const total = insightNarrative(over, { category: time, measures: [measure], computations: { computations: [{ totalAggregation: { computationId: 't' } }] } });
   assert.match(total.text, /^Total revenue: /);
 });
+
+test('anomaly budget is checked before any dated computation runs (issue #364)', () => {
+  // One period does not decode: if a dated computation placed first ran its
+  // chronological preparation, the narrative would fail with
+  // INSIGHT_TIME_REQUIRED instead. The budget rejection must come first, so
+  // no chronological sort (and no forecast) happens on rejection.
+  const over = rowsOf(Array.from({ length: ANOMALY_MAX_SERIES_POINTS + 1 }, (_, i) => i % 7));
+  over[over.length - 1] = { category: 'bad', values: [1] };
+  const datedFirst = [
+    { periodToDate: { computationId: 'ptd', periodTimeGranularity: 'YEAR' } },
+    { forecast: { computationId: 'fc', forecastProperties: { periodsForward: 1, seasonality: 'NONE' } } },
+  ];
+  for (const first of datedFirst) {
+    assert.throws(() => insightNarrative(over, { category: time, measures: [measure], computations: { computations: [first, { anomaly: { computationId: 'a' } }] } }), error('INSIGHT_ANOMALY_WORK_EXCEEDED'));
+    assert.throws(() => insightNarrative(over, { category: time, measures: [measure], computations: { computations: [{ anomaly: { computationId: 'a' } }, first] } }), error('INSIGHT_ANOMALY_WORK_EXCEEDED'));
+  }
+});
+
+test('anomaly budget counts only the computations a custom template executes (issue #364)', () => {
+  const atCap = rowsOf(Array.from({ length: ANOMALY_MAX_SERIES_POINTS }, (_, i) => i % 7));
+  const computations = [
+    { anomaly: { computationId: 'active' } },
+    ...Array.from({ length: 99 }, (_, i) => ({ anomaly: { computationId: `idle${i}` } })),
+  ];
+  // Only 'active' is referenced, so only its scan is counted: the narrative
+  // is admitted even though counting all 100 anomalies would exceed the
+  // work budget (as the non-template budget test above proves).
+  const custom = insightNarrative(atCap, { category: time, measures: [measure], computations: { computations, customNarrative: { narrative: '{active.itemsCount}' } } });
+  assert.match(custom.text, /^\d+$/);
+  // Without a template every anomaly computation is active and the same
+  // configuration still rejects.
+  assert.throws(() => insightNarrative(atCap, { category: time, measures: [measure], computations: { computations } }), error('INSIGHT_ANOMALY_WORK_EXCEEDED'));
+});
+
+test('an admitted mixed narrative shares one preparation and matches the single computations (issue #364)', () => {
+  const rows = rowsOf([100, 150, 200, 250, 300, 350, 400, 1000]);
+  const computations = [
+    { periodToDate: { computationId: 'ptd', periodTimeGranularity: 'YEAR' } },
+    { forecast: { computationId: 'fc', forecastProperties: { periodsForward: 1, seasonality: 'NONE' } } },
+    { anomaly: { computationId: 'a' } },
+  ];
+  const mixed = insightNarrative(rows, { category: time, measures: [measure], computations: { computations } });
+  const singles = computations.map(single => insightNarrative(rows, { category: time, measures: [measure], computations: { computations: [single] } }).text);
+  assert.deepEqual(mixed.paragraphs.map(p => p.parts.map(part => part.text).join('')), singles);
+});
