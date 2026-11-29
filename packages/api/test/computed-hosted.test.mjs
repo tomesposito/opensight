@@ -197,6 +197,45 @@ test('hosted publish is durable, refresh errors retain rows, and source revision
   const restarted = f.setup();
   assert.deepEqual((await restarted.prep.execute(await f.f.login(), 'computed', 'rows')).rows, old);
 });
+test('a recipe save keeps the generation a concurrent refresh published (#356)', async t => {
+  const { prep, metadata, data, login } = await fixture(t), c = await login();
+  const id = 'computed', key = storedKey(c, id);
+  await prep.execute(c, id, 'publish');
+  const previous = await metadata.get(c, key);
+  const batch = metadata.batch.bind(metadata);
+  let refreshed;
+  t.mock.method(metadata, 'batch', async (...args) => {
+    // The save has read the old generation. Retire it before the definition write.
+    await prep.execute(c, id, 'refresh');
+    refreshed = (await metadata.get(c, key)).body.materialization;
+    assert.notEqual(refreshed.generation, previous.body.materialization.generation);
+    const fileKey = JSON.stringify([c.tenantId, c.namespaceId, c.userId, 'prep', id]);
+    await assert.rejects(data.storedFiles.read(fileKey, previous.body.materialization, data.limits(c)), { code: 'STORED_ARTIFACT_INVALID' });
+    return batch(...args);
+  }, { times: 1 });
+
+  await prep.save(c, id, { name: 'Edited', pipeline: previous.body.resource.opensightPrep, expectedVersion: previous.version });
+  const saved = await metadata.get(c, key);
+  assert.equal(saved.version, previous.version + 1);
+  assert.equal(saved.body.resource.name, 'Edited');
+  assert.deepEqual(saved.body.materialization, refreshed);
+  assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(row => row.amount), [10, 20, 30]);
+});
+test('an imported recipe edit retains a storage reservation made after its read (#356)', async t => {
+  const { prep, metadata, login } = await fixture(t), c = await login();
+  const id = 'computed', key = storedKey(c, id), previous = await metadata.get(c, key);
+  const batch = metadata.batch.bind(metadata);
+  t.mock.method(metadata, 'batch', async (...args) => {
+    await metadata.materialization(c, id, previous.version, { reserve: 4096 });
+    return batch(...args);
+  }, { times: 1 });
+
+  await prep.import(c, { resource: { ...previous.body.resource, name: 'Imported' }, expectedVersion: previous.version });
+  const saved = await metadata.get(c, key);
+  assert.equal(saved.body.resource.name, 'Imported');
+  assert.equal(saved.body.storedReservationBytes, 4096);
+  assert.equal(saved.body.materialization, undefined);
+});
 test('materialization value writes are generation compare-and-swap (#305)', async t => {
   const f = await fixture(t); await f.prep.execute(await f.login(), 'computed', 'publish');
   const c = await f.login(), key = { kind: 'prepared-dataset', id: 'computed', ownerId: c.userId };
