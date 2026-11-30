@@ -11,10 +11,6 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ## [Unreleased]
 
-### Security
-
-- Replaying an already-exchanged MCP authorization code now revokes the connection it minted even after the code's 60-second exchange window has passed, for the whole life of the grant — but only once the client, redirect URI, and PKCE verifier all check out, so an unverified replay claim cannot kill a live connection (#373).
-
 ### Added
 
 - The waiting list, hosted signup, and operator workspace form now let people share how they heard about OpenSight. People who select an AI assistant can also share their prompt. Operators can review the answers on the request or workspace record (#342).
@@ -119,6 +115,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 - Forecast work-bound regressions now also count seasonal element accesses through the state array itself (#368): the ring-buffer write counter records one logical update per step regardless of how the step is implemented, so `ForecastWorkStats` now additionally reports every seasonal-state element read and write (counted by an instrumented array wrapper), and the tests pin the exact total and a constant per-update bound — a whole-season copy or scan hidden inside one step now fails on counts even though the logical update count is unchanged. No forecast results change.
 
 ### Security
+
+- Replaying an already-exchanged MCP authorization code now revokes the connection it minted even after the code's 60-second exchange window has passed, for the whole life of the grant — but only once the client, redirect URI, and PKCE verifier all check out, so an unverified replay claim cannot kill a live connection (#373).
 
 - OAuth revocation now accepts only access and refresh credentials (#372): the revocation lookup previously matched any credential hash belonging to the public client, so presenting an authorization code — fresh, consumed, or expired — revoked the whole MCP connection without the PKCE verifier required at exchange. A code is now treated like an unknown token and leaves the connection intact.
 

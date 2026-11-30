@@ -144,30 +144,51 @@ export class McpOAuth {
       const client = await this.client(c, p.client_id);
       const row = (await c.query('SELECT * FROM h2_mcp_tokens WHERE token_hash = ? AND kind = ?', [digest(credential), kind]))[0];
       if (!row) throw new OAuthError('invalid_grant');
-      // The 60-second code deadline governs first exchange only. A consumed code is
-      // replay evidence for the whole life of the grant family it minted (up to 30
-      // days): let it through to the binding checks below — client, redirect and
-      // PKCE verifier are all verified before the consumed re-read revokes the
-      // family (#373). Unconsumed expired credentials still fail closed here.
-      if (Number(row.expires_at) <= this.clock() && !(kind === 'code' && Number(row.consumed))) throw new OAuthError('invalid_grant');
-      const grant = await this.active(c, String(row.grant_id));
-      if (grant.client_id !== client.client_id) throw new OAuthError('invalid_grant');
-      if (kind === 'code') {
+      // Neither expiry nor consumption is decided on this first read: both are
+      // re-read under the grant lock below, so a replay that races the winning
+      // exchange cannot slip past on a stale consumed = 0 (#373 review).
+      const verifyBinding = () => {
         const data = JSON.parse(String(row.data)) as { redirect: string; challenge: string };
         if (p.redirect_uri !== data.redirect || !/^[A-Za-z0-9._~-]{43,128}$/.test(p.code_verifier ?? '')
           || !equal(data.challenge, createHash('sha256').update(p.code_verifier!).digest('base64url'))) throw new OAuthError('invalid_grant');
+      };
+      let grant: SqlRow;
+      try { grant = await this.active(c, String(row.grant_id)); }
+      catch (error) {
+        // The grant is not active — revoked, expired, or its binding currently
+        // fails delegation (suspended tenant, removed member). Minting stays
+        // banned, but a verified code replay must still retire the family:
+        // suspension can end, and the family would otherwise revive with the
+        // replay undetected (#373 review). Revoke only on full evidence —
+        // consumed code, matching client, verified redirect + PKCE binding —
+        // and commit it by returning the error instead of throwing.
+        if (kind !== 'code') throw error;
+        const raw = (await c.query('SELECT client_id FROM h2_mcp_grants WHERE grant_id = ?', [String(row.grant_id)]))[0];
+        const fresh = (await c.query('SELECT consumed FROM h2_mcp_tokens WHERE token_hash = ?', [digest(credential)]))[0];
+        if (!raw || !Number(fresh?.consumed) || String(raw.client_id) !== String(client.client_id)) throw error;
+        try { verifyBinding(); } catch { throw error; }
+        await c.query('UPDATE h2_mcp_grants SET revoked = 1 WHERE grant_id = ?', [String(row.grant_id)]);
+        return new OAuthError('invalid_grant', 400, true);
       }
+      if (grant.client_id !== client.client_id) throw new OAuthError('invalid_grant');
+      if (kind === 'code') verifyBinding();
       const allowed = await this.reserve(c, 'token', peer, `${client.client_id}:${grant.grant_id}`);
       // Re-read after active() takes the grant lock: a concurrent rotation may
       // have consumed the credential since our initial lookup.
-      const current = (await c.query('SELECT consumed FROM h2_mcp_tokens WHERE token_hash = ?', [digest(credential)]))[0]!;
+      const current = (await c.query('SELECT consumed, expires_at FROM h2_mcp_tokens WHERE token_hash = ?', [digest(credential)]))[0]!;
       if (Number(current.consumed)) {
         // Binding is verified above. Commit replay revocation before scope validation
-        // or throttling can exit, including after an earlier scope narrowing.
+        // or throttling can exit, including after an earlier scope narrowing. A
+        // consumed code is replay evidence for the whole life of its grant family
+        // (up to 30 days), long past the code's own 60-second deadline (#373).
         await c.query('UPDATE h2_mcp_grants SET revoked = 1 WHERE grant_id = ?', [String(grant.grant_id)]);
         return allowed ? new OAuthError('invalid_grant', 400, true) : throttled();
       }
       if (!allowed) return throttled();
+      // The first-exchange deadline is decided here, under the grant lock with
+      // the current clock: a fresh credential that waited on the lock past its
+      // deadline does not mint, and an expired one is never consumed (#373).
+      if (Number(current.expires_at) <= this.clock()) return new OAuthError('invalid_grant', 400, true);
       let selected: string[];
       try {
         selected = p.scope === undefined ? String(grant.scopes).split(' ') : scopes(p.scope);
