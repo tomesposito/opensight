@@ -259,6 +259,31 @@ test('anomaly retention is bounded to the count, the displayed items and referen
   // A position past the last match still fails closed, never silently empty.
   const outOfRange = { ...computations, customNarrative: { narrative: '{both.items[1000].value}' } };
   assert.throws(() => insightNarrative(rows, { category: time, measures: [measure], computations: outOfRange }), error('INSIGHT_CUSTOM_NARRATIVE_REFERENCE'));
+  // Retention is observed, not inferred from the rendered text: building a
+  // formatted item record formats its period label (one toISOString call),
+  // while the chronological preparation over the same rows costs the same
+  // for every template — so label-count differences between templates on
+  // identical rows count exactly the item records materialized. Against
+  // the pre-#365 code, which formatted all 1,000 matches for any template,
+  // every difference below is 0 and this test fails.
+  const countLabels = call => {
+    const original = Date.prototype.toISOString;
+    let count = 0;
+    Date.prototype.toISOString = function () { count++; return original.call(this); };
+    try { call(); } finally { Date.prototype.toISOString = original; }
+    return count;
+  };
+  const withTemplate = narrativeText => ({ category: time, measures: [measure], computations: { computations: [{ anomaly: { computationId: 'a' } }], customNarrative: { narrative: narrativeText } } });
+  const countOnly = countLabels(() => insightNarrative(rows, withTemplate('{a.itemsCount}')));
+  const oneRef = countLabels(() => insightNarrative(rows, withTemplate('{a.items[0].value}')));
+  const tenRefs = countLabels(() => insightNarrative(rows, withTemplate(Array.from({ length: 10 }, (_, i) => `{a.items[${i}].value}`).join(' '))));
+  assert.equal(oneRef - countOnly, 1, 'one referenced position materializes exactly one item record');
+  assert.equal(tenRefs - countOnly, 10, 'ten referenced positions materialize exactly ten item records');
+  // The default narrative retains exactly its five displayed items (five
+  // retained records plus the same five formatted for display) — never one
+  // record per match.
+  const displayed = countLabels(() => narrative(rows));
+  assert.equal(displayed - countOnly, 10, 'default narrative formats only the five displayed matches, twice over (retained record + prose)');
 });
 
 test('an admitted mixed narrative shares one preparation and matches the single computations (issue #364)', () => {

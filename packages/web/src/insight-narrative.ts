@@ -396,12 +396,18 @@ export function insightNarrative(rows: readonly InsightRow[], input: InsightInpu
         });
         parts = [text(heading)];
         if (!anomalies.length) parts.push(text('no anomalies detected'));
-        anomalies.slice(0, 5).forEach(({ date, n, deviation }, index) => {
-          const period = periodLabel(date, input.category!.dateGranularity!);
-          if (index) parts.push(text('; '));
-          parts.push(text(`${period} (`), value(n), text(`, unusually ${deviation > 0 ? 'high' : 'low'})`));
-        });
-        if (anomalies.length > 5) parts.push(text(`; and ${anomalies.length - 5} more`));
+        // The default prose is discarded when a custom template renders,
+        // so its display formatting is skipped entirely under a template
+        // (issue #365): no period labels are built for matches the
+        // template never references.
+        if (!template) {
+          anomalies.slice(0, 5).forEach(({ date, n, deviation }, index) => {
+            const period = periodLabel(date, input.category!.dateGranularity!);
+            if (index) parts.push(text('; '));
+            parts.push(text(`${period} (`), value(n), text(`, unusually ${deviation > 0 ? 'high' : 'low'})`));
+          });
+          if (anomalies.length > 5) parts.push(text(`; and ${anomalies.length - 5} more`));
+        }
         parts.push(text('.'));
       }
     } else if (request.kind === 'forecast') {
