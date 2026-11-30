@@ -235,6 +235,32 @@ test('anomaly budget counts only the computations a custom template executes (is
   assert.throws(() => insightNarrative(atCap, { category: time, measures: [measure], computations: { computations, customNarrative: { narrative: allReferenced } } }), error('INSIGHT_ANOMALY_WORK_EXCEEDED'));
 });
 
+test('anomaly retention is bounded to the count, the displayed items and referenced positions (issue #365)', () => {
+  // Every fifth point is a spike over a flat baseline: the median is 10 and
+  // the MAD is 0, so all 1,000 spikes are anomalies by the zero-spread rule.
+  const rows = rowsOf(Array.from({ length: 5_000 }, (_, i) => i % 5 === 4 ? 100 : 10));
+  const spikeDate = k => new Date(Date.UTC(2024, 0, 5 * k + 5)).toISOString().slice(0, 10);
+  // The default narrative still displays the first five and counts the rest.
+  const plain = narrative(rows);
+  assert.deepEqual(numbers(plain), [100, 100, 100, 100, 100]);
+  assert.match(plain.text, /; and 995 more\.$/);
+  assert.ok(plain.text.includes(`${spikeDate(4)} (100, unusually high)`));
+  assert.ok(!plain.text.includes(spikeDate(5)));
+  // A custom template reads the true count and any position it references,
+  // including positions far beyond the five the default narrative displays,
+  // across several computations sharing the series.
+  const computations = { computations: [
+    { anomaly: { computationId: 'high', anomalyDetection: { direction: 'HIGHER' } } },
+    { anomaly: { computationId: 'low', anomalyDetection: { direction: 'LOWER' } } },
+    { anomaly: { computationId: 'both' } },
+  ], customNarrative: { narrative: '{high.itemsCount} {low.itemsCount} {both.items[999].period} {both.items[999].value} {high.items[0].formattedValue}' } };
+  const custom = insightNarrative(rows, { category: time, measures: [measure], computations });
+  assert.equal(custom.text, `1000 0 ${spikeDate(999)} 100 100`);
+  // A position past the last match still fails closed, never silently empty.
+  const outOfRange = { ...computations, customNarrative: { narrative: '{both.items[1000].value}' } };
+  assert.throws(() => insightNarrative(rows, { category: time, measures: [measure], computations: outOfRange }), error('INSIGHT_CUSTOM_NARRATIVE_REFERENCE'));
+});
+
 test('an admitted mixed narrative shares one preparation and matches the single computations (issue #364)', () => {
   const rows = rowsOf([100, 150, 200, 250, 300, 350, 400, 1000]);
   const computations = [
