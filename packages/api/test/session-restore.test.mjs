@@ -223,3 +223,28 @@ test('Issue #371: rotation preserves the family, and a legacy NULL-family row st
   await assert.rejects(f.auth.verify(a3.token), denied);
   await assert.rejects(f.auth.restore(a3.refreshToken), denied);
 });
+
+test('Issue #371: bearer-only logout with the preceding (rotation-revoked) bearer still revokes the family', async t => {
+  const f = await authFixture(t);
+  const a = await f.login(), a2 = await f.auth.restore(a.refreshToken);
+  // a.token was revoked by the rotation itself; logout must not stop at
+  // that admission failure and falsely confirm while a2 stays valid.
+  await f.auth.logout(a.token);
+  await assert.rejects(f.auth.verify(a2.token), denied);
+  await assert.rejects(f.auth.restore(a2.refreshToken), denied);
+});
+
+test('Issue #371: the one-time legacy backfill groups a pre-family rotation pair under one family', async t => {
+  const f = await authFixture(t);
+  const { initializeAuth } = await import('../dist/auth-schema.js');
+  const a = await f.login(), a2 = await f.auth.restore(a.refreshToken);
+  // Recreate a pre-family database: drop the column, re-run initialization.
+  await rows(f, 'ALTER TABLE h2_refresh_tokens DROP COLUMN family_id');
+  await initializeAuth(f.db);
+  const stored = await rows(f, 'SELECT * FROM h2_refresh_tokens ORDER BY session_id');
+  assert.ok(stored.length >= 2 && stored.every(row => row.family_id === stored[0].session_id),
+    'every legacy row of the subject shares the earliest session id as family');
+  await f.auth.logoutBrowser(a.refreshToken);
+  await assert.rejects(f.auth.verify(a2.token), denied);
+  await assert.rejects(f.auth.restore(a2.refreshToken), denied);
+});

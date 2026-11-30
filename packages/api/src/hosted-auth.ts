@@ -315,10 +315,15 @@ export class HostedAuth {
    * revocation to catch; one that has not committed finds its presented row
    * revoked and fails closed. */
   private async revokeSessionFamily(c: SqlConnection, familyId: string): Promise<void> {
-    const members = await c.query('SELECT session_id FROM h2_refresh_tokens WHERE COALESCE(family_id, session_id) = ?', [familyId]);
+    // Refresh rows first: this update locks the very row a concurrent
+    // restore must compare-and-set before it may issue a replacement, so
+    // the rotation either committed before this statement (its replacement
+    // row is in the family and revoked here) or blocks and then fails its
+    // recheck. Sessions are revoked by subquery afterwards — never from a
+    // member list read earlier — so a replacement session committed while
+    // the refresh update waited is revoked too.
     await c.query('UPDATE h2_refresh_tokens SET revoked = 1 WHERE COALESCE(family_id, session_id) = ?', [familyId]);
-    for (const member of members)
-      await c.query('UPDATE h2_sessions SET revoked = 1 WHERE session_id = ?', [String(member.session_id)]);
+    await c.query('UPDATE h2_sessions SET revoked = 1 WHERE session_id IN (SELECT session_id FROM h2_refresh_tokens WHERE COALESCE(family_id, session_id) = ?)', [familyId]);
   }
   private async familyForSession(c: SqlConnection, sessionId: string): Promise<string | undefined> {
     const row = (await c.query('SELECT family_id, session_id FROM h2_refresh_tokens WHERE session_id = ?', [sessionId]))[0];
@@ -453,9 +458,19 @@ export class HostedAuth {
   }
   async logout(token: string): Promise<void> {
     await this.database.transaction(async c => {
-      const { session } = await this.session(c, token);
-      // Issue #371: a bearer belongs to a session family through its refresh
-      // row; revoking by family also denies a replacement pair a concurrent
+      // Issue #371: do not admit the session first. A rotation revokes the
+      // preceding bearer, so admission would deny exactly the stale-bearer
+      // logout that must still revoke the family (logoutBrowser swallows
+      // that 401 and would falsely confirm success). Authenticate the token
+      // by its signature and key instead, then resolve the stored session
+      // row whatever its revoked/expired state.
+      const parts = token.split('.');
+      if (parts.length !== 4 || parts[0] !== 'h2' || parts[1] !== this.config.keyId || !/^[A-Za-z0-9_-]{43}$/.test(parts[2]!) || !equal(parts[3]!, this.signature(parts.slice(0, 3).join('.')))) denied();
+      await this.key(c);
+      const session = (await c.query('SELECT * FROM h2_sessions WHERE session_id = ?', [digest(parts[2]!)]))[0];
+      if (!session) denied();
+      // A bearer belongs to a session family through its refresh row;
+      // revoking by family also denies a replacement pair a concurrent
       // rotation already issued. A session with no refresh row (never a
       // browser session) keeps the original session-scoped revocation.
       const familyId = await this.familyForSession(c, String(session.session_id));

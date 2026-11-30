@@ -183,6 +183,19 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
           baseline = baseline.map(row => ({ notified_at: null, notify_claim_token: null, notify_claim_expires_at: null, ...row }));
         }
         if (table === 'analytics_events' && upgraded) baseline = baseline.map(row => ({ delivered_at: null, quarantine_reason: null, ...row }));
+        // Issue #371: the family_id column addition backfills legacy refresh
+        // rows with their subject's earliest session id (see auth-schema);
+        // normalize the snapshot baseline to that same value so a populated
+        // pre-family database is preserved, not rejected.
+        if (table === 'h2_refresh_tokens' && upgraded) {
+          const subjectOf = new Map(snapshot.tables.h2_sessions!.map(row => [String(row.session_id), String(row.subject)]));
+          const familyOf = new Map<string, string>();
+          for (const row of baseline) {
+            const subject = subjectOf.get(String(row.session_id));
+            if (subject && (!familyOf.has(subject) || String(row.session_id) < familyOf.get(subject)!)) familyOf.set(subject, String(row.session_id));
+          }
+          baseline = baseline.map(row => ({ family_id: familyOf.get(subjectOf.get(String(row.session_id)) ?? '') ?? null, ...row }));
+        }
         if (table === 'h7_deliveries' && upgraded) baseline = baseline.map(row => ({ total_attempts: row.attempts!, retry_sequences: 0, ...row }));
         if (fingerprint(await c.query(`SELECT * FROM ${table} LIMIT 100001`)) !== fingerprint(baseline)) denied('MIGRATION_PRESERVATION_FAILED');
       }
