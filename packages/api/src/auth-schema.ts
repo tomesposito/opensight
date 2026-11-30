@@ -30,7 +30,7 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
         revoked INTEGER NOT NULL DEFAULT 0, FOREIGN KEY (subject, tenant_id) REFERENCES h2_memberships(subject, tenant_id))`,
       `CREATE TABLE IF NOT EXISTS h2_refresh_tokens (
         token_hash TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES h2_sessions(session_id) ON DELETE CASCADE,
-        tenant_id TEXT NOT NULL, expires_at BIGINT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)`,
+        tenant_id TEXT NOT NULL, expires_at BIGINT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, family_id TEXT)`,
       `CREATE TABLE IF NOT EXISTS h2_attempts (bucket TEXT PRIMARY KEY, window_start BIGINT NOT NULL, attempts INTEGER NOT NULL)`,
       `CREATE TABLE IF NOT EXISTS h2_onboarding (operation_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL, tenant_id TEXT NOT NULL,
         invitation_id TEXT NOT NULL REFERENCES h2_invitations(invitation_id))`,
@@ -39,6 +39,31 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
         expires_at BIGINT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)`,
       `CREATE TABLE IF NOT EXISTS h2_requests (operation_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL)`
     ]) await c.query(sql);
+    // Issue #371: refresh rows minted before session families existed carry
+    // a NULL family_id until the one-time backfill below groups them; any
+    // row that still reads NULL is treated as its own family
+    // (COALESCE(family_id, session_id)), so a pre-upgrade cookie stays
+    // revocable by the logout that presents it.
+    const refreshColumns = await c.query(dialect === 'postgres'
+      ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'h2_refresh_tokens'"
+      : 'PRAGMA table_info(h2_refresh_tokens)');
+    if (!refreshColumns.some(row => row.name === 'family_id')) {
+      await c.query('ALTER TABLE h2_refresh_tokens ADD COLUMN family_id TEXT');
+      // One-time legacy backfill: a rotation pair created before families
+      // existed has no stored link between its two rows, so the per-row
+      // fallback would split it and logout with the preceding cookie would
+      // still miss the replacement. Group every pre-family row of a subject
+      // under that subject's earliest session id. This deliberately
+      // over-revokes for legacy rows only (independent pre-upgrade sign-ins
+      // of the same person merge; the cost is signing in again) rather than
+      // leaving a live credential behind after a confirmed logout. Rows
+      // minted after this migration always carry an explicit family.
+      await c.query(`UPDATE h2_refresh_tokens SET family_id = (
+        SELECT MIN(peer.session_id) FROM h2_refresh_tokens peer
+        JOIN h2_sessions peer_session ON peer_session.session_id = peer.session_id
+        JOIN h2_sessions own_session ON own_session.session_id = h2_refresh_tokens.session_id
+        WHERE peer_session.subject = own_session.subject) WHERE family_id IS NULL`);
+    }
     await initializeMcp(c);
   });
   await initializeJobs(database, dialect);

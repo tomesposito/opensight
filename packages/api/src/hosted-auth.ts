@@ -292,12 +292,42 @@ export class HostedAuth {
         expiresAt, this.config.keyId, Number(membership.version), Number(membership.authorization), Number(membership.policy), Number(membership.configuration)]);
     return { token: `${prefix}.${this.signature(prefix)}`, expiresAt, tenantId };
   }
-  private async issueBrowserSession(c: SqlConnection, membership: SqlRow, expiresAtLimit: number): Promise<BrowserSession> {
+  /**
+   * Issue #371: every browser sign-in owns a stable session family. Rotation
+   * (restore, workspace switch) inherits the family; a fresh sign-in mints a
+   * new one. Logout revokes by family, so a replacement credential issued by
+   * a rotation that committed first cannot outlive the confirmed logout.
+   * Rows minted before families existed have family_id NULL and are their
+   * own family (see familyOf).
+   */
+  private familyOf(row: SqlRow): string { return String(row.family_id ?? row.session_id); }
+  private async issueBrowserSession(c: SqlConnection, membership: SqlRow, expiresAtLimit: number, familyId?: string): Promise<BrowserSession> {
     const session = await this.issue(c, membership, expiresAtLimit);
     const refreshToken = randomBytes(32).toString('base64url');
-    await c.query('INSERT INTO h2_refresh_tokens (token_hash, session_id, tenant_id, expires_at, revoked) VALUES (?,?,?,?,0)',
-      [digest(refreshToken), digest(session.token.split('.')[2]!), session.tenantId, session.expiresAt]);
+    await c.query('INSERT INTO h2_refresh_tokens (token_hash, session_id, tenant_id, expires_at, revoked, family_id) VALUES (?,?,?,?,0,?)',
+      [digest(refreshToken), digest(session.token.split('.')[2]!), session.tenantId, session.expiresAt, familyId ?? randomBytes(32).toString('base64url')]);
     return { ...session, refreshToken };
+  }
+  /** Revoke every session and refresh credential in one sign-in family. The
+   * refresh-row updates take the same row locks rotation's compare-and-set
+   * takes, so rotation and revocation serialize against the family: a
+   * rotation that committed first leaves its new row in the family for this
+   * revocation to catch; one that has not committed finds its presented row
+   * revoked and fails closed. */
+  private async revokeSessionFamily(c: SqlConnection, familyId: string): Promise<void> {
+    // Refresh rows first: this update locks the very row a concurrent
+    // restore must compare-and-set before it may issue a replacement, so
+    // the rotation either committed before this statement (its replacement
+    // row is in the family and revoked here) or blocks and then fails its
+    // recheck. Sessions are revoked by subquery afterwards — never from a
+    // member list read earlier — so a replacement session committed while
+    // the refresh update waited is revoked too.
+    await c.query('UPDATE h2_refresh_tokens SET revoked = 1 WHERE COALESCE(family_id, session_id) = ?', [familyId]);
+    await c.query('UPDATE h2_sessions SET revoked = 1 WHERE session_id IN (SELECT session_id FROM h2_refresh_tokens WHERE COALESCE(family_id, session_id) = ?)', [familyId]);
+  }
+  private async familyForSession(c: SqlConnection, sessionId: string): Promise<string | undefined> {
+    const row = (await c.query('SELECT family_id, session_id FROM h2_refresh_tokens WHERE session_id = ?', [sessionId]))[0];
+    return row ? this.familyOf(row) : undefined;
   }
   private async session(c: SqlConnection, token: string): Promise<{ session: SqlRow; membership: SqlRow }> {
     const parts = token.split('.');
@@ -331,7 +361,7 @@ export class HostedAuth {
       if (refresh.tenant_id !== session.tenant_id) denied();
       const consumed = await c.query('UPDATE h2_refresh_tokens SET revoked = 1 WHERE token_hash = ? AND revoked = 0 AND expires_at > ? RETURNING token_hash', [hash, this.clock()]);
       if (!consumed.length) denied();
-      const result = await this.issueBrowserSession(c, membership, Math.min(Number(refresh.expires_at), Number(session.expires_at)));
+      const result = await this.issueBrowserSession(c, membership, Math.min(Number(refresh.expires_at), Number(session.expires_at)), this.familyOf(refresh));
       await c.query('UPDATE h2_sessions SET revoked = 1 WHERE session_id = ?', [String(session.session_id)]);
       await c.query('UPDATE h2_refresh_tokens SET revoked = 1 WHERE session_id = ?', [String(session.session_id)]);
       return result;
@@ -400,7 +430,7 @@ export class HostedAuth {
     return this.database.transaction(async c => {
       const { session } = await this.session(c, token);
       const membership = await this.membership(c, String(session.subject), tenantId);
-      const result = await this.issueBrowserSession(c, membership, Number(session.expires_at));
+      const result = await this.issueBrowserSession(c, membership, Number(session.expires_at), await this.familyForSession(c, String(session.session_id)));
       await c.query('UPDATE h2_sessions SET revoked = 1 WHERE session_id = ?', [String(session.session_id)]);
       await c.query('UPDATE h2_refresh_tokens SET revoked = 1 WHERE session_id = ?', [String(session.session_id)]);
       return result;
@@ -418,14 +448,33 @@ export class HostedAuth {
       if (!refresh) return;
       // Same tenant -> session -> refresh lock order as restore. No active-state
       // admission is needed to remove authority, including already expired rows.
+      // Issue #371: revoke the whole session family, not just the presented
+      // row's session — a restore that committed first replaced this cookie
+      // with a new session/refresh pair in the same family, and a confirmed
+      // logout must deny those replacement credentials too.
       await c.query('UPDATE h1_tenants SET version = version WHERE tenant_id = ?', [String(refresh.tenant_id)]);
-      await c.query('UPDATE h2_sessions SET revoked = 1 WHERE session_id = ?', [String(refresh.session_id)]);
-      await c.query('UPDATE h2_refresh_tokens SET revoked = 1 WHERE session_id = ?', [String(refresh.session_id)]);
+      await this.revokeSessionFamily(c, this.familyOf(refresh));
     });
   }
   async logout(token: string): Promise<void> {
     await this.database.transaction(async c => {
-      const { session } = await this.session(c, token);
+      // Issue #371: do not admit the session first. A rotation revokes the
+      // preceding bearer, so admission would deny exactly the stale-bearer
+      // logout that must still revoke the family (logoutBrowser swallows
+      // that 401 and would falsely confirm success). Authenticate the token
+      // by its signature and key instead, then resolve the stored session
+      // row whatever its revoked/expired state.
+      const parts = token.split('.');
+      if (parts.length !== 4 || parts[0] !== 'h2' || parts[1] !== this.config.keyId || !/^[A-Za-z0-9_-]{43}$/.test(parts[2]!) || !equal(parts[3]!, this.signature(parts.slice(0, 3).join('.')))) denied();
+      await this.key(c);
+      const session = (await c.query('SELECT * FROM h2_sessions WHERE session_id = ?', [digest(parts[2]!)]))[0];
+      if (!session) denied();
+      // A bearer belongs to a session family through its refresh row;
+      // revoking by family also denies a replacement pair a concurrent
+      // rotation already issued. A session with no refresh row (never a
+      // browser session) keeps the original session-scoped revocation.
+      const familyId = await this.familyForSession(c, String(session.session_id));
+      if (familyId) { await this.revokeSessionFamily(c, familyId); return; }
       await c.query('UPDATE h2_sessions SET revoked = 1 WHERE session_id = ?', [String(session.session_id)]);
       await c.query('UPDATE h2_refresh_tokens SET revoked = 1 WHERE session_id = ?', [String(session.session_id)]);
     });
