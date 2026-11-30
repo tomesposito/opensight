@@ -4,10 +4,18 @@ import type { HostedAuth } from '../hosted-auth.js';
 import { dispatchRuntimeRequest } from '../runtime-http-bridge.js';
 import { MetadataError } from '../metadata-db.js';
 import { send } from '../automation-routes.js';
+import { serverlessV1Methods } from '../v1-route-contract.js';
 import { applyMcpGatewayBudget, isResultDescriptor, mcpResultBytes, mcpResultSizeError } from './results.js';
 
+function supportsInvocationTool(method: string, pathTemplate: string): boolean {
+  const path = pathTemplate.replaceAll('{version}', '1').replaceAll('{principalType}', 'user').replace(/\{[^}]+\}/g, 'x');
+  return serverlessV1Methods(path)?.includes(method) === true;
+}
+
 /** Only the generated v1 request crosses this in-process bridge; no network fetch or identity headers. */
-export async function serveMcp(request: IncomingMessage, response: ServerResponse, server: Server, auth: HostedAuth, origin: string, signal?: AbortSignal): Promise<void> {
+export async function serveMcp(request: IncomingMessage, response: ServerResponse, server: Server, auth: HostedAuth, origin: string,
+  invocation?: { signal: AbortSignal; durable: boolean }): Promise<void> {
+  const signal = invocation?.signal;
   let token: string, scopes: string[];
   try { token = auth.bearer(request); scopes = (await auth.mcpAccess(token)).scopes; }
   catch {
@@ -34,6 +42,7 @@ export async function serveMcp(request: IncomingMessage, response: ServerRespons
     const result = await handleMcpHttp(new Request(`${origin}/api/mcp`, { method: request.method, headers,
       ...(!['GET', 'HEAD'].includes(request.method ?? 'GET') ? { body: requestBody } : {}), signal: controller.signal }), {
       baseUrl: `${origin}/api/v1`, scopes, credentials: { accessToken: async () => token, invalidate() {}, containsSecret: value => value.includes(token) },
+      ...(invocation && { supported: invocation.durable ? supportsInvocationTool : () => false }),
       fetch: async (input, init) => {
         const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);
         if (url.origin !== origin || !url.pathname.startsWith('/api/v1/') || url.search || url.hash) throw new MetadataError('MCP_ROUTE_INVALID', 403);
