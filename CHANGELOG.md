@@ -116,6 +116,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- MCP token and revocation requests now have their rate-limit budget enforced before any shared authentication lock is taken (#374): the token endpoint establishes client, credential, and PKCE binding with plain lookups and charges the bound or unbound budget first, so traffic already over its limit is refused with 429 without touching the signing-key, tenant, or grant locks, and an exhausted global budget no longer creates new per-peer limiter buckets. Verified replays and dead grants are still decided under the lock, so replay revocation keeps working over an exhausted budget (#373).
+
 - Replaying an already-exchanged MCP authorization code now revokes the connection it minted even after the code's 60-second exchange window has passed, for the whole life of the grant — but only once the client, redirect URI, and PKCE verifier all check out, so an unverified replay claim cannot kill a live connection (#373).
 
 - OAuth revocation now accepts only access and refresh credentials (#372): the revocation lookup previously matched any credential hash belonging to the public client, so presenting an authorization code — fresh, consumed, or expired — revoked the whole MCP connection without the PKCE verifier required at exchange. A code is now treated like an unknown token and leaves the connection intact.
