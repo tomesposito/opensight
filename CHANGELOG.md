@@ -112,6 +112,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 - Forecast work-bound regressions now assert the work itself (#298): `computeForecast` can report the grid tier selected, the filter runs and steps performed, and the seasonal ring-buffer writes via a `ForecastWorkStats` out-parameter, and the tests pin exact counts at the step-budget thresholds — a regression to the unconditional full grid (issue #262) or to the O(season-length) seasonal rotation now fails on counts instead of passing on output shape alone. No forecast results change.
 
+- Forecast work-bound regressions now also count seasonal element accesses through the state array itself (#368): the ring-buffer write counter records one logical update per step regardless of how the step is implemented, so `ForecastWorkStats` now additionally reports every seasonal-state element read and write (counted by an instrumented array wrapper), and the tests pin the exact total and a constant per-update bound — a whole-season copy or scan hidden inside one step now fails on counts even though the logical update count is unchanged. No forecast results change.
+
 ### Security
 
 - MCP credential replay now revokes the whole connection even when an earlier refresh narrowed its scopes; client and PKCE binding remain required before revocation (#332).

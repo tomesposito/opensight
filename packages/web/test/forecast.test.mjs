@@ -192,7 +192,15 @@ test('work bound: maximum-seasonality workload (m=366, n=732) forecasts seasonal
   // Seasonal updates are exactly one ring-buffer write per seasonal
   // step (5,103 x 366) — the old O(m) rotation would have copied 366
   // elements per step here (~683M element copies for the same search).
-  assert.deepEqual(work, { tierIndex: 0, fitsRun: 5616, filterSteps: 2242701, seasonalUpdates: 1867698 });
+  assert.deepEqual(work, { tierIndex: 0, fitsRun: 5616, filterSteps: 2242701, seasonalUpdates: 1867698, seasonalElementAccesses: 11206188 });
+  // Issue #368: the element-access count is asserted independently of the
+  // logical update count. 11,206,188 = 5,103 seasonal runs x 3n accesses
+  // (m to build the state, m for the initial scan, 3 per step, m to
+  // materialize it) — 6 accesses per logical update at m=366. A
+  // whole-season copy or scan inside a step would cost ~m accesses per
+  // update (~366 here) and fail this bound even though seasonalUpdates
+  // itself would still read exactly one per step.
+  assert.ok(work.seasonalElementAccesses <= 6 * work.seasonalUpdates, 'per-update element cost is a small constant, not O(m)');
   assert.equal(r.fitted.length, 732);
   assert.ok(Number.isFinite(r.sigma));
   for (const p of r.future) {
@@ -222,7 +230,7 @@ test('work bound: a very long seasonal series still forecasts under the coarsene
   // inside the 5M budget. The unconditional full grid this replaces
   // would run 5,616 fits and ~110M steps on this fixture — a regression
   // to it fails these counts, not just a wall-clock hope.
-  assert.deepEqual(work, { tierIndex: 3, fitsRun: 90, filterSteps: 1775820, seasonalUpdates: 1295844 });
+  assert.deepEqual(work, { tierIndex: 3, fitsRun: 90, filterSteps: 1775820, seasonalUpdates: 1295844, seasonalElementAccesses: 3960000 });
   assert.ok(work.filterSteps <= MAX_FORECAST_GRID_STEPS);
 });
 
@@ -259,5 +267,31 @@ test('work bound: a short series performs exactly the full-grid work', () => {
   const work = {};
   const r = computeForecast(trendSeries, 'MONTH', cfg, work);
   assert.ok(r);
-  assert.deepEqual(work, { tierIndex: 0, fitsRun: 513, filterSteps: 5643, seasonalUpdates: 0 });
+  assert.deepEqual(work, { tierIndex: 0, fitsRun: 513, filterSteps: 5643, seasonalUpdates: 0, seasonalElementAccesses: 0 });
+});
+
+test('work bound: seasonal element accesses are counted through the state array, not by logical updates', () => {
+  // Issue #368. seasonalUpdates is incremented once per seasonal step by
+  // the filter itself, so it cannot distinguish a constant-time ring
+  // update from one that copies or scans the whole season (m elements)
+  // inside the step. seasonalElementAccesses is counted by the state
+  // array itself — every element read/write through it, however the
+  // step is written — so the two counters disagree exactly when a step
+  // stops being O(1).
+  // Small season (m=12, n=48): the full grid runs 5,103 seasonal fits,
+  // each performing 36 steps and 3n = 144 element accesses (m to build,
+  // m initial scan, 3 per step, m to materialize).
+  const y = Array.from({ length: 48 }, (_, i) => 50 + 20 * Math.sin(2 * Math.PI * i / 12) + i * 0.5);
+  const work = {};
+  const r = computeForecast(y, 'MONTH', { ...cfg, seasonality: 12 }, work);
+  assert.ok(r);
+  assert.equal(r.seasonalApplied, true);
+  assert.equal(work.seasonalUpdates, 183708);
+  assert.equal(work.seasonalElementAccesses, 5103 * 3 * 48);
+  // Per logical update the element cost is 3n/(n-m) = 4 here and 6 in
+  // the m=366 fixture above: a small constant set by the run's shape,
+  // not by the season length. A copy-per-step implementation would pay
+  // ~m per update — 12 here, 366 there — and fail both this ratio and
+  // the exact count.
+  assert.ok(work.seasonalElementAccesses <= 4 * work.seasonalUpdates, 'per-update element cost does not scale with season length');
 });
