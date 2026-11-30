@@ -7,7 +7,7 @@ import { createHostedApiServer } from '../dist/hosted-server.js';
 import { dispatchRuntimeRequest } from '../dist/runtime-http-bridge.js';
 import { handleMcpHttp, mcpScopes } from '../../mcp-server/dist/http.js';
 import { serverlessDataPath, serverlessResultPublisher } from '../dist/serverless-application.js';
-import { applyMcpGatewayBudget, mcpGatewayBodyBytes, mcpResultBytes } from '../dist/mcp/results.js';
+import { applyMcpGatewayBudget, mcpGatewayFits, mcpResultBytes } from '../dist/mcp/results.js';
 import { budgetConfig } from './budget-helpers.mjs';
 import { serving } from './v1-helpers.mjs';
 import { migrateRuntime } from '../dist/runtime-migration.js';
@@ -198,15 +198,33 @@ test('MCP gateway budget measures base64 binary results on their final represent
     return { request: Buffer.from(JSON.stringify(request)), body: Buffer.from(await response.arrayBuffer()) };
   };
   const over = await call(800 * 1024);
-  assert.ok(over.body.length > mcpGatewayBodyBytes, String(over.body.length));
+  assert.equal(mcpGatewayFits(over.body.length, {}), false, String(over.body.length));
   const budgeted = applyMcpGatewayBudget(over.request, over.body);
   assert.equal(budgeted.replaced, true);
   const parsed = JSON.parse(budgeted.body.toString('utf8'));
   assert.equal(parsed.id, 7); assertSizeError(parsed.result);
   const fits = await call(400 * 1024);
-  assert.ok(fits.body.length <= mcpGatewayBodyBytes, String(fits.body.length));
+  assert.equal(mcpGatewayFits(fits.body.length, {}), true, String(fits.body.length));
   assert.deepEqual(applyMcpGatewayBudget(fits.request, fits.body), { body: fits.body, replaced: false });
   // Non-result and unidentified bodies are never rewritten.
   const notification = Buffer.from(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
   assert.equal(applyMcpGatewayBudget(notification, over.body).replaced, false);
+});
+
+test('MCP gateway budget only rewrites the identified result for this request (#375)', async () => {
+  const request = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'list_datasets', arguments: {} } }));
+  const oversize = (id, meta) => Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...(id === undefined ? {} : { id }),
+    result: { structuredContent: { pad: 'x'.repeat(2 * 1024 * 1024) }, content: [], ...(meta ? { _meta: meta } : {}) } }));
+  // The original result's response headers survive in the replacement _meta.
+  const replaced = applyMcpGatewayBudget(request, oversize(9, { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  assert.equal(replaced.replaced, true);
+  const parsed = JSON.parse(replaced.body.toString('utf8'));
+  assert.equal(parsed.id, 9); assertSizeError(parsed.result);
+  assert.deepEqual(parsed.result._meta.headers, { 'Content-Type': 'application/json' });
+  // A BOM-prefixed request body still yields its request ID.
+  const bom = applyMcpGatewayBudget(Buffer.concat([Buffer.from('\uFEFF'), request]), oversize(9));
+  assert.equal(bom.replaced, true); assert.equal(JSON.parse(bom.body.toString('utf8')).id, 9);
+  // A response for a different ID, or with no ID, is not this request's result.
+  assert.equal(applyMcpGatewayBudget(request, oversize(8)).replaced, false);
+  assert.equal(applyMcpGatewayBudget(request, oversize(undefined)).replaced, false);
 });

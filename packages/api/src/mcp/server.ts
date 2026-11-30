@@ -58,7 +58,10 @@ export async function serveMcp(request: IncomingMessage, response: ServerRespons
     // Budget the final serialized JSON-RPC representation against the gateway
     // encoding limits (#375): an oversize tool result becomes the documented
     // MCP_RESULT_TOO_LARGE response here, not a transport-level 413 later.
-    const budgeted = applyMcpGatewayBudget(requestBody, Buffer.from(await result.arrayBuffer()));
+    const responseHeaders: Record<string, string> = {};
+    result.headers.forEach((value, name) => { responseHeaders[name] = value; });
+    responseHeaders['cache-control'] = 'no-store';
+    const budgeted = applyMcpGatewayBudget(requestBody, Buffer.from(await result.arrayBuffer()), responseHeaders);
     result.headers.forEach((value, name) => { if (!budgeted.replaced || name !== 'content-length') response.setHeader(name, value); });
     response.setHeader('Cache-Control', 'no-store'); response.statusCode = budgeted.replaced ? 200 : result.status; response.end(budgeted.body);
   } finally { signal?.removeEventListener('abort', abort); request.off('aborted', abort); response.off('close', closed); }
