@@ -11,9 +11,13 @@ import { InvocationAws } from '../dist/runtime-aws.js';
 import { event, context, payload } from './runtime-helpers.mjs';
 import { adaptGatewayRequest } from '../dist/runtime-ingress.js';
 import { serverlessV1Methods } from '../dist/v1-route-contract.js';
+import { hostedConfig } from '../dist/hosted-config.js';
+import { HostedAuth } from '../dist/hosted-auth.js';
+import { digest } from '../dist/auth-crypto.js';
+import { mcpScopes } from '@opensight/mcp-server/http';
 import { runtimeEnv } from './runtime-helpers.mjs';
 import { SQSClient } from '@aws-sdk/client-sqs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 const awsEnv = {
   AWS_REGION: 'us-east-1', AWS_ACCESS_KEY_ID: 'synthetic', AWS_SECRET_ACCESS_KEY: 'synthetic', AWS_SESSION_TOKEN: 'synthetic',
@@ -36,20 +40,62 @@ async function fixture(t, overrides = {}) {
   const queries = [];
   const db = { dialect: 'sqlite', durable: true, transaction: (work, scope) => f.db.transaction(c => work({ query: (sql, values) => { queries.push(sql); return c.query(sql, values); } }), scope), close: async () => {} };
   const runtime = createRuntime(() => env, { databases: () => ({ membership: db, tenant: db }), readiness: async () => {},
-    application: async (db, scope, env) => createHostedApiServer({ env, membershipDatabase: db.membership, tenantDatabase: db.tenant,
+    application: env.OPENSIGHT_SERVERLESS_DATA === 'durable' ? undefined : async (db, scope, env) => createHostedApiServer({ env, membershipDatabase: db.membership, tenantDatabase: db.tenant,
       security: { authenticate: async req => ['one', 'two'].includes(req.headers.authorization) ? { namespaceId: req.headers.authorization, userId: 'admin' } : undefined },
       invocation: { signal: scope.signal, ...(env.OPENSIGHT_AI_MANAGED ? { usage: await serverlessUsage(db.membership, 'test') } : {}), compose: (metadata, budgets, auth, meter, analytics) => serverlessAdapters(db.membership, metadata, budgets, new InvocationAws(scope, env), env, auth, analytics, meter) } }) });
   const code = (await readFile(new URL('../../../ops/serverless/edge-viewer.js', import.meta.url), 'utf8'))
     .replaceAll('__OPENSIGHT_HOST__', JSON.stringify('opensight.example')).replaceAll('__OPENSIGHT_ORIGIN__', JSON.stringify('https://opensight.example'));
   const sandbox = vm.createContext({ Buffer }); vm.runInContext(code, sandbox);
   async function call(path, method = 'GET', body, headers = {}) {
-    const e = event('/api' + path, method, body); Object.assign(e.headers, headers);
+    const e = event(path === '/api/mcp' ? path : '/api' + path, method, body); Object.assign(e.headers, headers);
     const edge = sandbox.handler({ viewer: { ip: '192.0.2.1' }, request: { method, uri: e.rawPath, querystring: {}, headers: { host: { value: 'opensight.example' } } } });
     assert.equal(edge.statusCode, undefined, `edge rejected ${method} ${path}`);
     const result = await runtime.lambda(e, context); return { status: result.statusCode, headers: result.headers, body: payload(result) };
   }
   return { ...f, env, call, queries, queued };
 }
+
+test('#376 invocation MCP discovers supported tools and queries the same prepared dataset as v1', async t => {
+  const f = await fixture(t, { OPENSIGHT_SERVERLESS_DATA: 'durable' });
+  // Seed an active delegation for the fixture's existing member. Every gateway
+  // invocation verifies it with the production builtin auth and v1 scope fence.
+  const config = hostedConfig(f.env), { tenantId, namespaceId, userId } = f.contexts[0];
+  await HostedAuth.create(f.db, config);
+  const token = 'mcp_a_' + randomBytes(32).toString('base64url'), scopes = mcpScopes.join(' ');
+  const binding = { tenantId, namespaceId, userId, subject: namespaceId, membershipVersion: 1,
+    origin: config.origin, issuer: config.issuer, audience: config.audience, keyId: config.keyId };
+  const now = Date.now(), expires = now + 3600000;
+  await f.db.transaction(async c => {
+    await c.query("INSERT INTO h2_mcp_clients VALUES ('client','Connector','[]',?,?)", [scopes, now]);
+    await c.query("INSERT INTO h2_mcp_grants VALUES ('grant',?,?,'client',?,?,?,?,0)", [tenantId, namespaceId, JSON.stringify(binding), scopes, now, expires]);
+    await c.query("INSERT INTO h2_mcp_tokens VALUES (?,?,'grant','access','{}',?,0)", [digest(token), tenantId, expires]);
+  });
+  const auth = { authorization: `Bearer ${token}` };
+  const path = '/api/v1/datasets/sales';
+  const dataset = { name: 'Sales', expectedVersion: 0, pipeline: { version: 1, input: f.uploaded[0].id, steps: [] } };
+  const save = () => f.call(path, 'PUT', dataset, { ...auth, 'idempotency-key': 'save' });
+  const saved = await save(); assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const retried = await save(); assert.equal(retried.headers['idempotent-replayed'], 'true'); assert.deepEqual(retried.body, saved.body);
+  const list = await f.call('/api/v1/datasets', 'GET', undefined, auth);
+  assert.equal(list.status, 200, JSON.stringify(list.body)); assert.deepEqual(list.body.items.map(d => d.id), ['sales']);
+  const query = { dimensions: [{ fieldId: 'region', columnName: 'region' }], measures: [{ fieldId: 'total', columnName: 'amount', aggregation: 'SUM' }], filters: [] };
+  const run = () => f.call(path + '/query', 'POST', query, { ...auth, 'idempotency-key': 'query' });
+  const direct = await run(); assert.equal(direct.status, 200, JSON.stringify(direct.body));
+  assert.deepEqual(direct.body.rows, [{ region: 'east', total: 40 }, { region: 'west', total: 20 }]);
+  const replay = await run(); assert.equal(replay.headers['idempotent-replayed'], 'true'); assert.deepEqual(replay.body, direct.body);
+
+  const rpc = async (method, params = {}) => {
+    const result = await f.call('/api/mcp', 'POST', { jsonrpc: '2.0', id: 1, method, params }, { ...auth, accept: 'application/json, text/event-stream' });
+    assert.equal(result.status, 200, JSON.stringify(result.body)); assert.ok(result.body.result, JSON.stringify(result.body)); return result.body.result;
+  };
+  const names = (await rpc('tools/list')).tools.map(tool => tool.name);
+  for (const name of ['list_datasets', 'run_dataset_query', 'describe_dashboard_version', 'get_dashboard_share']) assert.ok(names.includes(name), name);
+  for (const name of ['list_sources', 'list_folders', 'describe_source']) assert.ok(!names.includes(name), name);
+  const result = await rpc('tools/call', { name: 'run_dataset_query', arguments: { id: 'sales', query } });
+  assert.deepEqual(result.structuredContent.rows, direct.body.rows);
+  const denied = await rpc('tools/call', { name: 'list_sources', arguments: {} });
+  assert.equal(denied.isError, true); assert.equal(denied.structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
+});
 test('D-86 generated edge, gateway and real invocation composition support save, publish, list, share and replay', async t => {
   const f = await fixture(t);
   const saved = await f.call('/api/v1/analyses', 'POST', draft('draft'), { 'idempotency-key': 'save' });
@@ -98,14 +144,20 @@ test('D-86 concurrent publishes and revoked access cannot reuse a receipt unsafe
   assert.equal((await call()).status, 403);
 });
 test('D-86 route and method grammar stays closed outside the tested authoring slice', () => {
-  for (const path of ['/api/v1/analyses', '/api/v1/analyses/a', '/api/v1/analyses/a/publish', '/api/v1/dashboards', '/api/v1/dashboards/a/versions/1', '/api/v1/dashboards/a/versions/1/visuals/v/query', '/api/v1/dashboards/a/shares/user/u', '/api/v1/dashboards/a/exports']) {
+  const datasets = {
+    '/api/v1/datasets': ['GET'], '/api/v1/datasets/a': ['GET', 'PUT', 'DELETE'],
+    '/api/v1/datasets/a/lineage': ['GET'], '/api/v1/datasets/a/refresh-status': ['GET'],
+    '/api/v1/datasets/a/query': ['POST'], '/api/v1/datasets/a/refresh': ['POST'],
+  };
+  for (const [path, methods] of Object.entries(datasets)) assert.deepEqual(serverlessV1Methods(path), methods, path);
+  for (const path of [...Object.keys(datasets), '/api/v1/analyses', '/api/v1/analyses/a', '/api/v1/analyses/a/publish', '/api/v1/dashboards', '/api/v1/dashboards/a/versions/1', '/api/v1/dashboards/a/versions/1/visuals/v/query', '/api/v1/dashboards/a/shares/user/u', '/api/v1/dashboards/a/exports']) {
     assert.equal(serverlessDataPath(path), true);
     for (const method of ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']) {
       if (serverlessV1Methods(path).includes(method)) assert.equal(adaptGatewayRequest(event('/api' + path, method), runtimeEnv()).path, path);
       else assert.throws(() => adaptGatewayRequest(event('/api' + path, method), runtimeEnv()));
     }
   }
-  for (const path of ['/api/v1/datasets', '/api/v1/sources', '/api/v1/assets', '/api/v1/folders', '/api/v1/analyses/a/unknown', '/api/v1/dashboards/a/versions/0', '/api/v1/host/tenants']) {
+  for (const path of ['/api/v1/datasets/a/unknown', '/api/v1/datasets/' + 'x'.repeat(129), '/api/v1/sources', '/api/v1/assets', '/api/v1/folders', '/api/v1/analyses/a/unknown', '/api/v1/dashboards/a/versions/0', '/api/v1/host/tenants']) {
     assert.equal(serverlessDataPath(path), false); assert.throws(() => adaptGatewayRequest(event('/api' + path), runtimeEnv()));
   }
   for (const [path, allowed] of [['/api/invitations', ['GET', 'POST']], ['/api/invitations/id', ['DELETE']]]) for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {

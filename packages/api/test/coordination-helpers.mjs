@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { h8Fixture, referenceEnv } from './h8-helpers.mjs';
 import { runtimeEnv } from './runtime-helpers.mjs';
 import { budgetConfig } from './budget-helpers.mjs';
@@ -14,7 +14,7 @@ export async function coordinationFixture(t, options = {}) {
   const env = { ...f.env, ...referenceEnv, ...runtimeEnv(), OPENSIGHT_REFERENCE: undefined,
     OPENSIGHT_NODE_LIMITS: JSON.stringify(budgets.node), OPENSIGHT_TENANT_LIMIT_DEFAULTS: JSON.stringify(budgets.defaults), OPENSIGHT_TENANT_LIMIT_OVERRIDES: JSON.stringify(budgets.tenants) };
   await migrateRuntime(f.db, env, 'sqlite');
-  const metadata = new TenantMetadata(f.db, f.db), sources = new HostedSources(metadata, randomBytes(32).toString('base64'), []);
+  const metadata = new TenantMetadata(f.db, f.db), sources = new HostedSources(metadata, env.OPENSIGHT_AUTH_ENCRYPTION_KEY, []);
   const contexts = [], uploaded = [];
   for (const namespaceId of ['one', 'two']) {
     const context = await metadata.authenticate(null, async () => ({ namespaceId, userId: 'admin' }));

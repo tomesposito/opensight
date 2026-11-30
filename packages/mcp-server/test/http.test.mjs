@@ -36,3 +36,16 @@ test('HTTP validates protocol and media types, rejects batches and unsupported m
   assert.equal((await handleMcpHttp(request(rpc('tools/list'), { 'MCP-Protocol-Version': 'bad' }), options)).status, 400);
   assert.equal((await handleMcpHttp(request([rpc('tools/list')]), options)).status, 400);
 });
+
+test('HTTP discovery intersects supported methods and path templates with OAuth scopes', async () => {
+  const supported = (method, path) => path === '/api/v1/datasets/{id}' && ['GET', 'PUT'].includes(method);
+  const discover = async scopes => {
+    const response = await handleMcpHttp(request(rpc('tools/list')), { ...options, scopes, supported });
+    return (await response.json()).result.tools.map(tool => tool.name);
+  };
+  assert.deepEqual(await discover(mcpScopes), ['describe_dataset', 'update_dataset']);
+  assert.deepEqual(await discover([mcpScopes[0]]), ['describe_dataset']);
+  const denied = await handleMcpHttp(request(rpc('tools/call', { name: 'list_sources' })), { ...options, supported });
+  assert.equal((await denied.json()).result.structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
+  assert.equal(mcpRouteAllowed('GET', '/api/v1/sources', mcpScopes), true);
+});
