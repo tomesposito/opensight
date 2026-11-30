@@ -36,9 +36,9 @@ test('metric routes: PII-shaped metric names stop discovery for current, publish
   // stored definition can carry one; discovery must stop it at egress.
   good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'legacy', dataset, definition: def } }), 201);
   good(await f.request('/api/v1/metrics/legacy/publish', { user: 'admin', method: 'POST', body: {}, headers: at(1) }));
-  good(await f.request('/api/v1/metrics/legacy', { method: 'PUT', body: { definition: { ...def, name: pii } }, headers: at(2) }));
+  good(await f.request('/api/v1/metrics/legacy', { user: 'admin', method: 'PUT', body: { definition: { ...def, name: pii } }, headers: at(2) }));
   good(await f.request('/api/v1/metrics/legacy/publish', { user: 'admin', method: 'POST', body: {}, headers: at(3) }));
-  good(await f.request('/api/v1/metrics/legacy', { method: 'PUT', body: { definition: def }, headers: at(4) }));
+  good(await f.request('/api/v1/metrics/legacy', { user: 'admin', method: 'PUT', body: { definition: def }, headers: at(4) }));
   // The editor's current view is clean, but the published definition (v4) is
   // PII-shaped: single get, list, versions and export all stop, with no echo.
   for (const [path, options] of [['/api/v1/metrics/legacy', {}], ['/api/v1/metrics/legacy', { user: 'reader' }], ['/api/v1/metrics', {}],
@@ -48,10 +48,10 @@ test('metric routes: PII-shaped metric names stop discovery for current, publish
     assert.equal(JSON.stringify(stop.body).includes('jane.doe'), false, path);
   }
   // A metric whose only definition is PII-named stops discovery from creation.
-  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'pii-name', dataset, definition: { ...def, name: pii, expression: 'sum({profit})' } } }), 201);
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'pii-name', dataset, definition: { ...def, name: 'other.person@example.com', expression: 'sum({profit})' } } }), 201);
   const stop = await f.request('/api/v1/metrics/pii-name');
   error(stop, 400, 'AI_FIELD_NAME_PII');
-  assert.equal(JSON.stringify(stop.body).includes('jane.doe'), false);
+  assert.equal(JSON.stringify(stop.body).includes('other.person'), false);
 });
 
 test('metric routes: legacy stored PII synonyms and PII dataset columns stop hosted discovery (#370)', async t => {
