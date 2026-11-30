@@ -636,6 +636,12 @@ function fieldWells(visual: Visual, binder: ExpressionBinder, columns: readonly 
         // an execution gate — the measure wells must be renderer-compatible
         // (SUM or governed metric bindings).
         assertRendererCompatibleMeasures();
+        // Issue #366: the renderer requires at least one table dimension
+        // (web compiler: table/pivot need dimensions.length >= 1), so a
+        // measure-only table admitted on its measure sort target would
+        // execute work the requested visual cannot display. Apply the
+        // same dimension requirement at this admission gate.
+        if (!dimensions.length) fail('UNSUPPORTED_FEATURE', wp, 'table requires at least one dimension');
       }
     }
   }

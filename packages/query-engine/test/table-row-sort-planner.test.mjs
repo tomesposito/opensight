@@ -56,7 +56,6 @@ const bindings = [
   { name: 'later date dimension', fieldId: 'date-id', groupBy: [dimension('region', 'group-id'), dateDimension()] },
   { name: 'primary measure', fieldId: 'primary-id', groupBy: [dimension('region', 'group-id')] },
   { name: 'calculated measure', fieldId: 'calculated-id', groupBy: [dimension('region', 'group-id')] },
-  { name: 'measure without dimensions', fieldId: 'primary-id', groupBy: [] },
 ];
 
 for (const dialect of dialects) {
@@ -100,6 +99,27 @@ for (const dialect of dialects) {
     }
   });
 }
+
+test('RowSort admission rejects a measure-only table the renderer cannot display (issue #366)', () => {
+  // Planner–renderer agreement: the web compiler requires at least one
+  // dimension for a table, so a table whose GroupBy is empty must not be
+  // admitted on a measure RowSort alone, for any dialect or direction.
+  for (const dialect of dialects) for (const direction of ['ASC', 'DESC', 'omitted']) for (const fieldId of ['primary-id', 'calculated-id']) {
+    const r = tableRequest();
+    wells(r).GroupBy = [];
+    // Without a RowSort admission the planner's wider native allowance still plans it.
+    assert.doesNotThrow(() => planVisual(r, { dialect }));
+    setSort(r, fieldId, direction);
+    const before = structuredClone(r);
+    assert.throws(() => planVisual(r, { dialect }), (error) => {
+      assert.equal(error.name, 'QueryEngineError');
+      assert.equal(error.code, 'UNSUPPORTED_FEATURE');
+      assert.ok(error.path.endsWith('.FieldWells'), error.path);
+      return true;
+    });
+    assert.deepEqual(r, before, 'rejected planning must not mutate the definition');
+  }
+});
 
 test('RowSort admission rejects renderer-incompatible field wells (issue #319)', () => {
   // An ordinary AVG calculated measure cannot render: the compiler accepts
