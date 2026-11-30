@@ -131,6 +131,17 @@ test('an authorization code cannot revoke its connection in any state (#372)', a
   assert.equal(await grantRevoked(), 0);
   assert.equal((await f.rpc(g.access_token, 'tools/list')).status, 200);
   assert.equal((await refresh(f, g)).status, 200);
+  // Expired, never-exchanged code: its grant stays active, and the response is
+  // indistinguishable from presenting a wholly unknown token.
+  const client2 = await f.register(), i2 = await f.interaction(client2);
+  const consent2 = await f.browser('/api/mcp/oauth/authorize', { id: i2.result.body.id, action: 'approve', scope: allScopes });
+  const staleCode = new URL(consent2.body.redirect).searchParams.get('code');
+  await f.db.transaction(c => c.query("UPDATE h2_mcp_tokens SET expires_at = 0 WHERE kind = 'code' AND consumed = 0"));
+  const codeResponse = await revoke(client2.client_id, staleCode);
+  const unknownResponse = await revoke(client2.client_id, randomBytes(32).toString('hex'));
+  assert.equal(codeResponse.status, 200);
+  assert.deepEqual(codeResponse.body, unknownResponse.body);
+  assert.equal(await grantRevoked(), 0);
 });
 test('expired codes/interactions, wrong browser sessions and removed members fail closed', async t => {
   const f = await mcpFixture(t), client = await f.register(), i = await f.interaction(client);
