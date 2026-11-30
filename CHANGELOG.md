@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Hosted MCP clients in invocation mode now discover only the tools their connection can call. They can list and query prepared datasets, and dataset requests with an idempotency key can replay across invocations (#376).
+
 - Hosted MCP tool results are now budgeted on their final serialized JSON-RPC representation, including gateway base64 encoding: a result that passes the 1 MiB v1 check but would overflow the invocation bridge after the MCP layer embeds it twice now returns the documented `MCP_RESULT_TOO_LARGE` tool response with the request ID preserved, instead of a transport-level 413 that discarded it (#375).
 
 - Insight Top/Bottom Movers wells now project in category-then-time role order even when one computation supplies only the time field and a later one supplies the category, matching the native planner instead of rejecting the projected wells; field IDs that differ only by case are now rejected as collisions on the web path too, matching the planner's case-insensitive rule (#367).

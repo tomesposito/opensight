@@ -86,9 +86,10 @@ export function serverlessAdapters(database: Database, metadata: TenantMetadata,
   env: NodeJS.ProcessEnv, auth?: HostedAuth, analytics = disabledAnalytics, aiMeter?: AiMeter): HostedInvocationAdapters {
   const deployment = deploymentId(env), config = hostedConfig(env), bucket = env.OPENSIGHT_ARTIFACT_BUCKET;
   if (!bucket) throw new MetadataError('ARTIFACT_CONFIG_INVALID', 503);
-  const coordinator = new DurableCoordinator(database, metadata, deployment), manifests = new ManifestStore(coordinator);
+  const dialect = database.dialect ?? 'postgres';
+  const coordinator = new DurableCoordinator(database, metadata, deployment, dialect), manifests = new ManifestStore(coordinator, dialect);
   const transfer = new ArtifactTransfer(aws, { bucket, prefix: 'artifacts/v1' }), ledger = new ObjectLedger(metadata, deployment);
-  const dispatch = new DurableDispatch(database, metadata, deployment, serverlessTransport(aws, env), database.dialect ?? 'postgres');
+  const dispatch = new DurableDispatch(database, metadata, deployment, serverlessTransport(aws, env), dialect);
   const jobs = new JobStore(database, metadata, () => new Date(), dispatch);
   const work = new ServerlessWork(coordinator, manifests, dispatch, ledger, transfer, budgets, aws.scope, () => aws.close());
   const sourceArtifacts = new SourceArtifacts(coordinator, context => work.attempt(context), transfer, budgets);
@@ -103,7 +104,7 @@ export function serverlessAdapters(database: Database, metadata: TenantMetadata,
   const uploadService = new DurableUploads(metadata, dispatch, ledger, new UploadObjects(aws, bucket)), uploads = new DurableUploadRoutes(uploadService);
   const ai = new HostedAI(data, config.encryptionKey.toString('base64'), env, aiMeter, undefined, new HostedAIReceipts(database));
   return { data, ai, embedContent, jobs, mail: serverlessMail(aws, env), allows: serverlessDataPath, capabilities: { directUploads: { version: 1, maxBytes: 8 * 1024 * 1024 }, resultChunks: { version: 1, maxBytes: 1024 * 1024, maxResultBytes: budgets.config.node.resultBytes }, controlJsonBytes: 1024 * 1024 },
-    v1: context => new DurableV1(database, metadata, context, deployment, env, database.dialect ?? 'postgres'),
+    v1: context => new DurableV1(database, metadata, context, deployment, env, dialect),
     invitations: new DurableInvitations(dispatch, metadata, config, serverlessMail(aws, env)),
     resultMaxBytes: budgets.config.node.resultBytes,
     idleReconnect: true,

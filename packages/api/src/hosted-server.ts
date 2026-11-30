@@ -338,7 +338,11 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       }
       if (draining) throw new MetadataError('SERVER_DRAINING', 503);
       if (await mcp?.route(request, response, path)) return;
-      if (path === '/api/mcp' && options.builtinAuth) { await serveMcp(request, response, server, options.builtinAuth, config.origin, options.invocation?.signal); return; }
+      if (path === '/api/mcp' && options.builtinAuth) {
+        await serveMcp(request, response, server, options.builtinAuth, config.origin,
+          options.invocation && { signal: options.invocation.signal, durable: !!invocation?.v1 });
+        return;
+      }
       if (/^\/api\/signup(?:\/|$)/.test(path) && path !== '/api/signup/checkout') {
         if (!signup || !signupCfg.enabled) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
         if (request.headers.origin !== 'https://getopensight.org' && !(path === '/api/signup/verify' && request.headers.origin === config.origin)) throw new MetadataError('UNTRUSTED_ORIGIN', 403);

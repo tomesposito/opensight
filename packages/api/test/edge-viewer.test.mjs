@@ -34,8 +34,8 @@ test('SR4a generated edge boundary is current, within CloudFront size limit and 
 });
 test('D-86 folded edge grammar matches shared routes without per-request regex construction', () => {
   assert.ok(!source.includes('new RegExp'));
-  for (const id of ['a', 'a-b_c', 'x'.repeat(512), 'x'.repeat(513), '', '%2f', '.', 'a/b']) {
-    for (const suffix of ['', '/publish', '/calculated-fields', '/filter-groups', '/filter-groups/f', '/sheets/s/layouts', '/sheets/s/visuals', '/sheets/s/visuals/v', '/shares/user/u', '/versions', '/versions/1', '/versions/0', '/versions/1/visuals/v/query', '/exports', '/export', '/metrics', '/question', '/unknown']) {
+  for (const id of ['a', 'a-b_c', 'x'.repeat(128), 'x'.repeat(129), 'x'.repeat(512), 'x'.repeat(513), '', '%2f', '.', 'a/b']) {
+    for (const suffix of ['', '/lineage', '/refresh-status', '/query', '/refresh', '/publish', '/calculated-fields', '/filter-groups', '/filter-groups/f', '/sheets/s/layouts', '/sheets/s/visuals', '/sheets/s/visuals/v', '/shares/user/u', '/versions', '/versions/1', '/versions/0', '/versions/1/visuals/v/query', '/exports', '/export', '/metrics', '/question', '/unknown']) {
       for (const kind of ['analyses', 'dashboards', 'datasets', 'metrics', 'prep-templates', 'metric-subscriptions', 'metric-unsubscribe', 'bundle-imports', 'workspace', 'ai']) {
         const path = `/api/v1/${kind}/${id}${suffix}`;
         assert.equal(JSON.stringify(context.serverlessV1Methods(path)), JSON.stringify(serverlessV1Methods(path)), path);
@@ -67,7 +67,7 @@ test('#347 authenticated browser routes skip unrelated route families without we
   }
 });
 test('edge rejects unsupported paths before reading a large header map', () => {
-  const e = frame(); e.request.uri = '/api/api/v1/datasets';
+  const e = frame(); e.request.uri = '/api/api/v1/sources';
   Object.defineProperty(e.request.headers, 'authorization', { enumerable: true, get() { throw Error('Unsupported route scanned headers'); } });
   // Call the validator directly so a header read cannot be hidden by handler's
   // uniform denial response; the path error must win before accessing headers.

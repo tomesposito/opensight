@@ -275,22 +275,25 @@ export class V1Routes {
     if (key === undefined) { const r = await run(); await publish(r.status, r.body); return; }
     const storeKey = `${context.tenantId}:${context.namespaceId}:${context.userId}:${request.method}:${path}:${identifier(key)}:${revisionScope}`;
     const fingerprint = createHash('sha256').update(canonical(contents)).digest('hex');
+    const store = this.options.durable?.(context) ?? this.retries;
     await this.serial(storeKey, async () => {
       const now = Date.now();
-      const receiptKey = `v1:${storeKey}`, seen = this.retries.get<Receipt>(receiptKey);
+      const receiptKey = `v1:${storeKey}`, seen = await store.get<Receipt>(receiptKey);
       if (seen) {
         if (seen.fingerprint !== fingerprint) v1Fail('IDEMPOTENCY_CONFLICT', 409, 'Idempotency-Key was already used with different request contents');
         response.setHeader('Idempotent-Replayed', 'true'); await publish(seen.status, seen.body); return;
       }
-      const reservation = this.retries.reserve<Receipt>(context.tenantId, receiptKey);
+      const reservation = await store.reserve<Receipt>(context.tenantId, receiptKey);
       try {
         const result = await run();
         // Result size is only known after execution. An oversized result returns
         // capacity failure after work completed, with no receipt retained.
         reservation.prepare({ fingerprint, status: result.status, body: result.body });
+        // Durable capacity checks happen at commit, before the response goes out.
+        if (store !== this.retries) await reservation.commit();
         await publish(result.status, result.body);
-        reservation.commit(now + RETRY_TTL_MS);
-      } finally { reservation.release(); }
+        if (store === this.retries) reservation.commit(now + RETRY_TTL_MS);
+      } finally { await reservation.release(); }
     });
   }
 
