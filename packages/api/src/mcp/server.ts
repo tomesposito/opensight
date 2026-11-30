@@ -4,7 +4,7 @@ import type { HostedAuth } from '../hosted-auth.js';
 import { dispatchRuntimeRequest } from '../runtime-http-bridge.js';
 import { MetadataError } from '../metadata-db.js';
 import { send } from '../automation-routes.js';
-import { isResultDescriptor, mcpResultBytes, mcpResultSizeError } from './results.js';
+import { applyMcpGatewayBudget, isResultDescriptor, mcpResultBytes, mcpResultSizeError } from './results.js';
 
 /** Only the generated v1 request crosses this in-process bridge; no network fetch or identity headers. */
 export async function serveMcp(request: IncomingMessage, response: ServerResponse, server: Server, auth: HostedAuth, origin: string, signal?: AbortSignal): Promise<void> {
@@ -30,8 +30,9 @@ export async function serveMcp(request: IncomingMessage, response: ServerRespons
     for (const name of ['content-type', 'accept', 'mcp-protocol-version', 'mcp-session-id']) {
       const value = request.headers[name]; if (typeof value === 'string') headers.set(name, value);
     }
+    const requestBody = Buffer.concat(chunks);
     const result = await handleMcpHttp(new Request(`${origin}/api/mcp`, { method: request.method, headers,
-      ...(!['GET', 'HEAD'].includes(request.method ?? 'GET') ? { body: Buffer.concat(chunks) } : {}), signal: controller.signal }), {
+      ...(!['GET', 'HEAD'].includes(request.method ?? 'GET') ? { body: requestBody } : {}), signal: controller.signal }), {
       baseUrl: `${origin}/api/v1`, scopes, credentials: { accessToken: async () => token, invalidate() {}, containsSecret: value => value.includes(token) },
       fetch: async (input, init) => {
         const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);
@@ -54,7 +55,11 @@ export async function serveMcp(request: IncomingMessage, response: ServerRespons
         return new Response(bytes, { status: result.statusCode, headers: result.headers });
       }
     });
-    result.headers.forEach((value, name) => response.setHeader(name, value));
-    response.setHeader('Cache-Control', 'no-store'); response.statusCode = result.status; response.end(Buffer.from(await result.arrayBuffer()));
+    // Budget the final serialized JSON-RPC representation against the gateway
+    // encoding limits (#375): an oversize tool result becomes the documented
+    // MCP_RESULT_TOO_LARGE response here, not a transport-level 413 later.
+    const budgeted = applyMcpGatewayBudget(requestBody, Buffer.from(await result.arrayBuffer()));
+    result.headers.forEach((value, name) => { if (!budgeted.replaced || name !== 'content-length') response.setHeader(name, value); });
+    response.setHeader('Cache-Control', 'no-store'); response.statusCode = budgeted.replaced ? 200 : result.status; response.end(budgeted.body);
   } finally { signal?.removeEventListener('abort', abort); request.off('aborted', abort); response.off('close', closed); }
 }
