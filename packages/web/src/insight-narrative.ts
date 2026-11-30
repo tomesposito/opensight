@@ -53,7 +53,14 @@ function median(values: readonly number[]): number {
 
 interface PublishedValue { value: number | string | null; percent?: boolean; formatted?: boolean; date?: Date }
 type PublishedValues = Record<string, PublishedValue>;
-interface PublishedComputation { values: PublishedValues; items: PublishedValues[] }
+/**
+ * A computation's published results. `items` holds the formatted item
+ * records a reader can reach; `itemsCount`, when set, is the true item
+ * count and may exceed the number of retained records (issue #365: the
+ * anomaly branch retains only displayed/referenced items, not one record
+ * per match).
+ */
+interface PublishedComputation { values: PublishedValues; items: PublishedValues[]; itemsCount?: number }
 function publishNumber(outputs: PublishedValues, key: string, n: number | null, percent = false): void {
   outputs[key] = { value: n, percent };
   outputs[key === 'value' ? 'formattedValue' : `${key}.formattedValue`] = { value: n, percent, formatted: true };
@@ -81,7 +88,7 @@ function customNarrative(template: InsightTemplatePart[], published: Map<string,
         if (!item) return insightFail('INSIGHT_CUSTOM_NARRATIVE_REFERENCE', `${reference.computationId}: items[${reference.index}] is out of range`);
         values = item; key = key.replace(/^items\[\d+\]\.?/, '');
       }
-      output = key === 'itemsCount' ? { value: computed.items.length } : values[key] ?? { value: null };
+      output = key === 'itemsCount' ? { value: computed.itemsCount ?? computed.items.length } : values[key] ?? { value: null };
     }
     if (output.value === null) return { text: 'unavailable' };
     if (format.date) {
@@ -124,6 +131,15 @@ export function insightNarrative(rows: readonly InsightRow[], input: InsightInpu
   const requests = normalizeInsight(input.computations ?? {}, input.category ? [input.category, ...(input.time ? [input.time] : [])] : [], input.measures);
   const template = insightTemplate(input.computations ?? {});
   const referenced = new Set(template?.flatMap(part => part.kind === 'placeholder' && part.reference.kind === 'computation' ? [part.reference.computationId] : []));
+  // The item positions each computation's custom template can reach
+  // (issue #365): retention of formatted item records is bounded to these.
+  const referencedItemIndices = new Map<string, Set<number>>();
+  for (const part of template ?? []) {
+    if (part.kind !== 'placeholder' || part.reference.kind !== 'computation' || part.reference.index === undefined) continue;
+    const indices = referencedItemIndices.get(part.reference.computationId) ?? new Set<number>();
+    indices.add(part.reference.index);
+    referencedItemIndices.set(part.reference.computationId, indices);
+  }
   const published = new Map(requests.map(request => [request.id, { values: {}, items: [] } as PublishedComputation]));
   const text = (text: string): NarrativePart => ({ text });
   const value = (n: number | null, percent = false): NarrativePart => {
@@ -361,18 +377,37 @@ export function insightNarrative(rows: readonly InsightRow[], input: InsightInpu
           return candidate && Math.abs(deviation) >= minimum
             && (direction === 'BOTH' || (direction === 'HIGHER' ? deviation > 0 : deviation < 0));
         });
-        output.items = anomalies.map(({ date, n }) => {
+        // Retain the count and only the formatted items a reader can
+        // reach (issue #365): the default narrative displays the first
+        // five, and a custom template materializes only the item
+        // positions it references. Every other match stays a count, not
+        // a formatted record, however many computations or matches the
+        // narrative admits. Indices at or beyond the match count are
+        // never assigned, so an out-of-range template reference still
+        // fails closed in customNarrative.
+        output.itemsCount = anomalies.length;
+        const retained = template ? referencedItemIndices.get(request.id) ?? new Set<number>() : new Set([0, 1, 2, 3, 4]);
+        output.items = [];
+        anomalies.forEach(({ date, n }, index) => {
+          if (!retained.has(index)) return;
           const item: PublishedValues = { period: { value: periodLabel(date, input.category!.dateGranularity!), date } };
-          publishNumber(item, 'value', n); return item;
+          publishNumber(item, 'value', n);
+          output.items[index] = item;
         });
         parts = [text(heading)];
         if (!anomalies.length) parts.push(text('no anomalies detected'));
-        anomalies.slice(0, 5).forEach(({ date, n, deviation }, index) => {
-          const period = periodLabel(date, input.category!.dateGranularity!);
-          if (index) parts.push(text('; '));
-          parts.push(text(`${period} (`), value(n), text(`, unusually ${deviation > 0 ? 'high' : 'low'})`));
-        });
-        if (anomalies.length > 5) parts.push(text(`; and ${anomalies.length - 5} more`));
+        // The default prose is discarded when a custom template renders,
+        // so its display formatting is skipped entirely under a template
+        // (issue #365): no period labels are built for matches the
+        // template never references.
+        if (!template) {
+          anomalies.slice(0, 5).forEach(({ date, n, deviation }, index) => {
+            const period = periodLabel(date, input.category!.dateGranularity!);
+            if (index) parts.push(text('; '));
+            parts.push(text(`${period} (`), value(n), text(`, unusually ${deviation > 0 ? 'high' : 'low'})`));
+          });
+          if (anomalies.length > 5) parts.push(text(`; and ${anomalies.length - 5} more`));
+        }
         parts.push(text('.'));
       }
     } else if (request.kind === 'forecast') {
