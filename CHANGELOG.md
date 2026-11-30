@@ -11,6 +11,10 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ## [Unreleased]
 
+### Security
+
+- Replaying an already-exchanged MCP authorization code now revokes the connection it minted even after the code's 60-second exchange window has passed, for the whole life of the grant — but only once the client, redirect URI, and PKCE verifier all check out, so an unverified replay claim cannot kill a live connection (#373).
+
 ### Added
 
 - The waiting list, hosted signup, and operator workspace form now let people share how they heard about OpenSight. People who select an AI assistant can also share their prompt. Operators can review the answers on the request or workspace record (#342).

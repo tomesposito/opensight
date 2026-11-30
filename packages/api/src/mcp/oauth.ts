@@ -143,7 +143,13 @@ export class McpOAuth {
     const result = await this.db.transaction(async c => {
       const client = await this.client(c, p.client_id);
       const row = (await c.query('SELECT * FROM h2_mcp_tokens WHERE token_hash = ? AND kind = ?', [digest(credential), kind]))[0];
-      if (!row || Number(row.expires_at) <= this.clock()) throw new OAuthError('invalid_grant');
+      if (!row) throw new OAuthError('invalid_grant');
+      // The 60-second code deadline governs first exchange only. A consumed code is
+      // replay evidence for the whole life of the grant family it minted (up to 30
+      // days): let it through to the binding checks below — client, redirect and
+      // PKCE verifier are all verified before the consumed re-read revokes the
+      // family (#373). Unconsumed expired credentials still fail closed here.
+      if (Number(row.expires_at) <= this.clock() && !(kind === 'code' && Number(row.consumed))) throw new OAuthError('invalid_grant');
       const grant = await this.active(c, String(row.grant_id));
       if (grant.client_id !== client.client_id) throw new OAuthError('invalid_grant');
       if (kind === 'code') {

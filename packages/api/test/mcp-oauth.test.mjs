@@ -158,9 +158,29 @@ test('expired interaction and code cannot mint tokens, duplicate form keys and s
   const g = await f.grant();
   await f.db.transaction(c => c.query("UPDATE h2_mcp_tokens SET expires_at = 0 WHERE kind = 'code'"));
   assert.equal((await f.form('/api/mcp/oauth/token', g.exchange)).body.error, 'invalid_grant');
+  // The replay above presented the consumed code after its 60-second window with
+  // the correct binding, so it revokes the whole family it minted (#373): the
+  // previously issued access and refresh credentials die with it.
+  assert.equal((await f.rpc(g.access_token, 'tools/list')).status, 401);
+  assert.equal((await refresh(f, g)).body.error, 'invalid_grant');
   assert.equal((await f.form('/api/mcp/oauth/token', { ...g.exchange, client_secret: 'forbidden' })).body.error, 'invalid_request');
   const duplicate = await f.http('/api/mcp/oauth/token', { method: 'POST', rawBody: 'grant_type=refresh_token&grant_type=authorization_code', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
   assert.equal(duplicate.body.error, 'invalid_request');
+});
+
+test('an expired-code replay revokes only after client, redirect and verifier check out (#373)', async t => {
+  const f = await mcpFixture(t), g = await f.grant();
+  await f.db.transaction(c => c.query("UPDATE h2_mcp_tokens SET expires_at = 0 WHERE kind = 'code'"));
+  // Wrong verifier: rejected, and the live family is NOT revoked on an unverified claim.
+  assert.equal((await f.form('/api/mcp/oauth/token', { ...g.exchange, code_verifier: 'A'.repeat(43) })).body.error, 'invalid_grant');
+  assert.equal((await f.rpc(g.access_token, 'tools/list')).status, 200);
+  // Wrong redirect: same — no revocation.
+  assert.equal((await f.form('/api/mcp/oauth/token', { ...g.exchange, redirect_uri: 'https://evil.example/cb' })).body.error, 'invalid_grant');
+  assert.equal((await f.rpc(g.access_token, 'tools/list')).status, 200);
+  // Correctly bound replay: invalid_grant AND the family is revoked for its whole lifetime.
+  assert.equal((await f.form('/api/mcp/oauth/token', g.exchange)).body.error, 'invalid_grant');
+  assert.equal((await f.rpc(g.access_token, 'tools/list')).status, 401);
+  assert.equal((await refresh(f, g)).body.error, 'invalid_grant');
 });
 
 test('suspension, origin change and key rotation fence OAuth authority', async t => {
