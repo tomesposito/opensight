@@ -356,6 +356,27 @@ test('v1 querying: PII-shaped field names stop with AI_FIELD_NAME_PII before exe
   assert.equal((await g.run()).status, 200);
 });
 
+test('v1 datasets: describe stops with AI_FIELD_NAME_PII when the permitted schema carries a sensitive name (#370)', async t => {
+  const pii = 'jane.doe@example.com';
+  const f = await fixture(t, {}, { ...upload(), base64: Buffer.from(`region,amount,${pii}\neast,10,a\nwest,20,b\n`).toString('base64') });
+  const stop = await f.request('/api/v1/datasets/sales');
+  error(stop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(stop.body).includes('jane.doe'), false);
+  assert.equal('schema' in stop.body, false);
+  // Control: the clean dataset still describes.
+  const g = await fixture(t);
+  const ok = await g.request('/api/v1/datasets/sales');
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.deepEqual(ok.body.schema.columns.map(c => c.name), ['region', 'amount', 'private']);
+  // describe_source returns the same permitted columns and stops the same way.
+  const sourceStop = await f.request(`/api/v1/sources/${f.source.id}`);
+  error(sourceStop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(sourceStop.body).includes('jane.doe'), false);
+  const sourceOk = await g.request(`/api/v1/sources/${g.source.id}`);
+  assert.equal(sourceOk.status, 200, JSON.stringify(sourceOk.body));
+  assert.deepEqual(sourceOk.body.columns.map(c => c.name), ['region', 'amount', 'private']);
+});
+
 test('v1 analyses: PII-shaped field names stop create with AI_FIELD_NAME_PII (#328)', async t => {
   const f = await fixture(t);
   const body = columnName => ({ analysisId: 'pii-draft', name: 'pii-draft', definition: {

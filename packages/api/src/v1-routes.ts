@@ -370,6 +370,12 @@ export class V1Routes {
         const verb = method(request, response, ['GET', 'PUT', 'DELETE']);
         if (verb === 'GET') {
           const d = await this.routes.prep.describe(context, id);
+          // Field-name egress guard (#370): describe_dataset returns the
+          // permitted (CLS-filtered) schema verbatim and the MCP formatter
+          // copies it into both representations, so the same AI_FIELD_NAME_PII
+          // stop as the query path applies here, after column authorization
+          // and before either representation is built. Never echoes the name.
+          if (hasFieldNamePII(d.columns)) v1Fail('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
           const sources: { id: string }[] = [], datasets: { id: string }[] = [];
           for (const i of d.inputs) (i.kind === 'source' ? sources : datasets).push({ id: i.id });
           response.setHeader('ETag', `"${d.version}"`);
@@ -441,7 +447,14 @@ export class V1Routes {
     if (source) {
       const id = this.sourceId(source[1]!);
       const verb = method(request, response, ['GET', 'DELETE']);
-      if (verb === 'GET') { await publish(200, await this.routes.data.schema(context, id)); return; }
+      if (verb === 'GET') {
+        const schema = await this.routes.data.schema(context, id);
+        // Field-name egress guard (#370): describe_source returns the
+        // caller's permitted columns verbatim, so the same stop applies
+        // after column authorization, before any MCP representation.
+        if (hasFieldNamePII(schema.columns)) v1Fail('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
+        await publish(200, schema); return;
+      }
       const expectedVersion = this.ifMatch(request);
       await this.idempotent(request, response, context, path, expectedVersion, async () => {
         const revisions = await this.routes.data.sources.metadata.revisions(context);

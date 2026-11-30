@@ -30,6 +30,101 @@ test('metric routes: approval, restart, exact history/export, current publicatio
   assert.equal(good(await f.request('/api/v1/datasets/sales/metrics', { headers: { 'Metric-Dataset': JSON.stringify(dataset) } })).items[0].published.expression, 'sum({profit})');
 });
 
+test('metric routes: PII-shaped metric names stop discovery for current, published and historical definitions (#370)', async t => {
+  const f = await metricLocal(t), dataset = { kind: 'dataset', id: 'sales' }, pii = 'jane.doe@example.com';
+  // A PII-shaped name is not blocked on write (only synonyms are, #181), so a
+  // stored definition can carry one; discovery must stop it at egress.
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'legacy', dataset, definition: def } }), 201);
+  good(await f.request('/api/v1/metrics/legacy/publish', { user: 'admin', method: 'POST', body: {}, headers: at(1) }));
+  good(await f.request('/api/v1/metrics/legacy', { user: 'admin', method: 'PUT', body: { definition: { ...def, name: pii } }, headers: at(2) }));
+  good(await f.request('/api/v1/metrics/legacy/publish', { user: 'admin', method: 'POST', body: {}, headers: at(3) }));
+  good(await f.request('/api/v1/metrics/legacy', { user: 'admin', method: 'PUT', body: { definition: def }, headers: at(4) }));
+  // The editor's current view is clean, but the published definition (v4) is
+  // PII-shaped: single get, list, versions and export all stop, with no echo.
+  for (const [path, options] of [['/api/v1/metrics/legacy', {}], ['/api/v1/metrics/legacy', { user: 'reader' }], ['/api/v1/metrics', {}],
+    ['/api/v1/metrics/legacy/versions', { user: 'admin' }], ['/api/v1/metrics/legacy/export', { user: 'admin' }]]) {
+    const stop = await f.request(path, options);
+    error(stop, 400, 'AI_FIELD_NAME_PII');
+    assert.equal(JSON.stringify(stop.body).includes('jane.doe'), false, path);
+  }
+  // A metric whose only definition is PII-named stops discovery from creation.
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'pii-name', dataset, definition: { ...def, name: 'other.person@example.com', expression: 'sum({profit})' } } }), 201);
+  const stop = await f.request('/api/v1/metrics/pii-name');
+  error(stop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(stop.body).includes('other.person'), false);
+});
+
+test('metric routes: legacy stored PII synonyms and PII dataset columns stop hosted discovery (#370)', async t => {
+  const f = await metricHosted(t);
+  const source = good(await f.request('/api/uploads', { method: 'POST', body: upload() }), 201);
+  await f.renew();
+  good(await f.request('/api/datasets/prepared/prep', { method: 'PUT', body: { name: 'Prepared', pipeline: { version: 1, input: source.id, steps: [] }, expectedVersion: 0 } }));
+  const dataset = { kind: 'prepared-dataset', id: 'prepared', ownerId: f.identity.userId };
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'amount', dataset, definition: { ...def, expression: 'sum({amount})' } } }), 201);
+  good(await f.request('/api/v1/metrics/amount/publish', { method: 'POST', body: {}, headers: at(1) }));
+  assert.equal(good(await f.request('/api/v1/metrics/amount')).definition.name, def.name);
+  // Simulate the #181 legacy record: a PII-shaped synonym stored before live
+  // validation existed, on the FIRST version only. Storage validation lets
+  // it survive; current discovery (latest + published are clean) still
+  // succeeds, while history and export stop without echoing it.
+  const context = await f.context(), stored = await f.metadata.get(context, { kind: 'metric', id: 'amount' });
+  stored.body.versions[0].definition.synonyms = ['test.person@example.com'];
+  await f.metadata.put(context, { kind: 'metric', id: 'amount' }, stored.body, stored.version);
+  await f.renew();
+  assert.equal(good(await f.request('/api/v1/metrics/amount')).definition.name, def.name);
+  assert.equal(good(await f.request('/api/v1/metrics')).items.length, 1);
+  for (const path of ['/api/v1/metrics/amount/versions', '/api/v1/metrics/amount/export']) {
+    const stop = await f.request(path);
+    error(stop, 400, 'AI_FIELD_NAME_PII');
+    assert.equal(JSON.stringify(stop.body).includes('test.person'), false, path);
+  }
+  // A sensitive field reference inside the published definition's expression
+  // stops current discovery the same way, even with a clean name/synonyms.
+  const again = await f.metadata.get(context, { kind: 'metric', id: 'amount' });
+  again.body.versions.at(-1).definition.expression = 'sum({jane.doe@example.com})';
+  await f.metadata.put(context, { kind: 'metric', id: 'amount' }, again.body, again.version);
+  await f.renew();
+  const stop = await f.request('/api/v1/metrics/amount');
+  error(stop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(stop.body).includes('jane.doe'), false);
+});
+
+test('metric routes: a sensitive definition blocks only its own list page and only history reads (#370)', async t => {
+  const f = await metricLocal(t), dataset = { kind: 'dataset', id: 'sales' }, pii = 'jane.doe@example.com';
+  // Historical-only: v1 carries the PII name; the clean edit is published.
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'a-historical', dataset, definition: { ...def, name: pii } } }), 201);
+  good(await f.request('/api/v1/metrics/a-historical', { method: 'PUT', body: { definition: def }, headers: at(1) }));
+  good(await f.request('/api/v1/metrics/a-historical/publish', { user: 'admin', method: 'POST', body: {}, headers: at(2) }));
+  assert.equal(good(await f.request('/api/v1/metrics/a-historical')).definition.name, def.name);
+  assert.equal(good(await f.request('/api/v1/metrics/a-historical', { user: 'reader' })).definition.name, def.name);
+  for (const path of ['/api/v1/metrics/a-historical/versions', '/api/v1/metrics/a-historical/export']) {
+    const stop = await f.request(path, { user: 'admin' });
+    error(stop, 400, 'AI_FIELD_NAME_PII');
+    assert.equal(JSON.stringify(stop.body).includes('jane.doe'), false, path);
+  }
+  // Page-scoping: the clean metric sorts first, so page 1 returns it even
+  // though a later page holds the sensitive metric.
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'z-current', dataset, definition: { ...def, name: pii, expression: 'sum({profit})' } } }), 201);
+  const page1 = good(await f.request('/api/v1/metrics', { headers: { Limit: '1' } }));
+  assert.deepEqual(page1.items.map(i => i.id), ['a-historical']);
+  const page2 = await f.request('/api/v1/metrics', { headers: { Limit: '1', Cursor: Buffer.from(JSON.stringify({ offset: 1 })).toString('base64') } });
+  error(page2, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(page2.body).includes('jane.doe'), false);
+});
+
+test('metric routes: metric-datasets discovery fails an item closed on a PII-shaped column (#370)', async t => {
+  const f = await metricHosted(t);
+  const pii = 'jane.doe@example.com';
+  const source = good(await f.request('/api/uploads', { method: 'POST', body: { ...upload(), base64: Buffer.from(`region,amount,${pii}\neast,10,a\nwest,20,b\n`).toString('base64') } }), 201);
+  await f.renew();
+  good(await f.request('/api/datasets/prepared/prep', { method: 'PUT', body: { name: 'Prepared', pipeline: { version: 1, input: source.id, steps: [] }, expectedVersion: 0 } }));
+  const list = good(await f.request('/api/v1/metric-datasets'));
+  const item = list.items.find(i => i.dataset.id === 'prepared');
+  assert.equal(item.errorCode, 'AI_FIELD_NAME_PII', JSON.stringify(list));
+  assert.deepEqual(item.columns, []); assert.deepEqual(item.calculations, []);
+  assert.equal(JSON.stringify(list).includes('jane.doe'), false);
+});
+
 test('metric routes: invalid datasets, fields, conflicts, forged authority and stale edits', async t => {
   const f = await metricLocal(t), dataset = { kind: 'dataset', id: 'sales' };
   const create = definition => ({ method: 'POST', body: { id: 'net', dataset, definition } });
