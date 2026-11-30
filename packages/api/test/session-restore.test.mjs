@@ -159,3 +159,67 @@ test('Issue #282: hosted invocation admits the public restore route and preserve
   assert.equal(restored.statusCode, 200); assert.match(restored.cookies[0], /HttpOnly/);
   assert.throws(() => publicPath('/api/api/namespaces/other/auth/restore'), { code: 'RESOURCE_NOT_FOUND' });
 });
+
+test('Issue #371: restore commits first, then logout with the preceding cookie denies the replacement credentials', async t => {
+  const f = await authFixture(t), request = await serving(t, f), login = await signIn(f, request);
+  const restored = await request('/api/auth/restore', { cookie: login.cookie });
+  assert.equal(restored.statusCode, 200);
+  const result = await request('/api/auth/logout', { cookie: login.cookie });
+  assert.equal(result.statusCode, 200); assert.equal(result.body.loggedOut, true);
+  // Every credential from the signed-out sign-in is denied: both bearers, both refresh cookies.
+  await assert.rejects(f.auth.verify(login.body.token), denied);
+  await assert.rejects(f.auth.verify(restored.body.token), denied);
+  rejected(await request('/api/auth/restore', { cookie: login.cookie }));
+  rejected(await request('/api/auth/restore', { cookie: restored.cookie }));
+  assert.ok((await rows(f, 'SELECT revoked FROM h2_refresh_tokens')).every(row => Number(row.revoked) === 1));
+  assert.ok((await rows(f, 'SELECT revoked FROM h2_sessions')).every(row => Number(row.revoked) === 1));
+});
+
+test('Issue #371: logout commits first, then a restore attempt with that cookie is denied', async t => {
+  const f = await authFixture(t), request = await serving(t, f), login = await signIn(f, request);
+  const result = await request('/api/auth/logout', { cookie: login.cookie });
+  assert.equal(result.body.loggedOut, true);
+  rejected(await request('/api/auth/restore', { cookie: login.cookie }));
+  await assert.rejects(f.auth.verify(login.body.token), denied);
+});
+
+test('Issue #371: family revocation leaves an independent sign-in untouched', async t => {
+  const f = await authFixture(t);
+  const a = await f.login(), a2 = await f.auth.restore(a.refreshToken), b = await f.login();
+  assert.notEqual(a.refreshToken, b.refreshToken);
+  await f.auth.logoutBrowser(a.refreshToken);
+  await assert.rejects(f.auth.verify(a.token), denied);
+  await assert.rejects(f.auth.verify(a2.token), denied);
+  await assert.rejects(f.auth.restore(a.refreshToken), denied);
+  await assert.rejects(f.auth.restore(a2.refreshToken), denied);
+  // The second sign-in is a different family: bearer still verifies, refresh still rotates.
+  assert.equal((await f.auth.verify(b.token)).namespaceId, f.tenant.namespaceId);
+  const b2 = await f.auth.restore(b.refreshToken);
+  assert.equal((await f.auth.verify(b2.token)).namespaceId, f.tenant.namespaceId);
+});
+
+test('Issue #371: bearer logout of the rotated session also denies the family refresh cookie', async t => {
+  const f = await authFixture(t);
+  const a = await f.login(), a2 = await f.auth.restore(a.refreshToken);
+  await f.auth.logout(a2.token);
+  await assert.rejects(f.auth.verify(a2.token), denied);
+  await assert.rejects(f.auth.restore(a2.refreshToken), denied);
+});
+
+test('Issue #371: rotation preserves the family, and a legacy NULL-family row still revokes its replacement', async t => {
+  const f = await authFixture(t);
+  const a = await f.login();
+  const [first] = await rows(f, 'SELECT * FROM h2_refresh_tokens');
+  assert.ok(first.family_id, 'new sign-ins mint a family id');
+  const a2 = await f.auth.restore(a.refreshToken);
+  const live = (await rows(f, 'SELECT * FROM h2_refresh_tokens')).find(row => Number(row.revoked) === 0);
+  assert.equal(live.family_id, first.family_id, 'restore inherits the family');
+  // Simulate a pre-family database: strip the family from every row. The
+  // legacy row is its own family, rotation inherits that, and logout with
+  // the preceding cookie still denies the replacement pair.
+  await rows(f, 'UPDATE h2_refresh_tokens SET family_id = NULL');
+  const a3 = await f.auth.restore(a2.refreshToken);
+  await f.auth.logoutBrowser(a2.refreshToken);
+  await assert.rejects(f.auth.verify(a3.token), denied);
+  await assert.rejects(f.auth.restore(a3.refreshToken), denied);
+});
