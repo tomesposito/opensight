@@ -255,7 +255,7 @@ test('anomaly retention is bounded to the count, the displayed items and referen
     { anomaly: { computationId: 'both' } },
   ], customNarrative: { narrative: '{high.itemsCount} {low.itemsCount} {both.items[999].period} {both.items[999].value} {high.items[0].formattedValue}' } };
   const custom = insightNarrative(rows, { category: time, measures: [measure], computations });
-  assert.equal(custom.text, `1000 0 ${spikeDate(999)} 100 100`);
+  assert.equal(custom.text, `1,000 0 ${spikeDate(999)} 100 100`);
   // A position past the last match still fails closed, never silently empty.
   const outOfRange = { ...computations, customNarrative: { narrative: '{both.items[1000].value}' } };
   assert.throws(() => insightNarrative(rows, { category: time, measures: [measure], computations: outOfRange }), error('INSIGHT_CUSTOM_NARRATIVE_REFERENCE'));
