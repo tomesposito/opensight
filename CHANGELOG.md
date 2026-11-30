@@ -116,6 +116,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Replaying an already-exchanged MCP authorization code now revokes the connection it minted even after the code's 60-second exchange window has passed, for the whole life of the grant — but only once the client, redirect URI, and PKCE verifier all check out, so an unverified replay claim cannot kill a live connection (#373).
+
 - OAuth revocation now accepts only access and refresh credentials (#372): the revocation lookup previously matched any credential hash belonging to the public client, so presenting an authorization code — fresh, consumed, or expired — revoked the whole MCP connection without the PKCE verifier required at exchange. A code is now treated like an unknown token and leaves the connection intact.
 
 - A confirmed logout now revokes the whole browser sign-in, not just the session the presented cookie was issued under (#371): sign-ins carry a stable session family that session restore and workspace switch inherit, and logout revokes every session and refresh credential in the family — previously, if a restore committed first, logout with the preceding cookie reported success while the replacement bearer and refresh cookie stayed valid until their original deadline.
