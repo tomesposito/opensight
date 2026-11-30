@@ -21,9 +21,21 @@ interface Receipt { fingerprint: string; reply: Reply; id: string }
  * AI_FIELD_NAME_PII stop as the query path before any representation is
  * built. The error never echoes the matched text.
  */
-function guardDefinitions(definitions: readonly MetricDefinition[], provenanceName?: string) {
-  const fields: { name: string; synonyms?: readonly string[] }[] = definitions.map(d => ({ name: d.name, synonyms: d.synonyms }));
-  if (provenanceName) fields.push({ name: provenanceName });
+/** Field references inside a metric expression (`{field}` syntax): a clean
+ * metric name cannot launder a sensitive column through its expression. */
+function expressionFieldNames(expression: string): string[] {
+  return [...expression.matchAll(/\{([^{}]+)\}/g)].map(m => m[1]!);
+}
+function guardDefinitions(definitions: readonly MetricDefinition[], provenance?: { name: string; expression: string }) {
+  const fields: { name: string; synonyms?: readonly string[] }[] = [];
+  for (const d of definitions) {
+    fields.push({ name: d.name, synonyms: d.synonyms });
+    for (const name of expressionFieldNames(d.expression)) fields.push({ name });
+  }
+  if (provenance) {
+    fields.push({ name: provenance.name });
+    for (const name of expressionFieldNames(provenance.expression)) fields.push({ name });
+  }
   if (hasFieldNamePII(fields)) assetFail('AI_FIELD_NAME_PII', 400);
 }
 /** Guard exactly the definitions a view returns: the primary (latest when
@@ -32,12 +44,13 @@ function guardDefinitions(definitions: readonly MetricDefinition[], provenanceNa
 function guardView(c: MetricCatalog, r: MetadataResource) {
   const b = metricRecord(r), canEdit = c.canEdit(r), latest = b.versions.at(-1)!, published = b.versions.find(v => v.version === b.publishedVersion);
   const definitions = [canEdit ? latest.definition : published?.definition, published?.definition].filter((d): d is MetricDefinition => !!d);
-  guardDefinitions(definitions, b.provenance?.name);
+  guardDefinitions(definitions, b.provenance);
 }
-/** Guard every stored version definition (versions list and export). */
+/** Guard every stored version definition (export returns the full record,
+ * including provenance). */
 function guardHistory(r: MetadataResource) {
   const b = metricRecord(r);
-  guardDefinitions(b.versions.map(v => v.definition), b.provenance?.name);
+  guardDefinitions(b.versions.map(v => v.definition), b.provenance);
 }
 function view(c: MetricCatalog, r: MetadataResource) {
   const b = metricRecord(r), canEdit = c.canEdit(r), latest = b.versions.at(-1)!, published = b.versions.find(v => v.version === b.publishedVersion);
@@ -70,7 +83,7 @@ export class MetricRoutes {
           // fails the item closed instead of reaching a model host.
           if (hasFieldNamePII(schema.columns)) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
           const calculations = await backend.transaction(false, a => { const c = new MetricCatalog(a); return c.calculations(d.dataset).map(calc => { try { return { ...calc, definition: c.promotionDefinition(d.dataset, calc.id, schema) }; } catch (e) { return { ...calc, errorCode: e && typeof e === 'object' && 'code' in e ? String(e.code) : 'METRIC_INVALID_EXPRESSION' }; } }); });
-          if (hasFieldNamePII(calculations.map(calc => ({ name: calc.name })))) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
+          if (hasFieldNamePII(calculations.flatMap(calc => [{ name: calc.name }, ...expressionFieldNames(calc.expression).map(name => ({ name })), ...('definition' in calc && calc.definition ? expressionFieldNames(calc.definition.expression).map(name => ({ name })) : [])]))) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
           return { ...d, columns: schema.columns, calculations };
         }
         catch (error) { return { ...d, columns: [], errorCode: error && typeof error === 'object' && 'code' in error ? String(error.code) : 'METRIC_SCHEMA_UNAVAILABLE' }; }
@@ -119,14 +132,27 @@ export class MetricRoutes {
               if (header) { try { filter = metricDataset(JSON.parse(header)); } catch { assetFail('METRIC_INVALID_DATASET'); } if (filter!.id !== scoped[1]) assetFail('METRIC_INVALID_DATASET'); }
               else filter = { kind: 'prepared-dataset', id: scoped[1]!, ownerId: backend.scope.userId };
             }
-            return { status: 200, body: { ...page(c.list(filter).sort((a,b) => a.id.localeCompare(b.id)).map(r => { guardView(c, r); return view(c, r); })), ...(filter ? { canCreate: ['administrator', 'author', 'author_ai'].includes(String(a.user().body.role)), canPublish: c.canPublish(filter) } : {}) } };
+            // Guard only the page being returned: a sensitive definition on
+            // another page must not block a clean page it is not part of.
+            const records = c.list(filter).sort((a,b) => a.id.localeCompare(b.id));
+            const { offset, limit } = this.protocol.paging(request);
+            const slice = records.slice(offset, offset + limit);
+            for (const r of slice) guardView(c, r);
+            return { status: 200, body: { items: slice.map(r => view(c, r)), nextCursor: offset + limit < records.length ? Buffer.from(JSON.stringify({ offset: offset + limit })).toString('base64') : null, ...(filter ? { canCreate: ['administrator', 'author', 'author_ai'].includes(String(a.user().body.role)), canPublish: c.canPublish(filter) } : {}) } };
           }
           if (read) {
             const r = c.get(id!);
             if (action) {
               if (!c.canEdit(r)) assetFail('METRIC_HISTORY_FORBIDDEN', 403);
+              if (action === 'versions') {
+                // The versions response carries definitions only (no
+                // provenance), and only for the page being returned.
+                const { offset, limit } = this.protocol.paging(request);
+                guardDefinitions(metricRecord(r).versions.slice(offset, offset + limit).map(v => v.definition));
+                return { status: 200, version: r.version, body: page(metricRecord(r).versions) };
+              }
               guardHistory(r);
-              return { status: 200, version: r.version, body: action === 'versions' ? page(metricRecord(r).versions) : { resourceType: 'governed-metric', schemaVersion: 1, id: r.id, version: r.version, ...structuredClone(metricRecord(r)) } };
+              return { status: 200, version: r.version, body: { resourceType: 'governed-metric', schemaVersion: 1, id: r.id, version: r.version, ...structuredClone(metricRecord(r)) } };
             }
             guardView(c, r);
             return { status: 200, version: r.version, body: view(c,r) };

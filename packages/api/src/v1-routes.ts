@@ -447,7 +447,14 @@ export class V1Routes {
     if (source) {
       const id = this.sourceId(source[1]!);
       const verb = method(request, response, ['GET', 'DELETE']);
-      if (verb === 'GET') { await publish(200, await this.routes.data.schema(context, id)); return; }
+      if (verb === 'GET') {
+        const schema = await this.routes.data.schema(context, id);
+        // Field-name egress guard (#370): describe_source returns the
+        // caller's permitted columns verbatim, so the same stop applies
+        // after column authorization, before any MCP representation.
+        if (hasFieldNamePII(schema.columns)) v1Fail('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
+        await publish(200, schema); return;
+      }
       const expectedVersion = this.ifMatch(request);
       await this.idempotent(request, response, context, path, expectedVersion, async () => {
         const revisions = await this.routes.data.sources.metadata.revisions(context);

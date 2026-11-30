@@ -368,6 +368,13 @@ test('v1 datasets: describe stops with AI_FIELD_NAME_PII when the permitted sche
   const ok = await g.request('/api/v1/datasets/sales');
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.deepEqual(ok.body.schema.columns.map(c => c.name), ['region', 'amount', 'private']);
+  // describe_source returns the same permitted columns and stops the same way.
+  const sourceStop = await f.request(`/api/v1/sources/${f.source.id}`);
+  error(sourceStop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(sourceStop.body).includes('jane.doe'), false);
+  const sourceOk = await g.request(`/api/v1/sources/${g.source.id}`);
+  assert.equal(sourceOk.status, 200, JSON.stringify(sourceOk.body));
+  assert.deepEqual(sourceOk.body.columns.map(c => c.name), ['region', 'amount', 'private']);
 });
 
 test('v1 analyses: PII-shaped field names stop create with AI_FIELD_NAME_PII (#328)', async t => {

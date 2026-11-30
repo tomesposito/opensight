@@ -116,7 +116,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
-- MCP discovery no longer returns sensitive field names to a model host (#370): dataset describe now applies the `AI_FIELD_NAME_PII` stop to the permitted schema before any representation is built, and governed-metric discovery (list, describe, version history, export, and the metric-datasets index) applies the same stop to metric names, stored synonyms, and promoted-calculation names in current and historical definitions — each stops with HTTP 400 `AI_FIELD_NAME_PII` without echoing the sensitive name, where previously a connector could receive a name that its own dataset queries would refuse.
+- MCP discovery no longer returns sensitive field names to a model host (#370): dataset and source describe now apply the `AI_FIELD_NAME_PII` stop to the permitted schema before any representation is built, and governed-metric discovery (list, describe, version history, and export) applies the same stop to metric names, stored synonyms, expression field references, and promoted-calculation names in current and historical definitions — each stops with HTTP 400 `AI_FIELD_NAME_PII` without echoing the sensitive name, where previously a connector could receive a name that its own dataset queries would refuse. The metric-datasets index fails an affected dataset's item closed with the same error code instead of returning its columns or calculations.
 
 - MCP credential replay now revokes the whole connection even when an earlier refresh narrowed its scopes; client and PKCE binding remain required before revocation (#332).
 
