@@ -189,7 +189,10 @@ export class McpOAuth {
     object(p, ['client_id', 'token', 'token_type_hint']); const token = str(p.token, 128);
     const result = await this.db.transaction(async c => {
       const client = await this.client(c, p.client_id);
-      const row = (await c.query('SELECT g.* FROM h2_mcp_tokens t JOIN h2_mcp_grants g ON g.grant_id = t.grant_id WHERE t.token_hash = ? AND g.client_id = ?', [digest(token), String(client.client_id)]))[0];
+      // Only access and refresh credentials may revoke (RFC 7009): an authorization
+      // code is not a revocation credential — presenting one must behave like an
+      // unknown token and leave the connection intact (#372).
+      const row = (await c.query("SELECT g.* FROM h2_mcp_tokens t JOIN h2_mcp_grants g ON g.grant_id = t.grant_id WHERE t.token_hash = ? AND g.client_id = ? AND t.kind IN ('access', 'refresh')", [digest(token), String(client.client_id)]))[0];
       if (!row) return false;
       // Tenant before grant, matching access/refresh lock order. Revocation still works after removal.
       await c.query('UPDATE h1_tenants SET version = version WHERE tenant_id = ?', [String(row.tenant_id)]);

@@ -116,6 +116,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- OAuth revocation now accepts only access and refresh credentials (#372): the revocation lookup previously matched any credential hash belonging to the public client, so presenting an authorization code — fresh, consumed, or expired — revoked the whole MCP connection without the PKCE verifier required at exchange. A code is now treated like an unknown token and leaves the connection intact.
+
 - A confirmed logout now revokes the whole browser sign-in, not just the session the presented cookie was issued under (#371): sign-ins carry a stable session family that session restore and workspace switch inherit, and logout revokes every session and refresh credential in the family — previously, if a restore committed first, logout with the preceding cookie reported success while the replacement bearer and refresh cookie stayed valid until their original deadline.
 
 - MCP discovery no longer returns sensitive field names to a model host (#370): dataset and source describe now apply the `AI_FIELD_NAME_PII` stop to the permitted schema before any representation is built, and governed-metric discovery (list, describe, version history, and export) applies the same stop to metric names, stored synonyms, expression field references, and promoted-calculation names in current and historical definitions — each stops with HTTP 400 `AI_FIELD_NAME_PII` without echoing the sensitive name, where previously a connector could receive a name that its own dataset queries would refuse. The metric-datasets index fails an affected dataset's item closed with the same error code instead of returning its columns or calculations.
