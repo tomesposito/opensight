@@ -106,20 +106,19 @@ test('over-limit unbound token traffic takes no authentication locks, grows no p
   assert.ok(locks.some(sql => sql.includes('h2_mcp_grants')), JSON.stringify(locks));
 });
 
-test('a fresh credential over the bound token budget is throttled before the grant lock, while replay still revokes', async t => {
-  const f = await mcpFixture(t), g = await f.grant();
-  const { form, locks } = await recordingServer(t, f);
-  const viaRecording = { form: (path, body) => form(path, body) };
-  let current = g;
+test('a fresh credential over the bound token budget mints nothing and revokes nothing, while replay still revokes', async t => {
+  const f = await mcpFixture(t), g = await f.grant(); let current = g;
   for (let i = 0; i < 9; i++) {
-    const next = await refresh(viaRecording, current); assert.equal(next.status, 200, JSON.stringify(next.body)); current = { ...g, ...next.body };
+    const next = await refresh(f, current); assert.equal(next.status, 200, JSON.stringify(next.body)); current = { ...g, ...next.body };
   }
-  locks.length = 0;
-  limited(await refresh(viaRecording, current));
-  assert.deepEqual(locks, []);
-  // Replay of the consumed original token still reaches the locked phase
-  // and retires the family, even over the exhausted budget (#373).
-  limited(await refresh(viaRecording, g));
+  limited(await refresh(f, current));
+  // The throttled attempt neither consumed the fresh token nor revoked the
+  // family: the current access token still works, and the same refresh
+  // token exchanges once the window passes.
+  assert.equal((await f.rpc(current.access_token, 'tools/list')).status, 200);
+  // Replay of the consumed original token still retires the family, even
+  // over the exhausted budget (#373).
+  limited(await refresh(f, g));
   assert.equal((await f.rpc(current.access_token, 'tools/list')).status, 401);
 });
 
