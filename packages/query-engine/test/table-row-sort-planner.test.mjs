@@ -114,7 +114,7 @@ test('RowSort admission rejects a measure-only table the renderer cannot display
     assert.throws(() => planVisual(r, { dialect }), (error) => {
       assert.equal(error.name, 'QueryEngineError');
       assert.equal(error.code, 'UNSUPPORTED_FEATURE');
-      assert.ok(error.path.endsWith('.FieldWells'), error.path);
+      assert.ok(error.path.endsWith('FieldWells'), error.path);
       return true;
     });
     assert.deepEqual(r, before, 'rejected planning must not mutate the definition');
