@@ -121,6 +121,45 @@ test('Issue #309 usage accounting counts the current generation and a pending re
   assert.equal(bytes, Buffer.byteLength(body, 'utf8') + 150);
 });
 
+const flushMicrotasks = () => new Promise(resolve => setImmediate(resolve));
+
+test('Issue #369 a settled journal chain releases its map entry on success and on failure', async t => {
+  const { files } = await fixture(t), key = 'tenant-journal-release';
+  // Success through a public caller: reconcileKey enqueues on the key.
+  await files.reconcileKey(key, []);
+  await flushMicrotasks();
+  assert.equal(files.journalChains.has(key), false, 'settled success must not retain the key');
+  assert.equal(files.journalChains.size, 0);
+  // Failure: the entry is released too, and the chain still runs later work.
+  await assert.rejects(files.enqueue(key, async () => { throw new Error('boom'); }), { message: 'boom' });
+  await flushMicrotasks();
+  assert.equal(files.journalChains.has(key), false, 'settled failure must not retain the key');
+  let ran = false;
+  await files.enqueue(key, async () => { ran = true; });
+  assert.equal(ran, true, 'work queued after a failure still runs');
+  await flushMicrotasks();
+  assert.equal(files.journalChains.size, 0);
+});
+
+test('Issue #369 an earlier operation settling does not release the entry a newer operation replaced it with', async t => {
+  const { files } = await fixture(t), key = 'tenant-journal-overlap';
+  let releaseFirst, releaseSecond;
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+  const secondGate = new Promise(resolve => { releaseSecond = resolve; });
+  const first = files.enqueue(key, async () => { await firstGate; });
+  const second = files.enqueue(key, async () => { await secondGate; });
+  assert.equal(files.journalChains.has(key), true);
+  releaseFirst();
+  await first;
+  await flushMicrotasks();
+  assert.equal(files.journalChains.has(key), true, 'the newer queued operation still owns the entry');
+  releaseSecond();
+  await second;
+  await flushMicrotasks();
+  assert.equal(files.journalChains.has(key), false, 'once the last operation settles the entry is gone');
+  assert.equal(files.journalChains.size, 0);
+});
+
 test('a partial final unlink settles only the successfully removed generation and can be retried (#361)', async t => {
   const { root } = await fixture(t), key = 'partial-release', settled = [];
   const files = new StoredTableFiles(root, { unlinked: async (_key, generations) => settled.push(...generations) });
