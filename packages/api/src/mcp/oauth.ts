@@ -58,13 +58,14 @@ export class McpOAuth {
     const buckets: [string, number][] = principal
       ? [[`bound:${principal}`, ['token', 'revoke'].includes(endpoint) ? 10 : 50]]
       : [['unknown:global', 200], [`unknown:peer:${peer}`, 50]];
-    let allowed = true;
     for (const [name, maximum] of buckets) {
       const row = (await c.query(`INSERT INTO h2_attempts VALUES (?,?,1)
         ON CONFLICT (bucket) DO UPDATE SET attempts = h2_attempts.attempts + 1 RETURNING attempts`, [digest(`mcp:${endpoint}:${name}`), now]))[0]!;
-      if (Number(row.attempts) > maximum) allowed = false;
+      // Once a bucket is exhausted, later buckets are neither created nor
+      // grown: an exhausted global budget must not mint fresh peer buckets (#374).
+      if (Number(row.attempts) > maximum) return false;
     }
-    return allowed;
+    return true;
   }
   private async limit(endpoint: string, peer: string, principal?: string): Promise<void> {
     if (!await this.db.transaction(c => this.reserve(c, endpoint, peer, principal))) throw throttled();
@@ -140,7 +141,52 @@ export class McpOAuth {
     const kind = p.grant_type === 'authorization_code' ? 'code' : p.grant_type === 'refresh_token' ? 'refresh' : undefined;
     if (!kind) throw new OAuthError('unsupported_grant_type');
     const credential = str(kind === 'code' ? p.code : p.refresh_token, 128);
-    const result = await this.db.transaction(async c => {
+    // Establish binding with bounded lookups and charge the appropriate
+    // budget BEFORE any shared authentication lock is taken (#374). This
+    // phase only reads: unbound traffic that is over its limit is refused
+    // here and never acquires a signing-key, tenant, or grant lock. Its
+    // reads are hints — the locked phase below re-reads and decides
+    // authoritatively, including enforcing a bound denial.
+    const pre = await this.db.transaction(async c => {
+      let client: SqlRow | undefined, failure: string | undefined;
+      try { client = await this.client(c, p.client_id); } catch (error) { failure = error instanceof OAuthError ? error.code : 'invalid_request'; }
+      const row = client ? (await c.query('SELECT * FROM h2_mcp_tokens WHERE token_hash = ? AND kind = ?', [digest(credential), kind]))[0] : undefined;
+      const grantRow = row ? (await c.query('SELECT client_id, revoked, expires_at FROM h2_mcp_grants WHERE grant_id = ?', [String(row.grant_id)]))[0] : undefined;
+      let binding = false;
+      if (client && row && grantRow && String(grantRow.client_id) === String(client.client_id)) {
+        if (kind === 'refresh') binding = true;
+        else {
+          try {
+            const data = JSON.parse(String(row.data)) as { redirect: string; challenge: string };
+            binding = p.redirect_uri === data.redirect && /^[A-Za-z0-9._~-]{43,128}$/.test(p.code_verifier ?? '')
+              && equal(data.challenge, createHash('sha256').update(p.code_verifier!).digest('base64url'));
+          } catch { binding = false; }
+        }
+      }
+      if (!binding) {
+        // Unbound traffic is budgeted here, before it can fail inside the
+        // locked phase, so an over-limit request never reaches the locks.
+        const allowed = await this.reserve(c, 'token', peer);
+        return { binding, allowed, failure: failure ?? 'invalid_grant' };
+      }
+      const allowed = await this.reserve(c, 'token', peer, `${client!.client_id}:${row!.grant_id}`);
+      return { binding, allowed, failure: 'invalid_grant' };
+    });
+    if (!pre.binding) {
+      if (!pre.allowed) throw throttled();
+      // Already counted against the unbound budget above; do not let the
+      // route-level failure limiter count the same attempt twice.
+      throw new OAuthError(pre.failure, 400, true);
+    }
+    // Bound traffic proceeds to the locked phase even over budget: the
+    // denial is enforced there, after the under-lock consumption re-read,
+    // so a concurrent duplicate still reads as replay and revokes the
+    // family instead of being waved off by an unlocked hint read (#374
+    // review). Only unbound traffic is kept off the locks entirely.
+    const allowed = pre.allowed;
+    let result: unknown;
+    try {
+      result = await this.db.transaction(async c => {
       const client = await this.client(c, p.client_id);
       const row = (await c.query('SELECT * FROM h2_mcp_tokens WHERE token_hash = ? AND kind = ?', [digest(credential), kind]))[0];
       if (!row) throw new OAuthError('invalid_grant');
@@ -168,11 +214,12 @@ export class McpOAuth {
         if (!raw || !Number(fresh?.consumed) || String(raw.client_id) !== String(client.client_id)) throw error;
         try { verifyBinding(); } catch { throw error; }
         await c.query('UPDATE h2_mcp_grants SET revoked = 1 WHERE grant_id = ?', [String(row.grant_id)]);
-        return new OAuthError('invalid_grant', 400, true);
+        // The revocation commits either way; over budget, the response is
+        // the throttle, matching the active-grant replay path (#374 review).
+        return allowed ? new OAuthError('invalid_grant', 400, true) : throttled();
       }
       if (grant.client_id !== client.client_id) throw new OAuthError('invalid_grant');
       if (kind === 'code') verifyBinding();
-      const allowed = await this.reserve(c, 'token', peer, `${client.client_id}:${grant.grant_id}`);
       // Re-read after active() takes the grant lock: a concurrent rotation may
       // have consumed the credential since our initial lookup.
       const current = (await c.query('SELECT consumed, expires_at FROM h2_mcp_tokens WHERE token_hash = ?', [digest(credential)]))[0]!;
@@ -209,7 +256,13 @@ export class McpOAuth {
         await c.query('INSERT INTO h2_mcp_tokens VALUES (?,?,?,?,?,?,0)', [digest(token), String(grant.tenant_id), String(grant.grant_id), tokenKind, '{}', expires]);
       }
       return { access_token: access, refresh_token: refresh, token_type: 'Bearer', expires_in: Math.floor((expiry - this.clock()) / 1000), scope: selected.join(' ') };
-    });
+      });
+    } catch (error) {
+      // The bound attempt was already charged in the pre-lock phase; the
+      // route-level failure limiter must not charge it again as unbound.
+      if (error instanceof OAuthError && !error.accounted) throw new OAuthError(error.code, error.status, true);
+      throw error;
+    }
     if (result instanceof OAuthError) throw result; return result;
   }
   private async revoke(p: Record<string, string>, peer: string): Promise<boolean> {
@@ -222,6 +275,9 @@ export class McpOAuth {
       const row = (await c.query("SELECT g.* FROM h2_mcp_tokens t JOIN h2_mcp_grants g ON g.grant_id = t.grant_id WHERE t.token_hash = ? AND g.client_id = ? AND t.kind IN ('access', 'refresh')", [digest(token), String(client.client_id)]))[0];
       if (!row) return false;
       // Tenant before grant, matching access/refresh lock order. Revocation still works after removal.
+      // The budget stays after these locks: reserve() deletes expired
+      // attempt rows, and taking it first would invert the tenant-before-
+      // attempts lock order other paths (e.g. ideas) rely on (#374 review).
       await c.query('UPDATE h1_tenants SET version = version WHERE tenant_id = ?', [String(row.tenant_id)]);
       await c.query('UPDATE h2_mcp_grants SET revoked = revoked WHERE grant_id = ?', [String(row.grant_id)]);
       if (!await this.reserve(c, 'revoke', peer, `${client.client_id}:${row.grant_id}`)) return throttled();
