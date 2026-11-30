@@ -34,6 +34,9 @@
  * may pass a ForecastWorkStats object and read back the tier selected,
  * the filter runs and steps performed, and the ring-buffer writes, so
  * the bound is asserted by the tests rather than assumed (issue #298).
+ * The seasonal element accesses are counted through the state array
+ * itself, so the bound also catches a whole-season copy or scan hidden
+ * inside one logical update (issue #368).
  */
 
 export type ForecastGrain = 'YEAR' | 'QUARTER' | 'MONTH' | 'DAY';
@@ -186,12 +189,48 @@ function tierFitCount(tier: GridTier, seasonalAdmissible: boolean): number {
  * - `filterSteps`: observations actually processed across all runs.
  * - `seasonalUpdates`: ring-buffer writes — exactly one per seasonal
  *   filter step, where the pre-#262 rotation copied m elements per step.
+ * - `seasonalElementAccesses`: seasonal-state element reads and writes
+ *   actually performed, counted by instrumenting the state array itself
+ *   (issue #368). `seasonalUpdates` is a logical counter — it records
+ *   one update per step no matter how the step is implemented, so a
+ *   future whole-season copy or scan inside a step would leave it
+ *   unchanged. This counter cannot hide that: the state array counts
+ *   every numeric-index get/set through it, so copying or scanning the
+ *   season costs m counted accesses per step however it is written.
+ *   A ring-buffer step costs a constant 3 (forecast read, update read,
+ *   write); per run the total is 3n (m to build the state, m for the
+ *   initial finiteness scan, 3 per step, m to materialize the result).
  */
 export interface ForecastWorkStats {
   tierIndex: number;
   fitsRun: number;
   filterSteps: number;
   seasonalUpdates: number;
+  seasonalElementAccesses: number;
+}
+
+const ARRAY_INDEX_KEY = /^(0|[1-9]\d*)$/;
+
+/**
+ * Wrap a seasonal state array so every element read or write through it
+ * is counted in `work.seasonalElementAccesses` (issue #368). Any access
+ * pattern counts — direct indexing, slice, spread, iteration, scans
+ * such as `.every` — because they all read or write elements through
+ * the proxy. Without a stats object the plain array is returned and
+ * behavior is identical.
+ */
+function countedSeasonalState(backing: number[], work?: ForecastWorkStats): number[] {
+  if (!work) return backing;
+  return new Proxy(backing, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && ARRAY_INDEX_KEY.test(prop)) work.seasonalElementAccesses++;
+      return Reflect.get(target, prop, receiver);
+    },
+    set(target, prop, value, receiver) {
+      if (typeof prop === 'string' && ARRAY_INDEX_KEY.test(prop)) work.seasonalElementAccesses++;
+      return Reflect.set(target, prop, value, receiver);
+    },
+  });
 }
 
 /** Index of the tier the step budget selects for a series of length n:
@@ -230,7 +269,11 @@ function runFilter(y: readonly number[], m: number, cand: Candidate, alpha: numb
   if (seasonal) {
     level = y.slice(0, m).reduce((a, b) => a + b, 0) / m;
     if (cand.trend !== 'none') trendValue = n >= 2 * m ? (y.slice(m, 2 * m).reduce((a, b) => a + b, 0) / m - level) / m : 0;
-    s = y.slice(0, m).map(v => v - level);
+    // Building the state writes m elements before the counted wrapper
+    // exists; charge them here so the per-run total covers construction
+    // too (issue #368).
+    if (work) work.seasonalElementAccesses += m;
+    s = countedSeasonalState(y.slice(0, m).map(v => v - level), work);
   } else {
     level = y[0]!;
     if (cand.trend !== 'none') trendValue = y[1]! - y[0]!;
@@ -385,7 +428,7 @@ export function computeForecast(values: readonly (number | null)[], grain: Forec
   // correction is undefined at exactly two cycles — so the consistent
   // scoring is a common criterion, never a per-candidate mix.
   const tier = pickGridTier(n, seasonalAdmissible);
-  if (work) { work.tierIndex = forecastGridTierIndex(n, seasonalAdmissible); work.fitsRun = 0; work.filterSteps = 0; work.seasonalUpdates = 0; }
+  if (work) { work.tierIndex = forecastGridTierIndex(n, seasonalAdmissible); work.fitsRun = 0; work.filterSteps = 0; work.seasonalUpdates = 0; work.seasonalElementAccesses = 0; }
   const fits = candidates.map(cand => fitCandidate(y, m, cand, tier, work)).filter((f): f is Fit => f !== null);
   // No finite model remains (issue #261): the surfaces' unavailable result,
   // never a forecast carrying infinite or NaN numbers.
