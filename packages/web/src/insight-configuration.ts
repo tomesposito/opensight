@@ -270,10 +270,20 @@ export function insightWells(config: unknown): { category: unknown[]; values: un
   // first-appearance order would emit [time, category] and normalizeInsight
   // would then reject the projection's own wells.
   const moversOnly = entries.length > 0 && entries.every(([kind]) => kind === 'topBottomMovers');
-  return {
-    category: collect([['category', false], ['time', false]], moversOnly),
-    values: collect([['value', true], ['fromValue', true], ['targetValue', true]]),
-  };
+  const category = collect([['category', false], ['time', false]], moversOnly);
+  const values = collect([['value', true], ['fromValue', true], ['targetValue', true]]);
+  // A uniqueValues-only collection gets an implicit COUNT carrier measure
+  // from the planner under the reserved field ID `__unique_count`; a
+  // category field whose ID folds to that name collides with the carrier
+  // in the planner's registry, so the projection rejects it too (#367).
+  if (entries.length > 0 && entries.every(([kind]) => kind === 'uniqueValues')) {
+    for (const well of category) {
+      const field = Object.values(insightObject(well))[0] as Obj;
+      if (typeof field.fieldId === 'string' && field.fieldId.toLowerCase() === '__unique_count')
+        insightFail('INSIGHT_FIELD_UNBOUND', `field ${field.fieldId} collides with the reserved unique-values carrier field`);
+    }
+  }
+  return { category, values };
 }
 export function projectInsightBody(body: Obj): Obj {
   if (body.insightConfiguration !== undefined) computations(body.insightConfiguration);
@@ -319,11 +329,15 @@ export function topBottomMoversOnly(config: unknown): boolean {
 
 /** Column name of the movers time field, when a topBottomMovers computation binds one. */
 export function topBottomMoversTimeColumn(config: unknown): string | undefined {
-  const entry = computations(config)?.find(([kind]) => kind === 'topBottomMovers');
-  if (!entry || entry[1].time === undefined) return undefined;
-  const field = insightObject(Object.values(insightObject(entry[1].time))[0]);
-  const column = insightObject(field.column);
-  return typeof column.columnName === 'string' ? column.columnName : undefined;
+  // The time field may be supplied by any movers computation in the
+  // collection, not necessarily the first (issue #367): scan them all.
+  for (const [kind, body] of computations(config) ?? []) {
+    if (kind !== 'topBottomMovers' || body.time === undefined) continue;
+    const field = insightObject(Object.values(insightObject(body.time))[0]);
+    const column = insightObject(field.column);
+    if (typeof column.columnName === 'string') return column.columnName;
+  }
+  return undefined;
 }
 
 export function normalizeInsight(config: unknown, dimensions: Field[], measures: Field[]): InsightRequest[] {

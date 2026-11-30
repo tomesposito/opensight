@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planVisual } from '@opensight/query-engine/browser';
-import { normalizeInsight, insightWells, InsightError } from '../build/test/insight-configuration.js';
+import { normalizeInsight, insightWells, topBottomMoversTimeColumn, InsightError } from '../build/test/insight-configuration.js';
 import { compileVisual } from '../build/test/compiler.js';
 import { activeSheet, authorReducer, emptyDraft, serializeVisual } from '../build/test/authoring.js';
 import { buildAuthorVisual } from '../build/test/author-preview.js';
@@ -113,6 +113,25 @@ test('case-only field-ID distinctions fail in both the planner and the web proje
   ] });
   assert.deepEqual(wells.category, [webDate()]);
   assert.deepEqual(wells.values, [webValue()]);
+});
+
+test('movers time column is found on whichever computation supplies it (issue #367)', () => {
+  const split = { computations: [
+    webMovers('a', { value: webValue() }),
+    webMovers('b', { time: webDate(), value: webValue() }),
+    webMovers('c', { category: webCat(), value: webValue() }),
+  ] };
+  assert.equal(topBottomMoversTimeColumn(split), 'order_date');
+  assert.equal(topBottomMoversTimeColumn({ computations: [webMovers('a', { category: webCat(), value: webValue() })] }), undefined);
+});
+
+test('uniqueValues category colliding with the planner carrier ID fails on both paths (issue #367)', () => {
+  assert.throws(() => planVisual(nativeRequest([{ UniqueValues: { ComputationId: 'uv', Category: nativeCat('__UNIQUE_COUNT', 'region') } }])),
+    { code: 'INVALID_INPUT' });
+  assert.throws(() => insightWells({ computations: [{ uniqueValues: { computationId: 'uv', category: webCat('__UNIQUE_COUNT', 'region') } }] }),
+    (e) => e instanceof InsightError && e.code === 'INSIGHT_FIELD_UNBOUND');
+  // A non-carrier category ID is unaffected.
+  assert.deepEqual(insightWells({ computations: [{ uniqueValues: { computationId: 'uv', category: webCat() } }] }).category, [webCat()]);
 });
 
 test('compiler rejects field IDs that differ only by case (issue #367)', () => {
