@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Insight Top/Bottom Movers wells now project in category-then-time role order even when one computation supplies only the time field and a later one supplies the category, matching the native planner instead of rejecting the projected wells; field IDs that differ only by case are now rejected as collisions on the web path too, matching the planner's case-insensitive rule (#367).
+
 - A table with no dimension is now rejected before query execution when it carries an explicit row sort on a measure alone, instead of running a query whose result the table visual cannot display (#366).
 
 - Insight anomaly narratives now retain only the formatted matches a reader can reach — the five the default narrative displays, or the exact item positions a custom narrative references — alongside the true match count, instead of building a formatted record for every match an admitted multi-computation narrative finds (#365).

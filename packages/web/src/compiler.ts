@@ -411,7 +411,10 @@ export function normalizeVisual(source: Input['source'], definition: Input['defi
     if (!measures.length || ((kind === 'pie' || kind === 'kpi') && measures.length !== 1)) fail(wpath, 'expected supported number of measures (pie/KPI: one)');
   }
   const fields = [...dimensions, ...(trendDimension ? [trendDimension] : []), ...(breakdown ? [breakdown] : []), ...(facet ? [facet] : []), ...measures, ...(targetMeasure ? [targetMeasure] : [])];
-  if (new Set(fields.map(f => f.id)).size !== fields.length) fail(wpath, 'duplicate field IDs');
+  // Field IDs collide case-insensitively, matching the native planner's
+  // `unique` rule (DuckDB identifiers are case-insensitive even when
+  // quoted): two IDs differing only by case are duplicates (issue #367).
+  if (new Set(fields.map(f => f.id.toLowerCase())).size !== fields.length) fail(wpath, 'duplicate field IDs');
   if (new Set(fields.map(f => f.dataSet)).size !== 1) fail(wpath, 'multiple datasets are unsupported');
   const warnings: string[] = extra ? [`${p}: ${extra.note}`] : [];
   const kpiOptions = kind === 'kpi' && config[key('kpiOptions', 'KPIOptions')] !== undefined

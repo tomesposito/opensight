@@ -236,27 +236,54 @@ function canonicalBinding(raw: unknown, measure: boolean): { key: string; fieldI
 /** Native API insight computations own their fields. OpenSight wells are a projection. */
 export function insightWells(config: unknown): { category: unknown[]; values: unknown[] } {
   const entries = computations(config) ?? [];
-  const collect = (slots: [string, boolean][]): unknown[] => {
+  // One field-ID registry shared by dimensions and measures, mirroring the
+  // native planner: its `unique` helper folds names to lower case (DuckDB
+  // identifiers are case-insensitive even when quoted), so two field IDs
+  // that differ only by case are one ambiguous name and fail closed, and
+  // one fieldId bound inconsistently across computations fails the same
+  // way. Original identifiers are preserved unchanged in the projected
+  // wells for export — the fold decides collisions, never renames.
+  const keyByFoldedFieldId = new Map<string, { fieldId: string; key: string }>();
+  const collect = (slots: [string, boolean][], slotMajor = false): unknown[] => {
     const byKey = new Map<string, unknown>();
-    const keyByFieldId = new Map<string, string>();
-    for (const [, c] of entries) for (const [slot, measure] of slots) {
+    const ordered: { c: Obj; slot: string; measure: boolean }[] = [];
+    if (slotMajor) for (const [slot, measure] of slots) for (const [, c] of entries) ordered.push({ c, slot, measure });
+    else for (const [, c] of entries) for (const [slot, measure] of slots) ordered.push({ c, slot, measure });
+    for (const { c, slot, measure } of ordered) {
       if (c[slot] === undefined) continue;
       const { key, fieldId } = canonicalBinding(c[slot], measure);
       // The planner fails closed when one fieldId is bound inconsistently
       // across computations; the projection holds the same line instead of
       // emitting two wells for a field whose semantics conflict.
-      const prior = keyByFieldId.get(fieldId);
-      if (prior !== undefined && prior !== key) insightFail('INSIGHT_FIELD_UNBOUND', `field ${fieldId} is bound inconsistently across computations`);
-      keyByFieldId.set(fieldId, key);
+      const prior = keyByFoldedFieldId.get(fieldId.toLowerCase());
+      if (prior !== undefined && prior.fieldId !== fieldId) insightFail('INSIGHT_FIELD_UNBOUND', `field ${fieldId} differs only by case from field ${prior.fieldId}; field IDs are case-insensitive`);
+      if (prior !== undefined && prior.key !== key) insightFail('INSIGHT_FIELD_UNBOUND', `field ${fieldId} is bound inconsistently across computations`);
+      keyByFoldedFieldId.set(fieldId.toLowerCase(), { fieldId, key });
       // Preserve the first original definition unchanged for export.
       if (!byKey.has(key)) byKey.set(key, c[slot]);
     }
     return [...byKey.values()];
   };
-  return {
-    category: collect([['category', false], ['time', false]]),
-    values: collect([['value', true], ['fromValue', true], ['targetValue', true]]),
-  };
+  // Movers dimensions project in role order — category before time — like
+  // the planner's dimension list, even when one computation supplies only
+  // the time field and a later one supplies the category (issue #367):
+  // first-appearance order would emit [time, category] and normalizeInsight
+  // would then reject the projection's own wells.
+  const moversOnly = entries.length > 0 && entries.every(([kind]) => kind === 'topBottomMovers');
+  const category = collect([['category', false], ['time', false]], moversOnly);
+  const values = collect([['value', true], ['fromValue', true], ['targetValue', true]]);
+  // A uniqueValues-only collection gets an implicit COUNT carrier measure
+  // from the planner under the reserved field ID `__unique_count`; a
+  // category field whose ID folds to that name collides with the carrier
+  // in the planner's registry, so the projection rejects it too (#367).
+  if (entries.length > 0 && entries.every(([kind]) => kind === 'uniqueValues')) {
+    for (const well of category) {
+      const field = Object.values(insightObject(well))[0] as Obj;
+      if (typeof field.fieldId === 'string' && field.fieldId.toLowerCase() === '__unique_count')
+        insightFail('INSIGHT_FIELD_UNBOUND', `field ${field.fieldId} collides with the reserved unique-values carrier field`);
+    }
+  }
+  return { category, values };
 }
 export function projectInsightBody(body: Obj): Obj {
   if (body.insightConfiguration !== undefined) computations(body.insightConfiguration);
@@ -302,11 +329,15 @@ export function topBottomMoversOnly(config: unknown): boolean {
 
 /** Column name of the movers time field, when a topBottomMovers computation binds one. */
 export function topBottomMoversTimeColumn(config: unknown): string | undefined {
-  const entry = computations(config)?.find(([kind]) => kind === 'topBottomMovers');
-  if (!entry || entry[1].time === undefined) return undefined;
-  const field = insightObject(Object.values(insightObject(entry[1].time))[0]);
-  const column = insightObject(field.column);
-  return typeof column.columnName === 'string' ? column.columnName : undefined;
+  // The time field may be supplied by any movers computation in the
+  // collection, not necessarily the first (issue #367): scan them all.
+  for (const [kind, body] of computations(config) ?? []) {
+    if (kind !== 'topBottomMovers' || body.time === undefined) continue;
+    const field = insightObject(Object.values(insightObject(body.time))[0]);
+    const column = insightObject(field.column);
+    if (typeof column.columnName === 'string') return column.columnName;
+  }
+  return undefined;
 }
 
 export function normalizeInsight(config: unknown, dimensions: Field[], measures: Field[]): InsightRequest[] {
