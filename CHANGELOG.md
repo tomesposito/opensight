@@ -116,6 +116,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- MCP discovery no longer returns sensitive field names to a model host (#370): dataset describe now applies the `AI_FIELD_NAME_PII` stop to the permitted schema before any representation is built, and governed-metric discovery (list, describe, version history, export, and the metric-datasets index) applies the same stop to metric names, stored synonyms, and promoted-calculation names in current and historical definitions — each stops with HTTP 400 `AI_FIELD_NAME_PII` without echoing the sensitive name, where previously a connector could receive a name that its own dataset queries would refuse.
+
 - MCP credential replay now revokes the whole connection even when an earlier refresh narrowed its scopes; client and PKCE binding remain required before revocation (#332).
 
 - The field-name PII stop now reaches the v1 machine surface that MCP tools map to (#328): `AI_FIELD_NAME_PII` was previously enforced only on the generative Ask O routes, so an AI agent working through MCP never hit it. Dataset queries now check the dataset's permitted (CLS-filtered) columns plus the query's own field names, dashboard questions check their query's field names, and analysis create/update checks every field reference in the definition — each stops with HTTP 400 `AI_FIELD_NAME_PII` before execution or storage, without echoing the sensitive name. The J10 persona journey's PII step now passes as a real assertion instead of a recorded gap.

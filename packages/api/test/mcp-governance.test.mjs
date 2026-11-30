@@ -53,6 +53,22 @@ test('J10 HTTP: query PII stop, CLS, forged principals and current policy checks
   const direct = await f.http('/api/v1/datasets/sales/query', { method: 'POST', token: f.token(), body: query });
   assert.equal(denied.structuredContent.errorCode, direct.body.errorCode);
 });
+test('J10 HTTP: discovery stops sensitive field names before either MCP representation is built (#370)', async t => {
+  const f = await mcpFixture(t); await dataset(f);
+  await dataset(f, 'pii', { ...upload(), base64: Buffer.from('region,amount,person@example.test\neast,10,private\n').toString('base64') });
+  const identity = await f.auth.verify(f.token());
+  const created = await f.http('/api/v1/metrics', { method: 'POST', token: f.token(), body: { id: 'pii-metric', dataset: { kind: 'prepared-dataset', id: 'sales', ownerId: identity.userId },
+    definition: { name: 'person@example.test', expression: 'sum({amount})', defaultAggregation: 'SUM', format: { style: 'number', decimalPlaces: 2 }, description: '', synonyms: [] } } });
+  assert.equal(created.status, 201, JSON.stringify(created.body)); await f.renew();
+  const g = await f.grant(readScope);
+  // Control: the clean dataset describes through the same transport.
+  assert.equal((await f.call(g.access_token, 'describe_dataset', { id: 'sales' })).isError, undefined);
+  for (const [name, args] of [['describe_dataset', { id: 'pii' }], ['list_metrics', {}], ['describe_metric', { id: 'pii-metric' }]]) {
+    const stop = await f.call(g.access_token, name, args);
+    error(stop, 'AI_FIELD_NAME_PII', 400);
+    assert.ok(!JSON.stringify(stop).includes('person@example.test'), name);
+  }
+});
 test('J10 HTTP: member roles, cross-owner/tenant isolation and action history attribution survive the transport', async t => {
   const f = await mcpFixture(t); await dataset(f); const other = await member(f); await f.renew();
   const g = await f.grant(), reader = await f.grant(undefined, other.token);

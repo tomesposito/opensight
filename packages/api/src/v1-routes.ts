@@ -370,6 +370,12 @@ export class V1Routes {
         const verb = method(request, response, ['GET', 'PUT', 'DELETE']);
         if (verb === 'GET') {
           const d = await this.routes.prep.describe(context, id);
+          // Field-name egress guard (#370): describe_dataset returns the
+          // permitted (CLS-filtered) schema verbatim and the MCP formatter
+          // copies it into both representations, so the same AI_FIELD_NAME_PII
+          // stop as the query path applies here, after column authorization
+          // and before either representation is built. Never echoes the name.
+          if (hasFieldNamePII(d.columns)) v1Fail('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
           const sources: { id: string }[] = [], datasets: { id: string }[] = [];
           for (const i of d.inputs) (i.kind === 'source' ? sources : datasets).push({ id: i.id });
           response.setHeader('ETag', `"${d.version}"`);
