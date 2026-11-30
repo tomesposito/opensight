@@ -79,7 +79,12 @@ export class StoredTableFiles {
    * leases/releases cannot erase each other's deferrals (#309 review). */
   private enqueue<T>(key: string, work: () => Promise<T>): Promise<T> {
     const run = (this.journalChains.get(key) ?? Promise.resolve()).then(work, work);
-    this.journalChains.set(key, run.then(() => undefined, () => undefined));
+    const tail = run.then(() => undefined, () => undefined);
+    this.journalChains.set(key, tail);
+    // Release the entry once its tail settles (#369): a long-running server
+    // must not retain one settled promise per key forever. Delete only when
+    // this tail is still current — a newer operation may have replaced it.
+    void tail.then(() => { if (this.journalChains.get(key) === tail) this.journalChains.delete(key); });
     return run;
   }
   private dir(key: string): string {
