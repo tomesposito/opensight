@@ -4,6 +4,20 @@ import { authFixture } from './hosted-helpers.mjs';
 import { serving } from './v1-helpers.mjs';
 import { migrateBudgets } from '../dist/budget-store.js';
 export const readScope = 'opensight/mcp.read', writeScope = 'opensight/mcp.write', allScopes = `${readScope} ${writeScope}`;
+export async function usageEvents(f) {
+  const rows = await f.db.transaction(c => c.query('SELECT metric, outcome, amount FROM h8_usage_events WHERE tenant_id = ? ORDER BY rowid', [f.tenant.tenantId]));
+  return rows.map(row => [row.metric, row.outcome, row.amount]);
+}
+export async function assertMcpCharge(f, dispatch, { compute = false } = {}) {
+  const before = (await usageEvents(f)).length;
+  const result = await dispatch();
+  assert.deepEqual((await usageEvents(f)).slice(before), [
+    ['apiCalls', 'admitted', 1],
+    ...(compute ? [['computeAttempts', 'admitted', 1]] : []),
+    ['egressBytes', 'admitted', result.bodyBytes],
+  ]);
+  return result;
+}
 export async function mcpFixture(t, env = {}, { testBudgets, ...options } = {}) {
   const f = await authFixture(t);
   if (testBudgets) await migrateBudgets(f.db, testBudgets, 'frozen');

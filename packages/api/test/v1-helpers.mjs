@@ -14,7 +14,10 @@ export async function serving(t, f, envOverrides = {}, options = {}) {
     const req = httpRequest({ host: '127.0.0.1', port: server.address().port, path, method, headers: { Host: new URL(c.origin).host,
       ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(bytes ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(bytes) } : {}), ...headers } }, res => {
       const chunks = []; res.on('data', b => chunks.push(b));
-      res.on('end', () => { const text = Buffer.concat(chunks).toString(); resolve({ status: res.statusCode, headers: res.headers, body: res.headers['content-type']?.includes('application/json') ? JSON.parse(text) : text }); });
+      res.on('end', () => {
+        const wire = Buffer.concat(chunks), text = wire.toString();
+        resolve({ status: res.statusCode, headers: res.headers, bodyBytes: wire.length, body: res.headers['content-type']?.includes('application/json') ? JSON.parse(text) : text });
+      });
     }); req.on('error', reject); req.end(bytes);
   });
 }
