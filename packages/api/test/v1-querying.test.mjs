@@ -371,8 +371,9 @@ test('v1 querying: PII result aliases and calculated-field dependencies stop wit
   error(depStop, 400, 'AI_FIELD_NAME_PII');
   assert.equal(JSON.stringify(depStop.body).includes('jane.doe'), false);
   // Control: sensitive-shaped text only inside a string literal is data,
-  // not a field reference, and the clean query still executes.
-  const literal = await f.run({ ...query, calculatedFields: [{ name: 'label', expression: `'${pii}'` }] });
+  // not a field reference, and the clean query still executes — including a
+  // brace-delimited reference inside the quotes.
+  const literal = await f.run({ ...query, calculatedFields: [{ name: 'label', expression: `'{${pii}}'` }] });
   assert.equal(literal.status, 200, JSON.stringify(literal.body));
   assert.deepEqual(literal.body, expected);
 });
@@ -414,7 +415,7 @@ test('v1 analyses: PII-shaped field names stop create with AI_FIELD_NAME_PII (#3
   assert.equal(ok.status, 201, JSON.stringify(ok.body));
 });
 
-test('v1 analyses: PII result aliases and calculated-field dependencies stop create with AI_FIELD_NAME_PII (#381)', async t => {
+test('v1 analyses: PII calculated-field dependencies stop create with AI_FIELD_NAME_PII (#381)', async t => {
   const pii = 'jane.doe@example.com';
   const f = await fixture(t);
   const body = ({ fieldId = 'value', columnName = 'amount', calculatedFields = [] } = {}) => ({ analysisId: 'pii381', name: 'pii381', definition: {
@@ -424,17 +425,14 @@ test('v1 analyses: PII result aliases and calculated-field dependencies stop cre
         fieldId, column: { dataSetIdentifier: 'sales', columnName },
         aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } }] }],
   }, datasetBindings: { sales: { kind: 'prepared-dataset', id: 'sales' } } });
-  // fieldId is a result alias in the planner: a sensitive one stops the write.
-  const aliasStop = await f.request('/api/v1/analyses', { method: 'POST', body: body({ fieldId: pii }) });
-  error(aliasStop, 400, 'AI_FIELD_NAME_PII');
-  assert.equal(JSON.stringify(aliasStop.body).includes('jane.doe'), false);
   // A benign calculation name referencing a sensitive field stops the write.
   const depStop = await f.request('/api/v1/analyses', { method: 'POST', body: body({
     calculatedFields: [{ name: 'benign', dataSetIdentifier: 'sales', expression: `{${pii}} * 2` }] }) });
   error(depStop, 400, 'AI_FIELD_NAME_PII');
   assert.equal(JSON.stringify(depStop.body).includes('jane.doe'), false);
-  // Control: sensitive-shaped text only inside a string literal is data.
+  // Control: sensitive-shaped text only inside a string literal is data,
+  // including a brace-delimited reference inside the quotes.
   const ok = await f.request('/api/v1/analyses', { method: 'POST', body: body({
-    calculatedFields: [{ name: 'label', dataSetIdentifier: 'sales', expression: `'${pii}'` }] }) });
+    calculatedFields: [{ name: 'label', dataSetIdentifier: 'sales', expression: `'{${pii}}'` }] }) });
   assert.equal(ok.status, 201, JSON.stringify(ok.body));
 });

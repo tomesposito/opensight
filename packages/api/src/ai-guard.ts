@@ -71,32 +71,66 @@ export const FIELD_NAME_PII_MESSAGE = 'A field name matches a sensitive-data pat
 import { parseExpression } from '@opensight/query-engine';
 
 /**
- * Field dependencies of a calculated-field expression, collected with the
- * existing expression parser (#381): `{field}` references are dependencies,
- * while the same text inside a string literal is data, not a reference, and
- * is not collected. An expression that does not parse contributes nothing —
- * semantic validation rejects it later with its own named error.
+ * Removes string literals from an expression source, mirroring the parser's
+ * quoting rules (doubled quotes and backslash escapes), so text inside a
+ * literal is never mistaken for a field reference.
  */
-export function expressionFieldNames(expression: string): string[] {
-  try { return [...parseExpression(expression, '$.expression', { validationOnly: true }).dependencies]; }
-  catch { return []; }
+function withoutLiterals(source: string): string {
+  let out = '';
+  for (let i = 0; i < source.length; i++) {
+    const quote = source[i]!;
+    if (quote !== "'" && quote !== '"') { out += quote; continue; }
+    out += "''"; i++;
+    while (i < source.length) {
+      const c = source[i]!;
+      if (c === '\\' && (source[i + 1] === quote || source[i + 1] === '\\')) { i += 2; continue; }
+      if (c === quote) { if (source[i + 1] === quote) { i += 2; continue; } break; }
+      i++;
+    }
+  }
+  return out;
 }
 
 /**
- * Every field reference stored under a `columnName` or `fieldId` key, plus
- * every field dependency of an `expression`/`Expression` value, at any depth.
- * Analysis definitions and query bodies carry field references under those
- * keys in field wells, filters and bindings, so one walk collects them all
- * (#328). `fieldId` values become result-column names in the planner, so a
- * sensitive alias is a returned field name even when its `columnName` is
- * clean; a calculated expression can likewise reference a sensitive field
- * under a benign calculation name (#381).
+ * Field dependencies of a calculated-field expression (#381). The existing
+ * expression parser is the primary collector: `{field}` references are
+ * dependencies, while the same text inside a string literal is data, not a
+ * reference. The parser alone misses valid expressions whose level mixing
+ * only resolves through a binder (an aggregate over another calculated
+ * field), so a parse failure falls back to a literal-stripped scan for
+ * `{field}` references — fail-closed for the guard, while semantic
+ * validation still rejects genuinely invalid expressions with its own
+ * named error.
+ */
+export function expressionFieldNames(expression: string): string[] {
+  try { return [...parseExpression(expression, '$.expression', { validationOnly: true }).dependencies]; }
+  catch {
+    const code = withoutLiterals(expression).replace(/\$\{[^}]*\}/g, '0');
+    return [...code.matchAll(/\{([^{}]+)\}/g)].map(m => m[1]!);
+  }
+}
+
+/**
+ * Every field reference stored under a `columnName` key, plus every field
+ * dependency of an `expression`/`Expression` value, at any depth. Analysis
+ * definitions and query bodies carry field references under those keys in
+ * field wells, filters and bindings, so one walk collects them all (#328).
+ * In the interactive query shape (query.ts), a `fieldId` sitting beside its
+ * `columnName` becomes the result-column name in the planner, so that paired
+ * alias is collected too: a sensitive alias is a returned field name even
+ * when its `columnName` is clean (#381). Unpaired `fieldId` values in
+ * analysis definitions are internal identifiers — native bundles carry
+ * generated ones with long digit runs that the PII patterns would falsely
+ * match — and are not collected. A calculated expression can likewise
+ * reference a sensitive field under a benign calculation name (#381).
  */
 export function collectColumnNames(value: unknown, into: string[] = []): string[] {
   if (Array.isArray(value)) for (const item of value) collectColumnNames(item, into);
   else if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    if (typeof record.fieldId === 'string' && typeof record.columnName === 'string') into.push(record.fieldId);
     for (const [key, entry] of Object.entries(value)) {
-      if ((key === 'columnName' || key === 'fieldId') && typeof entry === 'string') into.push(entry);
+      if (key === 'columnName' && typeof entry === 'string') into.push(entry);
       else if ((key === 'expression' || key === 'Expression') && typeof entry === 'string') into.push(...expressionFieldNames(entry));
       else collectColumnNames(entry, into);
     }

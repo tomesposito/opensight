@@ -243,8 +243,9 @@ test('dashboard questions: PII result aliases and calculated-field dependencies 
     calculatedFields: [{ name: 'benign', expression: `{${pii}} * 2` }], measures: [{ fieldId: 'value', columnName: 'benign', aggregation: 'SUM' }] } } });
   error(depStop, 400, 'AI_FIELD_NAME_PII');
   assert.equal(JSON.stringify(depStop.body).includes('jane.doe'), false);
-  // Control: sensitive-shaped text only inside a string literal is data.
-  const literal = await f.request(path, { method: 'POST', body: { query: { ...clean, calculatedFields: [{ name: 'label', expression: `'${pii}'` }] } } });
+  // Control: sensitive-shaped text only inside a string literal is data,
+  // including a brace-delimited reference inside the quotes.
+  const literal = await f.request(path, { method: 'POST', body: { query: { ...clean, calculatedFields: [{ name: 'label', expression: `'{${pii}}'` }] } } });
   assert.equal(literal.status, 200, JSON.stringify(literal.body));
   assert.equal(literal.body.rows[0].value, 900);
 });

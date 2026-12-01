@@ -88,6 +88,14 @@ export class AnalysisRoutes {
         }
         // Validate the replay's definition against current data access too.
         await this.describe(seen.record, backend);
+        // A receipt minted before the alias/dependency guard (#381) must not
+        // replay a definition the current guard would stop.
+        if (!seen.removed) {
+          const replayNames = [...collectColumnNames(seen.record.definition),
+            ...(seen.record.definition.calculatedFields ?? []).map(f => (f as { name?: unknown } | null)?.name)
+              .filter((n): n is string => typeof n === 'string')];
+          if (hasFieldNamePII(replayNames.map(name => ({ name })))) throw new MetadataError('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
+        }
         if (seen.fingerprint !== fingerprint) throw new MetadataError('IDEMPOTENCY_CONFLICT', 409);
         await backend.check(stamp);
         response.setHeader('Idempotent-Replayed', 'true'); this.publish(response, seen.reply); return;

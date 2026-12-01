@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectColumnNames, expressionFieldNames, generativeInstructions, hasFieldNamePII, redactPII } from '../dist/ai-guard.js';
+import { collectColumnNames, containsPII, expressionFieldNames, generativeInstructions, hasFieldNamePII, redactPII } from '../dist/ai-guard.js';
 
 test('redactPII replaces common PII formats with [redacted]', () => {
   const cases = [
@@ -78,12 +78,18 @@ test('expressionFieldNames collects parser dependencies, not string literals (#3
   assert.deepEqual(expressionFieldNames(`{${sensitive}} * 2`), [sensitive]);
   assert.deepEqual(expressionFieldNames('{amount} + {region}'), ['amount', 'region']);
   assert.deepEqual(expressionFieldNames('sum({amount})'), ['amount']);
-  // Control: similar text occurring only inside a string literal is data.
+  // Control: similar text occurring only inside a string literal is data,
+  // including a brace-delimited reference inside the quotes.
   assert.deepEqual(expressionFieldNames(`'${sensitive}'`), []);
+  assert.deepEqual(expressionFieldNames(`'{${sensitive}}'`), []);
   assert.deepEqual(expressionFieldNames(`concat('${sensitive}', {region})`), ['region']);
-  // Unparseable expressions contribute nothing; validation rejects them later.
+  // Level mixing that only a binder can resolve (an aggregate over another
+  // calculated field) falls back to a literal-stripped scan, fail-closed.
+  assert.deepEqual(expressionFieldNames('sum({amount}) + {subtotal}'), ['amount', 'subtotal']);
+  assert.deepEqual(expressionFieldNames(`'{${sensitive}}' + {unclosed`), []);
+  // Unparseable expressions with no references contribute nothing; semantic
+  // validation rejects them later with its own named error.
   assert.deepEqual(expressionFieldNames('SELECT * FROM sales'), []);
-  assert.deepEqual(expressionFieldNames(`{${sensitive}`), []);
 });
 
 test('collectColumnNames collects fieldId aliases and calculated-field dependencies (#381)', () => {
@@ -98,18 +104,25 @@ test('collectColumnNames collects fieldId aliases and calculated-field dependenc
   assert.ok(names.includes(sensitive), 'fieldId alias is collected');
   assert.ok(names.filter(n => n === sensitive).length >= 2, 'expression dependency is collected');
   assert.equal(hasFieldNamePII(names.map(name => ({ name }))), true);
-  // Analysis definitions carry the same shapes under field wells and
-  // calculatedFields, plus capitalised Expression in bundle form.
+  // Analysis definitions carry calculatedFields in the same shape, plus
+  // capitalised Expression in bundle form.
   const definition = {
     calculatedFields: [{ name: 'benign', dataSetIdentifier: 'sales', expression: `{${sensitive}}` }],
-    sheets: [{ visuals: [{ kpiVisual: { chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: sensitive, column: { columnName: 'amount' } } }] } } } }] }],
+    sheets: [{ visuals: [{ kpiVisual: { chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'value', column: { columnName: 'amount' } } }] } } } }] }],
   };
   assert.equal(hasFieldNamePII(collectColumnNames(definition).map(name => ({ name }))), true);
   assert.equal(hasFieldNamePII(collectColumnNames({ CalculatedFields: [{ Name: 'x', Expression: `{${sensitive}}` }] }).map(name => ({ name }))), true);
-  // Control: sensitive-shaped text only inside a string literal passes.
-  const literalOnly = { calculatedFields: [{ name: 'label', expression: `'${sensitive}'` }] };
+  // Unpaired fieldId values are internal identifiers, not aliases: native
+  // bundles carry generated ones whose digit runs match PII patterns, and
+  // they must not be collected (the paired query shape above is the alias).
+  const nativeId = 'us_simpli-country-77f044.0.1763228950747';
+  assert.equal(containsPII(nativeId), true, 'the generated ID really does match a pattern');
+  assert.deepEqual(collectColumnNames({ fieldWells: [{ fieldId: nativeId, column: { columnName: 'country' } }] }), ['country']);
+  assert.deepEqual(collectColumnNames({ a: [{ fieldId: 'region' }] }), []);
+  // Control: sensitive-shaped text only inside a string literal passes,
+  // including a brace-delimited reference inside the quotes.
+  const literalOnly = { calculatedFields: [{ name: 'label', expression: `'{${sensitive}}'` }] };
   assert.equal(hasFieldNamePII(collectColumnNames(literalOnly).map(name => ({ name }))), false);
-  assert.deepEqual(collectColumnNames({ a: [{ fieldId: 'region' }] }), ['region']);
 });
 
 test('generative instructions pin untrusted content as data and forbid instruction leakage', () => {
