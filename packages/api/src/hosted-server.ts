@@ -385,7 +385,14 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
           await billingService?.expireTrials();
           billingService?.assertAccess(context.tenantId);
           await admitUsage(context);
-        }, options.invocation && { signal: options.invocation.signal, durable: !!invocation?.v1 });
+        }, options.invocation && { signal: options.invocation.signal, durable: !!invocation?.v1 }, async (identity, operation) => {
+          // Issue #383: record the scope-filter denial once, under the verified
+          // delegating member and the normalized operation (tool name == v1
+          // operationId). recordWorkspaceAction never throws.
+          const context = await metadata.authenticate(request, async () => identity);
+          await recordWorkspaceAction(options.membershipDatabase, context,
+            { action: operation.name, operationId: operation.name }, operation.method, 403);
+        });
         return;
       }
       if (/^\/api\/signup(?:\/|$)/.test(path) && path !== '/api/signup/checkout') {
@@ -607,7 +614,26 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       if (await embedApp.route(request, response, path, sessions)) return;
       if (await embedSessionRoute(request, response, path, sessions, embedContent, invocation?.embedResult, invocation?.resultMaxBytes, invocation?.idleReconnect)) return;
       // Every other request, including unknown and legacy routes, must verify first.
-      const context = await metadata.authenticate(request, verified);
+      let context: TenantContext;
+      try { context = await metadata.authenticate(request, verified); }
+      catch (error) {
+        // Issue #383: a scope denial thrown after the OAuth member was verified
+        // still earns one audit record, attributed to that member. The verified
+        // identity rides the error detail; invalid credentials carry none and
+        // stay unrecorded. Recording failures never change the denial.
+        if (error instanceof MetadataError && error.code === 'MCP_SCOPE_REQUIRED'
+          && error.detail && typeof error.detail === 'object' && 'verifiedIdentity' in error.detail) {
+          const identity = (error.detail as { verifiedIdentity: unknown }).verifiedIdentity;
+          if (identity && typeof identity === 'object' && 'namespaceId' in identity && 'userId' in identity) {
+            try {
+              const denialContext = await metadata.authenticate(request, async () => identity as Identity);
+              const action = workspaceAuditAction(request.method ?? 'GET', path.replace(/^\/api\/namespaces\/[^/]+\//, '/api/'));
+              if (action) audit = { context: denialContext, action };
+            } catch { /* the original denial below is the response either way */ }
+          }
+        }
+        throw error;
+      }
       const action = workspaceAuditAction(request.method ?? 'GET', path.replace(/^\/api\/namespaces\/[^/]+\//, '/api/'));
       if (action) audit = { context, action };
       path = scopePath(path, context);

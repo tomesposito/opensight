@@ -426,7 +426,11 @@ export class HostedAuth {
     const token = this.bearer(request);
     if (!token.startsWith('mcp_a_')) return this.verify(token);
     const access = await this.mcpAccess(token);
-    if (!mcpRouteAllowed(request.method ?? 'GET', request.url ?? '', access.scopes)) throw new MetadataError('MCP_SCOPE_REQUIRED', 403);
+    // Issue #383: the member is verified at this point, so the scope denial
+    // carries that identity in the error detail for the audit layer. Detail is
+    // never rendered into a response (only the allow-listed METADATA_INVALID
+    // field is), and unverified credentials throw before any identity exists.
+    if (!mcpRouteAllowed(request.method ?? 'GET', request.url ?? '', access.scopes)) throw new MetadataError('MCP_SCOPE_REQUIRED', 403, { verifiedIdentity: access.identity });
     return { ...access.identity, delegated: true };
   };
   /** Only an authenticated H2 browser session can create a delegation. */

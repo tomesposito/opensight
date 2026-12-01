@@ -15,7 +15,8 @@ function supportsInvocationTool(method: string, pathTemplate: string): boolean {
 
 /** Only the generated v1 request crosses this in-process bridge; no network fetch or identity headers. */
 export async function serveMcp(request: IncomingMessage, response: ServerResponse, server: Server, auth: HostedAuth, origin: string,
-  admit: (identity: Identity) => Promise<void>, invocation?: { signal: AbortSignal; durable: boolean }): Promise<void> {
+  admit: (identity: Identity) => Promise<void>, invocation?: { signal: AbortSignal; durable: boolean },
+  recordScopeDenial?: (identity: Identity, operation: { name: string; method: string; path: string }) => Promise<void>): Promise<void> {
   const signal = invocation?.signal;
   let token: string, access: Awaited<ReturnType<HostedAuth['mcpAccess']>>;
   try { token = auth.bearer(request); access = await auth.mcpAccess(token); }
@@ -44,6 +45,9 @@ export async function serveMcp(request: IncomingMessage, response: ServerRespons
     const result = await handleMcpHttp(new Request(`${origin}/api/mcp`, { method: request.method, headers,
       ...(!['GET', 'HEAD'].includes(request.method ?? 'GET') ? { body: requestBody } : {}), signal: controller.signal }), {
       baseUrl: `${origin}/api/v1`, scopes: access.scopes, credentials: { accessToken: async () => token, invalidate() {}, containsSecret: value => value.includes(token) },
+      // Issue #383: a tool rejected by the scope filter never dispatches to v1,
+      // so the host records that one denial here against the verified member.
+      ...(recordScopeDenial ? { onScopeDenied: async (operation: { name: string; method: string; path: string }) => { await recordScopeDenial(access.identity, operation); } } : {}),
       ...(invocation && { supported: invocation.durable ? supportsInvocationTool : () => false }),
       fetch: async (input, init) => {
         const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);

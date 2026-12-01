@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mcpFixture, readScope, writeScope, allScopes } from './mcp-helpers.mjs';
 import { HostedAuth } from '../dist/hosted-auth.js';
 import { digest } from '../dist/auth-crypto.js';
+import { readWorkspaceAudit } from '../dist/operator-audit.js';
 
 const refresh = (f, g, overrides = {}) => f.form('/api/mcp/oauth/token', { grant_type: 'refresh_token', client_id: g.client.client_id, refresh_token: g.refresh_token, ...overrides });
 test('discovery and standard public-client PKCE flow expose 60 governed tools and one-hour tokens', async t => {
@@ -290,4 +291,26 @@ test('connections are paginated with a stable cursor (#378)', async t => {
   // The unpaginated default still returns the first page in one read.
   const all = await f.browser('/api/mcp/connections');
   assert.equal(all.body.connections.length, 5); assert.equal(all.body.nextCursor, null);
+});
+test('#383 scope denials at both entry points record one denial for the verified member; invalid credentials record none', async t => {
+  const f = await mcpFixture(t), g = await f.grant(readScope);
+  const member = (await f.db.transaction(c => c.query('SELECT user_id FROM h2_memberships WHERE tenant_id = ?', [f.tenant.tenantId])))[0];
+  const denials = async () => (await readWorkspaceAudit(f.db, f.tenant.tenantId, { limit: 200 })).items
+    .filter(e => e.action === 'create_analysis');
+  // The direct path appends from the handler's finally block, after the
+  // response ends; wait for the records instead of racing them.
+  const settled = async count => { for (let i = 0; i < 80; i++) { const entries = await denials(); if (entries.length >= count) return entries; await new Promise(r => setTimeout(r, 25)); } return denials(); };
+  // Direct v1: the OAuth member is resolved, then the scope check throws.
+  assert.equal((await f.http('/api/v1/analyses', { method: 'POST', token: g.access_token, body: {} })).status, 403);
+  // HTTP MCP: the tool is rejected at the scope filter before v1 dispatch.
+  assert.equal((await f.call(g.access_token, 'create_analysis')).structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
+  const entries = await settled(2);
+  assert.equal(entries.length, 2, JSON.stringify(entries));
+  for (const entry of entries) {
+    assert.equal(entry.actor, String(member.user_id)); assert.equal(entry.tenantId, f.tenant.tenantId);
+    assert.equal(entry.detail.operationId, 'create_analysis'); assert.equal(entry.detail.outcome, 'denied'); assert.equal(entry.detail.status, 403);
+  }
+  // No verified actor: garbage and revoked credentials stay unrecorded.
+  assert.equal((await f.http('/api/v1/analyses', { method: 'POST', token: `mcp_a_${'A'.repeat(43)}`, body: {} })).status, 401);
+  assert.equal((await settled(2)).length, 2);
 });
