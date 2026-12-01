@@ -140,7 +140,8 @@ export class V1Routes {
         const rawLimit = this.header(request, 'limit');
         if (rawLimit !== undefined && !/^\d+$/.test(rawLimit)) v1Fail('INVALID_PAGINATION', 400, 'Limit must be an integer 1–200');
         const result = await readWorkspaceAudit(this.options.auditDatabase, context.tenantId,
-          { limit: rawLimit === undefined ? undefined : Number(rawLimit), cursor: this.header(request, 'cursor') });
+          { limit: rawLimit === undefined ? undefined : Number(rawLimit), cursor: this.header(request, 'cursor'),
+            viewer: { namespaceId: context.namespaceId, userId: context.userId } });
         await recheck();
         send(response, 200, result); return true;
       }
