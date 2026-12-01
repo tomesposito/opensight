@@ -565,10 +565,26 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         method(request, response, ['POST']);
         if (request.headers.authorization) throw new MetadataError('HOSTED_REQUEST_INVALID', 400);
         await body(request, []);
+        let presented: string | undefined;
+        try { presented = readRefreshCookie(request); } catch { presented = undefined; }
         try {
-          sendBrowserSession(response, await options.builtinAuth.restore(readRefreshCookie(request)), config.origin, clock());
+          sendBrowserSession(response, await options.builtinAuth.restore(presented), config.origin, clock());
         } catch (error) {
-          if (error instanceof MetadataError && error.status === 401) response.setHeader('Set-Cookie', refreshCookieHeader('', 0, config.origin, clock()));
+          // Issue #379: a 401 for a token a concurrent rotation already
+          // consumed is stale — the winning response may have installed the
+          // replacement cookie in the shared jar, and expiring the cookie
+          // here would delete it. Only genuinely dead credentials clear it.
+          // Tri-state: true = a live replacement exists (keep the cookie),
+          // false = the credential is proven dead (clear it), undefined =
+          // the check itself failed, so the answer is inconclusive and the
+          // cookie is left alone rather than risk deleting a winner.
+          let superseded: boolean | undefined = false;
+          if (presented !== undefined) {
+            try { superseded = await options.builtinAuth.restoreSuperseded(presented); } catch { superseded = undefined; }
+          }
+          if (error instanceof MetadataError && error.status === 401 && superseded === false) {
+            response.setHeader('Set-Cookie', refreshCookieHeader('', 0, config.origin, clock()));
+          }
           throw error;
         }
         return;

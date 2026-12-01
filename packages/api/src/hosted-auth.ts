@@ -367,6 +367,45 @@ export class HostedAuth {
       return result;
     });
   }
+  /**
+   * Issue #379: true when the presented refresh token was already consumed
+   * by a rotation whose replacement credential is still live in the same
+   * session family. A restore that fails only because of that race is stale,
+   * not dead: the browser's cookie jar may already hold the replacement, so
+   * the caller must not expire the cookie on its 401. Tokens that are
+   * unknown, expired, or revoked with no live successor (logout revokes the
+   * whole family, #371) are not superseded and still clear the cookie.
+   */
+  async restoreSuperseded(value: unknown): Promise<boolean> {
+    let token: string;
+    try { token = tokenInput(value); } catch { return false; }
+    const hash = digest(token);
+    return this.database.transaction(async c => {
+      await this.key(c);
+      const presented = (await c.query('SELECT * FROM h2_refresh_tokens WHERE token_hash = ?', [hash]))[0];
+      // Consumption is the discriminator: rotation revokes the presented row
+      // while it is still live. An expired token (revoked = 0, deadline
+      // passed) or one denied before consumption was not superseded — and
+      // the legacy backfill can group independent sign-ins into one family,
+      // so a live family member alone proves nothing about this token.
+      if (!presented || !Number(presented.revoked) || Number(presented.expires_at) <= this.clock()) return false;
+      const candidates = await c.query(`SELECT * FROM h2_refresh_tokens
+        WHERE COALESCE(family_id, session_id) = ? AND token_hash <> ? AND revoked = 0 AND expires_at > ?`,
+        [this.familyOf(presented), hash, this.clock()]);
+      for (const successor of candidates) {
+        // A successor counts only if it would actually be admitted: run the
+        // same session admission restore uses, so a replacement invalidated
+        // by suspension, revocation, key rotation, or a membership/policy
+        // revision change does not suppress clearing a dead cookie.
+        try {
+          const { session } = await this.admitSession(c,
+            (await c.query('SELECT * FROM h2_sessions WHERE session_id = ?', [String(successor.session_id)]))[0]);
+          if (successor.tenant_id === session.tenant_id) return true;
+        } catch { /* this candidate is not usable; try the next one */ }
+      }
+      return false;
+    });
+  }
   bearer(request: IncomingMessage): string {
     const value = request.headers.authorization;
     if (!value || value.length > 1024 || !/^Bearer [A-Za-z0-9_.-]+$/.test(value)) denied();
