@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Hosted MCP OAuth state is now reclaimed before it can permanently fill registration or backups: expired grant families and abandoned registrations are removed, dead tokens are dropped while replay evidence is kept for a live family's whole life, and the connections list is paged instead of returning a member's entire grant history (#378).
+
 - Hosted MCP now charges one API call for each admitted request, including tool discovery, and meters the exact response bytes sent to the client. Exhausting either quota stops the request before discovery or tool execution (#377).
 
 - Hosted MCP clients in invocation mode now discover only the tools their connection can call. They can list and query prepared datasets, and dataset requests with an idempotency key can replay across invocations (#376).
