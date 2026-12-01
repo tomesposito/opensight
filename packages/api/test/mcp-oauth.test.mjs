@@ -220,3 +220,74 @@ test('suspension, origin change and key rotation fence OAuth authority', async t
   await f.db.transaction(async c => { await c.query("UPDATE h1_tenants SET state = 'active' WHERE tenant_id = ?", [f.tenant.tenantId]); await c.query('UPDATE h2_keys SET active = 0'); });
   assert.equal((await f.rpc(g.access_token, 'tools/list')).status, 401); assert.equal((await refresh(f, g)).body.error, 'invalid_grant');
 });
+
+test('registration reclaims abandoned clients and expired families, recovering capacity without disturbing an active client (#378)', async t => {
+  const f = await mcpFixture(t), g = await f.grant();
+  const now = f.clock();
+  await f.db.transaction(async c => {
+    // An expired family: grant and tokens past the 30-day grant lifetime.
+    await c.query('INSERT INTO h2_mcp_clients VALUES (?,?,?,?,?)', ['mcp_client_expired', 'Stale', '[]', allScopes, now - 40 * 86400000]);
+    const subject = (await c.query('SELECT subject FROM h2_mcp_grants LIMIT 1'))[0].subject;
+    await c.query('INSERT INTO h2_mcp_grants VALUES (?,?,?,?,?,?,?,?,0)', ['mcp_grant_expired', f.tenant.tenantId, subject, 'mcp_client_expired', '{}', allScopes, now - 40 * 86400000, now - 10 * 86400000]);
+    await c.query("INSERT INTO h2_mcp_tokens VALUES ('expiredtok', ?, 'mcp_grant_expired', 'refresh', '{}', ?, 1)", [f.tenant.tenantId, now - 10 * 86400000]);
+    // The active client is itself old; only its live grant protects it.
+    await c.query('UPDATE h2_mcp_clients SET created_at = ? WHERE client_id = ?', [now - 40 * 86400000, g.client.client_id]);
+    // Fill the registration table to the cap with abandoned registrations.
+    for (let i = 0; i < 10000; i++) await c.query('INSERT INTO h2_mcp_clients VALUES (?,?,?,?,?)', [`mcp_client_dead_${i}`, 'Dead', '[]', allScopes, now - 31 * 86400000]);
+  });
+  // Registration would refuse at the cap; reclamation runs first and recovers it.
+  const fresh = await f.register(); assert.ok(fresh.client_id);
+  const counts = await f.db.transaction(async c => ({
+    clients: Number((await c.query('SELECT COUNT(*) AS n FROM h2_mcp_clients'))[0].n),
+    expiredGrants: Number((await c.query("SELECT COUNT(*) AS n FROM h2_mcp_grants WHERE grant_id = 'mcp_grant_expired'"))[0].n),
+    expiredTokens: Number((await c.query("SELECT COUNT(*) AS n FROM h2_mcp_tokens WHERE grant_id = 'mcp_grant_expired'"))[0].n),
+    activeClients: Number((await c.query('SELECT COUNT(*) AS n FROM h2_mcp_clients WHERE client_id = ?', [g.client.client_id]))[0].n),
+  }));
+  assert.equal(counts.expiredGrants, 0); assert.equal(counts.expiredTokens, 0); assert.equal(counts.activeClients, 1);
+  assert.ok(counts.clients < 100, `expected abandoned clients reclaimed, saw ${counts.clients}`);
+  // The active client and its live connection are untouched.
+  assert.equal((await f.rpc(g.access_token, 'tools/list')).status, 200);
+  assert.equal((await refresh(f, g)).status, 200);
+  const listed = await f.browser('/api/mcp/connections');
+  assert.equal(listed.body.connections.length, 1); assert.equal(listed.body.nextCursor, null);
+});
+
+test('reclamation retains replay evidence while a family is live (#378)', async t => {
+  const f = await mcpFixture(t), g = await f.grant();
+  const next = await refresh(f, g); assert.equal(next.status, 200);
+  // Move past the code's own 60-second deadline: its replay-evidence role
+  // runs for the family's whole life, not the code's.
+  f.advance(120000);
+  // Trigger reclamation through a fresh registration; the consumed refresh
+  // token and the consumed code must survive while the family is live.
+  await f.register();
+  const kinds = await f.db.transaction(c => c.query('SELECT kind, consumed FROM h2_mcp_tokens ORDER BY kind, consumed'));
+  assert.ok(kinds.some(r => r.kind === 'code' && Number(r.consumed) === 1));
+  assert.ok(kinds.some(r => r.kind === 'refresh' && Number(r.consumed) === 1));
+  // And the retained evidence still works: replaying the rotated refresh revokes.
+  assert.equal((await refresh(f, g)).body.error, 'invalid_grant');
+  assert.equal((await f.rpc(next.body.access_token, 'tools/list')).status, 401);
+});
+
+test('connections are paginated with a stable cursor (#378)', async t => {
+  const f = await mcpFixture(t);
+  for (let i = 0; i < 5; i++) { await f.grant(); f.advance(1000); }
+  const page = headers => f.http('/api/mcp/connections', { method: 'GET', token: f.token(), headers: { Origin: f.config.origin, ...headers } });
+  const seen = [];
+  let cursor;
+  for (let n = 0; n < 4; n++) {
+    const result = await page({ limit: '2', ...(cursor ? { cursor } : {}) });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    seen.push(...result.body.connections.map(c => c.id));
+    cursor = result.body.nextCursor;
+    if (cursor === null) break;
+  }
+  assert.equal(cursor, null);
+  assert.equal(seen.length, 5); assert.equal(new Set(seen).size, 5);
+  assert.equal((await page({ limit: '0' })).status, 400);
+  assert.equal((await page({ limit: '101' })).status, 400);
+  assert.equal((await page({ cursor: 'bogus' })).status, 400);
+  // The unpaginated default still returns the first page in one read.
+  const all = await f.browser('/api/mcp/connections');
+  assert.equal(all.body.connections.length, 5); assert.equal(all.body.nextCursor, null);
+});

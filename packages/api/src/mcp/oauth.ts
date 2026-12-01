@@ -75,6 +75,21 @@ export class McpOAuth {
     if (!row) throw new OAuthError('invalid_client'); return row;
   }
   private resourceCheck(value: unknown): void { if (value !== undefined && value !== this.resource) throw new OAuthError('invalid_target'); }
+  /** Bounded reclamation of expired OAuth state (#378). Expired families go
+   * first: once a grant is past its lifetime its tokens are no longer replay
+   * evidence, because the family can never mint again. Within a live family,
+   * only tokens with no replay role are dropped — expired access tokens and
+   * expired unconsumed codes; consumed codes and refresh tokens are retained
+   * for the family's whole life (#373). A registration is abandoned when no
+   * grant remains and it is at least one grant lifetime old; a client with a
+   * live grant is never disturbed. */
+  private async reclaim(c: SqlConnection): Promise<void> {
+    const now = this.clock();
+    await c.query('DELETE FROM h2_mcp_tokens WHERE grant_id IN (SELECT grant_id FROM h2_mcp_grants WHERE expires_at <= ?)', [now]);
+    await c.query('DELETE FROM h2_mcp_grants WHERE expires_at <= ?', [now]);
+    await c.query("DELETE FROM h2_mcp_tokens WHERE expires_at <= ? AND (kind = 'access' OR (kind = 'code' AND consumed = 0))", [now]);
+    await c.query('DELETE FROM h2_mcp_clients WHERE created_at <= ? AND NOT EXISTS (SELECT 1 FROM h2_mcp_grants g WHERE g.client_id = h2_mcp_clients.client_id)', [now - lifetime]);
+  }
   private async register(input: unknown): Promise<unknown> {
     const p = object(input, ['client_name', 'redirect_uris', 'token_endpoint_auth_method', 'grant_types', 'response_types', 'scope', 'client_uri', 'logo_uri']);
     const name = str(p.client_name ?? 'MCP client', 120);
@@ -83,6 +98,9 @@ export class McpOAuth {
     if (p.response_types !== undefined && (!Array.isArray(p.response_types) || p.response_types.length !== 1 || p.response_types[0] !== 'code')) invalid();
     if (!Array.isArray(p.redirect_uris) || !p.redirect_uris.length || p.redirect_uris.length > 10) invalid();
     const redirects = [...new Set(p.redirect_uris.map(redirect))], allowed = scopes(p.scope ?? mcpScopes.join(' ')), id = random('mcp_client_');
+    // Reclamation commits in its own transaction first: if the cap still
+    // refuses this registration, the cleanup must not roll back with it.
+    await this.db.transaction(c => this.reclaim(c));
     await this.db.transaction(async c => {
       await c.query('UPDATE h2_control SET id = id WHERE id = 1');
       if (Number((await c.query('SELECT COUNT(*) AS count FROM h2_mcp_clients'))[0]?.count) >= 10000) throw new OAuthError('temporarily_unavailable', 429);
@@ -295,9 +313,34 @@ export class McpOAuth {
         if (!rows.length) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
         return { revoked: true };
       }
+      // The list is paged (#378): a member's grant history is unbounded, so a
+      // single read must not return it all. Paging follows the hosted v1
+      // convention — `limit`/`cursor` request headers, `nextCursor` in the
+      // body — because the hosted plane rejects query strings. The cursor is
+      // the last row's (created_at, grant_id) in the stable order below.
+      let limit = 50, cursor: [number, string] | undefined;
+      const rawLimit = request.headers.limit, rawCursor = request.headers.cursor;
+      if (rawLimit !== undefined) {
+        if (typeof rawLimit !== 'string') invalid();
+        const parsed = Number(rawLimit);
+        if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 100) invalid();
+        limit = parsed;
+      }
+      if (rawCursor !== undefined) {
+        if (typeof rawCursor !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(rawCursor)) invalid();
+        try {
+          const value = JSON.parse(Buffer.from(rawCursor, 'base64url').toString('utf8')) as { createdAt?: unknown; grantId?: unknown };
+          if (!Number.isSafeInteger(value.createdAt) || typeof value.grantId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value.grantId)) invalid();
+          cursor = [value.createdAt as number, value.grantId];
+        } catch (error) { if (error instanceof OAuthError) throw error; invalid(); }
+      }
       const rows = await c.query(`SELECT g.grant_id, c.name, g.scopes, g.created_at, g.expires_at, g.revoked FROM h2_mcp_grants g
-        JOIN h2_mcp_clients c ON c.client_id = g.client_id WHERE g.tenant_id = ? AND g.subject = ? ORDER BY g.created_at DESC`, [binding.tenantId, binding.subject]);
-      return { connections: rows.map(r => ({ id: r.grant_id, clientName: r.name, scopes: String(r.scopes).split(' '), createdAt: Number(r.created_at), expiresAt: Number(r.expires_at), revoked: !!Number(r.revoked) })) };
+        JOIN h2_mcp_clients c ON c.client_id = g.client_id WHERE g.tenant_id = ? AND g.subject = ?
+        ${cursor ? 'AND (g.created_at < ? OR (g.created_at = ? AND g.grant_id < ?))' : ''} ORDER BY g.created_at DESC, g.grant_id DESC LIMIT ?`,
+        cursor ? [binding.tenantId, binding.subject, cursor[0], cursor[0], cursor[1], limit + 1] : [binding.tenantId, binding.subject, limit + 1]);
+      const page = rows.slice(0, limit), last = page.at(-1);
+      return { connections: page.map(r => ({ id: r.grant_id, clientName: r.name, scopes: String(r.scopes).split(' '), createdAt: Number(r.created_at), expiresAt: Number(r.expires_at), revoked: !!Number(r.revoked) })),
+        nextCursor: rows.length > limit && last ? Buffer.from(JSON.stringify({ createdAt: Number(last.created_at), grantId: String(last.grant_id) })).toString('base64url') : null };
     });
   }
   async route(request: IncomingMessage, response: ServerResponse, path: string): Promise<boolean> {

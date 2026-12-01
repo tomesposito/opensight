@@ -91,6 +91,13 @@ backup inventory, registered legacy upgrade and restore fences include all
 four tables. Restore revokes grants/tokens and discards pending consent.
 Tenant deletion purges that tenant's grants/tokens; shared public-client
 registrations contain no member identity. Registration is capped at 10,000 clients.
+Before the cap is checked, expired grant families are reclaimed, dead tokens
+(expired access tokens and unconsumed codes) are dropped while replay evidence
+(consumed codes and refresh tokens) is retained for a live family's whole
+life, and registrations with no remaining grant that are at least 30 days old
+are removed — so normal churn cannot permanently close registration. The
+connections list is paged: it returns at most 50 grants by default (100 with
+the `limit` header) and a `nextCursor` to pass back in the `cursor` header.
 
 OAuth uses separate durable, hashed attempt buckets in `h2_attempts`, with a
 15-minute window; it never consumes interactive sign-in budgets. Bound token
