@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Scope denials are now recorded in workspace action history: when a verified delegated member (an OAuth/MCP connection) is refused for insufficient scope — either on a direct v1 request or at the hosted MCP tool filter — one denied entry is written under that member and the operation, while requests with invalid credentials and no verified actor still record nothing (#383).
+
 - Workspace action history no longer exposes invitation data to ordinary members: invitation events stay visible with their actor, but the recipient address and the assigned role are redacted for anyone who is not an administrator of that tenant; tenant administrators and the operator audit view keep the full record (#382).
 
 ### Fixed

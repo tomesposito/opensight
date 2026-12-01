@@ -28,6 +28,25 @@ export interface LoginSelection {
 }
 
 function denied(): never { throw new MetadataError('AUTHENTICATION_FAILED', 401); }
+
+/** Issue #383: the member a scope denial was decided against, captured at
+ * verification time (tenant included, from the delegation binding). It rides
+ * the thrown error as a dedicated property — never in `detail`, which some
+ * error handlers serialize into responses. */
+export interface VerifiedScopeActor { namespaceId: string; userId: string; tenantId: string }
+export function verifiedScopeActor(error: unknown): VerifiedScopeActor | undefined {
+  if (!(error instanceof MetadataError) || error.code !== 'MCP_SCOPE_REQUIRED') return undefined;
+  const actor = (error as { verifiedActor?: unknown }).verifiedActor;
+  if (!actor || typeof actor !== 'object') return undefined;
+  const { namespaceId, userId, tenantId } = actor as Record<string, unknown>;
+  if (typeof namespaceId !== 'string' || typeof userId !== 'string' || typeof tenantId !== 'string') return undefined;
+  return { namespaceId, userId, tenantId };
+}
+function scopeDenied(actor: VerifiedScopeActor): MetadataError {
+  const error = new MetadataError('MCP_SCOPE_REQUIRED', 403);
+  (error as { verifiedActor?: VerifiedScopeActor }).verifiedActor = actor;
+  return error;
+}
 export function normalizedEmail(value: unknown): string {
   if (!emailAddress(value)) throw new MetadataError('EMAIL_INVALID', 400);
   return value.toLowerCase();
@@ -426,7 +445,10 @@ export class HostedAuth {
     const token = this.bearer(request);
     if (!token.startsWith('mcp_a_')) return this.verify(token);
     const access = await this.mcpAccess(token);
-    if (!mcpRouteAllowed(request.method ?? 'GET', request.url ?? '', access.scopes)) throw new MetadataError('MCP_SCOPE_REQUIRED', 403);
+    // Issue #383: the member is verified at this point, so the scope denial
+    // carries that actor for the audit layer (see verifiedScopeActor).
+    // Unverified credentials throw before any actor exists.
+    if (!mcpRouteAllowed(request.method ?? 'GET', request.url ?? '', access.scopes)) throw scopeDenied({ ...access.identity, tenantId: access.tenantId });
     return { ...access.identity, delegated: true };
   };
   /** Only an authenticated H2 browser session can create a delegation. */
@@ -443,17 +465,18 @@ export class HostedAuth {
       || !(await c.query("SELECT subject FROM h2_identities WHERE subject = ? AND status = 'active'", [binding.subject])).length) denied();
     return { namespaceId: binding.namespaceId, userId: binding.userId };
   }
-  async mcpAccess(token: string): Promise<{ identity: Identity; scopes: string[]; id: string; expiresAt: number }> {
+  async mcpAccess(token: string): Promise<{ identity: Identity; scopes: string[]; id: string; expiresAt: number; tenantId: string }> {
     if (!/^mcp_a_[A-Za-z0-9_-]{43}$/.test(token)) denied();
     return this.database.transaction(async c => {
       const row = (await c.query(`SELECT t.expires_at AS access_expiry, g.* FROM h2_mcp_tokens t JOIN h2_mcp_grants g ON g.grant_id = t.grant_id
         WHERE t.token_hash = ? AND t.kind = 'access' AND t.consumed = 0`, [digest(token)]))[0];
       if (!row || Number(row.revoked) || Number(row.access_expiry) <= this.clock() || Number(row.expires_at) <= this.clock()) denied();
-      const identity = await this.checkDelegation(c, JSON.parse(String(row.binding)) as MemberDelegation);
+      const binding = JSON.parse(String(row.binding)) as MemberDelegation;
+      const identity = await this.checkDelegation(c, binding);
       // Lock/recheck after the tenant lock, in the same order as refresh/revoke.
       const current = (await c.query('UPDATE h2_mcp_grants SET revoked = revoked WHERE grant_id = ? AND revoked = 0 RETURNING *', [String(row.grant_id)]))[0];
       if (!current) denied();
-      return { identity, scopes: String(current.scopes).split(' '), id: String(row.grant_id), expiresAt: Number(row.access_expiry) };
+      return { identity, scopes: String(current.scopes).split(' '), id: String(row.grant_id), expiresAt: Number(row.access_expiry), tenantId: binding.tenantId };
     });
   }
   async verify(token: string): Promise<Identity> {

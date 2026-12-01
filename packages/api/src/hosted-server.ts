@@ -31,7 +31,7 @@ import { BlazeError } from './blaze.js';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { hasCapability } from '@opensight/query-engine';
 import { readRefreshCookie, refreshCookieHeader } from './session-cookie.js';
-import { HostedAuth, type BrowserSession } from './hosted-auth.js';
+import { HostedAuth, verifiedScopeActor, type BrowserSession } from './hosted-auth.js';
 import { initializeAuth } from './auth-schema.js';
 import { equal } from './auth-crypto.js';
 import { hostedConfig } from './hosted-config.js';
@@ -379,13 +379,25 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       if (draining) throw new MetadataError('SERVER_DRAINING', 503);
       if (await mcp?.route(request, response, path)) return;
       if (path === '/api/mcp' && options.builtinAuth) {
+        // Issue #383: the context admission resolved for this MCP request is
+        // captured so a later scope-filter denial is recorded against the
+        // member and tenant exactly as verified, with no second lookup.
+        let mcpContext: TenantContext | undefined;
         await serveMcp(request, response, server, options.builtinAuth, config.origin, async identity => {
           if (!usage) return;
           const context = await metadata.authenticate(request, req => verified(req, identity));
+          mcpContext = context;
           await billingService?.expireTrials();
           billingService?.assertAccess(context.tenantId);
           await admitUsage(context);
-        }, options.invocation && { signal: options.invocation.signal, durable: !!invocation?.v1 });
+        }, options.invocation && { signal: options.invocation.signal, durable: !!invocation?.v1 }, async (actor, operation) => {
+          // Issue #383: record the scope-filter denial once, under the verified
+          // delegating member and the normalized operation (tool name == v1
+          // operationId). recordWorkspaceAction never throws.
+          const context = mcpContext ?? await metadata.verifiedAuditContext(actor);
+          await recordWorkspaceAction(options.membershipDatabase, context,
+            { action: operation.name, operationId: operation.name }, operation.method, 403);
+        });
         return;
       }
       if (/^\/api\/signup(?:\/|$)/.test(path) && path !== '/api/signup/checkout') {
@@ -607,7 +619,31 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       if (await embedApp.route(request, response, path, sessions)) return;
       if (await embedSessionRoute(request, response, path, sessions, embedContent, invocation?.embedResult, invocation?.resultMaxBytes, invocation?.idleReconnect)) return;
       // Every other request, including unknown and legacy routes, must verify first.
-      const context = await metadata.authenticate(request, verified);
+      let context: TenantContext;
+      try { context = await metadata.authenticate(request, verified); }
+      catch (error) {
+        // Issue #383: a scope denial thrown after the OAuth member was verified
+        // still earns one audit record, attributed to that member. The verified
+        // actor rides the error (see verifiedScopeActor); invalid credentials
+        // carry none and stay unrecorded. The context is built from the actor
+        // captured at verification time, so a later suspension cannot erase
+        // the record. Recording failures never change the denial.
+        const actor = verifiedScopeActor(error);
+        if (actor) {
+          try {
+            const auditPath = path.replace(/^\/api\/namespaces\/[^/]+\//, '/api/');
+            // workspaceAuditAction excludes history reads: a *successful* read
+            // stays unrecorded, but its scope denial is a refusal like any
+            // other and records under the same normalized operation the MCP
+            // transport uses.
+            const action = workspaceAuditAction(request.method ?? 'GET', auditPath)
+              ?? ((request.method ?? 'GET') === 'GET' && auditPath === '/api/v1/workspace/action-history'
+                ? { action: 'list_workspace_action_history', operationId: 'list_workspace_action_history' } : undefined);
+            if (action) audit = { context: await metadata.verifiedAuditContext(actor), action };
+          } catch { /* the original denial below is the response either way */ }
+        }
+        throw error;
+      }
       const action = workspaceAuditAction(request.method ?? 'GET', path.replace(/^\/api\/namespaces\/[^/]+\//, '/api/'));
       if (action) audit = { context, action };
       path = scopePath(path, context);

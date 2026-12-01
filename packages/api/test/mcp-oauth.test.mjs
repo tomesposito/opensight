@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mcpFixture, readScope, writeScope, allScopes } from './mcp-helpers.mjs';
 import { HostedAuth } from '../dist/hosted-auth.js';
 import { digest } from '../dist/auth-crypto.js';
+import { readWorkspaceAudit } from '../dist/operator-audit.js';
 
 const refresh = (f, g, overrides = {}) => f.form('/api/mcp/oauth/token', { grant_type: 'refresh_token', client_id: g.client.client_id, refresh_token: g.refresh_token, ...overrides });
 test('discovery and standard public-client PKCE flow expose 60 governed tools and one-hour tokens', async t => {
@@ -290,4 +291,39 @@ test('connections are paginated with a stable cursor (#378)', async t => {
   // The unpaginated default still returns the first page in one read.
   const all = await f.browser('/api/mcp/connections');
   assert.equal(all.body.connections.length, 5); assert.equal(all.body.nextCursor, null);
+});
+test('#383 scope denials at both entry points record one denial for the verified member; invalid credentials record none', async t => {
+  const f = await mcpFixture(t), g = await f.grant(readScope);
+  const member = (await f.db.transaction(c => c.query('SELECT user_id FROM h2_memberships WHERE tenant_id = ?', [f.tenant.tenantId])))[0];
+  const denials = async action => (await readWorkspaceAudit(f.db, f.tenant.tenantId, { limit: 200 })).items
+    .filter(e => e.action === action);
+  // The direct path appends from the handler's finally block, after the
+  // response ends; wait for the records instead of racing them.
+  const settled = async (action, count) => { for (let i = 0; i < 80; i++) { const entries = await denials(action); if (entries.length >= count) return entries; await new Promise(r => setTimeout(r, 25)); } return denials(action); };
+  const check = (entry, action) => {
+    assert.equal(entry.actor, String(member.user_id)); assert.equal(entry.tenantId, f.tenant.tenantId);
+    assert.equal(entry.detail.operationId, action); assert.equal(entry.detail.outcome, 'denied'); assert.equal(entry.detail.status, 403);
+  };
+  // Direct v1: the OAuth member is resolved, then the scope check throws.
+  // Assert this entry point's delta on its own before involving the other.
+  assert.equal((await f.http('/api/v1/analyses', { method: 'POST', token: g.access_token, body: {} })).status, 403);
+  const direct = await settled('create_analysis', 1);
+  assert.equal(direct.length, 1, JSON.stringify(direct)); check(direct[0], 'create_analysis');
+  // HTTP MCP: the tool is rejected at the scope filter before v1 dispatch.
+  assert.equal((await f.call(g.access_token, 'create_analysis')).structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
+  const both = await settled('create_analysis', 2);
+  assert.equal(both.length, 2, JSON.stringify(both)); both.forEach(e => check(e, 'create_analysis'));
+  // No verified actor: garbage credentials stay unrecorded.
+  assert.equal((await f.http('/api/v1/analyses', { method: 'POST', token: `mcp_a_${'A'.repeat(43)}`, body: {} })).status, 401);
+  assert.equal((await settled('create_analysis', 2)).length, 2);
+  // The history-read exclusion covers successful reads on both transports,
+  // but a scope denial of that read records once per entry point, under the
+  // same normalized operation.
+  const w = await f.grant(writeScope);
+  assert.equal((await f.http('/api/v1/workspace/action-history', { token: w.access_token })).status, 403);
+  const historyDirect = await settled('list_workspace_action_history', 1);
+  assert.equal(historyDirect.length, 1, JSON.stringify(historyDirect)); check(historyDirect[0], 'list_workspace_action_history');
+  assert.equal((await f.call(w.access_token, 'list_workspace_action_history')).structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
+  const historyBoth = await settled('list_workspace_action_history', 2);
+  assert.equal(historyBoth.length, 2, JSON.stringify(historyBoth)); historyBoth.forEach(e => check(e, 'list_workspace_action_history'));
 });

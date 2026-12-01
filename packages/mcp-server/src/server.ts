@@ -42,6 +42,16 @@ export interface ServerOptions {
   fetch?: typeof fetch;
   /** Hosted transport scope filter; omitted by stdio, whose inventory is unchanged. */
   allowedTools?: ReadonlySet<string>;
+  /** The scope-only tool set, when allowedTools is a narrower intersection
+   * (e.g. scoped AND supported on this runtime). A rejection of a tool that is
+   * in this set is a runtime-availability refusal, not a scope denial, and the
+   * hook below does not fire for it. Omitted when allowedTools is purely the
+   * scope set, in which case every filter rejection is a scope denial. */
+  scopeAllowedTools?: ReadonlySet<string>;
+  /** Host-side hook fired once when the scope filter rejects a tool call, with the
+   * normalized operation. This package records nothing itself; the host decides
+   * what a verified scope denial means. Hook failures never change the denial. */
+  onScopeDenied?: (operation: { name: string; method: string; path: string }) => void | Promise<void>;
 }
 export function apiBase(value: string): URL {
   const url = new URL(value);
@@ -64,7 +74,16 @@ export function createMcpServer(options: ServerOptions): Server {
   server.setRequestHandler(CallToolRequestSchema, async request => {
     const op = operations.find(candidate => candidate.name === request.params.name);
     if (!op) throw new McpError(ErrorCode.InvalidParams, 'Unknown tool');
-    if (options.allowedTools && !options.allowedTools.has(op.name)) return failure('MCP_SCOPE_REQUIRED', 'This connection does not permit this tool');
+    if (options.allowedTools && !options.allowedTools.has(op.name)) {
+      // Issue #383: the caller was authenticated before this filter ran, so the
+      // host gets one chance to record the denial against the verified member —
+      // but only when scope is the reason: a tool the caller's scopes allow
+      // that this runtime merely does not support is not a scope denial.
+      if (!options.scopeAllowedTools || !options.scopeAllowedTools.has(op.name)) {
+        try { await options.onScopeDenied?.({ name: op.name, method: op.method, path: op.path }); } catch { /* recording never changes the denial */ }
+      }
+      return failure('MCP_SCOPE_REQUIRED', 'This connection does not permit this tool');
+    }
     const args = request.params.arguments ?? {};
     if (!record(args)) throw new McpError(ErrorCode.InvalidParams, 'Expected tool arguments object');
     const properties = op.tool.inputSchema.properties ?? {};

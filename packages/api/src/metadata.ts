@@ -54,6 +54,23 @@ export class TenantMetadata {
   assertContext(context: TenantContext): void {
     if (!context || !this.#contexts.has(context)) throw new MetadataError('TENANT_CONTEXT_REQUIRED', 401);
   }
+  /** Issue #383: an audit-only context for an actor the delegation layer has
+   * already verified. Unlike authenticate(), this does not require the tenant
+   * to still be active — a suspension landing after verification must not
+   * erase the record of a denial decided while the member was verified. The
+   * result may only attribute audit records; it is never a data-access
+   * admission (every data path re-runs authenticate()/checked()). */
+  async verifiedAuditContext(actor: { tenantId: string; namespaceId: string; userId: string }): Promise<TenantContext> {
+    const tenantId = identifier(actor.tenantId), namespaceId = identifier(actor.namespaceId), userId = identifier(actor.userId);
+    return this.membershipDatabase.transaction(async c => {
+      const rows = await c.query(`SELECT r."authorization" FROM h1_namespaces n
+        JOIN h1_revisions r ON r.tenant_id = n.tenant_id AND r.namespace_id = n.namespace_id
+        WHERE n.tenant_id = ? AND n.namespace_id = ?`, [tenantId, namespaceId]);
+      if (!rows[0]) throw new MetadataError('UNKNOWN_PRINCIPAL', 403);
+      const context = Object.freeze({ tenantId, namespaceId, userId, authorizationRevision: Number(rows[0].authorization), delegated: true as const });
+      this.#contexts.add(context); return context;
+    });
+  }
   /** Additional server-owned authority, checked inside the durable write lock. */
   guardWrites(context: TenantContext, guard: MetadataWriteGuard): void {
     this.assertContext(context);

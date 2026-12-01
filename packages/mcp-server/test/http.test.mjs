@@ -49,3 +49,27 @@ test('HTTP discovery intersects supported methods and path templates with OAuth 
   assert.equal((await denied.json()).result.structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
   assert.equal(mcpRouteAllowed('GET', '/api/v1/sources', mcpScopes), true);
 });
+
+test('#383 scope filter fires the host denial hook once with the normalized operation, and a failing hook changes nothing', async () => {
+  const seen = [];
+  const read = { ...options, scopes: [mcpScopes[0]], onScopeDenied: async operation => { seen.push(operation); },
+    fetch: async () => { throw Error('Must not dispatch a write'); } };
+  const call = (await (await handleMcpHttp(request(rpc('tools/call', { name: 'create_analysis' })), read)).json()).result;
+  assert.equal(call.structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
+  assert.deepEqual(seen, [{ name: 'create_analysis', method: 'POST', path: '/analyses' }]);
+  const broken = { ...read, onScopeDenied: async () => { throw Error('recording failed'); } };
+  const again = (await (await handleMcpHttp(request(rpc('tools/call', { name: 'create_analysis' })), broken)).json()).result;
+  assert.equal(again.structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
+  const allowed = { ...options, scopes: [mcpScopes[0]], onScopeDenied: async operation => { seen.push(operation); } };
+  const ok = (await (await handleMcpHttp(request(rpc('tools/call', { name: 'list_datasets' })), allowed)).json()).result;
+  assert.equal(ok.isError, undefined); assert.equal(seen.length, 1);
+});
+
+test('#383 a tool refused only because this runtime does not support it is not a scope denial', async () => {
+  const seen = [];
+  const supported = (method, path) => path === '/api/v1/datasets/{id}' && ['GET', 'PUT'].includes(method);
+  const runtime = { ...options, supported, onScopeDenied: async operation => { seen.push(operation); } };
+  const call = (await (await handleMcpHttp(request(rpc('tools/call', { name: 'list_sources' })), runtime)).json()).result;
+  assert.equal(call.structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
+  assert.deepEqual(seen, []);
+});
