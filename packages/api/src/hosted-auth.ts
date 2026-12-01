@@ -381,12 +381,29 @@ export class HostedAuth {
     try { token = tokenInput(value); } catch { return false; }
     const hash = digest(token);
     return this.database.transaction(async c => {
+      await this.key(c);
       const presented = (await c.query('SELECT * FROM h2_refresh_tokens WHERE token_hash = ?', [hash]))[0];
-      if (!presented) return false;
-      const successor = (await c.query(`SELECT r.token_hash FROM h2_refresh_tokens r JOIN h2_sessions s ON s.session_id = r.session_id
-        WHERE COALESCE(r.family_id, r.session_id) = ? AND r.token_hash <> ? AND r.revoked = 0 AND r.expires_at > ? AND s.revoked = 0 AND s.expires_at > ? LIMIT 1`,
-        [this.familyOf(presented), hash, this.clock(), this.clock()]))[0];
-      return !!successor;
+      // Consumption is the discriminator: rotation revokes the presented row
+      // while it is still live. An expired token (revoked = 0, deadline
+      // passed) or one denied before consumption was not superseded — and
+      // the legacy backfill can group independent sign-ins into one family,
+      // so a live family member alone proves nothing about this token.
+      if (!presented || !Number(presented.revoked) || Number(presented.expires_at) <= this.clock()) return false;
+      const candidates = await c.query(`SELECT * FROM h2_refresh_tokens
+        WHERE COALESCE(family_id, session_id) = ? AND token_hash <> ? AND revoked = 0 AND expires_at > ?`,
+        [this.familyOf(presented), hash, this.clock()]);
+      for (const successor of candidates) {
+        // A successor counts only if it would actually be admitted: run the
+        // same session admission restore uses, so a replacement invalidated
+        // by suspension, revocation, key rotation, or a membership/policy
+        // revision change does not suppress clearing a dead cookie.
+        try {
+          const { session } = await this.admitSession(c,
+            (await c.query('SELECT * FROM h2_sessions WHERE session_id = ?', [String(successor.session_id)]))[0]);
+          if (successor.tenant_id === session.tenant_id) return true;
+        } catch { /* this candidate is not usable; try the next one */ }
+      }
+      return false;
     });
   }
   bearer(request: IncomingMessage): string {

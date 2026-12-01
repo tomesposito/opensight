@@ -289,9 +289,35 @@ test('Issue #379: a restore 401 with no live successor still expires the cookie'
   assert.equal((await request('/api/auth/logout', { cookie: login.cookie })).statusCode, 200);
   const afterLogout = await request('/api/auth/restore', { cookie: login.cookie });
   rejected(afterLogout); assert.match(afterLogout.cookies[0], /Max-Age=0;/);
-  // Expiry likewise leaves no live successor to protect.
+  // Expiry likewise leaves no live successor to protect. Advance first so
+  // the second sign-in uses a fresh TOTP step, and prove it really signed in.
+  f.advance();
   const second = await signIn(f, request);
+  assert.equal(second.statusCode, 200); assert.ok(second.cookie, 'second sign-in must set a cookie');
   f.advance(900000);
   const afterExpiry = await request('/api/auth/restore', { cookie: second.cookie });
   rejected(afterExpiry); assert.match(afterExpiry.cookies[0], /Max-Age=0;/);
+});
+
+test('Issue #379: an expired legacy-grouped sign-in is not superseded by an independent live sign-in in its backfill family', async t => {
+  const f = await authFixture(t);
+  const a = await f.login(), b = await f.login();
+  // Recreate the legacy backfill grouping: independent sign-ins share a family.
+  const stored = await rows(f, 'SELECT * FROM h2_refresh_tokens');
+  await rows(f, 'UPDATE h2_refresh_tokens SET family_id = ?', [String(stored[0].session_id)]);
+  await rows(f, 'UPDATE h2_refresh_tokens SET expires_at = ? WHERE token_hash = ?', [f.clock() - 1, digest(a.refreshToken)]);
+  assert.equal(await f.auth.restoreSuperseded(a.refreshToken), false,
+    'expiry is not consumption: the live grouped sign-in proves nothing about this token');
+  await f.auth.restore(b.refreshToken);
+  assert.equal(await f.auth.restoreSuperseded(b.refreshToken), true,
+    'a token actually consumed by a rotation is superseded');
+});
+
+test('Issue #379: a successor invalidated by a policy revision change does not count as live', async t => {
+  const f = await authFixture(t);
+  const a = await f.login(), a2 = await f.auth.restore(a.refreshToken);
+  assert.equal(await f.auth.restoreSuperseded(a.refreshToken), true);
+  await rows(f, 'UPDATE h1_revisions SET policy = policy + 1');
+  assert.equal(await f.auth.restoreSuperseded(a.refreshToken), false);
+  await assert.rejects(f.auth.restore(a2.refreshToken), denied);
 });

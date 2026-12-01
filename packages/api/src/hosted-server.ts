@@ -574,11 +574,15 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
           // consumed is stale — the winning response may have installed the
           // replacement cookie in the shared jar, and expiring the cookie
           // here would delete it. Only genuinely dead credentials clear it.
-          let superseded = false;
+          // Tri-state: true = a live replacement exists (keep the cookie),
+          // false = the credential is proven dead (clear it), undefined =
+          // the check itself failed, so the answer is inconclusive and the
+          // cookie is left alone rather than risk deleting a winner.
+          let superseded: boolean | undefined = false;
           if (presented !== undefined) {
-            try { superseded = await options.builtinAuth.restoreSuperseded(presented); } catch { superseded = false; }
+            try { superseded = await options.builtinAuth.restoreSuperseded(presented); } catch { superseded = undefined; }
           }
-          if (error instanceof MetadataError && error.status === 401 && !superseded) {
+          if (error instanceof MetadataError && error.status === 401 && superseded === false) {
             response.setHeader('Set-Cookie', refreshCookieHeader('', 0, config.origin, clock()));
           }
           throw error;
