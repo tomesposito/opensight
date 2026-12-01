@@ -98,9 +98,11 @@ export class McpOAuth {
     if (p.response_types !== undefined && (!Array.isArray(p.response_types) || p.response_types.length !== 1 || p.response_types[0] !== 'code')) invalid();
     if (!Array.isArray(p.redirect_uris) || !p.redirect_uris.length || p.redirect_uris.length > 10) invalid();
     const redirects = [...new Set(p.redirect_uris.map(redirect))], allowed = scopes(p.scope ?? mcpScopes.join(' ')), id = random('mcp_client_');
+    // Reclamation commits in its own transaction first: if the cap still
+    // refuses this registration, the cleanup must not roll back with it.
+    await this.db.transaction(c => this.reclaim(c));
     await this.db.transaction(async c => {
       await c.query('UPDATE h2_control SET id = id WHERE id = 1');
-      await this.reclaim(c);
       if (Number((await c.query('SELECT COUNT(*) AS count FROM h2_mcp_clients'))[0]?.count) >= 10000) throw new OAuthError('temporarily_unavailable', 429);
       await c.query('INSERT INTO h2_mcp_clients VALUES (?,?,?,?,?)', [id, name, JSON.stringify(redirects), allowed.join(' '), this.clock()]);
     });
@@ -328,11 +330,10 @@ export class McpOAuth {
         if (typeof rawCursor !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(rawCursor)) invalid();
         try {
           const value = JSON.parse(Buffer.from(rawCursor, 'base64url').toString('utf8')) as { createdAt?: unknown; grantId?: unknown };
-          if (!Number.isSafeInteger(value.createdAt) || typeof value.grantId !== 'string' || value.grantId.length > 128) invalid();
+          if (!Number.isSafeInteger(value.createdAt) || typeof value.grantId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value.grantId)) invalid();
           cursor = [value.createdAt as number, value.grantId];
         } catch (error) { if (error instanceof OAuthError) throw error; invalid(); }
       }
-      await this.reclaim(c);
       const rows = await c.query(`SELECT g.grant_id, c.name, g.scopes, g.created_at, g.expires_at, g.revoked FROM h2_mcp_grants g
         JOIN h2_mcp_clients c ON c.client_id = g.client_id WHERE g.tenant_id = ? AND g.subject = ?
         ${cursor ? 'AND (g.created_at < ? OR (g.created_at = ? AND g.grant_id < ?))' : ''} ORDER BY g.created_at DESC, g.grant_id DESC LIMIT ?`,

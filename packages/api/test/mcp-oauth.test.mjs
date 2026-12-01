@@ -229,6 +229,9 @@ test('registration reclaims abandoned clients and expired families, recovering c
     await c.query('INSERT INTO h2_mcp_clients VALUES (?,?,?,?,?)', ['mcp_client_expired', 'Stale', '[]', allScopes, now - 40 * 86400000]);
     const subject = (await c.query('SELECT subject FROM h2_mcp_grants LIMIT 1'))[0].subject;
     await c.query('INSERT INTO h2_mcp_grants VALUES (?,?,?,?,?,?,?,?,0)', ['mcp_grant_expired', f.tenant.tenantId, subject, 'mcp_client_expired', '{}', allScopes, now - 40 * 86400000, now - 10 * 86400000]);
+    await c.query("INSERT INTO h2_mcp_tokens VALUES ('expiredtok', ?, 'mcp_grant_expired', 'refresh', '{}', ?, 1)", [f.tenant.tenantId, now - 10 * 86400000]);
+    // The active client is itself old; only its live grant protects it.
+    await c.query('UPDATE h2_mcp_clients SET created_at = ? WHERE client_id = ?', [now - 40 * 86400000, g.client.client_id]);
     // Fill the registration table to the cap with abandoned registrations.
     for (let i = 0; i < 10000; i++) await c.query('INSERT INTO h2_mcp_clients VALUES (?,?,?,?,?)', [`mcp_client_dead_${i}`, 'Dead', '[]', allScopes, now - 31 * 86400000]);
   });
@@ -237,8 +240,10 @@ test('registration reclaims abandoned clients and expired families, recovering c
   const counts = await f.db.transaction(async c => ({
     clients: Number((await c.query('SELECT COUNT(*) AS n FROM h2_mcp_clients'))[0].n),
     expiredGrants: Number((await c.query("SELECT COUNT(*) AS n FROM h2_mcp_grants WHERE grant_id = 'mcp_grant_expired'"))[0].n),
+    expiredTokens: Number((await c.query("SELECT COUNT(*) AS n FROM h2_mcp_tokens WHERE grant_id = 'mcp_grant_expired'"))[0].n),
+    activeClients: Number((await c.query('SELECT COUNT(*) AS n FROM h2_mcp_clients WHERE client_id = ?', [g.client.client_id]))[0].n),
   }));
-  assert.equal(counts.expiredGrants, 0);
+  assert.equal(counts.expiredGrants, 0); assert.equal(counts.expiredTokens, 0); assert.equal(counts.activeClients, 1);
   assert.ok(counts.clients < 100, `expected abandoned clients reclaimed, saw ${counts.clients}`);
   // The active client and its live connection are untouched.
   assert.equal((await f.rpc(g.access_token, 'tools/list')).status, 200);
@@ -250,6 +255,9 @@ test('registration reclaims abandoned clients and expired families, recovering c
 test('reclamation retains replay evidence while a family is live (#378)', async t => {
   const f = await mcpFixture(t), g = await f.grant();
   const next = await refresh(f, g); assert.equal(next.status, 200);
+  // Move past the code's own 60-second deadline: its replay-evidence role
+  // runs for the family's whole life, not the code's.
+  f.advance(120000);
   // Trigger reclamation through a fresh registration; the consumed refresh
   // token and the consumed code must survive while the family is live.
   await f.register();
