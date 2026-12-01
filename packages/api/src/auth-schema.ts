@@ -36,7 +36,8 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
         invitation_id TEXT NOT NULL REFERENCES h2_invitations(invitation_id))`,
       `CREATE TABLE IF NOT EXISTS h2_login_selections (
         selection_id TEXT PRIMARY KEY, subject TEXT NOT NULL REFERENCES h2_identities(subject),
-        expires_at BIGINT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)`,
+        expires_at BIGINT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0,
+        remember INTEGER NOT NULL DEFAULT 0)`,
       `CREATE TABLE IF NOT EXISTS h2_requests (operation_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL)`
     ]) await c.query(sql);
     // Issue #371: refresh rows minted before session families existed carry
@@ -44,6 +45,16 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
     // row that still reads NULL is treated as its own family
     // (COALESCE(family_id, session_id)), so a pre-upgrade cookie stays
     // revocable by the logout that presents it.
+    // Issue #380: picker challenges minted before the lifetime ceiling was
+    // stored carry no remember flag. The additive column defaults to 0, so a
+    // pre-upgrade challenge can only ever issue the short (15-minute)
+    // lifetime — completion can never lengthen what was chosen before MFA.
+    const selectionColumns = await c.query(dialect === 'postgres'
+      ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'h2_login_selections'"
+      : 'PRAGMA table_info(h2_login_selections)');
+    if (!selectionColumns.some(row => row.name === 'remember')) {
+      await c.query('ALTER TABLE h2_login_selections ADD COLUMN remember INTEGER NOT NULL DEFAULT 0');
+    }
     const refreshColumns = await c.query(dialect === 'postgres'
       ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'h2_refresh_tokens'"
       : 'PRAGMA table_info(h2_refresh_tokens)');

@@ -86,7 +86,7 @@ test('115 purges every asset kind, uploads, embedding state, AI warnings, and te
       }
       await c.query('INSERT INTO h5_embedding_config VALUES (?,?,1,?)', [scope.tenantId, ns, '{}']);
       await c.query('INSERT INTO h8_ai_warnings VALUES (?,?,?,?,?,NULL)', [scope.tenantId, ns, '2026-10-28', '{}', '2026-10-28T00:00:00.000Z']);
-      await c.query('INSERT INTO h2_login_selections VALUES (?,?,1000000,0)', [`selection-${ns}`, ns]);
+      await c.query('INSERT INTO h2_login_selections (selection_id, subject, expires_at, consumed) VALUES (?,?,1000000,0)', [`selection-${ns}`, ns]);
       await c.query('UPDATE h1_tenants SET display_name = ?, slug = ?, placement = ?, limit_policy = ? WHERE tenant_id = ?', [ns, ns, '{}', '{}', scope.tenantId]);
     }
     await c.query("INSERT INTO h6_keys VALUES ('embedding-key','synthetic',1)");
@@ -117,7 +117,7 @@ test('115 retains identities and login selections shared with another tenant', a
   const f = await fixture(t);
   await f.db.transaction(async c => {
     await c.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('one','tenant-two','two','other','active')");
-    await c.query("INSERT INTO h2_login_selections VALUES ('shared','one',1000000,0)");
+    await c.query("INSERT INTO h2_login_selections (selection_id, subject, expires_at, consumed) VALUES ('shared','one',1000000,0)");
   });
   const plan = await f.maintenance.deleteTenant('erase-one');
   assert.equal(count(plan, 'h2_identities'), 0); assert.equal(count(plan, 'h2_login_selections'), 0);
