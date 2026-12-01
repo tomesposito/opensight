@@ -427,7 +427,7 @@ export class HostedAuth {
     if (!token.startsWith('mcp_a_')) return this.verify(token);
     const access = await this.mcpAccess(token);
     if (!mcpRouteAllowed(request.method ?? 'GET', request.url ?? '', access.scopes)) throw new MetadataError('MCP_SCOPE_REQUIRED', 403);
-    return access.identity;
+    return { ...access.identity, delegated: true };
   };
   /** Only an authenticated H2 browser session can create a delegation. */
   async delegate(c: SqlConnection, token: string): Promise<MemberDelegation> {

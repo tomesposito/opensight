@@ -8,7 +8,7 @@ import { method, routeId, send } from './automation-routes.js';
 import { id, record, invalid } from './schedule.js';
 import { readBody, RequestError, SecurityError } from './query.js';
 
-export interface Identity { namespaceId: string; userId: string }
+export interface Identity { namespaceId: string; userId: string; /** True when the caller acts under a scoped delegation (e.g. an MCP access token), not as the member directly. Delegated callers never inherit administrator-only projections. */ delegated?: boolean }
 export interface User extends SecurityUser { name: string; role: Role }
 export interface Group extends SecurityGroup { name: string }
 export interface Invitation { id: string; namespaceId: string; name: string; role: Role; invitedBy: string; expiresAt: string; tokenHash: string }

@@ -172,8 +172,14 @@ export async function readOperatorAudit(db: Database, options: { limit?: number 
   }));
 }
 
-/** Invitation lifecycle actions whose operator projection carries administrator-only data. */
-const INVITATION_ACTIONS = new Set(['membership.invited', 'membership.invitation-revoked']);
+/**
+ * Actions whose operator projection carries administrator-only invitation data.
+ * Onboarding writes the administrator's invitation address as the subject of the
+ * provisioning and activation events too (same operation), and legacy rows used
+ * `tenant.onboarded`, so all of them are projected member-safely.
+ */
+const INVITATION_ACTIONS = new Set(['membership.invited', 'membership.invitation-revoked',
+  'tenant.provisioned', 'tenant.activated', 'tenant.onboarded']);
 
 /**
  * Member-safe projection of an invitation event (#382): the lifecycle event and
@@ -189,7 +195,7 @@ function memberSafe(entry: OperatorAuditEntry): OperatorAuditEntry {
 }
 
 /** Tenant identity is supplied by authentication, never decoded from a cursor or request. */
-export async function readWorkspaceAudit(db: Database, tenantId: string, options: { limit?: number; cursor?: string; viewer?: { namespaceId: string; userId: string } } = {}): Promise<{
+export async function readWorkspaceAudit(db: Database, tenantId: string, options: { limit?: number; cursor?: string; viewer?: { namespaceId: string; userId: string; delegated?: boolean } } = {}): Promise<{
   items: OperatorAuditEntry[]; nextCursor: string | null;
 }> {
   if (text(tenantId, 'tenantId', 512) === null) throw new MetadataError('METADATA_INVALID', 400);
@@ -208,14 +214,16 @@ export async function readWorkspaceAudit(db: Database, tenantId: string, options
     } catch { throw new MetadataError('INVALID_PAGINATION', 400); }
   }
   return db.transaction(c => withoutDdl(async () => {
-    // Only a viewer verified as a tenant administrator keeps the full operator
-    // projection; readers, delegated readers and unknown viewers are member-safe.
+    // Only a viewer verified as a directly authenticated, actively admitted
+    // tenant administrator keeps the full operator projection; readers,
+    // delegated (scoped-grant) readers and unknown viewers are member-safe.
     let administrator = false;
     const viewer = options.viewer;
-    if (viewer && typeof viewer.namespaceId === 'string' && viewer.namespaceId.length <= 512
+    if (viewer && !viewer.delegated && typeof viewer.namespaceId === 'string' && viewer.namespaceId.length <= 512
       && typeof viewer.userId === 'string' && viewer.userId.length <= 512) {
-      const rows = await c.query(`SELECT body FROM h1_resources
-        WHERE tenant_id = ? AND namespace_id = ? AND kind = 'user' AND owner_id = '' AND resource_id = ?`,
+      const rows = await c.query(`SELECT u.body FROM h1_resources u
+        JOIN h2_memberships m ON m.tenant_id = u.tenant_id AND m.namespace_id = u.namespace_id AND m.user_id = u.resource_id AND m.status = 'active'
+        WHERE u.tenant_id = ? AND u.namespace_id = ? AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = ?`,
       [tenantId, viewer.namespaceId, viewer.userId]);
       if (rows[0]) {
         try { administrator = hasCapability((JSON.parse(String(rows[0].body)) as { role?: unknown }).role, 'admin'); }
