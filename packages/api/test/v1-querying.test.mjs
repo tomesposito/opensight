@@ -356,6 +356,27 @@ test('v1 querying: PII-shaped field names stop with AI_FIELD_NAME_PII before exe
   assert.equal((await g.run()).status, 200);
 });
 
+test('v1 querying: PII result aliases and calculated-field dependencies stop with AI_FIELD_NAME_PII (#381)', async t => {
+  const pii = 'jane.doe@example.com';
+  const f = await fixture(t);
+  // fieldId becomes the result column name: a sensitive alias stops even
+  // when the underlying columnName is clean.
+  const aliasStop = await f.run({ dimensions: [{ fieldId: pii, columnName: 'region' }], measures: query.measures, filters: [] });
+  error(aliasStop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(aliasStop.body).includes('jane.doe'), false);
+  // A benign calculation name cannot launder a sensitive field reference:
+  // the expression's parser dependencies are checked.
+  const depStop = await f.run({ ...query, calculatedFields: [{ name: 'benign', expression: `{${pii}} * 2` }],
+    measures: [{ fieldId: 'total', columnName: 'benign', aggregation: 'SUM' }] });
+  error(depStop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(depStop.body).includes('jane.doe'), false);
+  // Control: sensitive-shaped text only inside a string literal is data,
+  // not a field reference, and the clean query still executes.
+  const literal = await f.run({ ...query, calculatedFields: [{ name: 'label', expression: `'${pii}'` }] });
+  assert.equal(literal.status, 200, JSON.stringify(literal.body));
+  assert.deepEqual(literal.body, expected);
+});
+
 test('v1 datasets: describe stops with AI_FIELD_NAME_PII when the permitted schema carries a sensitive name (#370)', async t => {
   const pii = 'jane.doe@example.com';
   const f = await fixture(t, {}, { ...upload(), base64: Buffer.from(`region,amount,${pii}\neast,10,a\nwest,20,b\n`).toString('base64') });
@@ -390,5 +411,30 @@ test('v1 analyses: PII-shaped field names stop create with AI_FIELD_NAME_PII (#3
   error(stop, 400, 'AI_FIELD_NAME_PII');
   assert.equal(JSON.stringify(stop.body).includes('jane.doe'), false);
   const ok = await f.request('/api/v1/analyses', { method: 'POST', body: body('amount') });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+});
+
+test('v1 analyses: PII result aliases and calculated-field dependencies stop create with AI_FIELD_NAME_PII (#381)', async t => {
+  const pii = 'jane.doe@example.com';
+  const f = await fixture(t);
+  const body = ({ fieldId = 'value', columnName = 'amount', calculatedFields = [] } = {}) => ({ analysisId: 'pii381', name: 'pii381', definition: {
+    dataSetIdentifierDeclarations: [{ identifier: 'sales', dataSetArn: 'urn:synthetic:pii:sales' }],
+    calculatedFields, filterGroups: [], sheets: [{ sheetId: 'weekly', name: 'Weekly', visuals: [{ kpiVisual: {
+      visualId: 'v', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: {
+        fieldId, column: { dataSetIdentifier: 'sales', columnName },
+        aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } }] }],
+  }, datasetBindings: { sales: { kind: 'prepared-dataset', id: 'sales' } } });
+  // fieldId is a result alias in the planner: a sensitive one stops the write.
+  const aliasStop = await f.request('/api/v1/analyses', { method: 'POST', body: body({ fieldId: pii }) });
+  error(aliasStop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(aliasStop.body).includes('jane.doe'), false);
+  // A benign calculation name referencing a sensitive field stops the write.
+  const depStop = await f.request('/api/v1/analyses', { method: 'POST', body: body({
+    calculatedFields: [{ name: 'benign', dataSetIdentifier: 'sales', expression: `{${pii}} * 2` }] }) });
+  error(depStop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(depStop.body).includes('jane.doe'), false);
+  // Control: sensitive-shaped text only inside a string literal is data.
+  const ok = await f.request('/api/v1/analyses', { method: 'POST', body: body({
+    calculatedFields: [{ name: 'label', dataSetIdentifier: 'sales', expression: `'${pii}'` }] }) });
   assert.equal(ok.status, 201, JSON.stringify(ok.body));
 });

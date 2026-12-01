@@ -226,6 +226,29 @@ test('metrics: analysis and frozen dashboard follow latest publication; drafts a
 });
 
 
+test('dashboard questions: PII result aliases and calculated-field dependencies stop with AI_FIELD_NAME_PII (#381)', async t => {
+  const f = await metricLocal(t), pii = 'jane.doe@example.com';
+  const definition = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'arn:aws:quicksight:us-east-1:123456789012:dataset/renderable-sales' }], calculatedFields: [], sheets: [{ sheetId: 'sheet', name: 'Sheet', visuals: [{ kpiVisual: { visualId: 'kpi', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'value', column: { dataSetIdentifier: 'data', columnName: 'revenue' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } }] }] };
+  good(await f.request('/api/v1/analyses', { method: 'POST', body: { analysisId: 'q381', name: 'Q381', definition, datasetBindings: { data: { kind: 'dataset', id: 'sales' } } } }), 201);
+  const published = good(await f.request('/api/v1/analyses/q381/publish', { method: 'POST', body: {} }), 201);
+  const path = `/api/v1/dashboards/${published.DashboardId}/question`;
+  const clean = { dimensions: [], measures: [{ fieldId: 'value', columnName: 'revenue', aggregation: 'SUM' }], filters: [] };
+  assert.equal(good(await f.request(path, { method: 'POST', body: { query: clean } })).rows[0].value, 900);
+  // fieldId becomes the result column name: a sensitive alias stops.
+  const aliasStop = await f.request(path, { method: 'POST', body: { query: { ...clean, measures: [{ fieldId: pii, columnName: 'revenue', aggregation: 'SUM' }] } } });
+  error(aliasStop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(aliasStop.body).includes('jane.doe'), false);
+  // A benign calculation name referencing a sensitive field stops.
+  const depStop = await f.request(path, { method: 'POST', body: { query: { ...clean,
+    calculatedFields: [{ name: 'benign', expression: `{${pii}} * 2` }], measures: [{ fieldId: 'value', columnName: 'benign', aggregation: 'SUM' }] } } });
+  error(depStop, 400, 'AI_FIELD_NAME_PII');
+  assert.equal(JSON.stringify(depStop.body).includes('jane.doe'), false);
+  // Control: sensitive-shaped text only inside a string literal is data.
+  const literal = await f.request(path, { method: 'POST', body: { query: { ...clean, calculatedFields: [{ name: 'label', expression: `'${pii}'` }] } } });
+  assert.equal(literal.status, 200, JSON.stringify(literal.body));
+  assert.equal(literal.body.rows[0].value, 900);
+});
+
 test('hosted metric consumers resolve analyses, dashboards, vocabulary and prep without parsing unrelated assets (#172)', async t => {
   const f = await metricHosted(t);
   const source = good(await f.request('/api/uploads', { method: 'POST', body: upload() }), 201);

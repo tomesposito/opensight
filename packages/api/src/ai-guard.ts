@@ -68,16 +68,36 @@ export function hasFieldNamePII(fields: readonly { readonly name: string; readon
 /** Shared stop message for the field-name egress guard; never echoes the name. */
 export const FIELD_NAME_PII_MESSAGE = 'A field name matches a sensitive-data pattern. Rename the field before using it with AI.';
 
+import { parseExpression } from '@opensight/query-engine';
+
 /**
- * Every string value stored under a `columnName` key, at any depth. Analysis
- * definitions and query bodies carry field references under that key in field
- * wells, filters and bindings, so one walk collects them all (#328).
+ * Field dependencies of a calculated-field expression, collected with the
+ * existing expression parser (#381): `{field}` references are dependencies,
+ * while the same text inside a string literal is data, not a reference, and
+ * is not collected. An expression that does not parse contributes nothing —
+ * semantic validation rejects it later with its own named error.
+ */
+export function expressionFieldNames(expression: string): string[] {
+  try { return [...parseExpression(expression, '$.expression', { validationOnly: true }).dependencies]; }
+  catch { return []; }
+}
+
+/**
+ * Every field reference stored under a `columnName` or `fieldId` key, plus
+ * every field dependency of an `expression`/`Expression` value, at any depth.
+ * Analysis definitions and query bodies carry field references under those
+ * keys in field wells, filters and bindings, so one walk collects them all
+ * (#328). `fieldId` values become result-column names in the planner, so a
+ * sensitive alias is a returned field name even when its `columnName` is
+ * clean; a calculated expression can likewise reference a sensitive field
+ * under a benign calculation name (#381).
  */
 export function collectColumnNames(value: unknown, into: string[] = []): string[] {
   if (Array.isArray(value)) for (const item of value) collectColumnNames(item, into);
   else if (value !== null && typeof value === 'object') {
     for (const [key, entry] of Object.entries(value)) {
-      if (key === 'columnName' && typeof entry === 'string') into.push(entry);
+      if ((key === 'columnName' || key === 'fieldId') && typeof entry === 'string') into.push(entry);
+      else if ((key === 'expression' || key === 'Expression') && typeof entry === 'string') into.push(...expressionFieldNames(entry));
       else collectColumnNames(entry, into);
     }
   }

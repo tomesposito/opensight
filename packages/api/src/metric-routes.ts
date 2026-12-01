@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { MetricDataset, MetricDefinition } from '@opensight/query-engine';
-import { hasFieldNamePII } from './ai-guard.js';
+import { expressionFieldNames, hasFieldNamePII } from './ai-guard.js';
 import { AssetCatalog, assetFail, type AssetBackend } from './asset-model.js';
 import { MetricCatalog, metricDataset, metricRecord, type MetricSchema } from './metric-model.js';
 import { identifier, object, type MetadataResource } from './metadata-resources.js';
@@ -21,11 +21,9 @@ interface Receipt { fingerprint: string; reply: Reply; id: string }
  * AI_FIELD_NAME_PII stop as the query path before any representation is
  * built. The error never echoes the matched text.
  */
-/** Field references inside a metric expression (`{field}` syntax): a clean
- * metric name cannot launder a sensitive column through its expression. */
-function expressionFieldNames(expression: string): string[] {
-  return [...expression.matchAll(/\{([^{}]+)\}/g)].map(m => m[1]!);
-}
+/** Field references inside a metric expression are collected by the shared
+ * parser-based helper in ai-guard (#381): a clean metric name cannot launder
+ * a sensitive column through its expression, and literal text is not a reference. */
 function guardDefinitions(definitions: readonly MetricDefinition[], provenance?: { name: string; expression: string }) {
   const fields: { name: string; synonyms?: readonly string[] }[] = [];
   for (const d of definitions) {
