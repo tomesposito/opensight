@@ -64,3 +64,12 @@ test('#383 scope filter fires the host denial hook once with the normalized oper
   const ok = (await (await handleMcpHttp(request(rpc('tools/call', { name: 'list_datasets' })), allowed)).json()).result;
   assert.equal(ok.isError, undefined); assert.equal(seen.length, 1);
 });
+
+test('#383 a tool refused only because this runtime does not support it is not a scope denial', async () => {
+  const seen = [];
+  const supported = (method, path) => path === '/api/v1/datasets/{id}' && ['GET', 'PUT'].includes(method);
+  const runtime = { ...options, supported, onScopeDenied: async operation => { seen.push(operation); } };
+  const call = (await (await handleMcpHttp(request(rpc('tools/call', { name: 'list_sources' })), runtime)).json()).result;
+  assert.equal(call.structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
+  assert.deepEqual(seen, []);
+});

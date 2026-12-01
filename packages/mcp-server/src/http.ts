@@ -23,7 +23,8 @@ export async function handleMcpHttp(request: Request, options: ServerOptions & {
   try {
     if (Array.isArray(await request.clone().json())) return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Batch requests are not supported' } }, { status: 400 });
   } catch { /* The transport returns the standard parse error. */ }
-  const server = createMcpServer({ ...options, allowedTools: scopedTools(options.scopes, options.supported) });
+  const server = createMcpServer({ ...options, allowedTools: scopedTools(options.scopes, options.supported),
+    scopeAllowedTools: scopedTools(options.scopes) });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   try {
     await server.connect(transport);
