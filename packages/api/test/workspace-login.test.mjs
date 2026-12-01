@@ -151,6 +151,22 @@ test('Issue #380: picker completion cannot lengthen the lifetime chosen before M
   assert.equal(outcome.session.expiresAt, outcome.now + 900000);
 });
 
+test('Issue #380: a pre-upgrade challenge carries no ceiling and completes with only the short lifetime', async t => {
+  const f = await authFixture(t), second = await member(f);
+  const { initializeAuth } = await import('../dist/auth-schema.js');
+  const auth = await HostedAuth.create(f.db, { ...f.config, sessionSeconds: 36000 }, f.clock);
+  const result = await auth.login(f.email, f.password, f.code(), undefined, 'local', true);
+  assert.equal(result.selectionRequired, true);
+  // Recreate a pre-#380 database: drop the column, re-run initialization —
+  // the challenge survives and its ceiling reads as unchecked.
+  await rows(f, 'ALTER TABLE h2_login_selections DROP COLUMN remember');
+  await initializeAuth(f.db);
+  assert.equal(Number((await rows(f, 'SELECT remember FROM h2_login_selections'))[0].remember), 0);
+  const now = f.clock();
+  const session = await auth.completeLogin(result.selectionToken, second.tenantId, 'local', true);
+  assert.equal(session.expiresAt, now + 900000);
+});
+
 test('Issue #146 item 3: selection attempts are limited by subject and peer with generic failures', async t => {
   const f = await authFixture(t); await member(f); const result = await challenge(f);
   const subject = (await rows(f, 'SELECT subject FROM h2_identities WHERE email = ?', [f.email]))[0].subject;

@@ -197,6 +197,11 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
           baseline = baseline.map(row => ({ family_id: familyOf.get(subjectOf.get(String(row.session_id)) ?? '') ?? null, ...row }));
         }
         if (table === 'h7_deliveries' && upgraded) baseline = baseline.map(row => ({ total_attempts: row.attempts!, retry_sequences: 0, ...row }));
+        // Issue #380: the remember column addition defaults legacy picker
+        // challenges to 0 (short lifetime only); normalize the snapshot
+        // baseline to that same value so a populated pre-#380 database is
+        // preserved, not rejected.
+        if (table === 'h2_login_selections' && upgraded) baseline = baseline.map(row => ({ remember: 0, ...row }));
         if (fingerprint(await c.query(`SELECT * FROM ${table} LIMIT 100001`)) !== fingerprint(baseline)) denied('MIGRATION_PRESERVATION_FAILED');
       }
       if (upgraded && !namedWorkspaces(sourceInventory) && (await c.query('SELECT 1 FROM h2_login_selections LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');
