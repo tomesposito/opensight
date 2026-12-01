@@ -8,7 +8,7 @@ import { hostedDemo } from '../ops/serverless/package-sites.mjs';
 import { forwardingTemplate } from '../ops/serverless/mail-forwarder-template.mjs';
 const { forward, settings, rawMessage, MAX_INPUT } = createRequire(import.meta.url)('../ops/serverless/mail-forwarder.cjs');
 const env = { MAIL_SUPPORT: 'support@example.org', MAIL_PRIVACY: 'privacy@example.org', MAIL_SENDER: 'support@example.org', MAIL_DESTINATION: 'owner@example.net', MAIL_BUCKET: 'example-mail' };
-const event = () => ({ Records: [{ eventSource: 'aws:ses', ses: { mail: { messageId: 'test-message-1' }, receipt: { recipients: ['privacy@example.org'], spamVerdict: { status: 'PASS' }, virusVerdict: { status: 'PASS' } } } }] });
+const event = () => ({ Records: [{ eventSource: 'aws:ses', ses: { mail: { messageId: 'test-message-1', destination: ['privacy@example.org'] }, receipt: { recipients: ['privacy@example.org'], spamVerdict: { status: 'PASS' }, virusVerdict: { status: 'PASS' } } } }] });
 function harness() {
   let stored, sends = 0; const body = Buffer.from('From: adversary@example.net\r\nBcc: stolen@example.net\r\nSubject: forged\r\n\r\nHello');
   const io = { size: async () => body.length, read: async () => body, claim: async (_,__,v) => { if(stored)return false;stored=v;return true; }, receipt: async()=>stored,
@@ -24,6 +24,19 @@ test('contact forwarding rejects other recipients, malformed events and failed v
     const e=event();change(e);await assert.rejects(forward(e,env,{size:()=>{throw Error('unexpected storage read');}}),/MAIL_(EVENT_INVALID|ENVELOPE_DENIED|QUARANTINED)/);
   }
   assert.throws(()=>settings({...env,MAIL_DESTINATION:'victim@example.net\r\nBcc: thief@example.net'}),/MAIL_CONFIGURATION_INVALID/);
+});
+test('contact forwarding rejects a mixed original envelope before any raw read or send',async()=>{
+  // receipt.recipients passes the two-alias check, but mail.destination (the
+  // full original list) names a third party: the whole original would be
+  // forwarded, so the message must be denied before storage access.
+  for(const change of [e=>e.Records[0].ses.mail.destination.push('other@example.org'),e=>e.Records[0].ses.mail.destination=['other@example.org'],e=>delete e.Records[0].ses.mail.destination,e=>e.Records[0].ses.mail.destination=[]]){
+    const e=event();change(e);let reads=0,sends=0;
+    await assert.rejects(forward(e,env,{size:async()=>{reads++;},read:async()=>{reads++;},send:async()=>{sends++;}}),/MAIL_ENVELOPE_DENIED/);
+    assert.equal(reads,0);assert.equal(sends,0);
+  }
+  // A destination naming both configured aliases (and nothing else) forwards.
+  const both=event();both.Records[0].ses.mail.destination=['support@example.org','privacy@example.org'];
+  const h=harness();assert.deepEqual(await forward(both,env,h.io),{state:'sent'});assert.equal(h.sends(),1);
 });
 test('contact size is bounded before download and detects changed objects',async()=>{
   await assert.rejects(forward(event(),env,{size:async()=>MAX_INPUT+1,read:()=>assert.fail('downloaded oversized mail')}),/MAIL_SIZE_LIMIT/);
