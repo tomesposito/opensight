@@ -10,7 +10,7 @@ import { method, send } from './automation-routes.js';
 import { readBody } from './query.js';
 import { dashboardVersion, describeDashboard, type DashboardBackend, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
 import { dashboardControls } from './dashboard-controls.js';
-import { collectColumnNames, FIELD_NAME_PII_MESSAGE, hasFieldNamePII } from './ai-guard.js';
+import { collectColumnNames, expressionFieldNames, FIELD_NAME_PII_MESSAGE, hasFieldNamePII } from './ai-guard.js';
 import { dashboardExport } from './dashboard-export.js';
 import type { AnalysisProtocol } from './analysis-routes.js';
 import { RetryStore, type RetryAdapter } from './retry-store.js';
@@ -67,6 +67,11 @@ export class DashboardRoutes {
       const v = dashboardVersion(await backend.get(question[1]!));
       if (v.definition.dataSetIdentifierDeclarations.length !== 1) fail('DASHBOARD_DATASET_UNSUPPORTED');
       const { bindings: _bindings, ...result } = await backend.query(v, dashboardQuestion(query, v), 'query');
+      // Governed metrics resolved during execution carry their published
+      // name, synonyms and expression into the response (#381): the same
+      // stop applies to them before anything is published to the caller.
+      const resolvedMetrics = (result as { metrics?: readonly { name: string; synonyms?: readonly string[]; expression: string }[] }).metrics ?? [];
+      if (hasFieldNamePII(resolvedMetrics.flatMap(m => [{ name: m.name, synonyms: m.synonyms }, ...expressionFieldNames(m.expression).map(name => ({ name }))]))) throw new MetadataError('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
       const check = async () => { await backend.analyses.check(stamp); await backend.authorizeQuestion!(question[1]!); };
       await check();
       if (this.protocol.publishData) await this.protocol.publishData(request, response, 200, result, check); else send(response, 200, result);

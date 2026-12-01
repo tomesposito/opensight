@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- The field-name PII guard now also checks result-column aliases and calculated-field dependencies: a sensitive `fieldId` or a sensitive field referenced by a calculated expression under a benign name stops dashboard questions, dataset queries, and analysis writes with `AI_FIELD_NAME_PII`, while the same text inside a string literal stays data (#381).
+
 - The workspace picker can no longer lengthen a sign-in: the remember-me lifetime chosen before MFA is stored on the picker challenge as a ceiling, completion can only shorten it, and challenges minted before the ceiling was stored issue only the short 15-minute session. The sign-in screen now also says plainly that signing out ends a restored sign-in right away (#380).
 
 - A session restore that loses a concurrent rotation race no longer expires the shared browser cookie: the stale 401 leaves the winning tab's replacement cookie in place, so the next reload still restores, while genuinely dead credentials (unknown, expired, or revoked with no live successor) still clear the cookie (#379).
