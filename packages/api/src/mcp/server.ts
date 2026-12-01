@@ -1,5 +1,6 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { handleMcpHttp } from '@opensight/mcp-server/http';
+import type { Identity } from '../security.js';
 import type { HostedAuth } from '../hosted-auth.js';
 import { dispatchRuntimeRequest } from '../runtime-http-bridge.js';
 import { MetadataError } from '../metadata-db.js';
@@ -14,14 +15,15 @@ function supportsInvocationTool(method: string, pathTemplate: string): boolean {
 
 /** Only the generated v1 request crosses this in-process bridge; no network fetch or identity headers. */
 export async function serveMcp(request: IncomingMessage, response: ServerResponse, server: Server, auth: HostedAuth, origin: string,
-  invocation?: { signal: AbortSignal; durable: boolean }): Promise<void> {
+  admit: (identity: Identity) => Promise<void>, invocation?: { signal: AbortSignal; durable: boolean }): Promise<void> {
   const signal = invocation?.signal;
-  let token: string, scopes: string[];
-  try { token = auth.bearer(request); scopes = (await auth.mcpAccess(token)).scopes; }
+  let token: string, access: Awaited<ReturnType<HostedAuth['mcpAccess']>>;
+  try { token = auth.bearer(request); access = await auth.mcpAccess(token); }
   catch {
     response.setHeader('WWW-Authenticate', `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp"`);
     send(response, 401, { errorCode: 'AUTHENTICATION_FAILED' }); return;
   }
+  await admit(access.identity);
   const controller = new AbortController(), abort = () => controller.abort();
   signal?.addEventListener('abort', abort, { once: true });
   request.once('aborted', abort);
@@ -41,7 +43,7 @@ export async function serveMcp(request: IncomingMessage, response: ServerRespons
     const requestBody = Buffer.concat(chunks);
     const result = await handleMcpHttp(new Request(`${origin}/api/mcp`, { method: request.method, headers,
       ...(!['GET', 'HEAD'].includes(request.method ?? 'GET') ? { body: requestBody } : {}), signal: controller.signal }), {
-      baseUrl: `${origin}/api/v1`, scopes, credentials: { accessToken: async () => token, invalidate() {}, containsSecret: value => value.includes(token) },
+      baseUrl: `${origin}/api/v1`, scopes: access.scopes, credentials: { accessToken: async () => token, invalidate() {}, containsSecret: value => value.includes(token) },
       ...(invocation && { supported: invocation.durable ? supportsInvocationTool : () => false }),
       fetch: async (input, init) => {
         const url = input instanceof URL ? input : new URL(typeof input === 'string' ? input : input.url);
