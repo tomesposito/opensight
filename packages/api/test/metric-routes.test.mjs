@@ -227,7 +227,7 @@ test('metrics: analysis and frozen dashboard follow latest publication; drafts a
 
 
 test('dashboard questions: PII result aliases and calculated-field dependencies stop with AI_FIELD_NAME_PII (#381)', async t => {
-  const f = await metricLocal(t), pii = 'jane.doe@example.com';
+  const f = await metricLocal(t, false), pii = 'jane.doe@example.com';
   const definition = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'arn:aws:quicksight:us-east-1:123456789012:dataset/renderable-sales' }], calculatedFields: [], sheets: [{ sheetId: 'sheet', name: 'Sheet', visuals: [{ kpiVisual: { visualId: 'kpi', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'value', column: { dataSetIdentifier: 'data', columnName: 'revenue' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } }] }] };
   good(await f.request('/api/v1/analyses', { method: 'POST', body: { analysisId: 'q381', name: 'Q381', definition, datasetBindings: { data: { kind: 'dataset', id: 'sales' } } } }), 201);
   const published = good(await f.request('/api/v1/analyses/q381/publish', { method: 'POST', body: {} }), 201);
