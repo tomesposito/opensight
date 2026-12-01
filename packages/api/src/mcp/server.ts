@@ -53,7 +53,7 @@ export async function serveMcp(request: IncomingMessage, response: ServerRespons
         try {
           result = await dispatchRuntimeRequest(server, { method: init?.method ?? 'GET', path: url.pathname,
             headers: { ...Object.fromEntries(new Headers(init?.headers)), host: new URL(origin).host, 'content-length': String(body.length) },
-            body, peer: request.socket.remoteAddress ?? 'unknown', requestTime: Date.now() }, controller.signal);
+            body, peer: request.socket.remoteAddress ?? 'unknown', requestTime: Date.now() }, controller.signal, 'mcp-tool');
         } catch (error) {
           if (error instanceof MetadataError && error.code === 'RESPONSE_TOO_LARGE') return Response.json(mcpResultSizeError, { status: 413 });
           throw error;

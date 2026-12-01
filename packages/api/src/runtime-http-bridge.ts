@@ -5,11 +5,15 @@ import { dispatchHostedRequest } from './hosted-server.js';
 import { applicationEnvelopeBytes, type RuntimeRequest, type RuntimeResponse } from './runtime-ingress.js';
 import { MetadataError } from './metadata-db.js';
 
+const mcpToolRequests = new WeakSet<IncomingMessage>();
+export function isMcpToolRequest(request: IncomingMessage): boolean { return mcpToolRequests.has(request); }
+
 /** In-memory Node HTTP streams preserve the existing route/security boundary. */
-export async function dispatchRuntimeRequest(server: Server, input: RuntimeRequest, signal: AbortSignal): Promise<RuntimeResponse> {
+export async function dispatchRuntimeRequest(server: Server, input: RuntimeRequest, signal: AbortSignal, source?: 'mcp-tool'): Promise<RuntimeResponse> {
   const socket = new Socket();
   Object.defineProperty(socket, 'remoteAddress', { value: input.peer });
   const request = new IncomingMessage(socket);
+  if (source === 'mcp-tool') mcpToolRequests.add(request);
   request.method = input.method; request.url = input.path; request.headers = input.headers;
   request.rawHeaders = Object.entries(input.headers).flat();
   // Gateway validation already supplied the entire body. Node's IncomingMessage

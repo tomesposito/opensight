@@ -1,5 +1,6 @@
 import { McpOAuth } from './mcp/oauth.js';
 import { serveMcp } from './mcp/server.js';
+import { isMcpToolRequest } from './runtime-http-bridge.js';
 import { downloadAdmission, workspaceDownloads } from './table-download.js';
 import { storedFileKey } from './retained-generations.js';
 import { StoredTableFiles } from './stored-tables.js';
@@ -644,7 +645,8 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         }
       }
       if (!resolutionPath) billingService?.assertAccess(context.tenantId);
-      if (!resolutionPath) await admitUsage(context);
+      // The outer MCP request owns the API call and the bytes delivered to the client.
+      if (!resolutionPath && !isMcpToolRequest(request)) await admitUsage(context);
       if (await analyticsSettingsRoute(request, response, path, '', analytics, context, async () => {
         const user = await metadata.get(context, { kind: 'user', id: context.userId });
         if (!hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
