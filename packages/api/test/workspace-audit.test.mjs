@@ -167,8 +167,10 @@ test('#382 invitation addresses and assigned roles are redacted for non-admin wo
     await appendOperatorAudit(c, { actor: 'admin', action: 'tenant.activated', tenantId: 'tenant-one', subject: 'invitee@example.test', detail: { operationId: 'op-1' } }, 600);
     await insertResource(c, { tenantId: 'tenant-one', namespaceId: 'one' }, { kind: 'user', id: 'reader1' }, { name: 'Reader', role: 'reader' });
     await insertResource(c, { tenantId: 'tenant-one', namespaceId: 'one' }, { kind: 'user', id: 'goneadmin' }, { name: 'Removed', role: 'administrator' });
+    await c.query("INSERT INTO h2_identities (subject,email,status) VALUES ('gone','gone@example.test','active')");
     await c.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('gone','tenant-one','one','goneadmin','removed')");
     await insertResource(c, { tenantId: 'tenant-one', namespaceId: 'one' }, { kind: 'user', id: 'pendingadmin' }, { name: 'Pending', role: 'administrator' });
+    await c.query("INSERT INTO h2_identities (subject,email,status) VALUES ('pending','pending@example.test','active')");
     await c.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('pending','tenant-one','one','pendingadmin','invited')");
   });
   const expectSafe = items => {
