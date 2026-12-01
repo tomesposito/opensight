@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- A session restore that loses a concurrent rotation race no longer expires the shared browser cookie: the stale 401 leaves the winning tab's replacement cookie in place, so the next reload still restores, while genuinely dead credentials (unknown, expired, or revoked with no live successor) still clear the cookie (#379).
+
 - Hosted MCP OAuth state is now reclaimed before it can permanently fill registration or backups: expired grant families and abandoned registrations are removed, dead tokens are dropped while replay evidence is kept for a live family's whole life, and the connections list is paged instead of returning a member's entire grant history (#378).
 
 - Hosted MCP now charges one API call for each admitted request, including tool discovery, and meters the exact response bytes sent to the client. Exhausting either quota stops the request before discovery or tool execution (#377).

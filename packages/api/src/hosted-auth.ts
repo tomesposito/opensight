@@ -367,6 +367,28 @@ export class HostedAuth {
       return result;
     });
   }
+  /**
+   * Issue #379: true when the presented refresh token was already consumed
+   * by a rotation whose replacement credential is still live in the same
+   * session family. A restore that fails only because of that race is stale,
+   * not dead: the browser's cookie jar may already hold the replacement, so
+   * the caller must not expire the cookie on its 401. Tokens that are
+   * unknown, expired, or revoked with no live successor (logout revokes the
+   * whole family, #371) are not superseded and still clear the cookie.
+   */
+  async restoreSuperseded(value: unknown): Promise<boolean> {
+    let token: string;
+    try { token = tokenInput(value); } catch { return false; }
+    const hash = digest(token);
+    return this.database.transaction(async c => {
+      const presented = (await c.query('SELECT * FROM h2_refresh_tokens WHERE token_hash = ?', [hash]))[0];
+      if (!presented) return false;
+      const successor = (await c.query(`SELECT r.token_hash FROM h2_refresh_tokens r JOIN h2_sessions s ON s.session_id = r.session_id
+        WHERE COALESCE(r.family_id, r.session_id) = ? AND r.token_hash <> ? AND r.revoked = 0 AND r.expires_at > ? AND s.revoked = 0 AND s.expires_at > ? LIMIT 1`,
+        [this.familyOf(presented), hash, this.clock(), this.clock()]))[0];
+      return !!successor;
+    });
+  }
   bearer(request: IncomingMessage): string {
     const value = request.headers.authorization;
     if (!value || value.length > 1024 || !/^Bearer [A-Za-z0-9_.-]+$/.test(value)) denied();

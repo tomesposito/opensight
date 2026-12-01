@@ -248,3 +248,50 @@ test('Issue #371: the one-time legacy backfill groups a pre-family rotation pair
   await assert.rejects(f.auth.verify(a2.token), denied);
   await assert.rejects(f.auth.restore(a2.refreshToken), denied);
 });
+
+// One shared browser cookie jar: applying a response's Set-Cookie replaces
+// the stored cookie, a Max-Age=0 header deletes it, and a response with no
+// Set-Cookie leaves it untouched — exactly how two tabs share one jar.
+function cookieJar() {
+  let current;
+  return {
+    apply(result) {
+      const raw = result.cookies?.[0];
+      if (!raw) return;
+      current = /Max-Age=0;/.test(raw) ? undefined : raw.split(';')[0];
+    },
+    get cookie() { return current; },
+  };
+}
+
+for (const order of ['winner-first', 'loser-first']) {
+  test(`Issue #379: a losing restore response (${order}) does not delete the winning cookie; the next reload restores`, async t => {
+    const f = await authFixture(t), request = await serving(t, f), jar = cookieJar();
+    jar.apply(await signIn(f, request));
+    const stale = jar.cookie;
+    // Two tabs restore with the same cookie: exactly one rotation wins.
+    const winner = await request('/api/auth/restore', { cookie: stale });
+    assert.equal(winner.statusCode, 200); assert.notEqual(winner.cookie, stale);
+    const loser = await request('/api/auth/restore', { cookie: stale });
+    rejected(loser);
+    assert.equal(loser.cookies, undefined, 'a stale 401 must not expire the shared cookie');
+    if (order === 'winner-first') { jar.apply(winner); jar.apply(loser); } else { jar.apply(loser); jar.apply(winner); }
+    assert.equal(jar.cookie, winner.cookie);
+    const reload = await request('/api/auth/restore', { cookie: jar.cookie });
+    assert.equal(reload.statusCode, 200, 'the surviving cookie restores on the next reload');
+    assert.equal(reload.body.tenantId, f.tenant.tenantId);
+  });
+}
+
+test('Issue #379: a restore 401 with no live successor still expires the cookie', async t => {
+  const f = await authFixture(t), request = await serving(t, f), login = await signIn(f, request);
+  // Family logout revokes every successor: the old cookie is genuinely dead.
+  assert.equal((await request('/api/auth/logout', { cookie: login.cookie })).statusCode, 200);
+  const afterLogout = await request('/api/auth/restore', { cookie: login.cookie });
+  rejected(afterLogout); assert.match(afterLogout.cookies[0], /Max-Age=0;/);
+  // Expiry likewise leaves no live successor to protect.
+  const second = await signIn(f, request);
+  f.advance(900000);
+  const afterExpiry = await request('/api/auth/restore', { cookie: second.cookie });
+  rejected(afterExpiry); assert.match(afterExpiry.cookies[0], /Max-Age=0;/);
+});
