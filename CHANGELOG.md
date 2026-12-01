@@ -17,6 +17,10 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 - Seamless embed step 7: tenants whose appearance config supplies their own product name and logo now get embed frames with no OpenSight branding or notices (D-102 Q7, amending HQ-5 for embedded surfaces only); the `brandingRemoval` capability is supported, and tenants without full branding of their own keep the previous frames exactly (#341).
 
+### Security
+
+- Workspace action history no longer exposes invitation data to ordinary members: invitation events stay visible with their actor, but the recipient address and the assigned role are redacted for anyone who is not an administrator of that tenant; tenant administrators and the operator audit view keep the full record (#382).
+
 ### Fixed
 
 - The field-name PII guard now also checks result-column aliases and calculated-field dependencies: a sensitive `fieldId` or a sensitive field referenced by a calculated expression under a benign name stops dashboard questions, dataset queries, and analysis writes with `AI_FIELD_NAME_PII`, while the same text inside a string literal stays data (#381).

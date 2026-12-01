@@ -15,7 +15,7 @@ import { resourceBytes, type HostedUsage } from './hosted-usage.js';
 import { sourceBody } from './source-schema.js';
 import type { RetryCommit } from './retry-store.js';
 
-export interface TenantContext extends Scope { readonly userId: string; readonly authorizationRevision: number }
+export interface TenantContext extends Scope { readonly userId: string; readonly authorizationRevision: number; readonly delegated?: boolean }
 export interface Revisions { authorization: number; policy: number; configuration: number }
 export type MetadataEdit = { key: ResourceKey; expectedVersion: number; body: JsonObject | null };
 export type MetadataWriteGuard = <T>(write: (validate: () => Promise<void>, connection?: SqlConnection) => Promise<T>) => Promise<T>;
@@ -36,7 +36,7 @@ export class TenantMetadata {
     this.retainedGenerations = new RetainedGenerations(tenantDatabase, () => this.usage);
   }
 
-  async authenticate<T>(credential: T, verify: (credential: T) => Promise<{ namespaceId: string; userId: string } | undefined>): Promise<TenantContext> {
+  async authenticate<T>(credential: T, verify: (credential: T) => Promise<{ namespaceId: string; userId: string; delegated?: boolean } | undefined>): Promise<TenantContext> {
     const identity = await verify(credential);
     if (!identity) throw new MetadataError('PRINCIPAL_REQUIRED', 401);
     const namespaceId = identifier(identity.namespaceId), userId = identifier(identity.userId);
@@ -47,7 +47,7 @@ export class TenantMetadata {
         JOIN h1_resources u ON u.tenant_id = n.tenant_id AND u.namespace_id = n.namespace_id AND u.kind = 'user' AND u.owner_id = ''
         WHERE n.namespace_id = ? AND u.resource_id = ? AND t.state = 'active'`, [namespaceId, userId]);
       if (!rows[0]) throw new MetadataError('UNKNOWN_PRINCIPAL', 403);
-      const context = Object.freeze({ tenantId: String(rows[0].tenant_id), namespaceId, userId, authorizationRevision: Number(rows[0].authorization) });
+      const context = Object.freeze({ tenantId: String(rows[0].tenant_id), namespaceId, userId, authorizationRevision: Number(rows[0].authorization), ...(identity.delegated ? { delegated: true } : {}) });
       this.#contexts.add(context); return context;
     });
   }

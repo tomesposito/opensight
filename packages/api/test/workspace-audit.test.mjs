@@ -154,6 +154,89 @@ test('#330 member HTTP history is tenant-scoped, paginated, read-only and leaves
   assert.equal(entry.action, 'create_analysis'); assert.equal(entry.actor, 'admin'); assert.equal(entry.detail.status, 403);
 });
 
+test('#382 invitation addresses and assigned roles are redacted for non-admin workspace readers', async t => {
+  const f = await h8Fixture(t);
+  await f.db.transaction(async c => {
+    await appendOperatorAudit(c, { actor: 'admin', action: 'membership.invited', tenantId: 'tenant-one', subject: 'invitee@example.test', detail: { operationId: 'op-1', userId: 'invited-user', role: 'author' } }, 1000);
+    await appendOperatorAudit(c, { actor: 'admin', action: 'membership.invitation-revoked', tenantId: 'tenant-one', subject: 'invitee-subject', detail: { invitationId: 'inv-1' } }, 2000);
+    await appendOperatorAudit(c, { actor: 'admin', action: 'list_datasets', tenantId: 'tenant-one', subject: 'sales', detail: { status: 200 } }, 3000);
+    await appendOperatorAudit(c, { actor: 'admin', action: 'membership.invited', tenantId: 'tenant-two', subject: 'other@example.test', detail: { operationId: 'op-2', userId: 'other-user', role: 'reader' } }, 4000);
+    // Onboarding writes the same invitation address as the subject of the
+    // provisioning and activation events for the same operation.
+    await appendOperatorAudit(c, { actor: 'admin', action: 'tenant.provisioned', tenantId: 'tenant-one', subject: 'invitee@example.test', detail: { operationId: 'op-1', name: 'Tenant', slug: 'tenant' } }, 500);
+    await appendOperatorAudit(c, { actor: 'admin', action: 'tenant.activated', tenantId: 'tenant-one', subject: 'invitee@example.test', detail: { operationId: 'op-1' } }, 600);
+    await insertResource(c, { tenantId: 'tenant-one', namespaceId: 'one' }, { kind: 'user', id: 'reader1' }, { name: 'Reader', role: 'reader' });
+    await insertResource(c, { tenantId: 'tenant-one', namespaceId: 'one' }, { kind: 'user', id: 'goneadmin' }, { name: 'Removed', role: 'administrator' });
+    await c.query("INSERT INTO h2_identities (subject,email,status) VALUES ('gone','gone@example.test','active')");
+    await c.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('gone','tenant-one','one','goneadmin','removed')");
+    await insertResource(c, { tenantId: 'tenant-one', namespaceId: 'one' }, { kind: 'user', id: 'pendingadmin' }, { name: 'Pending', role: 'administrator' });
+    await c.query("INSERT INTO h2_identities (subject,email,status) VALUES ('pending','pending@example.test','active')");
+    await c.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('pending','tenant-one','one','pendingadmin','invited')");
+  });
+  const expectSafe = items => {
+    const invited = items.find(e => e.action === 'membership.invited');
+    assert.equal(invited.subject, AUDIT_REDACTED); assert.equal(invited.detail.role, AUDIT_REDACTED);
+    assert.equal(invited.detail.operationId, 'op-1'); assert.equal(invited.detail.userId, 'invited-user');
+    assert.equal(invited.actor, 'admin'); assert.equal(invited.tenantId, 'tenant-one');
+    const revoked = items.find(e => e.action === 'membership.invitation-revoked');
+    assert.equal(revoked.subject, AUDIT_REDACTED); assert.deepEqual(revoked.detail, { invitationId: 'inv-1' });
+    const plain = items.find(e => e.action === 'list_datasets');
+    assert.equal(plain.subject, 'sales'); assert.deepEqual(plain.detail, { status: 200 });
+    for (const action of ['tenant.provisioned', 'tenant.activated']) {
+      const entry = items.find(e => e.action === action);
+      assert.equal(entry.subject, AUDIT_REDACTED); assert.equal(entry.detail.operationId, 'op-1');
+    }
+    assert.ok(!JSON.stringify(items).includes('invitee@example.test'));
+  };
+  // No viewer information fails closed; a reader and a delegated reader (the same
+  // verified member identity a connector acts for) get the member-safe projection.
+  expectSafe((await readWorkspaceAudit(f.db, 'tenant-one')).items);
+  expectSafe((await readWorkspaceAudit(f.db, 'tenant-one', { viewer: { namespaceId: 'one', userId: 'reader1' } })).items);
+  expectSafe((await readWorkspaceAudit(f.db, 'tenant-one', { viewer: { namespaceId: 'one', userId: 'missing-user' } })).items);
+  // A read-scoped delegation never inherits the delegating administrator's full
+  // projection, and an administrator record without an active membership
+  // (removed or still invited) does not qualify either.
+  expectSafe((await readWorkspaceAudit(f.db, 'tenant-one', { viewer: { namespaceId: 'one', userId: 'admin', delegated: true } })).items);
+  expectSafe((await readWorkspaceAudit(f.db, 'tenant-one', { viewer: { namespaceId: 'one', userId: 'goneadmin' } })).items);
+  expectSafe((await readWorkspaceAudit(f.db, 'tenant-one', { viewer: { namespaceId: 'one', userId: 'pendingadmin' } })).items);
+  // A tenant administrator keeps the full projection of their own tenant's history.
+  const admin = (await readWorkspaceAudit(f.db, 'tenant-one', { viewer: { namespaceId: 'one', userId: 'admin' } })).items;
+  assert.equal(admin.find(e => e.action === 'membership.invited').subject, 'invitee@example.test');
+  assert.equal(admin.find(e => e.action === 'membership.invited').detail.role, 'author');
+  assert.equal(admin.find(e => e.action === 'membership.invitation-revoked').subject, 'invitee-subject');
+  assert.equal(admin.find(e => e.action === 'tenant.provisioned').subject, 'invitee@example.test');
+  // The operator read path is unchanged.
+  const operator = await readOperatorAudit(f.db, { limit: 200 });
+  assert.equal(operator.find(e => e.tenantId === 'tenant-one' && e.action === 'membership.invited').subject, 'invitee@example.test');
+  // Sibling tenant: its administrator sees only its own tenant, in full; a viewer
+  // from the other tenant's namespace gets no administrator view across the boundary.
+  const sibling = await readWorkspaceAudit(f.db, 'tenant-two', { viewer: { namespaceId: 'two', userId: 'admin' } });
+  assert.equal(sibling.items.length, 1); assert.equal(sibling.items[0].tenantId, 'tenant-two');
+  assert.equal(sibling.items[0].subject, 'other@example.test'); assert.equal(sibling.items[0].detail.role, 'reader');
+  const cross = await readWorkspaceAudit(f.db, 'tenant-two', { viewer: { namespaceId: 'one', userId: 'admin' } });
+  assert.equal(cross.items.length, 1); assert.equal(cross.items[0].subject, AUDIT_REDACTED);
+});
+
+test('#382 member HTTP history redacts invitation data for readers but not tenant administrators', async t => {
+  const f = await h8Fixture(t);
+  await f.db.transaction(async c => {
+    await appendOperatorAudit(c, { actor: 'admin', action: 'membership.invited', tenantId: 'tenant-one', subject: 'invitee@example.test', detail: { operationId: 'op-1', userId: 'invited-user', role: 'author' } }, 1000);
+  });
+  const s = await serveH8(t, f), path = '/api/v1/workspace/action-history', headers = { authorization: 'one' };
+  const adminView = await s.request(path, { headers });
+  assert.equal(adminView.status, 200);
+  assert.equal(adminView.body.items[0].subject, 'invitee@example.test');
+  assert.equal(adminView.body.items[0].detail.role, 'author');
+  await f.db.transaction(c => c.query("UPDATE h1_resources SET body = ? WHERE namespace_id = 'one' AND kind = 'user' AND resource_id = 'admin'", [JSON.stringify({ name: 'Reader', role: 'reader' })]));
+  const readerView = await s.request(path, { headers });
+  assert.equal(readerView.status, 200);
+  assert.equal(readerView.body.items[0].action, 'membership.invited');
+  assert.equal(readerView.body.items[0].actor, 'admin');
+  assert.equal(readerView.body.items[0].subject, AUDIT_REDACTED);
+  assert.equal(readerView.body.items[0].detail.role, AUDIT_REDACTED);
+  assert.ok(!JSON.stringify(readerView.body).includes('invitee@example.test'));
+});
+
 test('#330 a runtime audit failure preserves the action response and history fails with a named migration error', async t => {
   const f = await h8Fixture(t), s = await serveH8(t, f);
   await f.db.transaction(c => c.query('DROP TABLE h8_audit'));

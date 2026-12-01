@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { hasCapability } from '@opensight/query-engine';
 import { MetadataError, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
 
 /** The deployment has one operator identity; every operator-plane mutation is attributed to it. */
@@ -171,8 +172,30 @@ export async function readOperatorAudit(db: Database, options: { limit?: number 
   }));
 }
 
+/**
+ * Actions whose operator projection carries administrator-only invitation data.
+ * Onboarding writes the administrator's invitation address as the subject of the
+ * provisioning and activation events too (same operation), and legacy rows used
+ * `tenant.onboarded`, so all of them are projected member-safely.
+ */
+const INVITATION_ACTIONS = new Set(['membership.invited', 'membership.invitation-revoked',
+  'tenant.provisioned', 'tenant.activated', 'tenant.onboarded']);
+
+/**
+ * Member-safe projection of an invitation event (#382): the lifecycle event and
+ * its actor stay visible, but the recipient address in `subject` and the assigned
+ * role in `detail` belong to the administrator-only invitation workflow and are
+ * redacted for anyone without the tenant's admin capability.
+ */
+function memberSafe(entry: OperatorAuditEntry): OperatorAuditEntry {
+  if (!INVITATION_ACTIONS.has(entry.action)) return entry;
+  const detail = entry.detail !== null && typeof entry.detail === 'object' && !Array.isArray(entry.detail)
+    && 'role' in entry.detail ? { ...entry.detail, role: AUDIT_REDACTED } : entry.detail;
+  return { ...entry, subject: entry.subject === null ? null : AUDIT_REDACTED, detail };
+}
+
 /** Tenant identity is supplied by authentication, never decoded from a cursor or request. */
-export async function readWorkspaceAudit(db: Database, tenantId: string, options: { limit?: number; cursor?: string } = {}): Promise<{
+export async function readWorkspaceAudit(db: Database, tenantId: string, options: { limit?: number; cursor?: string; viewer?: { namespaceId: string; userId: string; delegated?: boolean } } = {}): Promise<{
   items: OperatorAuditEntry[]; nextCursor: string | null;
 }> {
   if (text(tenantId, 'tenantId', 512) === null) throw new MetadataError('METADATA_INVALID', 400);
@@ -191,11 +214,27 @@ export async function readWorkspaceAudit(db: Database, tenantId: string, options
     } catch { throw new MetadataError('INVALID_PAGINATION', 400); }
   }
   return db.transaction(c => withoutDdl(async () => {
+    // Only a viewer verified as a directly authenticated, actively admitted
+    // tenant administrator keeps the full operator projection; readers,
+    // delegated (scoped-grant) readers and unknown viewers are member-safe.
+    let administrator = false;
+    const viewer = options.viewer;
+    if (viewer && !viewer.delegated && typeof viewer.namespaceId === 'string' && viewer.namespaceId.length <= 512
+      && typeof viewer.userId === 'string' && viewer.userId.length <= 512) {
+      const rows = await c.query(`SELECT u.body FROM h1_resources u
+        JOIN h2_memberships m ON m.tenant_id = u.tenant_id AND m.namespace_id = u.namespace_id AND m.user_id = u.resource_id AND m.status = 'active'
+        WHERE u.tenant_id = ? AND u.namespace_id = ? AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = ?`,
+      [tenantId, viewer.namespaceId, viewer.userId]);
+      if (rows[0]) {
+        try { administrator = hasCapability((JSON.parse(String(rows[0].body)) as { role?: unknown }).role, 'admin'); }
+        catch { administrator = false; }
+      }
+    }
     const rows = await c.query(`SELECT event_id, created_at, actor, action, tenant_id, subject, detail FROM h8_audit
       WHERE tenant_id = ?${before ? ' AND (created_at < ? OR (created_at = ? AND event_id < ?))' : ''}
       ORDER BY created_at DESC, event_id DESC LIMIT ?`,
     [tenantId, ...(before ? [before.createdAt, before.createdAt, before.eventId] : []), limit + 1]);
-    const items = rows.slice(0, limit).map(stored), last = items.at(-1);
+    const items = rows.slice(0, limit).map(row => { const entry = stored(row); return administrator ? entry : memberSafe(entry); }), last = items.at(-1);
     return { items, nextCursor: rows.length > limit && last
       ? Buffer.from(JSON.stringify({ createdAt: last.createdAt, eventId: last.eventId })).toString('base64url') : null };
   }));
