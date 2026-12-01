@@ -122,6 +122,35 @@ for (const failingTable of ['h2_login_selections', 'h2_sessions']) test(`Issue #
   }
 });
 
+test('Issue #380: picker completion cannot lengthen the lifetime chosen before MFA', async t => {
+  const f = await authFixture(t), second = await member(f);
+  // A 36000-second configured session makes the remember-me ceiling observable:
+  // unchecked caps at 900 seconds, checked reaches the configured lifetime.
+  const auth = await HostedAuth.create(f.db, { ...f.config, sessionSeconds: 36000 }, f.clock);
+  const attempt = async (loginRemember, completionRemember) => {
+    const result = await auth.login(f.email, f.password, f.code(), undefined, 'local', loginRemember);
+    assert.equal(result.selectionRequired, true);
+    const stored = await rows(f, 'SELECT remember FROM h2_login_selections WHERE consumed = 0');
+    const now = f.clock();
+    const session = await auth.completeLogin(result.selectionToken, second.tenantId, 'local', completionRemember);
+    f.advance();
+    return { session, now, storedRemember: Number(stored.at(-1).remember) };
+  };
+  // Unchecked before MFA: the challenge stores 0 and a completion that asks
+  // for the long lifetime still issues only the 15-minute session.
+  let outcome = await attempt(false, true);
+  assert.equal(outcome.storedRemember, 0);
+  assert.equal(outcome.session.expiresAt, outcome.now + 900000);
+  // Checked before MFA: the challenge stores 1 and completion reaches the
+  // full configured session.
+  outcome = await attempt(true, true);
+  assert.equal(outcome.storedRemember, 1);
+  assert.equal(outcome.session.expiresAt, outcome.now + 36000000);
+  // Checked before MFA but shortened at completion: shortening is allowed.
+  outcome = await attempt(true, false);
+  assert.equal(outcome.session.expiresAt, outcome.now + 900000);
+});
+
 test('Issue #146 item 3: selection attempts are limited by subject and peer with generic failures', async t => {
   const f = await authFixture(t); await member(f); const result = await challenge(f);
   const subject = (await rows(f, 'SELECT subject FROM h2_identities WHERE email = ?', [f.email]))[0].subject;

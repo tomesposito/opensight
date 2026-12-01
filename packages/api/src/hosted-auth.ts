@@ -248,7 +248,10 @@ export class HostedAuth {
         return { tenantId, name: workspaceLabel(info?.display_name, tenantId), slug: typeof info?.slug === 'string' ? info.slug : null };
       }).sort((a, b) => a.name.localeCompare(b.name) || (a.tenantId < b.tenantId ? -1 : 1));
       const selectionToken = randomBytes(32).toString('base64url'), selectionExpiresAt = this.clock() + LOGIN_SELECTION_MS;
-      await c.query('INSERT INTO h2_login_selections VALUES (?,?,?,0)', [digest(selectionToken), subject, selectionExpiresAt]);
+      // Issue #380: the lifetime chosen before MFA is stored on the challenge
+      // as a ceiling. Completion may shorten it, never lengthen it.
+      await c.query('INSERT INTO h2_login_selections (selection_id, subject, expires_at, consumed, remember) VALUES (?,?,?,0,?)',
+        [digest(selectionToken), subject, selectionExpiresAt, remember ? 1 : 0]);
       return { selectionRequired: true as const, email, workspaces, selectionToken, selectionExpiresAt };
     });
   }
@@ -257,6 +260,8 @@ export class HostedAuth {
    * suspended tenants and non-member tenants all fail closed with the same
    * AUTHENTICATION_FAILED — never revealing which check failed. Consume and
    * issue happen atomically, so a replayed token always loses the race.
+   * The session lifetime is capped by the remember-me choice stored on the
+   * challenge before MFA (issue #380): `remember` here can only shorten it.
    */
   async completeLogin(selectionValue: unknown, tenantValue: unknown, peer: string, remember = false): Promise<BrowserSession> {
     const selectionToken = tokenInput(selectionValue);
@@ -277,7 +282,12 @@ export class HostedAuth {
       const consumed = await c.query('UPDATE h2_login_selections SET consumed = 1 WHERE selection_id = ? AND consumed = 0 AND expires_at > ? RETURNING selection_id',
         [digest(selectionToken), this.clock()]);
       if (!consumed.length) denied();
-      return this.issueBrowserSession(c, membership, this.clock() + (remember ? 36000 : 900) * 1000);
+      // Issue #380: the stored pre-MFA choice is the ceiling — a completion
+      // request can only shorten the lifetime, never lengthen it. Rows from
+      // before the ceiling was stored read as unchecked (NULL/0).
+      const stored = (await c.query('SELECT remember FROM h2_login_selections WHERE selection_id = ?', [digest(selectionToken)]))[0];
+      const effectiveRemember = remember && Number(stored?.remember) === 1;
+      return this.issueBrowserSession(c, membership, this.clock() + (effectiveRemember ? 36000 : 900) * 1000);
     });
   }
 

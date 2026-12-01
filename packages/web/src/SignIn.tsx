@@ -79,7 +79,7 @@ export function SignIn({ onSignIn, onSelectWorkspace, notice, onRetry, onDemo, i
             <label className="sign-in-field" htmlFor="signin-password">Password<input id="signin-password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required maxLength={1024} value={password} onChange={event => setPassword(event.target.value)} /></label>
             <label className="sign-in-check"><input type="checkbox" checked={showPassword} onChange={event => setShowPassword(event.target.checked)} />Show password</label>
             <label className="sign-in-check"><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} aria-describedby="signin-lifetime" />Remember me for this session</label>
-            <p id="signin-lifetime" className="sign-in-help">{remember ? 'Stay signed in for your workspace’s configured session, up to 600 minutes.' : 'Sign out after 15 minutes.'} Reloading or closing this page does not end sign-in: you are signed back in automatically until that session deadline.</p>
+            <p id="signin-lifetime" className="sign-in-help">{remember ? 'Stay signed in for your workspace’s configured session, up to 600 minutes.' : 'Sign out after 15 minutes.'} Reloading or closing this page does not end sign-in: you are signed back in automatically until that session deadline. Signing out ends it right away.</p>
           </> : <>
             <p className="sign-in-identity">{email}</p>
             <p className="sign-in-description">Enter the 6-digit code from your authenticator app. Your sign-in details will be checked together.</p>
