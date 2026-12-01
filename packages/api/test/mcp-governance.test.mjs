@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { mcpFixture, readScope } from './mcp-helpers.mjs';
+import { assertMcpCharge, mcpFixture, readScope, usageEvents } from './mcp-helpers.mjs';
 import { decode32 } from './hosted-helpers.mjs';
 import { upload } from './source-helpers.mjs';
 import { totp } from '../dist/auth-crypto.js';
@@ -93,12 +93,25 @@ test('J10 HTTP: member roles, cross-owner/tenant isolation and action history at
   await metadata.put(context, { kind: 'user', id: identity.userId }, { ...user.body, role: 'reader' }, user.version);
   error(await f.call(g.access_token, 'create_analysis', { body: { ...analysis, analysisId: 'role-denied' } }), 'SOURCE_ACCESS_DENIED', 403);
 });
-test('J10 HTTP: tenant compute quota and v1 rate buckets cannot be bypassed with MCP', async t => {
-  const f = await mcpFixture(t, { OPENSIGHT_ENTITLEMENTS: JSON.stringify({ defaults: { apiCalls: 10000, storageBytes: 10000000, computeAttempts: 1 }, tenants: {} }) });
+test('MCP dataset reads settle the full tool response once and refreshes retain their compute charge', async t => {
+  const f = await mcpFixture(t, { OPENSIGHT_ENTITLEMENTS: JSON.stringify({ defaults: { apiCalls: 10000, storageBytes: 10000000, computeAttempts: 1, egressBytes: 1000000 }, tenants: {} }) });
   await dataset(f);
-  const execution = await f.http('/api/datasets/sales/execution', { method: 'PUT', token: f.token(), body: { mode: 'BLAZE', intervalMinutes: null, expectedVersion: 1 } }); assert.equal(execution.status, 200); await f.renew();
   const g = await f.grant();
-  assert.equal((await f.call(g.access_token, 'refresh_dataset', { id: 'sales', idempotencyKey: 'refresh-first' })).isError, undefined);
+  // Direct v1 traffic with the same OAuth credential still pays its own API and egress charges.
+  const before = (await usageEvents(f)).length;
+  const direct = await f.http('/api/v1/datasets/sales/query', { method: 'POST', token: g.access_token, body: query,
+    headers: { 'X-MCP-Internal': 'true' } });
+  assert.equal(direct.status, 200);
+  assert.deepEqual((await usageEvents(f)).slice(before), [['apiCalls', 'admitted', 1], ['egressBytes', 'admitted', direct.bodyBytes]]);
+  const tool = (name, args) => f.rpc(g.access_token, 'tools/call', { name, arguments: args });
+  const read = await assertMcpCharge(f, () => tool('run_dataset_query', { id: 'sales', query }));
+  assert.equal(read.status, 200);
+  assert.deepEqual(read.body.result.structuredContent.rows, [{ region: 'east', total: 40 }, { region: 'west', total: 20 }]);
+  assert.ok(read.bodyBytes > direct.bodyBytes);
+  const execution = await f.http('/api/datasets/sales/execution', { method: 'PUT', token: f.token(), body: { mode: 'BLAZE', intervalMinutes: null, expectedVersion: 1 } }); assert.equal(execution.status, 200); await f.renew();
+  const refresh = await assertMcpCharge(f, () => tool('refresh_dataset', { id: 'sales', idempotencyKey: 'refresh-first' }), { compute: true });
+  assert.equal(refresh.status, 200);
+  assert.equal(refresh.body.result.isError, undefined);
   error(await f.call(g.access_token, 'refresh_dataset', { id: 'sales', idempotencyKey: 'refresh-second' }), 'USAGE_LIMIT_EXCEEDED', 429);
 });
 test('J10 HTTP: AI spend cap stops the next provider call, even under read scope', async t => {

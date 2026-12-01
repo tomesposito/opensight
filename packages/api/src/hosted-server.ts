@@ -1,5 +1,6 @@
 import { McpOAuth } from './mcp/oauth.js';
 import { serveMcp } from './mcp/server.js';
+import { isMcpToolRequest } from './runtime-http-bridge.js';
 import { downloadAdmission, workspaceDownloads } from './table-download.js';
 import { storedFileKey } from './retained-generations.js';
 import { StoredTableFiles } from './stored-tables.js';
@@ -40,7 +41,7 @@ import { TenantMetadata, type TenantContext } from './metadata.js';
 import type { TenantBudgets } from './budgets.js';
 import { identifier, object } from './metadata-resources.js';
 import { workspaceLabel } from './workspace-naming.js';
-import type { SecurityOptions } from './security.js';
+import type { Identity, SecurityOptions } from './security.js';
 import { scopePath } from './namespace-routes.js';
 import { readBody, RequestError, SecurityError } from './query.js';
 import { method, send } from './automation-routes.js';
@@ -298,9 +299,48 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
   const signupTimer = signupCfg.enabled && signupOperator ? setInterval(() => { signupWork ??= signupOperator.drain().catch(() => undefined).finally(() => { signupWork = undefined; }); }, 60_000) : undefined;
   signupTimer?.unref();
   if (signupCfg.enabled) await signupOperator?.drain();
+  const verified = async (req: IncomingMessage, mcpIdentity?: Identity) => {
+    try {
+      const identity = mcpIdentity ?? await authenticate(req);
+      if (!identity) return undefined;
+      const rows = await options.membershipDatabase.transaction(c => c.query("SELECT subject FROM h2_memberships WHERE namespace_id = ? AND user_id = ? AND status = 'active'", [identity.namespaceId, identity.userId]));
+      if (!rows.length) throw new MetadataError('AUTHENTICATION_FAILED', 401);
+      return identity;
+    }
+    catch (error) { if (error instanceof MetadataError) throw error; throw new MetadataError('AUTHENTICATION_FAILED', 401); }
+  };
   const handle = (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     requests++;
     let egressSettle: (() => Promise<void>) | undefined;
+    const admitUsage = async (context: TenantContext): Promise<void> => {
+      if (!usage) return;
+      const reservation = await usage.reserveEgress(context);
+      downloadAdmission(response, bytes => usage.assertEgressSize(reservation, bytes));
+      let bytes = 0, counted = false, recording: Promise<void> | undefined;
+      const startRecording = (): void => {
+        // A failed settlement retains the durable claim: later admissions
+        // stay denied. Never release it or retry with plain recording.
+        recording ??= (counted ? usage.settleEgress(reservation, bytes) : usage.releaseEgress(reservation))
+          .catch(() => { console.error('EGRESS_RECORD_FAILED'); });
+      };
+      // Install cleanup before consume: its denial publishes no counted
+      // response, so finally must release the reservation without usage.
+      egressSettle = async () => { startRecording(); await recording; };
+      await usage.consume(metadata, context, 'apiCalls');
+      const originalWrite = typeof response.write === 'function' ? response.write.bind(response) : undefined;
+      const originalEnd = response.end.bind(response);
+      if (originalWrite) response.write = ((chunk: unknown, ...args: unknown[]) => {
+        bytes += egressChunkBytes(chunk, args[0]);
+        return (originalWrite as (chunk: unknown, ...rest: unknown[]) => boolean)(chunk, ...args);
+      }) as typeof response.write;
+      response.end = ((chunk: unknown, ...args: unknown[]) => {
+        if (chunk !== undefined && typeof chunk !== 'function') bytes += egressChunkBytes(chunk, args[0]);
+        if (originalWrite) response.write = originalWrite;
+        startRecording();
+        return (originalEnd as (chunk?: unknown, ...rest: unknown[]) => ServerResponse)(chunk, ...args);
+      }) as typeof response.end;
+      counted = true;
+    };
     let audit: { context: TenantContext; action: NonNullable<ReturnType<typeof workspaceAuditAction>> } | undefined;
     const work = (async () => {
       boundary(request, config.origin);
@@ -339,8 +379,13 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       if (draining) throw new MetadataError('SERVER_DRAINING', 503);
       if (await mcp?.route(request, response, path)) return;
       if (path === '/api/mcp' && options.builtinAuth) {
-        await serveMcp(request, response, server, options.builtinAuth, config.origin,
-          options.invocation && { signal: options.invocation.signal, durable: !!invocation?.v1 });
+        await serveMcp(request, response, server, options.builtinAuth, config.origin, async identity => {
+          if (!usage) return;
+          const context = await metadata.authenticate(request, req => verified(req, identity));
+          await billingService?.expireTrials();
+          billingService?.assertAccess(context.tenantId);
+          await admitUsage(context);
+        }, options.invocation && { signal: options.invocation.signal, durable: !!invocation?.v1 });
         return;
       }
       if (/^\/api\/signup(?:\/|$)/.test(path) && path !== '/api/signup/checkout') {
@@ -546,16 +591,6 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       if (await embedApp.route(request, response, path, sessions)) return;
       if (await embedSessionRoute(request, response, path, sessions, embedContent, invocation?.embedResult, invocation?.resultMaxBytes, invocation?.idleReconnect)) return;
       // Every other request, including unknown and legacy routes, must verify first.
-      const verified = async (req: IncomingMessage) => {
-        try {
-          const identity = await authenticate(req);
-          if (!identity) return undefined;
-          const rows = await options.membershipDatabase.transaction(c => c.query("SELECT subject FROM h2_memberships WHERE namespace_id = ? AND user_id = ? AND status = 'active'", [identity.namespaceId, identity.userId]));
-          if (!rows.length) throw new MetadataError('AUTHENTICATION_FAILED', 401);
-          return identity;
-        }
-        catch (error) { if (error instanceof MetadataError) throw error; throw new MetadataError('AUTHENTICATION_FAILED', 401); }
-      };
       const context = await metadata.authenticate(request, verified);
       const action = workspaceAuditAction(request.method ?? 'GET', path.replace(/^\/api\/namespaces\/[^/]+\//, '/api/'));
       if (action) audit = { context, action };
@@ -610,39 +645,8 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         }
       }
       if (!resolutionPath) billingService?.assertAccess(context.tenantId);
-      // Egress reservation before routing (and before the apiCalls charge): a denied
-      // request is not routed, consumes no admitted egress, and its 429 body
-      // is not counted. Embed routes above run before this boundary and are
-      // not counted in this slice; operator/health/pre-auth routes have no
-      // tenant context and are not counted either.
-      if (usage && !resolutionPath) {
-        const reservation = await usage.reserveEgress(context);
-        downloadAdmission(response, bytes => usage.assertEgressSize(reservation, bytes));
-        let bytes = 0, counted = false, recording: Promise<void> | undefined;
-        const startRecording = (): void => {
-          // A failed settlement retains the durable claim: later admissions
-          // stay denied. Never release it or retry with plain recording.
-          recording ??= (counted ? usage.settleEgress(reservation, bytes) : usage.releaseEgress(reservation))
-            .catch(() => { console.error('EGRESS_RECORD_FAILED'); });
-        };
-        // Install cleanup before consume: its denial publishes no counted
-        // response, so finally must release the reservation without usage.
-        egressSettle = async () => { startRecording(); await recording; };
-        await usage.consume(metadata, context, 'apiCalls');
-        const originalWrite = typeof response.write === 'function' ? response.write.bind(response) : undefined;
-        const originalEnd = response.end.bind(response);
-        if (originalWrite) response.write = ((chunk: unknown, ...args: unknown[]) => {
-          bytes += egressChunkBytes(chunk, args[0]);
-          return (originalWrite as (chunk: unknown, ...rest: unknown[]) => boolean)(chunk, ...args);
-        }) as typeof response.write;
-        response.end = ((chunk: unknown, ...args: unknown[]) => {
-          if (chunk !== undefined && typeof chunk !== 'function') bytes += egressChunkBytes(chunk, args[0]);
-          if (originalWrite) response.write = originalWrite;
-          startRecording();
-          return (originalEnd as (chunk?: unknown, ...rest: unknown[]) => ServerResponse)(chunk, ...args);
-        }) as typeof response.end;
-        counted = true;
-      }
+      // The outer MCP request owns the API call and the bytes delivered to the client.
+      if (!resolutionPath && !isMcpToolRequest(request)) await admitUsage(context);
       if (await analyticsSettingsRoute(request, response, path, '', analytics, context, async () => {
         const user = await metadata.get(context, { kind: 'user', id: context.userId });
         if (!hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);

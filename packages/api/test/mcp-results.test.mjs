@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mcpFixture, readScope } from './mcp-helpers.mjs';
+import { assertMcpCharge, mcpFixture, readScope } from './mcp-helpers.mjs';
 import { upload } from './source-helpers.mjs';
 import { HostedDataRoutes } from '../dist/hosted-data-routes.js';
 import { createHostedApiServer } from '../dist/hosted-server.js';
+import { HostedUsage } from '../dist/hosted-usage.js';
 import { dispatchRuntimeRequest } from '../dist/runtime-http-bridge.js';
 import { handleMcpHttp, mcpScopes } from '../../mcp-server/dist/http.js';
 import { serverlessDataPath, serverlessResultPublisher } from '../dist/serverless-application.js';
@@ -146,20 +147,22 @@ test('OAuth MCP budgets the final JSON-RPC representation against the gateway li
     OPENSIGHT_AUTH_KEY_ID: c.keyId, OPENSIGHT_AUTH_SIGNING_KEY: c.signingKey.toString('base64'), OPENSIGHT_AUTH_ENCRYPTION_KEY: c.encryptionKey.toString('base64'),
     OPENSIGHT_OPERATOR_KEY: c.operatorKey.toString('base64'), OPENSIGHT_SESSION_SECONDS: String(c.sessionSeconds), OPENSIGHT_INVITATION_SECONDS: String(c.invitationSeconds),
     OPENSIGHT_SOURCE_ENDPOINTS: JSON.stringify([{ id: 'reference', host: 'localhost', port: 5433, database: 'opensight', tls: false }]) };
+  const usage = new HostedUsage(f.db, { defaults: { apiCalls: 100, computeAttempts: 10, storageBytes: 1000000, egressBytes: 10000000 }, tenants: {} }, f.clock);
   const server = await createHostedApiServer({ membershipDatabase: f.db, tenantDatabase: f.db, security: { authenticate: f.auth.authenticate }, builtinAuth: f.auth, env, clock: f.clock,
-    invocation: { signal: new AbortController().signal,
+    invocation: { signal: new AbortController().signal, usage,
       compose: (metadata, budgets) => {
         const data = new HostedData(new HostedSources(metadata, f.config.encryptionKey.toString('base64'), []), undefined, budgets);
         return { data: new HostedDataRoutes(data, undefined, async (_request, _context, status, body) => ({ status, body })), embedContent: new EmbedContent(data), allows: serverlessDataPath, capabilities: {},
           v1: context => new DurableV1(f.db, metadata, context, 'test', {}, 'sqlite'), route: async () => false, finish: async () => {} };
       } } });
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
-  const bridgeCall = async requestId => {
+  const bridgeCall = requestId => assertMcpCharge(f, async () => {
     const raw = await dispatchRuntimeRequest(server, { method: 'POST', path: '/api/mcp', peer: '127.0.0.1', requestTime: f.clock(),
       headers: { host: new URL(c.origin).host, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25', authorization: `Bearer ${grant.access_token}` },
       body: Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: requestId, method: 'tools/call', params: { name: 'query_dashboard_visual', arguments: args } })) }, new AbortController().signal);
-    return { ...raw, json: JSON.parse(Buffer.from(raw.body, raw.isBase64Encoded ? 'base64' : 'utf8').toString()) };
-  };
+    const delivered = Buffer.from(raw.body, raw.isBase64Encoded ? 'base64' : 'utf8');
+    return { ...raw, json: JSON.parse(delivered.toString()), bodyBytes: delivered.length };
+  });
   const output = t.mock.method(HostedDataRoutes.prototype, 'output', async () => ({ status: 200, body: { rows: [{ value: 'x'.repeat(500 * 1024) }] } }));
   const fits = await bridgeCall(41);
   assert.equal(fits.statusCode, 200, JSON.stringify(fits.json)); assert.equal(fits.json.id, 41);
