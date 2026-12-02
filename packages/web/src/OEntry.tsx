@@ -69,11 +69,16 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, onCanv
     } catch (e) { if (current === revision.current) setError(e instanceof Error ? e.message : String(e)); }
     finally { if (current === revision.current) setPending(false); void ai.refresh(); }
   };
-  const bar = <form className="o-bar" onSubmit={e => { e.preventDefault(); void submit(); }}>
+  const bar = <form className="o-bar" onSubmit={e => e.preventDefault()} onKeyDown={e => {
+      // The full-app embed sandbox intentionally omits allow-forms. Use explicit
+      // handlers, as the fixed frames do (#335), so neither click nor Enter
+      // depends on native form submission.
+      if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); if (!pending) void submit(); }
+    }}>
       {renderBar && <span className="o-mark" aria-hidden="true">O</span>}
       <label htmlFor="o-question">Ask a question</label>
       <input id="o-question" type="search" maxLength={2000} value={question} placeholder={renderBar ? `Ask a question about ${draft.dataset?.name ?? 'Local sales'}` : 'Sum of revenue by region'} onChange={e => { revision.current++; setPending(false); setError(''); setQuestion(e.target.value); setAnswer(undefined); setEdited(undefined); setAdded(''); setExecutedMetrics(undefined); }} />
-      <button type="submit" disabled={pending}>Ask</button>
+      <button type="button" disabled={pending} onClick={() => void submit()}>Ask</button>
     </form>;
   return <>
     {renderBar?.(bar)}

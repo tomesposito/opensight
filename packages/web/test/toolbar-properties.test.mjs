@@ -48,7 +48,7 @@ test('header keeps identity, menus, working O entry, canvas actions and NEW LOOK
   await act(() => nav.findByProps({ className: 'q-trigger' }).props.onClick());
   const panel = ui.find('div', p => p.role === 'dialog');
   await act(() => panel.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'sum revenue by region' } }));
-  await act(() => panel.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => panel.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   const answer = ui.find('div', p => p.className === 'o-answer');
   assert.ok(answer);
   assert.equal(panel.findByProps({ className: 'o-answer' }), answer, 'Q answers belong to the side panel');
@@ -57,7 +57,7 @@ test('header keeps identity, menus, working O entry, canvas actions and NEW LOOK
   assert.equal(ui.find('div', p => p.role === 'dialog'), undefined);
   await act(() => nav.findByProps({ className: 'q-trigger' }).props.onClick());
   await act(() => ui.renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'sum revenue by region' } }));
-  await act(() => ui.renderer.root.findByProps({ className: 'o-bar' }).props.onSubmit({ preventDefault() {} }));
+  await act(() => ui.renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   await ui.click('ADD TO ANALYSIS');
   await ui.click('Close Ask O');
   await ui.click('Save draft');

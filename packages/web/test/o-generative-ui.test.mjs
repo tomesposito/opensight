@@ -30,7 +30,7 @@ for (const mode of [undefined, 'byo']) test(`#190 ${mode ? 'hosted' : 'legacy si
   const o = renderer.root.findByType(OEntry), calculation = renderer.root.findByType(BuildForMe);
   for (const section of [o, calculation]) await act(() => section.findByProps({ role: 'switch' }).props.onChange({ target: { checked: true } }));
   await act(() => o.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'sum revenue' } }));
-  await act(() => o.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => o.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   await act(() => calculation.findByProps({ maxLength: 2000 }).props.onChange({ target: { value: 'Double revenue' } }));
   await act(() => calculation.findAllByType('button').find(b => b.props.children === 'Suggest expression').props.onClick());
   assert.deepEqual(requests, ['sum revenue', 'Double revenue'].map(question => ({ question, calculatedFields: [], ...(mode ? { datasetId: 'orders' } : {}) })));
@@ -43,12 +43,12 @@ test('generative O enables with configured provider, submits server request and 
   assert.equal(renderer.root.findByProps({ role: 'switch' }).props.disabled, false);
   await act(() => renderer.root.findByProps({ role: 'switch' }).props.onChange({ target: { checked: true } }));
   await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'How much did we sell?' } }));
-  await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   assert.deepEqual(requests[0], { question: 'How much did we sell?', calculatedFields: [], dashboardId: 'published' });
   await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'Changed question' } }));
   await act(() => resolve(answer()));
   assert.equal(renderer.root.findAllByProps({ className: 'o-answer' }).length, 0);
-  await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   await act(() => resolve(answer()));
   assert.equal(renderer.root.findAllByProps({ className: 'o-answer' }).length, 1);
   assert.equal(renderer.root.findAllByType('button').some(b => b.props.children === 'ADD TO ANALYSIS'), false);
@@ -58,7 +58,7 @@ test('provider failure is displayed with no silent deterministic fallback', asyn
   const renderer = await mount(t, createElement(OEntry, { draft: emptyDraft() }), context('author_ai', aiClient));
   await act(() => renderer.root.findByProps({ role: 'switch' }).props.onChange({ target: { checked: true } }));
   await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'sum revenue' } }));
-  await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   assert.match(JSON.stringify(renderer.toJSON()), /AI_PROVIDER_FAILED/);
   assert.equal(renderer.root.findAllByProps({ className: 'o-answer' }).length, 0);
 });
@@ -90,7 +90,7 @@ test('#190 exhaustion turns the switch off, shows balance/reset and keeps the st
   assert.match(JSON.stringify(renderer.toJSON()), /Monthly Ask O credits are used up/);
   assert.match(JSON.stringify(renderer.toJSON()), /December 1/);
   await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'sum revenue by region' } }));
-  await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   assert.equal(renderer.root.findAllByProps({ className: 'o-answer' }).length, 1); assert.equal(calls, 0);
 });
 for (const paused of ['credit-limit', 'off']) test(`#190 last delivered answer remains visible when ${paused} pauses subsequent generations`, async t => {
@@ -99,10 +99,10 @@ for (const paused of ['credit-limit', 'off']) test(`#190 last delivered answer r
   const renderer = await mount(t, createElement(OEntry, { draft: emptyDraft() }), context('author_ai', aiClient));
   await act(() => renderer.root.findByProps({ role: 'switch' }).props.onChange({ target: { checked: true } }));
   await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'sum revenue' } }));
-  await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   assert.equal(renderer.root.findAllByProps({ className: 'o-answer' }).length, 1);
   assert.equal(renderer.root.findByProps({ role: 'switch' }).props.checked, false);
-  await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   assert.equal(calls, 1);
   assert.equal(renderer.root.findAllByProps({ className: 'o-answer' }).length, 1);
   assert.match(JSON.stringify(renderer.toJSON()), /interpreter · No AI/);

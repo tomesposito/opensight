@@ -25,7 +25,7 @@ async function harness(t) {
   t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = old; });
   const ask = async q => {
     await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: q } }));
-    await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+    await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   };
   const texts = () => renderer.root.findAllByType('p').map(p => [p.props.children].flat(Infinity).filter(x => typeof x === 'string').join(''));
   const card = () => renderer.root.findByType(VisualCard).props.visual;

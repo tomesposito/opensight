@@ -90,7 +90,7 @@ test('O submit, alternative selection and ADD TO ANALYSIS use the chosen rendere
   await act(() => { renderer = create(createElement(Harness)); });
   t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = old; });
   await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'revenue by region' } }));
-  await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   const card = () => renderer.root.findByType(VisualCard).props.visual;
   assert.equal(card().rows[0]['O sum revenue'], 500);
   const alternative = renderer.root.findAllByType('button').find(b => String(b.props.children[0]).includes('Showing avg'));
@@ -109,7 +109,7 @@ test('API-mode O sends the same interpretation query and reports errors without 
   await act(() => { renderer = create(createElement(OEntry, { draft: emptyDraft(), dispatch() {}, client })); });
   t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = old; });
   await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'average revenue by region in 2025 top 1' } }));
-  await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
   const p = prepare('average revenue by region in 2025 top 1');
   assert.deepEqual(requests, [{ id: 'sales', request: buildAuthorQuery(p.visual, p.calculatedFields) }]);
   assert.equal(renderer.root.findByType(VisualCard).props.visual.rows, null);

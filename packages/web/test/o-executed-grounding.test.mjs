@@ -44,7 +44,7 @@ async function mount(t, client) {
     },
     ask: async value => {
       await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value } }));
-      await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+      await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
       await flush();
     },
   };

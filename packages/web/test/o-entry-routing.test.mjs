@@ -23,7 +23,7 @@ async function mount(t, props = {}, access = local) {
     renderer,
     async ask(question = 'revenue by region') {
       await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: question } }));
-      await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+      await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
     },
     async access(value) { await act(() => renderer.update(element(value))); },
     async update(value) { props = { ...props, ...value }; await act(() => renderer.update(element(access))); },
