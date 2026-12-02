@@ -1,4 +1,5 @@
 import { aiReceiptTables, initializeAiAnswerReceipts } from './hosted-ai-receipts.js';
+import { initializeMcp, mcpTables } from './mcp/schema.js';
 import { initializeBilling } from './hosted-billing.js';
 import { initializeTenantMail } from './hosted-mail.js';
 import { initializeSignups } from './hosted-signup.js';
@@ -17,7 +18,7 @@ export const referenceTables = ['h1_tenants', 'h1_namespaces', 'h1_revisions', '
   'h2_control', 'h2_identities', 'h2_memberships', 'h2_invitations', 'h2_keys', 'h2_sessions', 'h2_attempts', 'h2_onboarding', 'h2_requests',
   'h4_budget_config', 'h5_embedding_config', 'h6_keys', 'h6_sessions', 'h7_jobs', 'h7_occurrences', 'h7_deliveries', 'h7_migrations',
   'h8_schema', 'h8_usage', 'h8_monthly_usage', 'h8_usage_events', 'h8_audit', 'h8_recovery', 'analytics_events', 'analytics_settings', 'h8_ideas'] as const;
-const optionalReferenceTables = ['h1_retained_generations', 'h2_refresh_tokens', ...aiReceiptTables, 'h8_egress_reservations', 'h9_billing', 'h9_billing_operations', 'h9_billing_links', 'h9_billing_events', 'h11_paid_requests', 'h10_signups', 'h10_signup_settings', 'h10_mail_usage', 'h10_mail_receipts'];
+const optionalReferenceTables = ['h1_retained_generations', 'h2_refresh_tokens', ...mcpTables, ...aiReceiptTables, 'h8_egress_reservations', 'h9_billing', 'h9_billing_operations', 'h9_billing_links', 'h9_billing_events', 'h11_paid_requests', 'h10_signups', 'h10_signup_settings', 'h10_mail_usage', 'h10_mail_receipts'];
 interface Registry { version: 1; backups: Record<string, string>; deleted: string[] }
 interface Snapshot { version: 1; tables: Record<string, SqlRow[]> }
 const maxBytes = 64 * 1024 * 1024;
@@ -117,6 +118,7 @@ export class ReferenceMaintenance {
     if (snapshot.tables.h9_billing) await initializeBilling(this.db);
     if (snapshot.tables.h10_signups) await initializeSignups(this.db);
     if (snapshot.tables.h10_mail_usage) await initializeTenantMail(this.db);
+    if (mcpTables.some(table => snapshot.tables[table])) await this.db.transaction(c => initializeMcp(c));
     await this.db.transaction(async c => {
       if ((await c.query('SELECT tenant_id FROM h1_tenants')).length) failure('RESTORE_TARGET_NOT_EMPTY');
       const tables: string[] = [...referenceTables];
@@ -132,6 +134,11 @@ export class ReferenceMaintenance {
       await c.query('UPDATE h1_revisions SET "authorization" = "authorization" + 1, policy = policy + 1, configuration = configuration + 1');
       await c.query("UPDATE h2_memberships SET status = 'removed', version = version + 1");
       await c.query('UPDATE h2_sessions SET revoked = 1'); if (await hasErasureTable(c, 'h2_refresh_tokens')) await c.query('UPDATE h2_refresh_tokens SET revoked = 1'); await c.query('UPDATE h6_sessions SET revoked = 1');
+      // Mirror the serverless restore fence for connectable MCP (#387): client
+      // registrations and connection history survive, restored authority does not.
+      if (await hasErasureTable(c, 'h2_mcp_grants')) await c.query('UPDATE h2_mcp_grants SET revoked = 1');
+      if (await hasErasureTable(c, 'h2_mcp_tokens')) await c.query('UPDATE h2_mcp_tokens SET consumed = 1');
+      if (await hasErasureTable(c, 'h2_mcp_interactions')) await c.query('DELETE FROM h2_mcp_interactions');
       await c.query('DELETE FROM h2_onboarding'); await c.query('DELETE FROM h2_invitations');
       await c.query('UPDATE h7_jobs SET stopped = 1, next_run = NULL, version = version + 1');
       await c.query("UPDATE h7_occurrences SET state = 'cancelled', error_code = 'RESTORE_REVIEW_REQUIRED' WHERE state IN ('queued','running','delivering')");

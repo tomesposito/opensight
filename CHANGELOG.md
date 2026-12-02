@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Single-node reference backups now include the connectable MCP tables: a restore preserves OAuth client registrations and connection history (grants and tokens) while revoking restored grants, consuming restored tokens, and discarding pending consent interactions, matching the serverless restore fence (#387).
+
 - A queued query retry now rechecks the session that started the query before it is sent again: if the workspace or identity changed during the queue-wait backoff, the retry is stopped as superseded instead of running the previous session's query under the new member (#386).
 
 - The ingress operator's plan gate now matches the Free-plan edge it reviews: it rejects any custom response-headers policy, validates the `static_security` CloudFront Function (exact name, runtime, and the reviewed generated CSP in its code), requires the AWS managed SecurityHeadersPolicy on the static behaviors with exactly the viewer-request/viewer-response associations their inputs call for, and fails review if the CSP function is attached to an API or embed behavior (#385).
