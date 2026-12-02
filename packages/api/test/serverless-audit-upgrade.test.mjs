@@ -28,6 +28,9 @@ const rows = (f, table) => f.db.transaction(c => c.query(`SELECT * FROM ${table}
 async function legacy(f) {
   await f.db.transaction(async c => {
     await c.query('DROP TABLE h8_audit_schema');
+    // A legacy database predates the #388 tenant-history index too: remove it
+    // before the columns it references can be dropped.
+    await c.query('DROP INDEX IF EXISTS h8_audit_tenant_history');
     for (const column of ['actor', 'tenant_id', 'subject', 'detail']) await c.query(`ALTER TABLE h8_audit DROP COLUMN ${column}`);
   });
 }
