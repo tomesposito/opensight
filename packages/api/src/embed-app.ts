@@ -74,7 +74,10 @@ export class EmbedApp {
     else await this.authorize(context, session, { path: target, area });
     if (await this.ai.route(request, response, target, context, recheck)) return true;
     if (await this.data.route(request, response, target, context, recheck)) return true;
-    if (await this.v1.route(request, response, target, context, recheck, true)) return true;
+    // Pass the verified session's interaction features, not just a boolean (#391):
+    // dashboard control resolution must enforce the tenant's disabled flags.
+    // A grant without them (pre-#337 shape) fails closed on both kinds.
+    if (await this.v1.route(request, response, target, context, recheck, session.interactionFeatures ?? { filtering: false, parameterControls: false })) return true;
     return embedFailure('EMBED_SCOPE_DENIED', 403);
   }
 }

@@ -2,11 +2,19 @@ import { parameterValueError } from '@opensight/query-engine/parameters';
 import { analysisObject } from '@opensight/web/analysis';
 import { MetadataError } from './metadata-db.js';
 import type { DashboardVersion } from './dashboard-model.js';
+import type { EmbedInteractionFeatures } from './embed-sessions.js';
 import type { JsonObject } from './mapping.js';
 
 function fail(code: string): never { throw new MetadataError(code, 422); }
-/** Values change a request-local clone only. No caller-supplied expressions, columns or predicates. */
-export function dashboardControls(version: DashboardVersion, raw: unknown): JsonObject {
+function featureDisabled(): never { throw new MetadataError('EMBED_FEATURE_DISABLED', 403); }
+/** Values change a request-local clone only. No caller-supplied expressions, columns or predicates.
+ * When `features` is supplied (a verified embed/full-app session, #391), an
+ * override of a kind the tenant disabled is rejected before it is applied:
+ * parameter overrides need `parameterControls`, filter overrides need
+ * `filtering` — the same flags and error as `embedInteractionState`. Callers
+ * without a session (standalone authorized v1 users) pass no features and
+ * keep the tenant app's own behavior. */
+export function dashboardControls(version: DashboardVersion, raw: unknown, features?: EmbedInteractionFeatures): JsonObject {
   const body = analysisObject(raw, '$');
   if (Object.keys(body).some(k => k !== 'controlValues')) fail('DASHBOARD_UNDECLARED_CONTROL');
   const values = body.controlValues === undefined ? {} : analysisObject(body.controlValues, '$.controlValues');
@@ -24,6 +32,7 @@ export function dashboardControls(version: DashboardVersion, raw: unknown): Json
   }
   for (const [id, value] of Object.entries(values)) {
     const control = controls.get(id); if (!control) fail('DASHBOARD_UNDECLARED_CONTROL');
+    if (features) { if (control.parameter && !features.parameterControls) featureDisabled(); if (control.filter && !features.filtering) featureDisabled(); }
     if (control.parameter) {
       const entries = (definition.ParameterDeclarations as JsonObject[] ?? []).flatMap(d => Object.entries(d));
       const found = entries.find(([, b]) => analysisObject(b, '$.parameter').Name === control.parameter);
