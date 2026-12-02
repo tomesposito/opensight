@@ -27,6 +27,7 @@ import type { TenantContext } from './metadata.js';
 import { RetryStore, RETRY_TTL_MS, v1RateLimit, type RetryAdapter } from './retry-store.js';
 import { serverlessV1Methods } from './v1-route-contract.js';
 import { readWorkspaceAudit } from './operator-audit.js';
+import type { EmbedInteractionFeatures } from './embed-sessions.js';
 import type { Database } from './metadata-db.js';
 
 export type DurableV1Factory = (context: TenantContext) => RetryAdapter & { take(): Promise<{ allowed: boolean; retryAfter: number }> };
@@ -126,7 +127,7 @@ export class V1Routes {
     } catch (error) { request.resume(); this.sendError(response, error); }
   }
 
-  async route(request: IncomingMessage, response: ServerResponse, path: string, context: TenantContext, recheck: () => Promise<void>, embedded = false): Promise<boolean> {
+  async route(request: IncomingMessage, response: ServerResponse, path: string, context: TenantContext, recheck: () => Promise<void>, embedded?: EmbedInteractionFeatures): Promise<boolean> {
     if (!path.startsWith('/api/v1/')) return false;
     try {
       if (this.options.invocation && (!this.options.durable || !serverlessV1Methods(path)?.includes(request.method ?? ''))) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);

@@ -14,7 +14,7 @@ import { collectColumnNames, expressionFieldNames, FIELD_NAME_PII_MESSAGE, hasFi
 import { dashboardExport } from './dashboard-export.js';
 import type { AnalysisProtocol } from './analysis-routes.js';
 import { RetryStore, type RetryAdapter } from './retry-store.js';
-import { claimedAppSession } from './embed-sessions.js';
+import { claimedAppSession, type EmbedInteractionFeatures } from './embed-sessions.js';
 
 interface Reply { status: number; body: unknown; version?: number; bytes?: Buffer; contentType?: string; filename?: string }
 interface Replay { fingerprint: string; reply: Omit<Reply, 'bytes'> & { bytes?: string }; id: string; sourceId?: string; removed?: boolean; access?: unknown; dataVersion?: number; dataStamp?: unknown }
@@ -51,7 +51,11 @@ export class DashboardRoutes {
       response.writeHead(reply.status, { 'Content-Type': reply.contentType!, 'Content-Disposition': `attachment; filename="${reply.filename}"`, 'Content-Length': reply.bytes.length, 'Cache-Control': 'no-store' }); response.end(reply.bytes);
     } else send(response, reply.status, reply.body);
   }
-  async route(request: IncomingMessage, response: ServerResponse, path: string, backend: DashboardBackend, embedded = false): Promise<void> {
+  async route(request: IncomingMessage, response: ServerResponse, path: string, backend: DashboardBackend, features?: EmbedInteractionFeatures): Promise<void> {
+    // A verified embed/full-app session passes its interaction features (#391);
+    // they gate control overrides in dashboardControls on execution and replay.
+    // No boolean form: a bare `true` here would silently skip both gates.
+    const isEmbedded = features !== undefined;
     const question = /^\/api\/v1\/dashboards\/([A-Za-z0-9_-]{1,512})\/question$/.exec(path);
     if (question) {
       method(request, response, ['POST']);
@@ -132,8 +136,8 @@ export class DashboardRoutes {
         if (publish) { const source = await backend.analyses.get(publish[1]!); await backend.analyses.resolve(source.datasetBindings); }
         if (seen.dataVersion) {
           const record = await backend.get(seen.id), v = dashboardVersion(record, seen.dataVersion);
-          const definition = dashboardControls(v, visualId ? body : {});
-          if (visualId) await backend.query(v, definition, visualId);
+          const definition = dashboardControls(v, visualId ? body : {}, features);
+          if (visualId) await backend.query(v, definition, visualId, isEmbedded);
           else await dashboardExport(backend, record, v.version, String(body.format), this.env, true);
         }
         if (seen.dataVersion && canonical(seen.dataStamp) !== canonical(stamp)) fail('DASHBOARD_REPLAY_REVISED', 409);
@@ -189,8 +193,8 @@ export class DashboardRoutes {
           change = pinned ? { kind: 'prune', version: pinned, expected: expected! } : { kind: 'delete', expected: expected! };
           reply = { status: 200, body: { id, ...(pinned ? { version: pinned } : {}), removed: true } };
         } else if (visualId) {
-          const v = dashboardVersion(record, pinned), definition = dashboardControls(v, body); dataVersion = v.version;
-          const { bindings: _bindings, ...result } = await backend.query(v, definition, visualId, embedded); reply = { status: 200, body: result, version: v.version };
+          const v = dashboardVersion(record, pinned), definition = dashboardControls(v, body, features); dataVersion = v.version;
+          const { bindings: _bindings, ...result } = await backend.query(v, definition, visualId, isEmbedded); reply = { status: 200, body: result, version: v.version };
         } else {
           const selected = body.version === undefined ? record.latest : version(body.version); dataVersion = selected;
           const artifact = await dashboardExport(backend, record, selected, String(body.format), this.env);
