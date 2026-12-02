@@ -14,8 +14,16 @@ const allowed = new Set([
   'aws_s3_bucket.frontend', 'aws_s3_bucket_public_access_block.frontend', 'aws_s3_bucket_ownership_controls.frontend',
   'aws_s3_bucket_versioning.frontend', 'aws_s3_bucket_server_side_encryption_configuration.frontend', 'aws_s3_bucket_policy.frontend',
   'aws_cloudfront_origin_access_control.frontend', 'aws_cloudfront_function.viewer', 'aws_wafv2_web_acl.application',
-  'aws_cloudfront_distribution.application', 'aws_cloudformation_stack.plan', 'aws_cloudfront_response_headers_policy.static[0]',
+  'aws_cloudfront_distribution.application', 'aws_cloudformation_stack.plan',
 ]);
+/** AWS managed SecurityHeadersPolicy — the only response-headers policy the
+ * Free plan may carry; custom policies are not available on Free plans. */
+export const MANAGED_SECURITY_HEADERS_POLICY_ID = '67f7725c-6f97-4210-82d7-5512b31e9d03';
+const staticSecurityTemplate = readFileSync(new URL('./edge-static-response.js', import.meta.url), 'utf8');
+/** OpenTofu jsonencode follows Go's JSON escaping, including <, > and &. */
+const tofuJsonEncode = value => JSON.stringify(value).replace(/&/g, '\\u0026').replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+/** The exact function code edge.tf renders for a reviewed CSP. */
+export const staticSecurityFunctionCode = csp => staticSecurityTemplate.replace('__OPENSIGHT_CSP__', tofuJsonEncode(csp));
 /** Known security/cost fields must resolve at plan time. Computed ARNs are bound
  * by the reviewed source digest, provider lock and remote state receipt. */
 export function checkIngressPlan(plan, inputs) {
@@ -25,7 +33,7 @@ export function checkIngressPlan(plan, inputs) {
   check(changes.length >= 25 && changes.length <= 45, 'INVENTORY');
   for (const r of changes) {
     const v = r.change?.after ?? {}, address = r.address;
-    check(allowed.has(address) || ['aws_route53_record.certificate', 'aws_route53_record.origin', 'aws_route53_record.site', 'aws_route53_record.app', 'aws_cloudfront_function.static', 'aws_apigatewayv2_route.request'].includes(address.split('[')[0]), 'RESOURCE_SCOPE');
+    check(allowed.has(address) || ['aws_route53_record.certificate', 'aws_route53_record.origin', 'aws_route53_record.site', 'aws_route53_record.app', 'aws_cloudfront_function.static', 'aws_cloudfront_function.static_security', 'aws_apigatewayv2_route.request'].includes(address.split('[')[0]), 'RESOURCE_SCOPE');
     check(r.change.actions.every(a => ['create', 'update', 'no-op', 'read'].includes(a)), 'DESTRUCTIVE_PLAN');
     if (r.type === 'aws_route53_record') {
       check(v.zone_id === inputs.zone_id && v.allow_overwrite !== true, 'DNS_SCOPE');
@@ -50,20 +58,55 @@ export function checkIngressPlan(plan, inputs) {
     if (r.type === 'aws_s3_bucket_public_access_block') check(['block_public_acls', 'block_public_policy', 'ignore_public_acls', 'restrict_public_buckets'].every(k => v[k] === true), 'PUBLIC_BUCKET');
     if (r.type === 'aws_s3_bucket_versioning') check(v.versioning_configuration?.[0]?.status === 'Enabled', 'BUCKET_VERSIONS');
     if (r.type === 'aws_cloudfront_response_headers_policy') {
-      const h = v.security_headers_config?.[0];
-      check(Boolean(inputs.static_content_security_policy) && v.name === `${inputs.deployment}-static-security`
-        && h?.content_security_policy?.[0]?.content_security_policy === inputs.static_content_security_policy
-        && h.content_security_policy[0].override === true && h.content_type_options?.[0]?.override === true
-        && h.strict_transport_security?.[0]?.access_control_max_age_sec === 31536000
-        && h.frame_options?.[0]?.frame_option === 'SAMEORIGIN'
-        && h.referrer_policy?.[0]?.referrer_policy === 'strict-origin-when-cross-origin', 'STATIC_CSP');
+      // Free plans support Functions but not custom response-header policies;
+      // static responses carry the managed policy plus the CSP function.
+      check(false, 'STATIC_CSP');
+    }
+    if (r.type === 'aws_cloudfront_function' && address.startsWith('aws_cloudfront_function.static_security')) {
+      // edge.tf declares exactly one instance: static_security[0]. Its code
+      // must be the reviewed template rendered with the reviewed CSP —
+      // the whole handler, not a substring of it.
+      const csp = inputs.static_content_security_policy;
+      check(address === 'aws_cloudfront_function.static_security[0]'
+        && typeof csp === 'string' && csp.length > 0 && csp.length <= 1783 && !/[\r\n]/.test(csp)
+        && v.name === `${inputs.deployment}-static-security` && v.runtime === 'cloudfront-js-2.0' && v.publish === true
+        && v.comment === 'CSP for static frontend responses only' && v.code === staticSecurityFunctionCode(csp), 'STATIC_SECURITY_FUNCTION');
     }
     if (r.type === 'aws_cloudfront_distribution') {
-      check(v.enabled === true && v.retain_on_delete === true && [...(v.aliases ?? [])].sort().join() === [...new Set([new URL(inputs.public_origin).hostname, new URL(inputs.marketing_origin ?? inputs.public_origin).hostname])].sort().join() && v.ordered_cache_behavior?.length === 3 && !v.custom_error_response?.length, 'EDGE_SCOPE');
+      check(v.enabled === true && v.retain_on_delete === true && [...(v.aliases ?? [])].sort().join() === [...new Set([new URL(inputs.public_origin).hostname, new URL(inputs.marketing_origin ?? inputs.public_origin).hostname])].sort().join() && v.ordered_cache_behavior?.length === 4 && !v.custom_error_response?.length, 'EDGE_SCOPE');
       if (inputs.marketing_origin) {
-        check(v.viewer_certificate?.[0]?.acm_certificate_arn === inputs.frontend_certificate_arn && v.default_cache_behavior?.[0]?.function_association?.length === 1 && v.ordered_cache_behavior?.find(b => b.path_pattern === '/assets/*')?.function_association?.length === 1, 'STATIC_HOST_ISOLATION');
+        check(v.viewer_certificate?.[0]?.acm_certificate_arn === inputs.frontend_certificate_arn, 'STATIC_HOST_ISOLATION');
       }
-      for (const behavior of v.ordered_cache_behavior ?? []) if (behavior.target_origin_id === 'api') check(behavior.cache_policy_id === '4135ea2d-6df8-44a3-9df3-4b5a84be39ad' && behavior.origin_request_policy_id === 'b689b0a8-53d0-40ab-baf2-68738e2966ac' && behavior.viewer_protocol_policy === 'https-only' && !behavior.response_headers_policy_id, 'DYNAMIC_CACHE');
+      // Behaviors are validated by path, not by the origin they claim: each
+      // required path must appear exactly once with its Terraform origin.
+      // Static behaviors carry the managed headers policy and exactly the
+      // associations their inputs call for — viewer-request isolates the
+      // marketing host, viewer-response applies the generated CSP — and a
+      // known association ARN must name the expected function (a computed
+      // ARN on a create plan is bound by the source digest instead). The
+      // CSP function must never ride an API or embed behavior.
+      const associationsOk = (behavior, unknown, expected) => {
+        if (unknown?.function_association === true) return false;
+        const actual = behavior?.function_association ?? [];
+        if (actual.length !== expected.length) return false;
+        return expected.every(([event, name]) => {
+          const found = actual.filter(a => a.event_type === event);
+          return found.length === 1 && (typeof found[0].function_arn !== 'string' || found[0].function_arn === ''
+            || new RegExp(`^arn:aws:cloudfront::[0-9]{12}:function/${name}$`).test(found[0].function_arn));
+        });
+      };
+      const staticExpected = [...(inputs.marketing_origin ? [['viewer-request', `${inputs.deployment}-static`]] : []), ...(inputs.static_content_security_policy ? [['viewer-response', `${inputs.deployment}-static-security`]] : [])];
+      const unknown = r.change.after_unknown ?? {};
+      const ordered = v.ordered_cache_behavior ?? [], unknownOrdered = unknown.ordered_cache_behavior ?? [];
+      const byPath = new Map(ordered.map((b, i) => [b.path_pattern, { behavior: b, unknown: unknownOrdered[i] }]));
+      check(byPath.size === ordered.length && ['/assets/*', '/api/*', '/embed/sessions/*', '/.well-known/oauth-*'].every(p => byPath.has(p)), 'EDGE_SCOPE');
+      for (const entry of [{ behavior: v.default_cache_behavior?.[0], unknown: unknown.default_cache_behavior?.[0] }, byPath.get('/assets/*')]) {
+        check(entry?.behavior?.target_origin_id === 'frontend' && entry.behavior.response_headers_policy_id === MANAGED_SECURITY_HEADERS_POLICY_ID && associationsOk(entry.behavior, entry.unknown, staticExpected), 'STATIC_FUNCTION_SCOPE');
+      }
+      for (const path of ['/api/*', '/embed/sessions/*', '/.well-known/oauth-*']) {
+        const entry = byPath.get(path), behavior = entry?.behavior;
+        check(behavior?.target_origin_id === 'api' && behavior.cache_policy_id === '4135ea2d-6df8-44a3-9df3-4b5a84be39ad' && behavior.origin_request_policy_id === 'b689b0a8-53d0-40ab-baf2-68738e2966ac' && behavior.viewer_protocol_policy === 'https-only' && !behavior.response_headers_policy_id && entry.unknown?.response_headers_policy_id !== true && associationsOk(behavior, entry.unknown, [['viewer-request', `${inputs.deployment}-viewer`]]), 'DYNAMIC_CACHE');
+      }
     }
     if (r.type === 'aws_cloudformation_stack') {
       // Resource ARNs make the initial template unknown; the source-bound
@@ -74,6 +117,8 @@ export function checkIngressPlan(plan, inputs) {
       } else check(r.change.after_unknown?.template_body === true, 'PLAN_TEMPLATE');
     }
   }
+  check(changes.filter(r => r.address === 'aws_cloudfront_function.static_security[0]').length === (inputs.static_content_security_policy ? 1 : 0), 'STATIC_SECURITY_FUNCTION');
+  check(changes.filter(r => r.address === 'aws_cloudfront_distribution.application').length === 1, 'EDGE_SCOPE');
   if (issues.length) throw Error(`INGRESS_PLAN_REJECTED:${[...new Set(issues)].sort().join(',')}`);
   return { resources: changes.length, publicDns: inputs.publish_site, planTier: 'FREE' };
 }

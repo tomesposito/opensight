@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- The ingress operator's plan gate now matches the Free-plan edge it reviews: it rejects any custom response-headers policy, validates the `static_security` CloudFront Function (exact name, runtime, and the reviewed generated CSP in its code), requires the AWS managed SecurityHeadersPolicy on the static behaviors with exactly the viewer-request/viewer-response associations their inputs call for, and fails review if the CSP function is attached to an API or embed behavior (#385).
+
 - The inbound mail forwarder now validates the full original envelope (`mail.destination`), not only the recipients matched by the SES receipt rule: a mixed-recipient message naming anyone beyond the two configured aliases is denied before the stored original is read or anything is sent (#384).
 
 - Scope denials are now recorded in workspace action history: when a verified delegated member (an OAuth/MCP connection) is refused for insufficient scope — either on a direct v1 request or at the hosted MCP tool filter — one denied entry is written under that member and the operation, while requests with invalid credentials and no verified actor still record nothing (#383).
