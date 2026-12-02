@@ -19,7 +19,7 @@ import type { RetryCommit } from './retry-store.js';
 export interface TenantContext extends Scope { readonly userId: string; readonly authorizationRevision: number; readonly delegated?: boolean }
 export interface Revisions { authorization: number; policy: number; configuration: number }
 export type MetadataEdit = { key: ResourceKey; expectedVersion: number; body: JsonObject | null };
-export type MetadataWriteGuard = <T>(write: (validate: () => Promise<void>, connection?: SqlConnection) => Promise<T>) => Promise<T>;
+export type MetadataWriteGuard = <T>(write: (validate: () => Promise<void>, connection?: SqlConnection, recheck?: () => Promise<void>) => Promise<T>) => Promise<T>;
 const predicates = 'tenant_id = ? AND namespace_id = ? AND kind = ? AND owner_id = ? AND resource_id = ?';
 const scopeValues = (context: Scope) => [context.tenantId, context.namespaceId];
 const keyValues = (context: Scope, key: ResourceKey) => [...scopeValues(context), key.kind, key.ownerId ?? '', key.id];
@@ -85,7 +85,7 @@ export class TenantMetadata {
   }
   private async checked<T>(context: TenantContext, work: (c: SqlConnection, revisions: Revisions, user: JsonObject) => Promise<T>, writes = false): Promise<T> {
     this.assertContext(context);
-    const transaction = async (validate?: () => Promise<void>, connection?: SqlConnection): Promise<T> => {
+    const transaction = async (validate?: () => Promise<void>, connection?: SqlConnection, recheck?: () => Promise<void>): Promise<T> => {
       const checkedWork = async (c: SqlConnection): Promise<T> => {
         // Serialize admission with tenant edits and lifecycle transitions on both engines.
         const tenants = await c.query("UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING version", [context.tenantId]);
@@ -101,11 +101,14 @@ export class TenantMetadata {
         if (writes) await this.usage?.storage(c, context, before);
         // #392: a write guard's admission check runs before the mutation, but
         // time can advance during the mutation and the final usage accounting.
-        // Re-run the guard's validation immediately before this transaction
-        // returns for commit, so a deadline crossed mid-write (e.g. an embed
-        // session expiring) rolls back the change and its receipt instead of
-        // committing after expiry.
-        await validate?.();
+        // Run the guard's commit-time recheck immediately before this
+        // transaction returns for commit, so a deadline crossed mid-write
+        // (e.g. an embed session expiring) rolls back the change and its
+        // receipt instead of committing after expiry. The recheck is the
+        // guard's own narrow callback, not a second admission validation:
+        // the write itself may legitimately advance tenant revisions the
+        // admission check compares against the caller's snapshot.
+        await recheck?.();
         return result;
       };
       return connection ? checkedWork(connection) : this.tenantDatabase.transaction(checkedWork, context);

@@ -296,9 +296,12 @@ export class EmbedSessions {
   }
   /** Full-app author writes use the standalone CAS path (no security revision
    * bump). Still check embed revocation/config/key/expiry in the commit transaction;
-   * a request admitted before revocation cannot commit afterwards. The guard's
-   * validation runs again immediately before the tenant transaction commits
-   * (#392), so a session expiring during the mutation also fails the write. */
+   * a request admitted before revocation cannot commit afterwards. Immediately
+   * before the tenant transaction commits, a narrow recheck re-reads only the
+   * locked session row's deadline (#392): the key/session locks already
+   * serialize explicit revocation, but time can advance during the mutation,
+   * and a full re-validation would falsely reject writes that legitimately
+   * advance the tenant revisions the admission check compares against. */
   protectAppWrites(context: TenantContext, id: string, credential: string): void {
     this.metadata.guardWrites(context, write => this.database.transaction(async c => {
       // Hold the operator-owned key/session rows until the tenant write commits.
@@ -314,8 +317,13 @@ export class EmbedSessions {
         if (!/^[A-Za-z0-9_-]{43}$/.test(credential) || !row.credential_hash || !equal(credentialHash(credential, grant, row), String(row.credential_hash))) embedFailure('INVALID_EMBED_TOKEN', 401);
         if (!Number(row.redeemed) || Number(row.expires_at) <= this.clock()) embedFailure('EMBED_SESSION_EXPIRED', 401);
       };
+      const recheck = async () => {
+        const row = await this.load(c, id);
+        if (Number(row.revoked)) embedFailure('EMBED_SESSION_REVOKED', 401);
+        if (!Number(row.redeemed) || Number(row.expires_at) <= this.clock()) embedFailure('EMBED_SESSION_EXPIRED', 401);
+      };
       // SQLite has one serialized connection and no SQL role boundary.
-      return write(validate, this.database.dialect === 'sqlite' ? c : undefined);
+      return write(validate, this.database.dialect === 'sqlite' ? c : undefined, recheck);
     }));
   }
   async revoke(context: TenantContext, id: string): Promise<void> {
