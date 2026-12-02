@@ -275,6 +275,40 @@ test('hosted metric consumers resolve analyses, dashboards, vocabulary and prep 
   assert.equal(good(await f.request(`${dashboard}/question`, { method: 'POST', body: { query } })).rows[0].value, 60);
 });
 
+test('hosted metric discovery and list never load unrelated assets and paginate stably (#390)', async t => {
+  const f = await metricHosted(t);
+  const source = good(await f.request('/api/uploads', { method: 'POST', body: upload() }), 201);
+  await f.renew();
+  good(await f.request('/api/datasets/prepared/prep', { method: 'PUT', body: { name: 'Prepared', pipeline: { version: 1, input: source.id, steps: [] }, expectedVersion: 0 } }));
+  const dataset = { kind: 'prepared-dataset', id: 'prepared', ownerId: f.identity.userId };
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'amount', dataset, definition: { ...def, expression: 'sum({amount})' } } }), 201);
+  // A second dataset, cloned from the stored row with an earlier-sorting name,
+  // so a one-item first page must return it and only it.
+  const context = await f.context();
+  const [row] = await f.db.transaction(c => c.query("SELECT * FROM h1_resources WHERE kind = 'prepared-dataset' AND resource_id = 'prepared'"));
+  const cloned = JSON.parse(row.body); cloned.resource.name = 'Aardvark';
+  await f.db.transaction(c => c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,?)', [row.tenant_id, row.namespace_id, 'prepared-dataset', row.owner_id, 'aardvark', JSON.stringify(cloned), 1]));
+  // Unrelated broken rows: the full-catalog transaction parses every one of
+  // these and fails; the targeted discovery/list reads must never touch them.
+  const insert = (kind, id, owner = '') => f.db.transaction(c => c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,?)', [context.tenantId, context.namespaceId, kind, owner, id, 'not JSON', 1]));
+  await insert('analysis', 'unrelated-broken');
+  await insert('dashboard', 'unrelated-broken');
+  await insert('source', 'unrelated-broken', 'someone-else');
+  await assert.rejects(f.metadata.assetTransaction(context, false, () => null), SyntaxError);
+  const page1 = good(await f.request('/api/v1/metric-datasets', { headers: { Limit: '1' } }));
+  assert.equal(page1.items.length, 1); assert.equal(page1.items[0].dataset.id, 'aardvark'); assert.ok(page1.nextCursor);
+  assert.ok(page1.items[0].columns.some(c => c.name === 'amount'));
+  const page2 = good(await f.request('/api/v1/metric-datasets', { headers: { Limit: '1', Cursor: page1.nextCursor } }));
+  assert.equal(page2.items.length, 1); assert.equal(page2.items[0].dataset.id, 'prepared'); assert.equal(page2.nextCursor, null);
+  assert.ok(page2.items[0].columns.some(c => c.name === 'amount'));
+  const list = good(await f.request('/api/v1/metrics'));
+  assert.deepEqual(list.items.map(m => m.id), ['amount']);
+  // Even a broken metric row — another asset's history — cannot block discovery.
+  await insert('metric', 'unrelated-broken');
+  const discovery = good(await f.request('/api/v1/metric-datasets'));
+  assert.deepEqual(discovery.items.map(d => d.dataset.id), ['aardvark', 'prepared']);
+});
+
 test('metric dataset catalog exposes real fields for editor drafts and preserves dataset ownership', async t => {
   const f = await metricLocal(t);
   const source = good(await f.request('/api/uploads', { method: 'POST', body: { config: { format: 'csv' }, base64: Buffer.from('amount\n2\n').toString('base64') } }), 201);

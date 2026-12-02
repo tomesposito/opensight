@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { MetricDataset, MetricDefinition } from '@opensight/query-engine';
+import type { MetricDataset } from '@opensight/query-engine';
 import { expressionFieldNames, hasFieldNamePII } from './ai-guard.js';
 import { AssetCatalog, assetFail, type AssetBackend } from './asset-model.js';
-import { MetricCatalog, metricDataset, metricRecord, type MetricSchema } from './metric-model.js';
-import { identifier, object, type MetadataResource } from './metadata-resources.js';
+import { MetricCatalog, guardMetricDefinitions as guardDefinitions, guardMetricHistory as guardHistory, guardMetricView as guardView, metricDataset, metricRecord, metricView as view, type MetricSchema } from './metric-model.js';
+import { identifier, object } from './metadata-resources.js';
 import { method, send } from './automation-routes.js';
 import { readBody } from './query.js';
 import { RetryStore, type RetryAdapter } from './retry-store.js';
@@ -12,51 +12,8 @@ import type { AnalysisProtocol } from './analysis-routes.js';
 export interface MetricBackend extends AssetBackend { metricSchema?(dataset: MetricDataset): Promise<MetricSchema> }
 interface Reply { status: number; body: unknown; version?: number }
 interface Receipt { fingerprint: string; reply: Reply; id: string }
-/**
- * Field-name egress guard for metric discovery (#370): metric definitions
- * carry names and stored synonyms, and a promoted metric's provenance carries
- * the source calculation's name. Live validation rejects PII-shaped synonyms
- * (#181), but names are not PII-checked on write and legacy stored synonyms
- * survive storage validation, so discovery reads apply the same
- * AI_FIELD_NAME_PII stop as the query path before any representation is
- * built. The error never echoes the matched text.
- */
-/** Field references inside a metric expression are collected by the shared
- * parser-based helper in ai-guard (#381): a clean metric name cannot launder
- * a sensitive column through its expression, and literal text is not a reference. */
-function guardDefinitions(definitions: readonly MetricDefinition[], provenance?: { name: string; expression: string }) {
-  const fields: { name: string; synonyms?: readonly string[] }[] = [];
-  for (const d of definitions) {
-    fields.push({ name: d.name, synonyms: d.synonyms });
-    for (const name of expressionFieldNames(d.expression)) fields.push({ name });
-  }
-  if (provenance) {
-    fields.push({ name: provenance.name });
-    for (const name of expressionFieldNames(provenance.expression)) fields.push({ name });
-  }
-  if (hasFieldNamePII(fields)) assetFail('AI_FIELD_NAME_PII', 400);
-}
-/** Guard exactly the definitions a view returns: the primary (latest when
- * editable, otherwise published) definition, the published definition, and
- * the provenance name. */
-function guardView(c: MetricCatalog, r: MetadataResource) {
-  const b = metricRecord(r), canEdit = c.canEdit(r), latest = b.versions.at(-1)!, published = b.versions.find(v => v.version === b.publishedVersion);
-  const definitions = [canEdit ? latest.definition : published?.definition, published?.definition].filter((d): d is MetricDefinition => !!d);
-  guardDefinitions(definitions, b.provenance);
-}
-/** Guard every stored version definition (export returns the full record,
- * including provenance). */
-function guardHistory(r: MetadataResource) {
-  const b = metricRecord(r);
-  guardDefinitions(b.versions.map(v => v.definition), b.provenance);
-}
-function view(c: MetricCatalog, r: MetadataResource) {
-  const b = metricRecord(r), canEdit = c.canEdit(r), latest = b.versions.at(-1)!, published = b.versions.find(v => v.version === b.publishedVersion);
-  return { id: r.id, dataset: b.dataset, version: r.version, publishedVersion: b.publishedVersion,
-    provenance: b.provenance, createdBy: b.createdBy, state: canEdit ? latest.state : 'published', definition: (canEdit ? latest : published)!.definition,
-    published: published ? { id: r.id, version: published.version, ...published.definition } : null,
-    permissions: { edit: canEdit, publish: c.canPublish(b.dataset) } };
-}
+/** The field-name egress guards (#370/#381) and the metric wire view live in
+ * metric-model.ts, shared with the targeted hosted reads (#390). */
 export class MetricRoutes {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(private readonly protocol: AnalysisProtocol, private readonly receipts: RetryAdapter = new RetryStore({ periodicPrune: false })) {}
@@ -64,6 +21,25 @@ export class MetricRoutes {
   async route(request: IncomingMessage, response: ServerResponse, path: string, backend: MetricBackend) {
     if (path === '/api/v1/metric-datasets') {
       method(request, response, ['GET']);
+      if (backend.metricDiscovery) {
+        // #390 targeted read: the store resolves descriptors for every dataset
+        // but schema/calculations only for this page, never loading unrelated
+        // asset bodies. The #370 field-name PII guards still run here, per
+        // item; a guard that itself fails on a malformed stored calculation
+        // fails that item closed, exactly as the catalog path's per-item catch.
+        const discovery = await backend.metricDiscovery(() => this.protocol.paging(request));
+        const items = discovery.items.map(d => {
+          const descriptor = { dataset: d.dataset, name: d.name, canPublish: d.canPublish, owned: d.owned };
+          if ('errorCode' in d && !('columns' in d)) return { ...descriptor, columns: [] as { name: string; type: string }[], errorCode: d.errorCode };
+          try {
+            if (hasFieldNamePII(d.columns)) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
+            if (hasFieldNamePII(d.calculations.flatMap(calc => [{ name: calc.name }, ...expressionFieldNames(calc.expression).map(name => ({ name })), ...(calc.definition ? expressionFieldNames(calc.definition.expression).map(name => ({ name })) : [])]))) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
+          } catch (error) { return { ...descriptor, columns: [] as { name: string; type: string }[], errorCode: error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : 'METRIC_SCHEMA_UNAVAILABLE' }; }
+          return d;
+        });
+        send(response, 200, { items, nextCursor: discovery.offset + items.length < discovery.total ? Buffer.from(JSON.stringify({ offset: discovery.offset + items.length })).toString('base64') : null });
+        return;
+      }
       const all = await backend.transaction(false, a => {
         a.build(); const c = new MetricCatalog(a);
         return a.resources.filter(r => r.kind === 'dataset' || r.kind === 'prepared-dataset').map(r => {
@@ -100,6 +76,20 @@ export class MetricRoutes {
     const key = !read && keyHeader ? JSON.stringify(['metric', backend.scope, verb, path, identifier(keyHeader)]) : undefined;
     const fingerprint = createHash('sha256').update(JSON.stringify([raw, expected])).digest('hex');
     const page = (items: unknown[]) => { const { offset, limit } = this.protocol.paging(request); return { items: items.slice(offset, offset + limit), nextCursor: offset + limit < items.length ? Buffer.from(JSON.stringify({ offset: offset + limit })).toString('base64') : null }; };
+    if (read && list && backend.metricList) {
+      // #390 targeted read: the store loads only metric and dataset rows and
+      // builds views (with their #370 guards) for this page alone.
+      const header = request.headers['metric-dataset'];
+      if (Array.isArray(header)) assetFail('INVALID_HEADER');
+      let filter: MetricDataset | undefined;
+      if (scoped) {
+        if (header) { try { filter = metricDataset(JSON.parse(header)); } catch { assetFail('METRIC_INVALID_DATASET'); } if (filter!.id !== scoped[1]) assetFail('METRIC_INVALID_DATASET'); }
+        else filter = { kind: 'prepared-dataset', id: scoped[1]!, ownerId: backend.scope.userId };
+      }
+      const result = await backend.metricList(filter, () => this.protocol.paging(request));
+      send(response, 200, { items: result.items, nextCursor: result.offset + result.items.length < result.total ? Buffer.from(JSON.stringify({ offset: result.offset + result.items.length })).toString('base64') : null, ...(filter ? { canCreate: result.canCreate, canPublish: result.canPublish } : {}) });
+      return;
+    }
     const run = async () => {
       const old = key ? await this.receipts.get<Receipt>(key) : undefined;
       if (old) {

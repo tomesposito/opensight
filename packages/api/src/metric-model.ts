@@ -1,5 +1,5 @@
 import { parseExpression, compilePrep, hasCapability, METRIC_PREFIX, type MetricDefinition, type MetricDataset, type PublishedMetric } from '@opensight/query-engine';
-import { containsPII } from './ai-guard.js';
+import { containsPII, expressionFieldNames, hasFieldNamePII } from './ai-guard.js';
 import { AssetCatalog, assetFail, assetKey } from './asset-model.js';
 import { object, identifier, resourceKey, type MetadataResource } from './metadata-resources.js';
 
@@ -199,4 +199,51 @@ export class MetricCatalog {
         .map(v => ({ id: r.id, version: v.version, ...structuredClone(v.definition) }));
     });
   }
+}
+/** The wire view of one metric record, shared by the routes and the targeted
+ * hosted list read (#390) so both build identical representations. */
+export function metricView(c: MetricCatalog, r: MetadataResource) {
+  const b = metricRecord(r), canEdit = c.canEdit(r), latest = b.versions.at(-1)!, published = b.versions.find(v => v.version === b.publishedVersion);
+  return { id: r.id, dataset: b.dataset, version: r.version, publishedVersion: b.publishedVersion,
+    provenance: b.provenance, createdBy: b.createdBy, state: canEdit ? latest.state : 'published', definition: (canEdit ? latest : published)!.definition,
+    published: published ? { id: r.id, version: published.version, ...published.definition } : null,
+    permissions: { edit: canEdit, publish: c.canPublish(b.dataset) } };
+}
+/**
+ * Field-name egress guard for metric discovery (#370): metric definitions
+ * carry names and stored synonyms, and a promoted metric's provenance carries
+ * the source calculation's name. Live validation rejects PII-shaped synonyms
+ * (#181), but names are not PII-checked on write and legacy stored synonyms
+ * survive storage validation, so discovery reads apply the same
+ * AI_FIELD_NAME_PII stop as the query path before any representation is
+ * built. The error never echoes the matched text.
+ */
+/** Field references inside a metric expression are collected by the shared
+ * parser-based helper in ai-guard (#381): a clean metric name cannot launder
+ * a sensitive column through its expression, and literal text is not a reference. */
+export function guardMetricDefinitions(definitions: readonly MetricDefinition[], provenance?: { name: string; expression: string }) {
+  const fields: { name: string; synonyms?: readonly string[] }[] = [];
+  for (const d of definitions) {
+    fields.push({ name: d.name, synonyms: d.synonyms });
+    for (const name of expressionFieldNames(d.expression)) fields.push({ name });
+  }
+  if (provenance) {
+    fields.push({ name: provenance.name });
+    for (const name of expressionFieldNames(provenance.expression)) fields.push({ name });
+  }
+  if (hasFieldNamePII(fields)) assetFail('AI_FIELD_NAME_PII', 400);
+}
+/** Guard exactly the definitions a view returns: the primary (latest when
+ * editable, otherwise published) definition, the published definition, and
+ * the provenance name. */
+export function guardMetricView(c: MetricCatalog, r: MetadataResource) {
+  const b = metricRecord(r), canEdit = c.canEdit(r), latest = b.versions.at(-1)!, published = b.versions.find(v => v.version === b.publishedVersion);
+  const definitions = [canEdit ? latest.definition : published?.definition, published?.definition].filter((d): d is MetricDefinition => !!d);
+  guardMetricDefinitions(definitions, b.provenance);
+}
+/** Guard every stored version definition (export returns the full record,
+ * including provenance). */
+export function guardMetricHistory(r: MetadataResource) {
+  const b = metricRecord(r);
+  guardMetricDefinitions(b.versions.map(v => v.definition), b.provenance);
 }

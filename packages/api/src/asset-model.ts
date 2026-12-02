@@ -14,7 +14,24 @@ export interface AssetBackend {
   transaction<T>(write: boolean, work: (catalog: AssetCatalog) => T, receipt?: (result: T) => import('./retry-store.js').RetryCommit): Promise<T>;
   /** Optional targeted hosted read; local stores retain the catalog transaction. */
   metricExecution?(ref: import('@opensight/query-engine').MetricDataset): Promise<import('@opensight/query-engine').MetricResolution>;
+  /** Optional targeted hosted discovery read (#390): one page of dataset
+   * descriptors with only that page's schema/calculations resolved. Paging
+   * is a callback so the store validates it only after authorization and
+   * lookup checks, preserving the catalog path's error precedence. */
+  metricDiscovery?(paging: () => { offset: number; limit: number }): Promise<MetricDiscoveryPage>;
+  /** Optional targeted hosted metric list read (#390): views are built only
+   * for the requested page; `total` counts every visible metric. */
+  metricList?(filter: import('@opensight/query-engine').MetricDataset | undefined, paging: () => { offset: number; limit: number }): Promise<MetricListPage>;
 }
+export interface MetricDiscoveryDescriptor {
+  dataset: import('@opensight/query-engine').MetricDataset; name: string; canPublish: boolean; owned: boolean;
+}
+export interface MetricDiscoveryCalculation { id: string; name: string; expression: string; definition?: import('@opensight/query-engine').MetricDefinition; errorCode?: string }
+export type MetricDiscoveryItem = MetricDiscoveryDescriptor & (
+  | { columns: readonly { name: string; type: string }[]; calculations: MetricDiscoveryCalculation[]; errorCode?: string }
+  | { errorCode: string });
+export interface MetricDiscoveryPage { total: number; offset: number; items: MetricDiscoveryItem[] }
+export interface MetricListPage { total: number; offset: number; items: unknown[]; canCreate?: boolean; canPublish?: boolean }
 export const assetKey = (r: ResourceKey) => JSON.stringify([r.kind, r.ownerId ?? '', r.id]);
 export function assetFail(code: string, status = 400): never { throw new MetadataError(code, status); }
 export function assetKind(kind: string): AssetKind {
