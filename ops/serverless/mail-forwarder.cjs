@@ -15,7 +15,13 @@ function envelope(event, config) {
   const record = event.Records[0], mail = record.ses?.mail, receipt = record.ses?.receipt;
   if (record.eventSource !== 'aws:ses' || !/^[A-Za-z0-9-]{1,128}$/.test(mail?.messageId ?? '')
     || !Array.isArray(receipt?.recipients) || !receipt.recipients.length
-    || receipt.recipients.some(a => !config.aliases.includes(a))) fail('MAIL_ENVELOPE_DENIED');
+    || receipt.recipients.some(a => !config.aliases.includes(a))
+    // mail.destination is the FULL original destination list; receipt.recipients
+    // is only the subset matched by the receipt rule. A mixed-recipient message
+    // must be denied here, before any object access, or its entire original
+    // would be attached to the forward (D-95: exact envelope recipients).
+    || !Array.isArray(mail?.destination) || !mail.destination.length
+    || mail.destination.some(a => !config.aliases.includes(a))) fail('MAIL_ENVELOPE_DENIED');
   if (receipt.spamVerdict?.status !== 'PASS' || receipt.virusVerdict?.status !== 'PASS') fail('MAIL_QUARANTINED');
   return { id: mail.messageId, aliases: [...new Set(receipt.recipients)] };
 }
