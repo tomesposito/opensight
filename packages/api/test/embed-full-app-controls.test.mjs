@@ -52,6 +52,25 @@ test('full-app dashboard queries apply overrides when the tenant enabled them, i
   assert.equal(filtered.status, 200, JSON.stringify(filtered.body)); assert.deepEqual(filtered.body.rows, [{ amount: 40 }]);
 });
 
+test('full-app dashboard queries gate each control kind by its own flag (#391)', async t => {
+  const f = await fixture(t), id = await publishInteractive(f);
+  const path = `/api/v1/dashboards/${id}/versions/1/visuals/total/query`;
+  // parameterControls on, filtering off: parameter applies, filter is rejected.
+  await setFeatures(f, { parameterControls: true, filtering: false });
+  const paramsOnly = await f.open(`/dashboards/${id}`);
+  const applied = await paramsOnly.app(path, 'POST', { controlValues: { 'minimum-control': [25] } });
+  assert.equal(applied.status, 200, JSON.stringify(applied.body)); assert.deepEqual(applied.body.rows, [{ amount: 30 }]);
+  const filterDenied = await paramsOnly.app(path, 'POST', { controlValues: { 'region-control': ['east'] } });
+  assert.equal(filterDenied.status, 403, JSON.stringify(filterDenied.body)); assert.equal(filterDenied.body.errorCode, 'EMBED_FEATURE_DISABLED');
+  // filtering on, parameterControls off: filter applies, parameter is rejected.
+  await setFeatures(f, { parameterControls: false, filtering: true });
+  const filtersOnly = await f.open(`/dashboards/${id}`);
+  const narrowed = await filtersOnly.app(path, 'POST', { controlValues: { 'region-control': ['east'] } });
+  assert.equal(narrowed.status, 200, JSON.stringify(narrowed.body)); assert.deepEqual(narrowed.body.rows, [{ amount: 40 }]);
+  const paramDenied = await filtersOnly.app(path, 'POST', { controlValues: { 'minimum-control': [25] } });
+  assert.equal(paramDenied.status, 403, JSON.stringify(paramDenied.body)); assert.equal(paramDenied.body.errorCode, 'EMBED_FEATURE_DISABLED');
+});
+
 test('dashboard replay re-resolves controls against the features of the replaying request (#391)', async () => {
   const wireDefinition = interactiveDefinition().Definition;
   const record = { id: 'dashboard', latest: 1, versions: [{ version: 1, wireDefinition }] };

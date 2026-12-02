@@ -51,10 +51,11 @@ export class DashboardRoutes {
       response.writeHead(reply.status, { 'Content-Type': reply.contentType!, 'Content-Disposition': `attachment; filename="${reply.filename}"`, 'Content-Length': reply.bytes.length, 'Cache-Control': 'no-store' }); response.end(reply.bytes);
     } else send(response, reply.status, reply.body);
   }
-  async route(request: IncomingMessage, response: ServerResponse, path: string, backend: DashboardBackend, embedded: boolean | EmbedInteractionFeatures = false): Promise<void> {
+  async route(request: IncomingMessage, response: ServerResponse, path: string, backend: DashboardBackend, features?: EmbedInteractionFeatures): Promise<void> {
     // A verified embed/full-app session passes its interaction features (#391);
     // they gate control overrides in dashboardControls on execution and replay.
-    const features = typeof embedded === 'object' ? embedded : undefined, isEmbedded = !!embedded;
+    // No boolean form: a bare `true` here would silently skip both gates.
+    const isEmbedded = features !== undefined;
     const question = /^\/api\/v1\/dashboards\/([A-Za-z0-9_-]{1,512})\/question$/.exec(path);
     if (question) {
       method(request, response, ['POST']);

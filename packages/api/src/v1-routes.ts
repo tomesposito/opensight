@@ -127,7 +127,7 @@ export class V1Routes {
     } catch (error) { request.resume(); this.sendError(response, error); }
   }
 
-  async route(request: IncomingMessage, response: ServerResponse, path: string, context: TenantContext, recheck: () => Promise<void>, embedded: boolean | EmbedInteractionFeatures = false): Promise<boolean> {
+  async route(request: IncomingMessage, response: ServerResponse, path: string, context: TenantContext, recheck: () => Promise<void>, embedded?: EmbedInteractionFeatures): Promise<boolean> {
     if (!path.startsWith('/api/v1/')) return false;
     try {
       if (this.options.invocation && (!this.options.durable || !serverlessV1Methods(path)?.includes(request.method ?? ''))) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
