@@ -31,7 +31,7 @@ async function mount(t, initial = emptyDraft(), client) {
     card: () => renderer.root.findByType(VisualCard).props.visual,
     ask: async value => {
       await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value } }));
-      await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+      await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
     },
   };
 }

@@ -125,8 +125,16 @@ test('full-app Ask O gives AI readers dashboard-scoped questions without authori
   assert.equal(entry.props.dashboardId, 'shared');
   await assert.rejects(entry.props.client.queryDataset('foreign', {}), /DASHBOARD_QUERY_REQUIRED/);
   await act(() => ui.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'total amount' } }));
-  await act(() => ui.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  // #393: the SDK sandbox omits allow-forms, so submission must not rely on a
+  // native form submit. Exercise the explicit handlers a browser would fire:
+  // the Ask button's click, then Enter inside the input.
+  const ask = () => ui.root.findAllByType('button').find(b => b.props.children === 'Ask');
+  assert.equal(ask().props.type, 'button'); // The frame sandbox disallows native forms.
+  await act(() => ask().props.onClick());
   assert.equal(calls.length, 1); assert.equal(calls[0].id, 'shared');
+  await act(() => ui.root.findAllByType('button').find(b => b.props.children === 'Close answer').props.onClick());
+  await act(() => ui.root.findByType('form').props.onKeyDown({ key: 'Enter', target: { tagName: 'INPUT' }, preventDefault() {} }));
+  assert.equal(calls.length, 2); assert.equal(calls[1].id, 'shared');
   assert.equal(ui.root.findAllByProps({ role: 'alert' }).length, 0, JSON.stringify(ui.toJSON()));
 });
 

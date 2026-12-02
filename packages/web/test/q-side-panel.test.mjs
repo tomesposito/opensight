@@ -41,7 +41,7 @@ async function mount(t, element, access = demoAccess) {
     },
     ask: async question => {
       await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: question } }));
-      await act(() => renderer.root.findByProps({ className: 'o-bar' }).props.onSubmit({ preventDefault() {} }));
+      await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());
     },
     access: async next => { await act(() => renderer.update(wrap(next))); },
   };
