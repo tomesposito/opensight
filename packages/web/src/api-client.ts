@@ -523,6 +523,12 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     for (let retry = 0; retry < 2 && !response.ok && response.status === 429 && !signal?.aborted; retry++) {
       if (!raw || typeof raw !== 'object' || (raw as Record<string, unknown>).errorCode !== 'QUEUE_WAIT_EXCEEDED') break;
       await queueRetryDelay(retry === 0 ? 500 : 1500, signal);
+      // Recheck the originating session before dispatching the retry:
+      // authenticatedFetch attaches whichever credential is current, so a
+      // workspace or identity change during the backoff must stop the retry
+      // here instead of submitting the previous session's query under the
+      // new member (#386).
+      currentSession(sessionGeneration, signal);
       ({ response, raw } = await attemptQuery());
     }
     if (response.ok) raw = await resolveResult(raw, sessionGeneration, signal);
