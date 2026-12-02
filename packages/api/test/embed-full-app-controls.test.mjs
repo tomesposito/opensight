@@ -12,7 +12,8 @@ import { DashboardRoutes } from '../dist/dashboard-routes.js';
 async function publishInteractive(f) {
   const c = await f.context();
   const asset = await f.metadata.get(c, { kind: 'analysis', id: 'analysis' });
-  await f.metadata.put(c, { kind: 'analysis', id: 'analysis' }, { ...asset.body, definition: interactiveDefinition() }, asset.version);
+  const stored = interactiveDefinition();
+  await f.metadata.put(c, { kind: 'analysis', id: 'analysis' }, { ...asset.body, definition: { AnalysisId: 'analysis', Name: stored.Name, Definition: stored.Definition } }, asset.version);
   const published = await f.call('/api/v1/analyses/analysis/publish', 'POST', {}, `Bearer ${(await f.login()).token}`);
   assert.equal(published.status, 201, JSON.stringify(published.body));
   return published.body.DashboardId;
