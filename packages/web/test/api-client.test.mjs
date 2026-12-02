@@ -141,6 +141,16 @@ test('queries never retry non-queue 429 rejections (#325)', async () => {
   assert.equal(calls, 1);
 });
 
+test('a session change during the queue-wait backoff prevents the retry (#386)', async () => {
+  let calls = 0;
+  const client = createApiClient('/', async () => { calls++; return queueWait(); });
+  const pending = client.queryDataset('sales', queryRequest);
+  setTimeout(() => client.clearSession(), 50);
+  await assert.rejects(pending,
+    error => error instanceof ApiError && error.status === 401 && error.errorCode === 'AUTH_REQUEST_SUPERSEDED');
+  assert.equal(calls, 1);
+});
+
 test('an abort during the queue-wait backoff rejects without another query (#325)', async () => {
   let calls = 0;
   const controller = new AbortController();
