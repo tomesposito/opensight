@@ -23,6 +23,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Full-app embed writes now recheck the session deadline immediately before the tenant transaction commits: a session that expires while a guarded write is in flight fails with `EMBED_SESSION_EXPIRED` and the write rolls back — change, usage accounting, and idempotency receipt alike — instead of committing after expiry (#392).
+
 - Full-app embed sessions now enforce the tenant's interaction flags on dashboard queries: the verified session's features travel through the v1 bridge into control resolution, so a parameter override is rejected with `EMBED_FEATURE_DISABLED` when the tenant disabled parameter controls (and a filter override when filtering is disabled), on first execution and on idempotent replay alike; standalone authorized v1 queries are unaffected (#391).
 
 - The verified SES identity ARN accepted for the hosted SMTP sender must now be one literal identity: the IAM `?` single-character wildcard is rejected alongside `*`, `$` (policy variables), and `/` in both the mail module and the serverless validation root, so the string copied into the `ses:SendRawEmail` policy resource can no longer pattern-match multiple identities (#389).

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, request, prepared, input } from './embed-full-app-helpers.mjs';
+import { upload } from './source-helpers.mjs';
 import { TenantMetadata } from '../dist/metadata.js';
 import { EmbedSessions } from '../dist/embed-sessions.js';
 test('full-app real editor API saves repeatedly in the same session, preserves CAS and can reopen', async t => {
@@ -68,6 +69,44 @@ for (const change of ['revocation', 'config', 'authorization', 'policy', 'suspen
     assert.equal(Number(stored[0].version), 1);
   });
 }
+
+test('full-app guarded write rechecks session expiry before commit and rolls back the change and its receipt', async t => {
+  const f = await fixture(t); await prepared(f);
+  const active = await f.open('/analyses/author');
+  const verified = await f.sessions.verify(active.issued.sessionId, active.auth.slice(6));
+  f.sessions.protectAppWrites(verified.context, active.issued.sessionId, active.auth.slice(6));
+  const stamp = await f.metadata.revisions(verified.context);
+  await f.db.transaction(c => c.query('CREATE TABLE IF NOT EXISTS test_write_receipts (id TEXT PRIMARY KEY)'));
+  const savedEvents = async () => Number((await f.db.transaction(c => c.query("SELECT COUNT(*) AS n FROM h1_outbox WHERE event_type = 'analysis.saved'")))[0].n);
+  const before = await savedEvents();
+  // The receipt persists at the end of the mutation, so advancing the clock
+  // there simulates the session deadline passing while the write is in flight:
+  // admission passed, but the pre-commit recheck must fail the write.
+  const receipt = { persist: async c => { await c.query("INSERT INTO test_write_receipts VALUES ('timed-save')"); f.advance(601 * 60000); } };
+  await assert.rejects(
+    f.metadata.mutateAnalysis(verified.context, 'timed-save', { definition: { AnalysisId: 'timed-save', Name: 'Timed', Definition: { DataSetIdentifierDeclarations: [{ Identifier: 'data', DataSetArn: 'opensight:dataset:prepared' }], Sheets: [] } }, datasets: [{ kind: 'prepared-dataset', id: 'prepared', ownerId: f.identity.userId }] }, 0, stamp, receipt),
+    { code: 'EMBED_SESSION_EXPIRED' });
+  const stored = await f.db.transaction(async c => ({
+    analyses: await c.query("SELECT resource_id FROM h1_resources WHERE kind = 'analysis' AND resource_id = 'timed-save'"),
+    receipts: await c.query('SELECT id FROM test_write_receipts'),
+  }));
+  assert.equal(stored.analyses.length, 0);
+  assert.equal(stored.receipts.length, 0);
+  assert.equal(await savedEvents(), before);
+});
+
+test('full-app guarded upload that advances tenant revisions still commits while the session is unexpired', async t => {
+  const f = await fixture(t); await prepared(f);
+  const active = await f.open('/analyses/author');
+  const verified = await f.sessions.verify(active.issued.sessionId, active.auth.slice(6));
+  f.sessions.protectAppWrites(verified.context, active.issued.sessionId, active.auth.slice(6));
+  // An upload batches secret+source records, which advance the tenant policy
+  // and configuration revisions inside the same transaction. The pre-commit
+  // recheck judges only the locked session row, so this must still commit.
+  const uploaded = await f.sources.upload(verified.context, upload());
+  const stored = await f.db.transaction(c => c.query("SELECT resource_id FROM h1_resources WHERE kind = 'source' AND resource_id = ?", [uploaded.id]));
+  assert.equal(stored.length, 1);
+});
 
 test('full-app commit guard catches revocation after request admission without changing fixed sessions', async t => {
   const f = await fixture(t); await prepared(f);
