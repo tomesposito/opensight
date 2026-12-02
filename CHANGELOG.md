@@ -19,7 +19,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
-- The verified SES identity ARN accepted for the hosted SMTP sender must now be one literal identity: the IAM `?` single-character wildcard is rejected alongside `*` in both the mail module and the serverless validation root, so the string copied into the `ses:SendRawEmail` policy resource can no longer pattern-match multiple identities (#389).
+- The verified SES identity ARN accepted for the hosted SMTP sender must now be one literal identity: the IAM `?` single-character wildcard is rejected alongside `*`, `$` (policy variables), and `/` in both the mail module and the serverless validation root, so the string copied into the `ses:SendRawEmail` policy resource can no longer pattern-match multiple identities (#389).
 
 - Single-node reference backups now include the connectable MCP tables: a restore preserves OAuth client registrations and connection history (grants and tokens) while revoking restored grants, consuming restored tokens, and discarding pending consent interactions, matching the serverless restore fence (#387).
 

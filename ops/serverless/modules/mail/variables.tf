@@ -46,7 +46,7 @@ variable "smtp_identity_arn" {
   sensitive   = true
   default     = null
   validation {
-    condition     = var.smtp_identity_arn == null ? true : can(regex("^arn:aws:ses:[a-z0-9-]+:[0-9]{12}:identity/[^ *?]+$", var.smtp_identity_arn))
+    condition     = var.smtp_identity_arn == null ? true : can(regex("^arn:aws:ses:[a-z0-9-]+:[0-9]{12}:identity/[^ *?$/]+$", var.smtp_identity_arn))
     error_message = "Provide one exact SES identity ARN privately."
   }
 }
