@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { checkFailedSubscriptionStack, checkFreeSubscription, checkIngressPlan, checkReceipt, frontendFiles, sha256, MANAGED_SECURITY_HEADERS_POLICY_ID } from '../ops/serverless/ingress-policy.mjs';
+import { checkFailedSubscriptionStack, checkFreeSubscription, checkIngressPlan, checkReceipt, frontendFiles, sha256, MANAGED_SECURITY_HEADERS_POLICY_ID, staticSecurityFunctionCode } from '../ops/serverless/ingress-policy.mjs';
 import { staticCsp } from '../ops/serverless/static-security-policy.mjs';
 
 test('SR4a ingress receipt rejects expiry, source/configuration changes and remote state movement', () => {
@@ -53,9 +53,10 @@ test('SR4a ingress plan rejects replacing data, paid plans, caches, unguarded ro
   const csp = staticCsp({ appOrigin: 'https://app.opensight.example' });
   const inputs = { deployment: 'synthetic', image_uri: 'synthetic@sha256:digest', request_function_name: 'synthetic-request', request_function_version: '1', frontend_bucket: 'synthetic-frontend', public_origin: 'https://app.opensight.example', marketing_origin: 'https://opensight.example', frontend_certificate_arn: 'arn:aws:acm:us-east-1:000000000000:certificate/12345678-1234-1234-1234-123456789012', static_content_security_policy: csp, zone_id: 'ZSYNTHETIC', publish_site: false };
   const change = (address, after) => ({ mode: 'managed', address, type: address.split('.')[0], change: { actions: ['create'], after } });
-  const securityCode = readFileSync(new URL('../ops/serverless/edge-static-response.js', import.meta.url), 'utf8').replace('__OPENSIGHT_CSP__', JSON.stringify(csp));
-  const staticBehavior = extra => ({ target_origin_id: 'frontend', response_headers_policy_id: MANAGED_SECURITY_HEADERS_POLICY_ID, function_association: [{ event_type: 'viewer-request' }, { event_type: 'viewer-response' }], ...extra });
-  const apiBehavior = path_pattern => ({ path_pattern, target_origin_id: 'api', cache_policy_id: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad', origin_request_policy_id: 'b689b0a8-53d0-40ab-baf2-68738e2966ac', viewer_protocol_policy: 'https-only', function_association: [{ event_type: 'viewer-request' }] });
+  const securityCode = staticSecurityFunctionCode(csp);
+  const functionArn = name => `arn:aws:cloudfront::000000000000:function/${name}`;
+  const staticBehavior = extra => ({ target_origin_id: 'frontend', response_headers_policy_id: MANAGED_SECURITY_HEADERS_POLICY_ID, function_association: [{ event_type: 'viewer-request', function_arn: functionArn('synthetic-static') }, { event_type: 'viewer-response', function_arn: functionArn('synthetic-static-security') }], ...extra });
+  const apiBehavior = path_pattern => ({ path_pattern, target_origin_id: 'api', cache_policy_id: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad', origin_request_policy_id: 'b689b0a8-53d0-40ab-baf2-68738e2966ac', viewer_protocol_policy: 'https-only', function_association: [{ event_type: 'viewer-request', function_arn: functionArn('synthetic-viewer') }] });
   const resources = [
     change('aws_lambda_function.authorizer', { function_name: 'synthetic-ingress', timeout: 10, memory_size: 256, reserved_concurrent_executions: 2, architectures: ['arm64'], vpc_config: [], image_uri: inputs.image_uri }),
     change('aws_lambda_alias.request', { name: 'live', function_name: inputs.request_function_name, function_version: '1' }),
@@ -94,8 +95,9 @@ test('SR4a ingress plan rejects replacing data, paid plans, caches, unguarded ro
   reject(r => { r[11].change.after.rule[0].statement[0].rate_based_statement[0].limit = 10000; });
   reject(r => { r.push(change('aws_route53_record.site["A"]', { zone_id: inputs.zone_id, name: 'opensight.example' })); });
   reject(r => { r.push(change('aws_rds_cluster.database', {})); });
-  // The former custom response-headers policy is not available on Free plans.
-  reject(r => { r.push(change('aws_cloudfront_response_headers_policy.static[0]', { name: 'synthetic-static-security', security_headers_config: [{ content_security_policy: [{ content_security_policy: csp, override: true }] }] })); });
+  // The former custom response-headers policy is not available on Free plans
+  // (this fixture is complete enough that the former validator accepted it).
+  reject(r => { r.push(change('aws_cloudfront_response_headers_policy.static[0]', { name: 'synthetic-static-security', security_headers_config: [{ content_security_policy: [{ content_security_policy: csp, override: true }], content_type_options: [{ override: true }], strict_transport_security: [{ access_control_max_age_sec: 31536000 }], frame_options: [{ frame_option: 'SAMEORIGIN' }], referrer_policy: [{ referrer_policy: 'strict-origin-when-cross-origin' }] }] })); });
   // The CSP function must be present, exactly shaped, and carry the reviewed CSP.
   const securityIndex = resources.findIndex(r => r.address.startsWith('aws_cloudfront_function.static_security'));
   reject(r => { r.splice(securityIndex, 1); });
@@ -104,6 +106,10 @@ test('SR4a ingress plan rejects replacing data, paid plans, caches, unguarded ro
   reject(r => { r[securityIndex].change.after.publish = false; });
   reject(r => { r[securityIndex].change.after.code = r[securityIndex].change.after.code.replace(JSON.stringify(csp), JSON.stringify("default-src 'none'")); });
   reject(r => { r[securityIndex].change.after.code = readFileSync(new URL('../ops/serverless/edge-static-response.js', import.meta.url), 'utf8'); });
+  // Any other drift from the reviewed handler fails, even with the CSP intact.
+  reject(r => { r[securityIndex].change.after.code = r[securityIndex].change.after.code.replace('return response;', 'return event.request;'); });
+  reject(r => { r[securityIndex].address = 'aws_cloudfront_function.static_security[1]'; });
+  reject(r => { r.push(structuredClone(r[8])); });
   // Static behaviors: managed headers policy and the exact association set.
   reject(r => { r[8].change.after.default_cache_behavior[0].response_headers_policy_id = 'custom-policy'; });
   reject(r => { r[8].change.after.ordered_cache_behavior[0].response_headers_policy_id = undefined; });
@@ -113,6 +119,11 @@ test('SR4a ingress plan rejects replacing data, paid plans, caches, unguarded ro
   // Attaching the CSP function to an API or embed behavior fails review.
   reject(r => { r[8].change.after.ordered_cache_behavior[1].function_association.push({ event_type: 'viewer-response' }); });
   reject(r => { r[8].change.after.ordered_cache_behavior[2].function_association.push({ event_type: 'viewer-response' }); });
+  // A known association ARN must name the expected function, and retargeting
+  // an API/embed path at the frontend origin does not skip its checks.
+  reject(r => { r[8].change.after.default_cache_behavior[0].function_association[1].function_arn = functionArn('synthetic-viewer'); });
+  reject(r => { r[8].change.after.ordered_cache_behavior[2].target_origin_id = 'frontend'; });
+  reject(r => { r[8].change.after.ordered_cache_behavior[3].path_pattern = '/other/*'; });
   // Without marketing or a CSP input the same distribution shape passes with
   // no static functions and no associations on the static behaviors.
   const plainInputs = { ...inputs };
