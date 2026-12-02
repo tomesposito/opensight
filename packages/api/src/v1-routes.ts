@@ -172,8 +172,8 @@ export class V1Routes {
       if (metrics.matches(path)) {
         await metrics.route(request, response, path, { scope: context, transaction: async (write, work, receipt) => {
           await recheck(); return this.routes.data.sources.metadata.assetTransaction(context, write, work, receipt);
-        }, metricDiscovery: async page => { await recheck(); return this.routes.data.sources.metadata.metricDiscovery(context, page); },
-          metricList: async (filter, page) => { await recheck(); return this.routes.data.sources.metadata.metricList(context, filter, page); } }); return true;
+        }, metricDiscovery: async paging => { await recheck(); return this.routes.data.sources.metadata.metricDiscovery(context, paging); },
+          metricList: async (filter, paging) => { await recheck(); return this.routes.data.sources.metadata.metricList(context, filter, paging); } }); return true;
       }
       if (assets.matches(path, request.method)) {
         const deletion = request.method === 'DELETE' && /^\/api\/v1\/datasets\/([A-Za-z0-9_-]+)$/.exec(path);

@@ -11,6 +11,7 @@ import { MetadataError, missing, type Database, type SqlConnection, type SqlRow 
 import { identifier, insertLinks, insertResource, object, resourceKey, resourceKinds, resourceLinks, type MetadataKind, type MetadataResource, type ResourceKey, type Scope } from './metadata-resources.js';
 import type { JsonObject } from './mapping.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
+import { hasFieldNamePII } from './ai-guard.js';
 import { resourceBytes, type HostedUsage } from './hosted-usage.js';
 import { sourceBody } from './source-schema.js';
 import type { RetryCommit } from './retry-store.js';
@@ -382,18 +383,22 @@ export class TenantMetadata {
    * prep compilation may reference). Analysis, dashboard, metric, folder and
    * group bodies are never loaded, so a one-item page costs the page, not the
    * workspace catalog and its histories. */
-  async metricDiscovery(context: TenantContext, page: { offset: number; limit: number }): Promise<MetricDiscoveryPage> {
+  async metricDiscovery(context: TenantContext, paging: () => { offset: number; limit: number }): Promise<MetricDiscoveryPage> {
     return this.checked(context, async (c, _revisions, user) => {
       const rows = await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind IN ('dataset','prepared-dataset')", scopeValues(context));
       const datasets = rows.map(resource);
       const userResource: MetadataResource = { kind: 'user', id: context.userId, version: 1, body: user };
-      const catalog = new AssetCatalog(context, [userResource, ...datasets]);
-      catalog.build();
-      const metrics = new MetricCatalog(catalog);
+      // Authorization precedes paging validation, as on the catalog path.
+      new AssetCatalog(context, [userResource, ...datasets]).build();
+      const page = paging();
       const descriptors = datasets.map(r => {
         const dataset = metricDataset({ kind: r.kind, id: r.id, ...(r.ownerId ? { ownerId: r.ownerId } : {}) });
         const wire = object(r.body.definition ?? r.body.resource), name = r.kind === 'dataset' ? object(wire.DataSet ?? wire).Name : wire.name;
-        return { dataset, name: String(name ?? r.id), canPublish: metrics.canPublish(dataset), owned: r.ownerId === context.userId, row: r };
+        // canPublish consults only the user and this dataset, so a two-row
+        // catalog per descriptor keeps the pass linear instead of re-scanning
+        // the dataset array for every row.
+        const canPublish = new MetricCatalog(new AssetCatalog(context, [userResource, r])).canPublish(dataset);
+        return { dataset, name: String(name ?? r.id), canPublish, owned: r.ownerId === context.userId, row: r };
       }).sort((a, b) => a.name.localeCompare(b.name) || JSON.stringify(a.dataset).localeCompare(JSON.stringify(b.dataset)));
       const items: MetricDiscoveryItem[] = [];
       for (const d of descriptors.slice(page.offset, page.offset + page.limit)) {
@@ -407,27 +412,40 @@ export class TenantMetadata {
           }
           const itemCatalog = new MetricCatalog(new AssetCatalog(context, resources));
           const schema = itemCatalog.schema(d.dataset);
+          // The column PII stop precedes calculation extraction, as on the
+          // catalog path: a calculation error must not mask it.
+          if (hasFieldNamePII(schema.columns)) { items.push({ ...descriptor, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' }); continue; }
           const calculations = itemCatalog.calculations(d.dataset).map(calc => { try { return { ...calc, definition: itemCatalog.promotionDefinition(d.dataset, calc.id, schema) }; } catch (e) { return { ...calc, errorCode: e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : 'METRIC_INVALID_EXPRESSION' }; } });
           items.push({ ...descriptor, columns: schema.columns, calculations });
         } catch (error) { items.push({ ...descriptor, errorCode: error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : 'METRIC_SCHEMA_UNAVAILABLE' }); }
       }
-      return { total: descriptors.length, items };
+      return { total: descriptors.length, offset: page.offset, items };
     });
   }
   /** #390: governed-metric list without the catalog clone. Loads only the
    * metric rows being listed and the dataset rows they reference (plus the
    * current user); views are built — and their field-name PII guards run —
    * for the requested page only, exactly as the route's in-transaction path. */
-  async metricList(context: TenantContext, filter: MetricDataset | undefined, page: { offset: number; limit: number }): Promise<MetricListPage> {
+  async metricList(context: TenantContext, filter: MetricDataset | undefined, paging: () => { offset: number; limit: number }): Promise<MetricListPage> {
     return this.checked(context, async (c, _revisions, user) => {
-      const metricRows = await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'metric'", scopeValues(context));
+      // A filtered list reads only the metrics linked to that dataset (the
+      // h1_links join readMetrics uses); an unfiltered list is scoped to the
+      // metric rows themselves plus the dataset rows they reference.
+      const metricRows = filter
+        ? await c.query(`SELECT r.* FROM h1_links l JOIN h1_resources r
+            ON r.tenant_id = l.tenant_id AND r.namespace_id = l.namespace_id AND r.kind = l.kind AND r.owner_id = l.owner_id AND r.resource_id = l.resource_id
+            WHERE l.tenant_id = ? AND l.namespace_id = ? AND l.kind = 'metric' AND l.target_kind = ? AND l.target_owner = ? AND l.target_id = ?
+            ORDER BY r.resource_id`, [...scopeValues(context), filter.kind, filter.ownerId ?? '', filter.id])
+        : await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'metric'", scopeValues(context));
       const datasetRows = await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind IN ('dataset','prepared-dataset')", scopeValues(context));
       const catalog = new AssetCatalog(context, [{ kind: 'user', id: context.userId, version: 1, body: user }, ...metricRows.map(resource), ...datasetRows.map(resource)]);
       const metrics = new MetricCatalog(catalog);
       const records = metrics.list(filter).sort((a, b) => a.id.localeCompare(b.id));
+      // Lookup/validation errors precede paging errors, as on the catalog path.
+      const page = paging();
       const slice = records.slice(page.offset, page.offset + page.limit);
       for (const r of slice) guardMetricView(metrics, r);
-      return { total: records.length, items: slice.map(r => metricView(metrics, r)),
+      return { total: records.length, offset: page.offset, items: slice.map(r => metricView(metrics, r)),
         ...(filter ? { canCreate: ['administrator', 'author', 'author_ai'].includes(String(user.role)), canPublish: metrics.canPublish(filter) } : {}) };
     });
   }

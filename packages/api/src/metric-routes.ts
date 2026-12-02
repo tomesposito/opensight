@@ -21,19 +21,23 @@ export class MetricRoutes {
   async route(request: IncomingMessage, response: ServerResponse, path: string, backend: MetricBackend) {
     if (path === '/api/v1/metric-datasets') {
       method(request, response, ['GET']);
-      const { offset, limit } = this.protocol.paging(request);
       if (backend.metricDiscovery) {
         // #390 targeted read: the store resolves descriptors for every dataset
         // but schema/calculations only for this page, never loading unrelated
-        // asset bodies. The #370 field-name PII guards still run here, per item.
-        const discovery = await backend.metricDiscovery({ offset, limit });
+        // asset bodies. The #370 field-name PII guards still run here, per
+        // item; a guard that itself fails on a malformed stored calculation
+        // fails that item closed, exactly as the catalog path's per-item catch.
+        const discovery = await backend.metricDiscovery(() => this.protocol.paging(request));
         const items = discovery.items.map(d => {
-          if ('errorCode' in d) return { dataset: d.dataset, name: d.name, canPublish: d.canPublish, owned: d.owned, columns: [] as { name: string; type: string }[], errorCode: d.errorCode };
-          if (hasFieldNamePII(d.columns)) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
-          if (hasFieldNamePII(d.calculations.flatMap(calc => [{ name: calc.name }, ...expressionFieldNames(calc.expression).map(name => ({ name })), ...(calc.definition ? expressionFieldNames(calc.definition.expression).map(name => ({ name })) : [])]))) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
+          const descriptor = { dataset: d.dataset, name: d.name, canPublish: d.canPublish, owned: d.owned };
+          if ('errorCode' in d && !('columns' in d)) return { ...descriptor, columns: [] as { name: string; type: string }[], errorCode: d.errorCode };
+          try {
+            if (hasFieldNamePII(d.columns)) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
+            if (hasFieldNamePII(d.calculations.flatMap(calc => [{ name: calc.name }, ...expressionFieldNames(calc.expression).map(name => ({ name })), ...(calc.definition ? expressionFieldNames(calc.definition.expression).map(name => ({ name })) : [])]))) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
+          } catch (error) { return { ...descriptor, columns: [] as { name: string; type: string }[], errorCode: error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : 'METRIC_SCHEMA_UNAVAILABLE' }; }
           return d;
         });
-        send(response, 200, { items, nextCursor: offset + items.length < discovery.total ? Buffer.from(JSON.stringify({ offset: offset + items.length })).toString('base64') : null });
+        send(response, 200, { items, nextCursor: discovery.offset + items.length < discovery.total ? Buffer.from(JSON.stringify({ offset: discovery.offset + items.length })).toString('base64') : null });
         return;
       }
       const all = await backend.transaction(false, a => {
@@ -44,6 +48,7 @@ export class MetricRoutes {
           return { dataset, name: String(name ?? r.id), canPublish: c.canPublish(dataset), owned: r.ownerId === a.scope.userId };
         }).sort((a,b) => a.name.localeCompare(b.name) || JSON.stringify(a.dataset).localeCompare(JSON.stringify(b.dataset)));
       });
+      const { offset, limit } = this.protocol.paging(request);
       const items = await Promise.all(all.slice(offset, offset + limit).map(async d => {
         try {
           const schema = backend.metricSchema ? await backend.metricSchema(d.dataset) : await backend.transaction(false, a => new MetricCatalog(a).schema(d.dataset));
@@ -81,9 +86,8 @@ export class MetricRoutes {
         if (header) { try { filter = metricDataset(JSON.parse(header)); } catch { assetFail('METRIC_INVALID_DATASET'); } if (filter!.id !== scoped[1]) assetFail('METRIC_INVALID_DATASET'); }
         else filter = { kind: 'prepared-dataset', id: scoped[1]!, ownerId: backend.scope.userId };
       }
-      const { offset, limit } = this.protocol.paging(request);
-      const result = await backend.metricList(filter, { offset, limit });
-      send(response, 200, { items: result.items, nextCursor: offset + limit < result.total ? Buffer.from(JSON.stringify({ offset: offset + limit })).toString('base64') : null, ...(filter ? { canCreate: result.canCreate, canPublish: result.canPublish } : {}) });
+      const result = await backend.metricList(filter, () => this.protocol.paging(request));
+      send(response, 200, { items: result.items, nextCursor: result.offset + result.items.length < result.total ? Buffer.from(JSON.stringify({ offset: result.offset + result.items.length })).toString('base64') : null, ...(filter ? { canCreate: result.canCreate, canPublish: result.canPublish } : {}) });
       return;
     }
     const run = async () => {
