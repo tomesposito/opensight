@@ -85,6 +85,11 @@ export class ReferenceMaintenance {
     await this.saveRegistry(registry);
     const snapshot: Snapshot = { version: 1, tables: {} }; let rows = 0, bytes = 0;
     await this.db.transaction(async c => {
+      // The MCP tables are created as one group (initializeMcp); a partial set
+      // means a damaged schema, so fail closed instead of backing up a subset (#387).
+      let mcpPresent = 0;
+      for (const table of mcpTables) if (await hasErasureTable(c, table)) mcpPresent++;
+      if (mcpPresent && mcpPresent !== mcpTables.length) failure('BACKUP_INVALID');
       for (const table of [...referenceTables, ...optionalReferenceTables]) {
         if (optionalReferenceTables.includes(table) && !await hasErasureTable(c, table)) continue;
         const records = await c.query(`SELECT * FROM ${table} LIMIT 100001`);
@@ -118,9 +123,18 @@ export class ReferenceMaintenance {
     if (snapshot.tables.h9_billing) await initializeBilling(this.db);
     if (snapshot.tables.h10_signups) await initializeSignups(this.db);
     if (snapshot.tables.h10_mail_usage) await initializeTenantMail(this.db);
-    if (mcpTables.some(table => snapshot.tables[table])) await this.db.transaction(c => initializeMcp(c));
+    // Same all-or-none rule as backup: a partial MCP set is not a recognized snapshot (#387).
+    const snapshotMcp = mcpTables.filter(table => Object.hasOwn(snapshot.tables, table));
+    if (snapshotMcp.length && snapshotMcp.length !== mcpTables.length) failure('BACKUP_INVALID');
     await this.db.transaction(async c => {
       if ((await c.query('SELECT tenant_id FROM h1_tenants')).length) failure('RESTORE_TARGET_NOT_EMPTY');
+      // Global registrations can exist on a tenant-less target; never wipe them
+      // silently. Mirrors the serverless restore guard (#387).
+      for (const table of ['h2_refresh_tokens', ...mcpTables]) if (await hasErasureTable(c, table)
+        && (await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) failure('RESTORE_TARGET_NOT_EMPTY');
+      // Inside the transaction, after the target checks, so a rejected restore
+      // leaves the target schema untouched (#387).
+      if (snapshotMcp.length) await initializeMcp(c);
       const tables: string[] = [...referenceTables];
       for (const table of optionalReferenceTables) if (await hasErasureTable(c, table)) tables.push(table);
       for (const table of [...tables].reverse()) await c.query(`DELETE FROM ${table}`);

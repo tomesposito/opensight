@@ -110,6 +110,10 @@ test('#387 single-node backup preserves MCP client registrations and history whi
     await c.query("INSERT INTO h2_mcp_tokens VALUES ('tokenhash-one','tenant-one','grant-one','access','data',9999999999999,0)");
   });
   const clients = await f.db.transaction(c => c.query('SELECT * FROM h2_mcp_clients')), backup = await f.maintenance.backup();
+  const { unseal } = await import('../dist/auth-crypto.js');
+  const snapshot = JSON.parse(unseal(await readFile(join(f.backups, `${backup.id}.backup`), 'utf8'), f.key, `h8-backup:${backup.id}`));
+  assert.equal(snapshot.tables.h2_mcp_clients.length, 1); assert.equal(snapshot.tables.h2_mcp_interactions.length, 1);
+  assert.equal(snapshot.tables.h2_mcp_grants.length, 1); assert.equal(snapshot.tables.h2_mcp_tokens.length, 1);
   const target = new SqliteMetadataDatabase(join(f.dir, 'mcp-restore.sqlite')); t.after(() => target.close());
   await migrateReference(target, referenceEnv, 'sqlite');
   await (await ReferenceMaintenance.open(target, f.backups, f.key, 'frozen')).restore(backup.id);
@@ -119,6 +123,40 @@ test('#387 single-node backup preserves MCP client registrations and history whi
   const tokens = await target.transaction(c => c.query('SELECT * FROM h2_mcp_tokens'));
   assert.equal(tokens.length, 1); assert.equal(Number(tokens[0].consumed), 1);
   assert.equal((await target.transaction(c => c.query('SELECT * FROM h2_mcp_interactions'))).length, 0);
+});
+
+test('#387 legacy reference snapshot without any MCP tables still restores', async t => {
+  const { seal, unseal, digest } = await import('../dist/auth-crypto.js');
+  const f = await fixture(t), backup = await f.maintenance.backup();
+  // Rewrite the sealed snapshot and its registry digest as a pre-MCP backup.
+  const snapshot = JSON.parse(unseal(await readFile(join(f.backups, `${backup.id}.backup`), 'utf8'), f.key, `h8-backup:${backup.id}`));
+  for (const table of ['h2_mcp_clients', 'h2_mcp_interactions', 'h2_mcp_grants', 'h2_mcp_tokens']) delete snapshot.tables[table];
+  const data = seal(JSON.stringify(snapshot), f.key, `h8-backup:${backup.id}`);
+  await writeFile(join(f.backups, `${backup.id}.backup`), data);
+  const registry = JSON.parse(unseal(await readFile(join(f.backups, 'registry'), 'utf8'), f.key, 'h8-registry'));
+  registry.backups[backup.id] = digest(data);
+  await writeFile(join(f.backups, 'registry'), seal(JSON.stringify(registry), f.key, 'h8-registry'));
+  const target = new SqliteMetadataDatabase(join(f.dir, 'legacy-restore.sqlite')); t.after(() => target.close());
+  await migrateReference(target, referenceEnv, 'sqlite');
+  await (await ReferenceMaintenance.open(target, f.backups, f.key, 'frozen')).restore(backup.id);
+  assert.deepEqual((await target.transaction(c => c.query('SELECT state FROM h1_tenants'))).map(r => r.state), ['suspended', 'suspended']);
+  assert.equal((await target.transaction(c => c.query('SELECT * FROM h2_mcp_clients'))).length, 0);
+});
+
+test('#387 restore refuses a target holding existing MCP registrations', async t => {
+  const { initializeMcp } = await import('../dist/mcp/schema.js');
+  const f = await fixture(t), backup = await f.maintenance.backup();
+  const target = new SqliteMetadataDatabase(join(f.dir, 'occupied-restore.sqlite')); t.after(() => target.close());
+  await migrateReference(target, referenceEnv, 'sqlite');
+  await target.transaction(async c => {
+    await initializeMcp(c);
+    await c.query("INSERT INTO h2_mcp_clients VALUES ('existing-client','Existing','[]','mcp:read',1)");
+    // The tenant rows the restore would otherwise proceed on are removed, so
+    // only the registration guard can stop it.
+    await c.query('DELETE FROM h1_tenants');
+  });
+  await assert.rejects((await ReferenceMaintenance.open(target, f.backups, f.key, 'frozen')).restore(backup.id), { code: 'RESTORE_TARGET_NOT_EMPTY' });
+  assert.equal((await target.transaction(c => c.query('SELECT * FROM h2_mcp_clients'))).length, 1);
 });
 
 test('#229 single-node backup restores optional durable answer receipts into older installations', async t => {
