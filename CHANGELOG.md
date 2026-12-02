@@ -11,6 +11,10 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ## [Unreleased]
 
+### Changed
+
+- Governed-metric discovery and the metric list now read only the records a page needs: dataset headers for the listing, and schema/calculations for the requested page alone, instead of loading and cloning the whole workspace catalog (analyses, dashboards, metric histories, other owners' sources) before slicing the page (#390).
+
 ### Added
 
 - The waiting list, hosted signup, and operator workspace form now let people share how they heard about OpenSight. People who select an AI assistant can also share their prompt. Operators can review the answers on the request or workspace record (#342).
