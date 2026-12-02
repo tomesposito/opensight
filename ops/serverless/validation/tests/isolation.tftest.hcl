@@ -67,6 +67,15 @@ run "forbid_unpinned_image" {
   expect_failures = [var.image_uri]
 }
 
+run "forbid_wildcard_smtp_identity" {
+  command = plan
+  variables {
+    smtp_from_address = "support@example.invalid"
+    smtp_identity_arn = "arn:aws:ses:us-east-1:000000000000:identity/example.invali?"
+  }
+  expect_failures = [var.smtp_identity_arn]
+}
+
 run "restrict_synthetic_mail" {
   command = plan
   assert {
