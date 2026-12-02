@@ -28,3 +28,35 @@ run "identity_requires_address" {
   variables { smtp_identity_arn = "arn:aws:ses:us-east-1:000000000000:identity/example.org" }
   expect_failures = [aws_iam_user_policy.smtp]
 }
+run "identity_arn_rejects_question_mark_wildcard" {
+  command = plan
+  variables {
+    smtp_from_address = "support@example.org"
+    smtp_identity_arn = "arn:aws:ses:us-east-1:000000000000:identity/example.or?"
+  }
+  expect_failures = [var.smtp_identity_arn]
+}
+run "identity_arn_rejects_policy_variable" {
+  command = plan
+  variables {
+    smtp_from_address = "support@example.org"
+    smtp_identity_arn = "arn:aws:ses:us-east-1:000000000000:identity/$${aws:username}"
+  }
+  expect_failures = [var.smtp_identity_arn]
+}
+run "identity_arn_rejects_path_separator" {
+  command = plan
+  variables {
+    smtp_from_address = "support@example.org"
+    smtp_identity_arn = "arn:aws:ses:us-east-1:000000000000:identity/example.org/extra"
+  }
+  expect_failures = [var.smtp_identity_arn]
+}
+run "identity_arn_rejects_star_wildcard" {
+  command = plan
+  variables {
+    smtp_from_address = "support@example.org"
+    smtp_identity_arn = "arn:aws:ses:us-east-1:000000000000:identity/*"
+  }
+  expect_failures = [var.smtp_identity_arn]
+}

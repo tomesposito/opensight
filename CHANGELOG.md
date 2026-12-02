@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- The verified SES identity ARN accepted for the hosted SMTP sender must now be one literal identity: the IAM `?` single-character wildcard is rejected alongside `*`, `$` (policy variables), and `/` in both the mail module and the serverless validation root, so the string copied into the `ses:SendRawEmail` policy resource can no longer pattern-match multiple identities (#389).
+
 - Single-node reference backups now include the connectable MCP tables: a restore preserves OAuth client registrations and connection history (grants and tokens) while revoking restored grants, consuming restored tokens, and discarding pending consent interactions, matching the serverless restore fence (#387).
 
 - A queued query retry now rechecks the session that started the query before it is sent again: if the workspace or identity changed during the queue-wait backoff, the retry is stopped as superseded instead of running the previous session's query under the new member (#386).
