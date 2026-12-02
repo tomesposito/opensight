@@ -24,6 +24,13 @@ const AUDIT_SCHEMA_STATEMENTS = [
 ];
 export const auditSchemaChecksum = createHash('sha256').update(AUDIT_SCHEMA_STATEMENTS.join('\n')).digest('hex');
 
+/**
+ * Composite index for the workspace history read path (#388): tenant filter
+ * plus cursor order (created_at, event_id). Deliberately NOT part of
+ * AUDIT_SCHEMA_STATEMENTS — see initializeAudit.
+ */
+const AUDIT_TENANT_INDEX_DDL = 'CREATE INDEX IF NOT EXISTS h8_audit_tenant_history ON h8_audit (tenant_id, created_at, event_id)';
+
 /** Detail keys whose values must never appear in the audit log, matched case-insensitively. */
 const SECRET_DETAIL_KEY = /token|secret|password|fingerprint|credential|totp|seal|signingkey|privatekey|authorization/i;
 
@@ -101,6 +108,12 @@ export async function initializeAudit(c: SqlConnection): Promise<void> {
   if (marker) {
     if (Number(marker.version) !== AUDIT_SCHEMA_VERSION || String(marker.checksum) !== auditSchemaChecksum)
       throw new MetadataError('AUDIT_SCHEMA_MISMATCH', 503);
+    // #388 upgrade path for deployed v1 databases: the tenant-history index is
+    // physical tuning, not logical schema, so it stays out of the version /
+    // checksum contract (snapshots and markers carry rows only, and a checksum
+    // change would invalidate every deployed v1 marker). Ensuring it here, on
+    // the owner migration path, adds it to existing deployments idempotently.
+    await c.query(AUDIT_TENANT_INDEX_DDL);
     return;
   }
   await c.query('CREATE TABLE IF NOT EXISTS h8_audit (event_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, action TEXT NOT NULL)');
@@ -108,6 +121,7 @@ export async function initializeAudit(c: SqlConnection): Promise<void> {
   await addColumn(c, 'tenant_id', 'TEXT');
   await addColumn(c, 'subject', 'TEXT');
   await addColumn(c, 'detail', 'TEXT');
+  await c.query(AUDIT_TENANT_INDEX_DDL);
   await c.query('INSERT INTO h8_audit_schema VALUES (1,?,?)', [AUDIT_SCHEMA_VERSION, auditSchemaChecksum]);
 }
 

@@ -68,6 +68,33 @@ test('audit schema migration is idempotent and attributes legacy rows to the dep
   assert.equal(rows[0].detail, null);
 });
 
+test('#388 tenant-history index: migrated shape, first/cursor page plans, and deployed-v1 upgrade', async t => {
+  const f = await database(t);
+  await f.db.transaction(c => initializeAudit(c));
+  const indexRows = await f.db.transaction(c => c.query("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'h8_audit_tenant_history'"));
+  assert.equal(indexRows.length, 1);
+  assert.match(String(indexRows[0].sql), /\(tenant_id, created_at, event_id\)/);
+  // The exact readWorkspaceAudit statement shapes: first page and cursor page
+  // must be served by the composite index with no deployment-wide scan or sort.
+  const firstPage = await f.db.transaction(c => c.query(
+    'EXPLAIN QUERY PLAN SELECT event_id, created_at, actor, action, tenant_id, subject, detail FROM h8_audit WHERE tenant_id = ? ORDER BY created_at DESC, event_id DESC LIMIT ?', ['tenant-one', 51]));
+  const cursorPage = await f.db.transaction(c => c.query(
+    'EXPLAIN QUERY PLAN SELECT event_id, created_at, actor, action, tenant_id, subject, detail FROM h8_audit WHERE tenant_id = ? AND (created_at < ? OR (created_at = ? AND event_id < ?)) ORDER BY created_at DESC, event_id DESC LIMIT ?',
+    ['tenant-one', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'event-1', 51]));
+  for (const plan of [firstPage, cursorPage]) {
+    const details = plan.map(row => String(row.detail)).join('\n');
+    assert.match(details, /SEARCH h8_audit USING INDEX h8_audit_tenant_history/, details);
+    assert.doesNotMatch(details, /SCAN h8_audit|USE TEMP B-TREE/, details);
+  }
+  // Upgrade path: a deployed v1 database (marker present, index absent) gains
+  // the index on the next owner migration, and re-running stays idempotent.
+  await f.db.transaction(c => c.query('DROP INDEX h8_audit_tenant_history'));
+  await f.db.transaction(c => initializeAudit(c));
+  await f.db.transaction(c => initializeAudit(c));
+  const after = await f.db.transaction(c => c.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'h8_audit_tenant_history'"));
+  assert.equal(after.length, 1);
+});
+
 test('every tenant lifecycle mutation appends an attributed audit entry', async t => {
   const f = await fixture(t), op = f.operator;
   const request = { namespaceId: 'ns-one', name: 'Tenant One', administrator: { id: 'admin-1', name: 'Admin' } };
