@@ -296,7 +296,9 @@ export class EmbedSessions {
   }
   /** Full-app author writes use the standalone CAS path (no security revision
    * bump). Still check embed revocation/config/key/expiry in the commit transaction;
-   * a request admitted before revocation cannot commit afterwards. */
+   * a request admitted before revocation cannot commit afterwards. The guard's
+   * validation runs again immediately before the tenant transaction commits
+   * (#392), so a session expiring during the mutation also fails the write. */
   protectAppWrites(context: TenantContext, id: string, credential: string): void {
     this.metadata.guardWrites(context, write => this.database.transaction(async c => {
       // Hold the operator-owned key/session rows until the tenant write commits.

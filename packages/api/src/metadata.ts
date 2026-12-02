@@ -99,6 +99,13 @@ export class TenantMetadata {
         const before = writes && this.usage ? await this.usage.storageBytes(c, context) : 0;
         const result = await work(c, { authorization: Number(rev.authorization), policy: Number(rev.policy), configuration: Number(rev.configuration) }, JSON.parse(String(users[0].body)) as JsonObject);
         if (writes) await this.usage?.storage(c, context, before);
+        // #392: a write guard's admission check runs before the mutation, but
+        // time can advance during the mutation and the final usage accounting.
+        // Re-run the guard's validation immediately before this transaction
+        // returns for commit, so a deadline crossed mid-write (e.g. an embed
+        // session expiring) rolls back the change and its receipt instead of
+        // committing after expiry.
+        await validate?.();
         return result;
       };
       return connection ? checkedWork(connection) : this.tenantDatabase.transaction(checkedWork, context);
