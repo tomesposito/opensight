@@ -132,6 +132,7 @@ test('full-app Ask O gives AI readers dashboard-scoped questions without authori
   assert.equal(ask().props.type, 'button'); // The frame sandbox disallows native forms.
   await act(() => ask().props.onClick());
   assert.equal(calls.length, 1); assert.equal(calls[0].id, 'shared');
+  await act(() => ui.root.findAllByType('button').find(b => b.props.children === 'Close answer').props.onClick());
   await act(() => ui.root.findByType('form').props.onKeyDown({ key: 'Enter', target: { tagName: 'INPUT' }, preventDefault() {} }));
   assert.equal(calls.length, 2); assert.equal(calls[1].id, 'shared');
   assert.equal(ui.root.findAllByProps({ role: 'alert' }).length, 0, JSON.stringify(ui.toJSON()));
