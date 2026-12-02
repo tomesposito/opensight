@@ -14,8 +14,11 @@ const allowed = new Set([
   'aws_s3_bucket.frontend', 'aws_s3_bucket_public_access_block.frontend', 'aws_s3_bucket_ownership_controls.frontend',
   'aws_s3_bucket_versioning.frontend', 'aws_s3_bucket_server_side_encryption_configuration.frontend', 'aws_s3_bucket_policy.frontend',
   'aws_cloudfront_origin_access_control.frontend', 'aws_cloudfront_function.viewer', 'aws_wafv2_web_acl.application',
-  'aws_cloudfront_distribution.application', 'aws_cloudformation_stack.plan', 'aws_cloudfront_response_headers_policy.static[0]',
+  'aws_cloudfront_distribution.application', 'aws_cloudformation_stack.plan',
 ]);
+/** AWS managed SecurityHeadersPolicy — the only response-headers policy the
+ * Free plan may carry; custom policies are not available on Free plans. */
+export const MANAGED_SECURITY_HEADERS_POLICY_ID = '67f7725c-6f97-4210-82d7-5512b31e9d03';
 /** Known security/cost fields must resolve at plan time. Computed ARNs are bound
  * by the reviewed source digest, provider lock and remote state receipt. */
 export function checkIngressPlan(plan, inputs) {
@@ -25,7 +28,7 @@ export function checkIngressPlan(plan, inputs) {
   check(changes.length >= 25 && changes.length <= 45, 'INVENTORY');
   for (const r of changes) {
     const v = r.change?.after ?? {}, address = r.address;
-    check(allowed.has(address) || ['aws_route53_record.certificate', 'aws_route53_record.origin', 'aws_route53_record.site', 'aws_route53_record.app', 'aws_cloudfront_function.static', 'aws_apigatewayv2_route.request'].includes(address.split('[')[0]), 'RESOURCE_SCOPE');
+    check(allowed.has(address) || ['aws_route53_record.certificate', 'aws_route53_record.origin', 'aws_route53_record.site', 'aws_route53_record.app', 'aws_cloudfront_function.static', 'aws_cloudfront_function.static_security', 'aws_apigatewayv2_route.request'].includes(address.split('[')[0]), 'RESOURCE_SCOPE');
     check(r.change.actions.every(a => ['create', 'update', 'no-op', 'read'].includes(a)), 'DESTRUCTIVE_PLAN');
     if (r.type === 'aws_route53_record') {
       check(v.zone_id === inputs.zone_id && v.allow_overwrite !== true, 'DNS_SCOPE');
@@ -50,20 +53,33 @@ export function checkIngressPlan(plan, inputs) {
     if (r.type === 'aws_s3_bucket_public_access_block') check(['block_public_acls', 'block_public_policy', 'ignore_public_acls', 'restrict_public_buckets'].every(k => v[k] === true), 'PUBLIC_BUCKET');
     if (r.type === 'aws_s3_bucket_versioning') check(v.versioning_configuration?.[0]?.status === 'Enabled', 'BUCKET_VERSIONS');
     if (r.type === 'aws_cloudfront_response_headers_policy') {
-      const h = v.security_headers_config?.[0];
-      check(Boolean(inputs.static_content_security_policy) && v.name === `${inputs.deployment}-static-security`
-        && h?.content_security_policy?.[0]?.content_security_policy === inputs.static_content_security_policy
-        && h.content_security_policy[0].override === true && h.content_type_options?.[0]?.override === true
-        && h.strict_transport_security?.[0]?.access_control_max_age_sec === 31536000
-        && h.frame_options?.[0]?.frame_option === 'SAMEORIGIN'
-        && h.referrer_policy?.[0]?.referrer_policy === 'strict-origin-when-cross-origin', 'STATIC_CSP');
+      // Free plans support Functions but not custom response-header policies;
+      // static responses carry the managed policy plus the CSP function.
+      check(false, 'STATIC_CSP');
+    }
+    if (r.type === 'aws_cloudfront_function' && address.startsWith('aws_cloudfront_function.static_security')) {
+      const csp = inputs.static_content_security_policy;
+      check(typeof csp === 'string' && csp.length > 0 && csp.length <= 1783 && !/[\r\n]/.test(csp)
+        && v.name === `${inputs.deployment}-static-security` && v.runtime === 'cloudfront-js-2.0' && v.publish === true
+        && v.comment === 'CSP for static frontend responses only' && typeof v.code === 'string'
+        && v.code.includes(`var policy = ${JSON.stringify(csp)};`) && !v.code.includes('__OPENSIGHT_CSP__')
+        && v.code.includes("response.headers['content-security-policy']"), 'STATIC_SECURITY_FUNCTION');
     }
     if (r.type === 'aws_cloudfront_distribution') {
-      check(v.enabled === true && v.retain_on_delete === true && [...(v.aliases ?? [])].sort().join() === [...new Set([new URL(inputs.public_origin).hostname, new URL(inputs.marketing_origin ?? inputs.public_origin).hostname])].sort().join() && v.ordered_cache_behavior?.length === 3 && !v.custom_error_response?.length, 'EDGE_SCOPE');
+      check(v.enabled === true && v.retain_on_delete === true && [...(v.aliases ?? [])].sort().join() === [...new Set([new URL(inputs.public_origin).hostname, new URL(inputs.marketing_origin ?? inputs.public_origin).hostname])].sort().join() && v.ordered_cache_behavior?.length === 4 && !v.custom_error_response?.length, 'EDGE_SCOPE');
       if (inputs.marketing_origin) {
-        check(v.viewer_certificate?.[0]?.acm_certificate_arn === inputs.frontend_certificate_arn && v.default_cache_behavior?.[0]?.function_association?.length === 1 && v.ordered_cache_behavior?.find(b => b.path_pattern === '/assets/*')?.function_association?.length === 1, 'STATIC_HOST_ISOLATION');
+        check(v.viewer_certificate?.[0]?.acm_certificate_arn === inputs.frontend_certificate_arn, 'STATIC_HOST_ISOLATION');
       }
-      for (const behavior of v.ordered_cache_behavior ?? []) if (behavior.target_origin_id === 'api') check(behavior.cache_policy_id === '4135ea2d-6df8-44a3-9df3-4b5a84be39ad' && behavior.origin_request_policy_id === 'b689b0a8-53d0-40ab-baf2-68738e2966ac' && behavior.viewer_protocol_policy === 'https-only' && !behavior.response_headers_policy_id, 'DYNAMIC_CACHE');
+      // Static behaviors carry the managed headers policy and exactly the
+      // associations their inputs call for: viewer-request isolates the
+      // marketing host, viewer-response applies the generated CSP. The CSP
+      // function must never ride an API or embed behavior.
+      const events = behavior => (behavior?.function_association ?? []).map(a => a.event_type).sort().join();
+      const staticEvents = [...(inputs.marketing_origin ? ['viewer-request'] : []), ...(inputs.static_content_security_policy ? ['viewer-response'] : [])].sort().join();
+      for (const behavior of [v.default_cache_behavior?.[0], v.ordered_cache_behavior?.find(b => b.path_pattern === '/assets/*')]) {
+        check(behavior?.target_origin_id === 'frontend' && behavior.response_headers_policy_id === MANAGED_SECURITY_HEADERS_POLICY_ID && events(behavior) === staticEvents, 'STATIC_FUNCTION_SCOPE');
+      }
+      for (const behavior of v.ordered_cache_behavior ?? []) if (behavior.target_origin_id === 'api') check(behavior.cache_policy_id === '4135ea2d-6df8-44a3-9df3-4b5a84be39ad' && behavior.origin_request_policy_id === 'b689b0a8-53d0-40ab-baf2-68738e2966ac' && behavior.viewer_protocol_policy === 'https-only' && !behavior.response_headers_policy_id && events(behavior) === 'viewer-request', 'DYNAMIC_CACHE');
     }
     if (r.type === 'aws_cloudformation_stack') {
       // Resource ARNs make the initial template unknown; the source-bound
@@ -74,6 +90,7 @@ export function checkIngressPlan(plan, inputs) {
       } else check(r.change.after_unknown?.template_body === true, 'PLAN_TEMPLATE');
     }
   }
+  check(changes.filter(r => r.address.startsWith('aws_cloudfront_function.static_security')).length === (inputs.static_content_security_policy ? 1 : 0), 'STATIC_SECURITY_FUNCTION');
   if (issues.length) throw Error(`INGRESS_PLAN_REJECTED:${[...new Set(issues)].sort().join(',')}`);
   return { resources: changes.length, publicDns: inputs.publish_site, planTier: 'FREE' };
 }
