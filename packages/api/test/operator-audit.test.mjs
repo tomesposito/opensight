@@ -70,6 +70,14 @@ test('audit schema migration is idempotent and attributes legacy rows to the dep
 
 test('#388 tenant-history index: migrated shape, first/cursor page plans, and deployed-v1 upgrade', async t => {
   const f = await database(t);
+  // Start from the true legacy shape (no marker, three columns) so the fresh
+  // migration path — not the marker path — is what creates the index here.
+  await f.db.transaction(async c => {
+    await c.query('DROP TABLE h8_audit');
+    await c.query('DROP TABLE h8_audit_schema');
+    await c.query('CREATE TABLE h8_audit (event_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, action TEXT NOT NULL)');
+    await c.query("INSERT INTO h8_audit (event_id, created_at, action) VALUES ('legacy-1','2026-01-01T00:00:00.000Z','backup.created')");
+  });
   await f.db.transaction(c => initializeAudit(c));
   const indexRows = await f.db.transaction(c => c.query("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'h8_audit_tenant_history'"));
   assert.equal(indexRows.length, 1);
