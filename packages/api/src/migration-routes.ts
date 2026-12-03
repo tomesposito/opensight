@@ -79,10 +79,44 @@ export class MigrationRoutes {
         const bound = datasetBindings(bindings.get(asset) ?? {}, r.definition);
         // Binding security failures reject the request; unsupported definitions remain staged.
         const schemas = await backend.resolve(bound);
-        try { analysisName(r.name); validateAnalysisDefinition(r.definition, schemas); }
+        let plannerErrors;
+        try { analysisName(r.name); plannerErrors = validateAnalysisDefinition(r.definition, schemas).Errors; }
         catch (error) {
           if (!(error instanceof QueryEngineError) || ['COLUMN_ACCESS_DENIED', 'SECURITY_REJECTED'].includes(error.code)) throw error;
           result.findings.push(migrationFinding(r.resourceType, 'asset', 'failed-closed', { item: 0 })); continue;
+        }
+        // Planner diagnostics are ordinary visual planning failures returned in
+        // Errors, not thrown. Record them structurally in the versioned report
+        // (no diagnostic text) and keep the original staged: a definition whose
+        // visuals cannot execute is never promoted to imported.
+        if (plannerErrors.length) {
+          // The bindings supplied with this request resolved and validated, so
+          // their findings are clean even though the target itself stays staged.
+          result.findings = result.findings.map(f => f.code === 'REMAP_REQUIRED' ? migrationFinding(f.construct, f.location, 'clean', f) : f);
+          plannerErrors.forEach((diagnostic, item) => {
+            // Diagnostic paths come in both the camelCase definition form and
+            // the projected PascalCase planner form; both carry the ordinals.
+            const at = /sheets\[(\d+)\]\.visuals\[(\d+)\]/i.exec(diagnostic.path);
+            const sheet = at ? Number(at[1]) : undefined, visual = at ? Number(at[2]) : undefined;
+            const variant = sheet !== undefined && visual !== undefined
+              ? Object.keys(r.definition.sheets?.[sheet]?.visuals?.[visual] ?? {})[0] : undefined;
+            if (variant === undefined || sheet === undefined || visual === undefined) {
+              result.findings.push(migrationFinding(r.resourceType, 'asset', 'failed-closed', { item })); return;
+            }
+            // The browser importer may already have recorded this visual and
+            // its field wells as clean. A planner failure blocks the whole
+            // visual, so flip those findings instead of counting the same
+            // constructs twice with conflicting outcomes.
+            let flipped = false;
+            result.findings = result.findings.map(f => {
+              if (f.sheet === sheet && f.visual === visual && (f.location === 'visual' || f.location === 'field-well')) {
+                flipped = true; return migrationFinding(f.construct, f.location, 'failed-closed', f);
+              }
+              return f;
+            });
+            if (!flipped) result.findings.push(migrationFinding(variant, 'visual', 'failed-closed', { sheet, visual, item: 0 }));
+          });
+          continue;
         }
         // An unsupported construct remains in the staged original; never promote a
         // partly supported definition just because the validator returns diagnostics.
