@@ -14,9 +14,9 @@ export async function httpStack(t, f, analytics) {
   const server = await createHostedApiServer({ membershipDatabase: f.db, tenantDatabase: f.db, security: { authenticate: f.auth.authenticate }, builtinAuth: f.auth, env: serverEnvironment(f), analytics, mailTransport: f.mail });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
-  const call = (path, method = 'GET', body, authorization, extra = {}) => new Promise((resolve, reject) => {
+  const call = (path, method = 'GET', body, authorization, extra = {}, signal) => new Promise((resolve, reject) => {
     const bytes = body === undefined ? undefined : JSON.stringify(body);
-    const req = httpRequest({ host: '127.0.0.1', port: server.address().port, path, method, headers: { host: new URL(f.hostedConfig.origin).host,
+    const req = httpRequest({ host: '127.0.0.1', port: server.address().port, path, method, signal, headers: { host: new URL(f.hostedConfig.origin).host,
       ...(authorization ? { authorization } : {}), ...(bytes === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(bytes) }), ...extra } }, res => {
       const chunks = []; res.on('data', b => chunks.push(b)); res.on('end', () => { const text = Buffer.concat(chunks).toString(); resolve({ status: res.statusCode, headers: res.headers, body: res.headers['content-type']?.includes('application/json') ? JSON.parse(text) : text }); });
     }); req.on('error', reject); req.end(bytes);
