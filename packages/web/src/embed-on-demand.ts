@@ -115,28 +115,31 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
     if (!valid()) throw new Error('EMBED_UNAVAILABLE');
     const current = generation, started = Date.now(), controller = new AbortController(); controllers.add(controller);
     const timeout = view.setTimeout(() => controller.abort(), 30000);
+    let response: Response;
     try {
       const headers = new Headers(init.headers); headers.set('Authorization', `Embed ${credential}`);
-      const response = await fetcher(`/api/embed/sessions/${shell.sessionId}/app${path}`, { ...init, headers, credentials: 'omit', cache: 'no-store', redirect: 'error', signal: init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal });
-      if (current !== generation || destroyed || terminal || controller.signal.aborted) throw new Error('EMBED_UNAVAILABLE');
-      if (!response.ok) {
-        const body = await response.clone().json().catch(() => ({})) as { errorCode?: string };
-        // Only named terminal authority errors end the session; other failures (e.g. a save conflict) return untouched so callers keep their named errors.
-        if (['EMBED_SESSION_EXPIRED', 'EMBED_BOOTSTRAP_EXPIRED', 'EMBED_SESSION_REVOKED', 'EMBED_KEY_REVOKED', 'INVALID_EMBED_TOKEN', 'AUTHORIZATION_REVISED', 'TENANT_UNAVAILABLE', 'EMBED_SUBJECT_UNRESOLVED'].includes(body.errorCode ?? '')) failure(body.errorCode, response.status);
-        return response;
-      }
-      renew(started);
-      if (response.status === 202) {
-        if (!Number.isSafeInteger(shell.resultMaxBytes) || shell.resultMaxBytes! < 1 || shell.resultMaxBytes! > 2147483647) throw new Error('EMBED_UNAVAILABLE');
-        const body = await assembleResult(await response.json(), shell.resultMaxBytes!, resultPath => call(resultPath), () => { if (current !== generation || !valid()) throw new Error('EMBED_UNAVAILABLE'); });
-        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      }
-      return response;
+      response = await fetcher(`/api/embed/sessions/${shell.sessionId}/app${path}`, { ...init, headers, credentials: 'omit', cache: 'no-store', redirect: 'error', signal: init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal });
     } catch (error) {
-      if (error instanceof Error && error.message === 'EMBED_UNAVAILABLE') throw error;
+      // A caller cancelling its own request (e.g. superseded dashboard controls) is request-local: it never hides the frame.
+      if (init.signal?.aborted) throw error;
       if (current === generation && !destroyed && !terminal) hide('unavailable');
       throw new Error('EMBED_UNAVAILABLE');
     } finally { view.clearTimeout(timeout); controllers.delete(controller); }
+    if (current !== generation || destroyed || terminal || controller.signal.aborted) throw new Error('EMBED_UNAVAILABLE');
+    if (!response.ok) {
+      const body = await response.clone().json().catch(() => ({})) as { errorCode?: string };
+      // Only named terminal authority errors end the session; other failures (e.g. a save conflict) return untouched so callers keep their named errors.
+      if (['EMBED_SESSION_EXPIRED', 'EMBED_BOOTSTRAP_EXPIRED', 'EMBED_SESSION_REVOKED', 'EMBED_KEY_REVOKED', 'INVALID_EMBED_TOKEN', 'AUTHORIZATION_REVISED', 'TENANT_UNAVAILABLE', 'EMBED_SUBJECT_UNRESOLVED'].includes(body.errorCode ?? '')) failure(body.errorCode, response.status);
+      return response;
+    }
+    renew(started);
+    if (response.status === 202) {
+      if (!Number.isSafeInteger(shell.resultMaxBytes) || shell.resultMaxBytes! < 1 || shell.resultMaxBytes! > 2147483647) throw new Error('EMBED_UNAVAILABLE');
+      // Assembly errors keep their named codes (e.g. RESULT_EXPIRED), as in the legacy transport: they are request-local, not a disconnect.
+      const body = await assembleResult(await response.json(), shell.resultMaxBytes!, resultPath => call(resultPath), () => { if (current !== generation || !valid()) throw new Error('EMBED_UNAVAILABLE'); });
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return response;
   };
   const transport: EmbedTransport = {
     events: channel,

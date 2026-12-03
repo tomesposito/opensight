@@ -9,7 +9,7 @@ import type { createApiClient, QueryRequest, QueryResponse } from './api-client.
 import { ApiError } from './api-client.js';
 import type { Field, Row } from './model.js';
 
-export type QueryClient = Pick<ReturnType<typeof createApiClient>, 'queryDataset'> & Partial<Pick<ReturnType<typeof createApiClient>, 'listMetrics' | 'getDatasetRefreshStatus' | 'queryO' | 'getDatasetExecution' | 'setDatasetExecution' | 'refreshBlaze' | 'getPreparedRows' | 'listPrepSources'>> & { dataset?: AuthorDataset };
+export type QueryClient = Pick<ReturnType<typeof createApiClient>, 'queryDataset'> & Partial<Pick<ReturnType<typeof createApiClient>, 'listMetrics' | 'getDatasetRefreshStatus' | 'queryO' | 'getDatasetExecution' | 'setDatasetExecution' | 'refreshBlaze' | 'getPreparedRows' | 'listPrepSources' | 'onDemand'>> & { dataset?: AuthorDataset };
 export interface AuthorRows { metrics?: QueryResponse['metrics']; rows: Row[] | null; message?: string; provenance?: QueryResponse['provenance'] }
 
 /** Dimension well for one author field, mirroring serializeVisual's dimensionField. */

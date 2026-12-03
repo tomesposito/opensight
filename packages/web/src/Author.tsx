@@ -81,7 +81,10 @@ function AuthorWorkspace({ initialDraft, renderIdentity, sampleLoaded = false, o
     const refresh = () => { void metricList(metricDatasetId, abort.signal).then(result => {
       if (!abort.signal.aborted) { dispatch({ type: 'metrics', metrics: result.items.flatMap(m => m.published ? [m.published] : []) }); setMetricError(''); }
     }).catch((e: unknown) => { if (!abort.signal.aborted) { dispatch({ type: 'metrics', metrics: [] }); setMetricError(String(e)); } }); };
-    refresh(); window.addEventListener('focus', refresh); const timer = setInterval(refresh, 30000);
+    refresh();
+    // On-demand clients (idle-reconnect embeds) never poll in the background: a timer would renew the display lease without the user.
+    if (apiClient?.onDemand) return () => { abort.abort(); };
+    window.addEventListener('focus', refresh); const timer = setInterval(refresh, 30000);
     return () => { abort.abort(); clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [metricList, metricDatasetId, dispatch]);
   const noData = draft.noDataset === true || ((access.mode === 'local' || access.embed) && !draft.dataset && !draft.bundle && !sampleLoaded);
