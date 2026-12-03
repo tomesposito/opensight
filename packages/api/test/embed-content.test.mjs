@@ -180,6 +180,39 @@ test('#335 dashboard and visual controls re-plan typed state within viewer RLS a
   assert.deepEqual(stored.body.definition, interactiveDefinition());
 });
 
+test('#399 visual-only control labels come from the issued sheet only, with safe fallbacks', async t => {
+  const f = await fixture(t), definition = interactiveDefinition(), d = definition.Definition;
+  const extraVisual = id => { const v = structuredClone(d.Sheets[0].Visuals[0]); v.KPIVisual.VisualId = id; return v; };
+  d.Sheets.push({ SheetId: 'sheet-2', Name: 'Second', Visuals: [extraVisual('other')],
+    FilterControls: [{ TextArea: { FilterControlId: 'region-control-2', SourceFilterId: 'region-filter', Title: 'Second regions' } }],
+    ParameterControls: [{ TextField: { ParameterControlId: 'minimum-control-2', SourceParameterName: 'Minimum', Title: 'Second minimum' } }] });
+  d.Sheets.push({ SheetId: 'sheet-3', Name: 'Third', Visuals: [extraVisual('third')] });
+  await configureInteractions(f, { definition });
+  const visual = (SheetId, VisualId) => ({ DashboardVisual: { InitialDashboardVisualId: { DashboardId: 'dashboard', SheetId, VisualId } } });
+  const reader = { UserArn: f.arn('user', f.reader.identity.userId) };
+  // The later sheet labels the same filter/parameter differently; the issued
+  // sheet's own titles win and the other sheet's text never appears.
+  const first = await f.open(request({ ...reader, ExperienceConfiguration: visual('sheet', 'total') }));
+  const firstResult = await f.content.content(first.context, first.session);
+  assert.equal(firstResult.visuals.length, 1);
+  assert.equal(firstResult.controls.filters[0].label, 'Regions');
+  assert.equal(firstResult.controls.parameters[0].label, 'Minimum amount');
+  const second = await f.open(request({ ...reader, ExperienceConfiguration: visual('sheet-2', 'other') }));
+  const secondResult = await f.content.content(second.context, second.session);
+  assert.equal(secondResult.controls.filters[0].label, 'Second regions');
+  assert.equal(secondResult.controls.parameters[0].label, 'Second minimum');
+  // A sheet with no matching control falls back to the column / parameter
+  // name, never to another sheet's authored title.
+  const third = await f.open(request({ ...reader, ExperienceConfiguration: visual('sheet-3', 'third') }));
+  const thirdResult = await f.content.content(third.context, third.session);
+  assert.equal(thirdResult.controls.filters[0].label, 'region');
+  assert.equal(thirdResult.controls.parameters[0].label, 'Minimum');
+  // Dashboard sessions have no single issued sheet and keep global labels.
+  const dash = await f.open(request(reader));
+  const dashResult = await f.content.content(dash.context, dash.session);
+  assert.equal(dashResult.controls.filters[0].label, 'Second regions');
+});
+
 test('#335 flags independently hide controls and reject even empty state maps before source I/O', async t => {
   for (const features of [{ filtering: false, parameterControls: false }, { filtering: true, parameterControls: false }, { filtering: false, parameterControls: true }]) {
     const f = await fixture(t); await configureInteractions(f, features); const opened = await f.open();

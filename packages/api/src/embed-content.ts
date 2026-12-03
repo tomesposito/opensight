@@ -177,7 +177,7 @@ export class EmbedContent {
     const a = await this.admission(context, g, datasetId);
     const plan = () => visuals.map(v => planPreparedVisual(a.physical.columns, analysis, v.id, dataSetArn, a.security));
     const initialPlans = plan();
-    const controls = applyEmbedInteractions(definition, initialPlans, g.interactionFeatures, state);
+    const controls = applyEmbedInteractions(definition, initialPlans, g.interactionFeatures, state, e.kind === 'visual' ? e.sheetId : undefined);
     const plans = Object.keys(state).length ? plan() : initialPlans;
     const rendered = await this.data.work(context, false, [a], async () => {
       const table = await this.data.table(context, a, this.data.read(a).columns);
