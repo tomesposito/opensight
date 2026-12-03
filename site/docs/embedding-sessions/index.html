@@ -369,6 +369,17 @@ changes, key retirement, expiry or status failure clear protected content and
 credentials. Backgrounding hides content; visibility restoration rechecks status.
 Server authorization is read on every operation. A browser that has already
 received data cannot have a saved screenshot recalled.</p>
+<p>Shells issued with <code>idleReconnect</code> (the serverless runtime) use the on-demand
+transport instead, for every surface including the full application: there is
+no status polling. A successful authority check grants a local display lease
+of at most 45 seconds, renewed only by completed authorized requests; when it
+lapses the frame hides protected content, makes zero further requests, and
+shows Connect. Connect runs the bounded startup flow and rechecks status
+before anything is redisplayed, and never replays the single-use bootstrap.
+The full application stays mounted while hidden, so unsaved drafts survive an
+idle period and a reconnect; terminal states (expiry, revocation, error,
+saved) still clear it. Full-app requests share the same lease: no lease, no
+network.</p>
 <p>Application code does not log bodies, Authorization headers or credentials. Any
 operator-installed proxy/telemetry must also exclude them; do not enable request
 body capture on redemption. V1 still uses its existing bearer query URL and needs
