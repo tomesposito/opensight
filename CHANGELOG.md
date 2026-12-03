@@ -13,6 +13,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Imported drafts saved before the versioned import report (#334) no longer break the migration guide: their legacy report entries (path, name and messages only) are rebuilt from the retained original bundle when the draft loads, against the author's current edits, so Ask O guidance renders from a full structured report instead of throwing `MIGRATION_REPORT_INVALID`; malformed current reports are rejected at draft load, and any remaining guidance failure is contained inside the guide with the analysis unchanged (#402).
+
 - Bundle imports now keep a target staged when the native planner returns diagnostics for its bound definition (for example an analysis declaring multiple datasets, whose visuals the current query path cannot execute): the diagnostics are recorded as structural failed-closed findings in the versioned import report instead of being discarded, so such a target is no longer marked imported (#401).
 
 - Embed session shells now carry only the branding images the tenant's appearance actually selects (its logo and favicon) instead of every registered image, and fixed shells are gzip-compressed when the client accepts it like full-app shells already were: a tenant with many registered images, each up to 64 KiB, could push the fixed shell past the runtime's 2 MiB envelope and make a valid embed fail to load (#400).

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadQsBundle, serializeImportReport, projectDefinition, convertDefinition } from '@opensight/bundle-parser';
 import { importBundle, importBundleFile, exportBundle } from '../build/test/bundle-authoring.js';
+import { parseDraft } from '../build/test/authoring.js';
 import { buildAuthorQuery } from '../build/test/author-query.js';
 const fixture = new URL('../../../fixtures/real-bundle-sample/TotalDeathByCountry.sanitized.qs', import.meta.url);
 test('the existing file-import path accepts extractor JSON and preserves all members', async () => {
@@ -38,6 +39,36 @@ test('Describe-shaped anomaly and unsupported narrative stay blocked with stable
   assert.deepEqual(exportBundle(draft), source);
   assert.doesNotMatch(JSON.stringify(report), /private|foreign|arn:/);
   assert.deepEqual(convertDefinition(projectDefinition(resource.definition)), resource.definition);
+});
+const legacySource = () => ({ members: [{ path: 'analysis/source.json', resource: { resourceType: 'analysis', analysisId: 'source', name: 'Synthetic', definition: {
+  dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:data' }], sheets: [{ sheetId: 's', visuals: [{ insightVisual: { visualId: 'v', insightConfiguration: { computations: [{ anomaly: { computationId: 'a' } }] } } }] }] } } }] });
+test('pre-334 legacy report entries are rebuilt from the retained bundle at load, preserving author edits (#402)', () => {
+  const draft = importBundle(legacySource());
+  draft.title = 'Author edited title';
+  draft.sheets[0].visuals[0].title = 'Author edited visual';
+  const legacy = JSON.parse(JSON.stringify(draft));
+  legacy.bundle.report = legacy.bundle.report.map(({ path, name, messages }) => ({ path, name, messages }));
+  const loaded = parseDraft(JSON.stringify(legacy));
+  assert.equal(loaded.title, 'Author edited title');
+  assert.equal(loaded.sheets[0].visuals[0].title, 'Author edited visual');
+  assert.deepEqual(loaded.bundle.report.map(r => r.messages), draft.bundle.report.map(r => r.messages));
+  const report = serializeImportReport(loaded.bundle.report);
+  assert.equal(report.assets.length, 1);
+  assert.ok(report.assets[0].coverage.total > 0);
+  assert.ok(report.assets[0].findings.some(f => f.kind === 'visual:anomaly'));
+  // The rebuilt report is current shape: loading it again changes nothing.
+  assert.deepEqual(parseDraft(JSON.stringify(loaded)).bundle.report, loaded.bundle.report);
+});
+test('a malformed current-shape report is rejected at load, not left for the guide render (#402)', () => {
+  const clone = () => JSON.parse(JSON.stringify(importBundle(legacySource())));
+  const badAsset = clone(); badAsset.bundle.report[0].asset = 'zero';
+  assert.throws(() => parseDraft(JSON.stringify(badAsset)), /Invalid or unsupported author draft/);
+  const noFindings = clone(); delete noFindings.bundle.report[0].findings;
+  assert.throws(() => parseDraft(JSON.stringify(noFindings)), /Invalid or unsupported author draft/);
+  const badCoverage = clone(); badCoverage.bundle.report[0].coverage.total = 999;
+  assert.throws(() => parseDraft(JSON.stringify(badCoverage)), /Invalid or unsupported author draft/);
+  const wrongMember = clone(); wrongMember.bundle.report[0].resourceType = 'dataset';
+  assert.throws(() => parseDraft(JSON.stringify(wrongMember)), /Invalid or unsupported author draft/);
 });
 test('new unsupported configuration constructs receive new kinds without copying keys or values', () => {
   const make = extra => ({ members: [{ path: 'analysis/a.json', resource: { resourceType: 'analysis', analysisId: 'a', name: 'Synthetic', definition: { dataSetIdentifierDeclarations: [], sheets: [{ sheetId: 's', visuals: [{ barChartVisual: { visualId: 'v', chartConfiguration: { ...extra } } }] }] } } }] });

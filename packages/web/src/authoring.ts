@@ -21,8 +21,8 @@ import { serializeControl, serializeFilter } from './bundle-controls.js';
 import { controlError, validateControls, type AuthorControl } from './controls.js';
 import { parameterError, parameterValueError, validateAuthorParameters, serializeParameter } from './parameters.js';
 import type { AuthorParameter, ParameterValue } from './parameters.js';
-import type { BundleAnalysis, BundleColumnField, BundleDimensionField, BundleMeasureField, BundleVisual, BundleVisualBody } from '@opensight/bundle-parser';
-import { summarizeQsBundle } from '@opensight/bundle-parser/browser';
+import type { BundleAnalysis, BundleColumnField, BundleDimensionField, BundleMeasureField, BundleResource, BundleVisual, BundleVisualBody, MigrationOutcome } from '@opensight/bundle-parser';
+import { migrationCoverage, migrationFinding, summarizeQsBundle } from '@opensight/bundle-parser/browser';
 import type { QsBundle } from '@opensight/bundle-parser';
 import type { PrepColumn } from '@opensight/bundle-parser/prep';
 import { normalizeVisual, tooltipDetailKinds } from './compiler.js';
@@ -1211,6 +1211,99 @@ export function authorVisualProblem(visual: AuthorVisual): string | undefined {
   }
 }
 
+type ReportObj = Record<string, unknown>;
+const reportObj = (v: unknown): ReportObj => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as ReportObj : {};
+const reportList = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
+
+/** Coverage counts explicit import units, not JSON leaves or rendered data.
+ * An unsupported parent blocks its children; opaque properties are never clean.
+ * Diagnostic strings remain local; portable findings use fixed vocabulary only.
+ * Lives here (not migration-report.ts) so validateDraft can rebuild a legacy
+ * report at load without an import cycle (#402). */
+export function completeImportResult(result: ImportResult, resource: BundleResource, draft: AuthorDraft): void {
+  const findings = result.findings;
+  const asset = (construct: string, outcome: MigrationOutcome, item = 0, code?: 'REMAP_REQUIRED') =>
+    findings.push(migrationFinding(construct, 'asset', outcome, { item }, code));
+  if (resource.resourceType !== 'analysis' && resource.resourceType !== 'dashboard') {
+    asset('connection', 'failed-closed', 0, 'REMAP_REQUIRED');
+    for (const key of Object.keys(resource)) if (!['resourceType', 'dataSetId', 'dataSourceId', 'name'].includes(key)) asset(key, 'failed-closed');
+  } else {
+    const definition = resource.definition;
+    for (const key of Object.keys(resource)) if (!['resourceType', 'analysisId', 'dashboardId', 'name', 'definition'].includes(key)) asset(key, 'failed-closed');
+    for (const [key, value] of Object.entries(definition)) {
+      if (key === 'sheets') continue;
+      const values = Array.isArray(value) ? value : [value];
+      values.forEach((_, i) => {
+        // Only a mapped parameter/calculation is counted clean. Unknown
+        // definition options and foreign bindings remain explicitly blocked.
+        const clean = key === 'parameterDeclarations' && draft.parameters.some(p => p.memberPath === result.path && p.name === reportObj(Object.values(reportObj(values[i]))[0]).name)
+          || key === 'calculatedFields' && draft.calculatedFields.some(f => f.name === reportObj(values[i]).name && f.expression === reportObj(values[i]).expression);
+        asset(key, clean ? 'clean' : 'failed-closed', i, key === 'dataSetIdentifierDeclarations' ? 'REMAP_REQUIRED' : undefined);
+      });
+    }
+    for (const [si, sheet] of (definition.sheets ?? []).entries()) {
+      const importedSheet = draft.sheets.find(s => s.imported?.memberPath === result.path && s.imported.sheetId === sheet.sheetId);
+      for (const key of Object.keys(sheet)) if (!['sheetId', 'name', 'visuals'].includes(key)) {
+        const items = Array.isArray(sheet[key]) ? sheet[key] as unknown[] : [sheet[key]];
+        items.forEach((_, item) => findings.push(migrationFinding(key, 'asset', key === 'layouts' ? 'converted-differently' : 'failed-closed', { sheet: si, item })));
+      }
+      for (const [vi, raw] of (sheet.visuals ?? []).entries()) {
+        const [variant, body] = Object.entries(raw)[0]!;
+        const visual = importedSheet?.visuals.find(v => v.imported?.visualId === body?.visualId);
+        const outcome = importVisualOutcome(raw, visual);
+        const position = { sheet: si, visual: vi, item: 0 };
+        findings.push(migrationFinding(variant, 'visual', outcome, position));
+        // Include configuration constructs, including unknown schema keys. A
+        // newly unsupported option must create a new kind even if that visual
+        // already had another failure. Values and user-defined field IDs stay out.
+        for (const key of Object.keys(reportObj(body))) if (!['visualId', 'chartConfiguration', 'insightConfiguration'].includes(key))
+          findings.push(migrationFinding(key, 'visual', outcome, position));
+        for (const key of Object.keys(reportObj(body?.chartConfiguration))) if (key !== 'fieldWells')
+          findings.push(migrationFinding(key, 'visual', outcome, position));
+        // Computation wrappers have their own fingerprints: one unsupported
+        // anomaly in many dashboards is a single kind, never generic failure.
+        reportList(reportObj(body?.insightConfiguration).computations).forEach((computation, item) => {
+          for (const key of Object.keys(reportObj(computation))) findings.push(migrationFinding(key, 'visual', outcome, { ...position, item }));
+        });
+        for (const key of Object.keys(reportObj(body?.insightConfiguration))) if (key !== 'computations')
+          findings.push(migrationFinding(key, 'visual', outcome, position));
+        let field = 0;
+        const walkFields = (value: unknown, well = false): void => {
+          if (Array.isArray(value)) {
+            if (well) for (const wrapper of value) for (const key of Object.keys(reportObj(wrapper)))
+              findings.push(migrationFinding(key, 'field-well', outcome, { ...position, item: field++ }));
+            else value.forEach(child => walkFields(child));
+            return;
+          }
+          for (const [key, child] of Object.entries(reportObj(value))) {
+            if (/Field$/.test(key) || Object.hasOwn(reportObj(child), 'fieldId')) {
+              findings.push(migrationFinding(key, 'field-well', outcome, { ...position, item: field++ }));
+            } else {
+              if (well) findings.push(migrationFinding(key, 'field-well', outcome, { ...position, item: field++ }));
+              walkFields(child, well);
+            }
+          }
+        };
+        walkFields(reportObj(body?.chartConfiguration).fieldWells, true);
+        walkFields(reportObj(body?.insightConfiguration).computations);
+      }
+    }
+  }
+  result.coverage = migrationCoverage(findings);
+}
+
+function importVisualOutcome(raw: BundleVisual, visual: AuthorVisual | undefined): MigrationOutcome {
+  if (!visual?.imported) return 'failed-closed';
+  try { normalizeVisual('bundle', raw); } catch { return 'failed-closed'; }
+  // A source remap is reported separately. It must not make a supported visual
+  // look unsupported, nor make any unsupported construct execute.
+  if (authorVisualProblem({ ...visual, imported: { ...visual.imported, local: true } })) return 'failed-closed';
+  // Retained unsupported JSON is a failure, even when the supported remainder
+  // can run. Deliberate differences (such as grid projection) are counted at
+  // their own construct, never inferred from an unsupported diagnostic.
+  return visual.imported.issues.length ? 'failed-closed' : 'clean';
+}
+
 function columnField(name: string): BundleColumnField {
   return { fieldId: name, column: { dataSetIdentifier: 'sales_data', columnName: name } };
 }
@@ -1383,6 +1476,30 @@ export function analysisSettingsError(settings: { title: string; description: st
   if (!analysisDescriptionValid(settings.description)) return 'Use a description of at most 4,000 characters without null characters.';
   if (settings.theme !== undefined && !themeValid(settings.theme)) return 'Choose a supported analysis theme.';
 }
+function reportFindingValid(f: unknown): boolean {
+  if (!isObject(f) || !onlyKeys(f, ['kind', 'construct', 'location', 'sheet', 'visual', 'item', 'outcome', 'code'])) return false;
+  if (typeof f.construct !== 'string' || !f.construct || typeof f.kind !== 'string' || f.kind !== `${String(f.location)}:${f.construct}`) return false;
+  if (!['asset', 'visual', 'field-well'].includes(String(f.location)) || !['clean', 'converted-differently', 'failed-closed'].includes(String(f.outcome))) return false;
+  if (!Number.isSafeInteger(f.item) || (f.item as number) < 0) return false;
+  if (f.sheet !== undefined && (!Number.isSafeInteger(f.sheet) || (f.sheet as number) < 0)) return false;
+  if (f.visual !== undefined && (!Number.isSafeInteger(f.visual) || (f.visual as number) < 0)) return false;
+  if (f.code !== undefined && !['CONVERTED', 'DELIBERATE_PROJECTION', 'UNSUPPORTED_RETAINED', 'REMAP_REQUIRED'].includes(String(f.code))) return false;
+  return true;
+}
+/** A bundle report entry is either the pre-#334 legacy shape (path/name/messages
+ * only — upgraded at load, #402) or a current ImportResult whose findings and
+ * coverage must be internally consistent and match the retained member. */
+function classifyReportEntry(r: unknown, member: { path: string; name: string; resourceType: string }, index: number): 'legacy' | 'current' | undefined {
+  if (!isObject(r) || !onlyKeys(r, ['path', 'name', 'messages', 'asset', 'resourceType', 'findings', 'coverage'])) return undefined;
+  if (r.path !== member.path || r.name !== member.name || !Array.isArray(r.messages) || !r.messages.every(m => typeof m === 'string')) return undefined;
+  if (!['asset', 'resourceType', 'findings', 'coverage'].some(k => k in r)) return 'legacy';
+  if (!Number.isSafeInteger(r.asset) || r.asset !== index || r.resourceType !== member.resourceType || !Array.isArray(r.findings) || !r.findings.every(reportFindingValid)) return undefined;
+  if (!isObject(r.coverage) || !onlyKeys(r.coverage, ['total', 'clean', 'convertedDifferently', 'failedClosed'])) return undefined;
+  const expected = migrationCoverage(r.findings as ImportResult['findings']), cov = r.coverage as unknown as ImportResult['coverage'];
+  if (cov.total !== expected.total) return undefined;
+  for (const bucket of ['clean', 'convertedDifferently', 'failedClosed'] as const) if (cov[bucket].count !== expected[bucket].count || cov[bucket].share !== expected[bucket].share) return undefined;
+  return 'current';
+}
 /** localStorage is untrusted: validate every identity, field, layout and display option. */
 export function validateDraft(value: unknown): asserts value is AuthorDraft {
   const fail = (): never => { throw new Error('Invalid or unsupported author draft.'); };
@@ -1404,6 +1521,7 @@ export function validateDraft(value: unknown): asserts value is AuthorDraft {
     }
   }
   validateAuthorParameters(value.parameters);
+  let legacyReport = false;
   if (value.bundle !== undefined) {
     const b = value.bundle;
     if (!isObject(b) || !onlyKeys(b, ['original', 'primaryPath', 'title', 'report', 'calculations', 'emptySheetId', 'hostedBinding']) || typeof b.primaryPath !== 'string' || typeof b.title !== 'string' || (b.emptySheetId !== undefined && typeof b.emptySheetId !== 'string') || !Array.isArray(b.report) || !Array.isArray(b.calculations)) return fail();
@@ -1426,7 +1544,12 @@ export function validateDraft(value: unknown): asserts value is AuthorDraft {
         : native);
       if (members.length !== 1 || resource?.resourceType !== 'analysis' || !declaration || !bound) return fail();
     } else if (hb !== undefined) return fail();
-    if (!summary.memberCount || (b.primaryPath && !summary.members.some(m => m.path === b.primaryPath && (m.resourceType === 'analysis' || m.resourceType === 'dashboard'))) || !b.report.every(r => isObject(r) && typeof r.path === 'string' && typeof r.name === 'string' && Array.isArray(r.messages) && r.messages.every(m => typeof m === 'string')) || !b.calculations.every(c => isObject(c) && typeof c.name === 'string' && typeof c.expression === 'string' && (c.role === 'measure' || c.role === 'dimension'))) return fail();
+    if (!summary.memberCount || b.report.length !== summary.memberCount || (b.primaryPath && !summary.members.some(m => m.path === b.primaryPath && (m.resourceType === 'analysis' || m.resourceType === 'dashboard'))) || !b.calculations.every(c => isObject(c) && typeof c.name === 'string' && typeof c.expression === 'string' && (c.role === 'measure' || c.role === 'dimension'))) return fail();
+    for (const [i, r] of b.report.entries()) {
+      const kind = classifyReportEntry(r, summary.members[i]!, i);
+      if (!kind) return fail();
+      if (kind === 'legacy') legacyReport = true;
+    }
   }
   // Retain calculations after removal without treating sample columns as active
   // fields (including name collisions with prepared-data calculations).
@@ -1566,6 +1689,20 @@ export function validateDraft(value: unknown): asserts value is AuthorDraft {
     if (!sheet.layout.every(p => isObject(p) && onlyKeys(p, ['i', 'x', 'y', 'w', 'h'])) || !validLayout(sheet.layout as Placement[], elements)) return fail();
   }
   if (typeof value.activeSheetId !== 'string' || !sheetIds.has(value.activeSheetId)) fail();
+  if (legacyReport && value.bundle) {
+    // Pre-#334 drafts carry only path/name/messages per report entry; the #334
+    // serializer needs the full structured result. Rebuild it from the retained
+    // original bundle against this validated draft, so the author's edits stand
+    // and only bundle.report is replaced (#402).
+    try {
+      const draft = value as unknown as AuthorDraft, bundle = draft.bundle!, prior = bundle.report;
+      bundle.report = bundle.original.members.map((member, i) => {
+        const result: ImportResult = { path: member.path, name: member.resource.name, messages: [...prior[i]!.messages], asset: i, resourceType: member.resource.resourceType, findings: [], coverage: migrationCoverage([]) };
+        completeImportResult(result, member.resource, draft);
+        return result;
+      });
+    } catch { fail(); }
+  }
 }
 
 /** Keep the original storage key and migrate v0 drafts only after checking their complete shape. */

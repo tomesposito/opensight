@@ -25,8 +25,16 @@ export function OMigration({ draft }: { draft: AuthorDraft }) {
   const [os, setOs] = useState<MigrationSetup['os']>('posix');
   const [auth, setAuth] = useState<MigrationSetup['auth']>('sso');
   const before = useMemo(() => interpretMigration({ phase: 'before-import', setup: { os, auth } }), [os, auth]);
-  const localReport = useMemo(() => draft.bundle ? interpretMigration({ phase: 'after-import', report: serializeImportReport(draft.bundle.report) }) : undefined, [draft.bundle]);
-  const after = stored?.scope === scope && stored.importId === importId ? stored.guidance : localReport;
+  // Guidance is advisory: a report that cannot be serialized or interpreted
+  // must fail inside this guide, never in the editor render (#402). Drafts
+  // loaded through parseDraft have legacy reports rebuilt first; this contains
+  // any shape that still slips through.
+  const local = useMemo(() => {
+    if (!draft.bundle) return {};
+    try { return { guidance: interpretMigration({ phase: 'after-import', report: serializeImportReport(draft.bundle.report) }) }; }
+    catch { return { failed: true as const }; }
+  }, [draft.bundle]);
+  const after = stored?.scope === scope && stored.importId === importId ? stored.guidance : local.guidance;
   return <details className="o-migration"><summary>QuickSight migration guide</summary>
     <p>Standard interpreter · No AI credits. Guidance proposes changes; review and confirm each fix in normal authoring before saving.</p>
     <label>Command shell <select value={os} onChange={e => setOs(e.target.value as MigrationSetup['os'])}><option value="posix">macOS / Linux</option><option value="powershell">Windows PowerShell</option></select></label>{' '}
@@ -41,6 +49,7 @@ export function OMigration({ draft }: { draft: AuthorDraft }) {
       <p>Continue an import started through CLI, SDK or MCP. Only your own stored report can be read.</p>
       {error && <p role="alert">{error}</p>}
     </form>}
+    {local.failed && !after && <p role="alert">Migration guidance could not be built from this draft's import report. Your analysis is unchanged. Re-import the bundle to refresh the report.</p>}
     {after && <section aria-label="Migration remediation checklist"><h3>Review import findings</h3>
       <p>Coverage counts constructs, not numerical or visual parity. Asset numbers are zero-based positions in the imported bundle.</p>
       <ul>{after.coverage?.map(a => <li key={a.asset}>Asset {a.asset}: {a.coverage.clean.count} clean, {a.coverage.convertedDifferently.count} converted differently, {a.coverage.failedClosed.count} failed closed.</li>)}</ul>
