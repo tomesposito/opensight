@@ -616,7 +616,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/namespaces', '/api/users', '/api/groups'].includes(path) && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?ideas$/.test(path) && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
       if (await unsubscribeRoute(request, response, path, digests)) return;
       if (await invocation?.embedOperation?.(request, response, path, sessions)) return;
-      if (await embedApp.route(request, response, path, sessions)) return;
+      if (await embedApp.route(request, response, path, sessions, options.invocation?.signal)) return;
       if (await embedSessionRoute(request, response, path, sessions, embedContent, invocation?.embedResult, invocation?.resultMaxBytes, invocation?.idleReconnect)) return;
       // Every other request, including unknown and legacy routes, must verify first.
       let context: TenantContext;
@@ -790,11 +790,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         else { await sessions.revoke(context, embedSession[1]!); send(response, 200, { revoked: true }); }
         return;
       }
-      const cancellation = new AbortController();
-      options.invocation?.signal.addEventListener('abort', () => cancellation.abort(), { once: true });
-      request.once('aborted', () => cancellation.abort());
-      response.once('close', () => { if (!response.writableFinished) cancellation.abort(); });
-      data.data.begin(context, cancellation.signal);
+      data.beginRequest(context, request, response, options.invocation?.signal);
       const recheck = async () => {
         const current = await metadata.authenticate(request, verified);
         if (current.tenantId !== context.tenantId || current.namespaceId !== context.namespaceId || current.userId !== context.userId) throw new MetadataError('AUTHENTICATION_FAILED', 401);
