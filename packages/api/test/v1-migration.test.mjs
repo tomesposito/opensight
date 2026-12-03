@@ -124,7 +124,18 @@ test('D-97 planner diagnostics keep a bound multi-dataset target staged while a 
   assert.deepEqual(r.body.targets, [{ asset: 0, state: 'staged' }]);
   assert.ok(r.body.report.assets[0].coverage.failedClosed.count > 0);
   assert.ok(r.body.report.assets[0].findings.some(x => x.location === 'visual' && x.outcome === 'failed-closed' && x.sheet === 0 && x.visual === 0), JSON.stringify(r.body.report.assets[0].findings));
+  // The blocked visual and its field wells are counted once, as failed-closed,
+  // never also as clean; the bindings that did resolve are reported clean.
+  assert.ok(r.body.report.assets[0].findings.filter(x => x.sheet === 0 && x.visual === 0).every(x => x.outcome === 'failed-closed'));
+  assert.ok(r.body.report.assets[0].findings.filter(x => x.construct === 'dataSetIdentifierDeclarations').every(x => x.outcome === 'clean'));
   assert.equal((await f.request('/api/v1/analyses/planner-0')).status, 404);
+  // A planner diagnostic on the projected PascalCase path also locates its visual.
+  const native = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:data' }], sheets: [{ sheetId: 'sheet', visuals: [{ kpiVisual: { ...visual.kpiVisual, columnHierarchies: [] } }] }] };
+  const rn = await f.request(base, post({ importId: 'planner-native', bundle: bundle(native), bindings: [{ asset: 0, datasetBindings: { data: { kind: 'prepared-dataset', id: 'sales' } } }] }));
+  assert.equal(rn.status, 201, JSON.stringify(rn.body));
+  assert.deepEqual(rn.body.targets, [{ asset: 0, state: 'staged' }]);
+  assert.ok(rn.body.report.assets[0].findings.some(x => x.location === 'visual' && x.outcome === 'failed-closed' && x.sheet === 0 && x.visual === 0), JSON.stringify(rn.body.report.assets[0].findings));
+  assert.equal((await f.request('/api/v1/analyses/planner-native-0')).status, 404);
   assert.doesNotMatch(JSON.stringify(r.body.report), /urn:synthetic|Synthetic analysis/);
   const one = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:data' }], sheets: [{ sheetId: 'sheet', visuals: [visual] }] };
   const ok = await f.request(base, post({ importId: 'planner-ok', bundle: bundle(one), bindings: [{ asset: 0, datasetBindings: { data: { kind: 'prepared-dataset', id: 'sales' } } }] }));
