@@ -185,7 +185,12 @@ fails with `ROW_ACCESS_DENIED`.
 
 The server signs the claims into the grant and rechecks its integrity on use
 and renewal. Older nodes reject a registered session carrying claims during
-a rolling upgrade. Renewal carries the original tags forward. To change accounts,
+a rolling upgrade. The verifier rollout is staged so the upgrade itself is
+safe: a grant without claims keeps the legacy bare-digest verifier, which
+older nodes redeem and verify exactly as before (for tenant configuration
+both generations understand), while a grant carrying claims stores the
+signed format and cannot be redeemed by an older node.
+Renewal carries the original tags forward. To change accounts,
 the backend issues a new session. Frame redemption, reader controls and SDK
 mount options cannot override the claims.
 
