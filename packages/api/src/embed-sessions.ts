@@ -183,7 +183,14 @@ export class EmbedSessions {
       if (!match || !equal(digest(signedBootstrap(this.configured(), String(row.session_id), match[1]!, body)), match[2]!)) embedFailure('INVALID_EMBED_TOKEN', 401);
     }
     const grant = JSON.parse(body) as SessionGrant;
-    if (legacy && !grant.anonymous && (Object.keys(grant.tags).length || grant.request.SessionTags !== undefined)) embedFailure('INVALID_EMBED_TOKEN', 401);
+    const claimed = Object.keys(grant.tags).length > 0 || grant.request.SessionTags !== undefined;
+    // #397: a legacy row carries no HMAC, so its stored claims cannot be
+    // authenticated. Registered claimed grants are rejected outright (a
+    // pre-338 node would ignore the claims). Anonymous claimed grants are
+    // tolerated only while pending — redemption verifies the original
+    // bootstrap and upgrades the stored verifier (see redeem). Once
+    // redeemed, a legacy claimed grant must be reissued by the backend.
+    if (legacy && claimed && (!grant.anonymous || Number(row.redeemed))) embedFailure('INVALID_EMBED_TOKEN', 401);
     return grant;
   }
   private async context(g: SessionGrant): Promise<TenantContext> {
@@ -276,7 +283,12 @@ export class EmbedSessions {
       if (Number(row.redeemed)) embedFailure('EMBED_BOOTSTRAP_REPLAY', 401);
       if (Number(row.bootstrap_expires_at) <= this.clock()) embedFailure('EMBED_BOOTSTRAP_EXPIRED', 401);
       const credential = randomBytes(32).toString('base64url'), expiresAt = this.clock() + g.durationMinutes * 60000;
-      const consumed = await c.query('UPDATE h6_sessions SET redeemed = 1, credential_hash = ?, expires_at = ?, parent_origin = ?, channel_id = ? WHERE session_id = ? AND redeemed = 0 AND revoked = 0 RETURNING session_id', [credentialHash(credential, g, row), expiresAt, parentOrigin, channelId, id]);
+      // #397: the presented bootstrap was just verified against the stored
+      // body, so a legacy row's verifier is upgraded to the signed format in
+      // the same atomic consume — every later read then verifies the HMAC.
+      const consumed = /^[a-f0-9]{64}$/.test(String(row.bootstrap_hash))
+        ? await c.query('UPDATE h6_sessions SET redeemed = 1, credential_hash = ?, expires_at = ?, parent_origin = ?, channel_id = ?, bootstrap_hash = ? WHERE session_id = ? AND redeemed = 0 AND revoked = 0 RETURNING session_id', [credentialHash(credential, g, row), expiresAt, parentOrigin, channelId, `${nonce}:${digest(String(r.bootstrap))}`, id])
+        : await c.query('UPDATE h6_sessions SET redeemed = 1, credential_hash = ?, expires_at = ?, parent_origin = ?, channel_id = ? WHERE session_id = ? AND redeemed = 0 AND revoked = 0 RETURNING session_id', [credentialHash(credential, g, row), expiresAt, parentOrigin, channelId, id]);
       if (!consumed.length) embedFailure('EMBED_BOOTSTRAP_REPLAY', 401);
       return { credential, expiresAt, sessionId: id, experience: g.experience };
     });
@@ -343,6 +355,12 @@ export class EmbedSessions {
     if (row.tenant_id !== context.tenantId || row.namespace_id !== context.namespaceId || row.issuer_id !== context.userId) embedFailure('RESOURCE_NOT_FOUND', 404);
     if (Number(row.revoked)) embedFailure('EMBED_SESSION_REVOKED', 401);
     const grant = this.readGrant(row);
+    // #397: renewal signs the stored request into a new grant, so it must
+    // never carry forward claims that cannot be authenticated. readGrant
+    // already rejects registered and redeemed-anonymous claimed legacy
+    // grants; this also covers pending anonymous ones — the backend
+    // reissues those instead of renewing them.
+    if (/^[a-f0-9]{64}$/.test(String(row.bootstrap_hash)) && (Object.keys(grant.tags).length || grant.request.SessionTags !== undefined)) embedFailure('INVALID_EMBED_TOKEN', 401);
     const result = await this.issue(context, grant.request, grant.anonymous);
     try {
       await this.database.transaction(async c => {

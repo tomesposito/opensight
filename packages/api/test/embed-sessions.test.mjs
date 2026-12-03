@@ -206,3 +206,43 @@ test('#338 the signed grant rejects stored claim changes before redemption, use 
   await assert.rejects(f.redeem(pending), { code: 'INVALID_EMBED_TOKEN' });
   await assert.rejects(f.sessions.verify(renewed.sessionId, credential.credential), { code: 'INVALID_EMBED_TOKEN' });
 });
+
+test('#397 legacy anonymous claimed grants: pending upgrades at redemption, redeemed requires reissuance', async t => {
+  const f = await sessionFixture(t);
+  const body = request({ Namespace: 'virtual', AuthorizedResourceArns: [f.arn('dashboard', 'dashboard')], SessionTags: [{ Key: 'region', Value: 'east' }] });
+  const downgrade = issued => f.db.transaction(c => c.query('UPDATE h6_sessions SET bootstrap_hash = ? WHERE session_id = ?',
+    [digest(new URL(issued.EmbedUrl).hash.slice(11)), issued.sessionId]));
+
+  // A pending legacy grant is upgraded when its original bootstrap verifies:
+  // redemption succeeds, the stored verifier leaves the legacy format, and
+  // the session then verifies with its original claims.
+  const pending = await f.issue(body, true);
+  await downgrade(pending);
+  const active = await f.redeem(pending);
+  const [upgraded] = await f.db.transaction(c => c.query('SELECT bootstrap_hash FROM h6_sessions WHERE session_id = ?', [pending.sessionId]));
+  assert.match(String(upgraded.bootstrap_hash), /^[A-Za-z0-9_-]{43}:[a-f0-9]{64}$/);
+  assert.deepEqual((await f.sessions.verify(pending.sessionId, active.credential)).session.tags, { region: 'east' });
+  // After the upgrade the HMAC path guards the stored body.
+  await editStoredGrant(f, pending.sessionId, grant => { grant.tags.region = 'west'; });
+  await assert.rejects(f.sessions.verify(pending.sessionId, active.credential), { code: 'INVALID_EMBED_TOKEN' });
+
+  // A session redeemed under the legacy format (verifier downgraded after a
+  // pre-338 redemption) cannot be used or renewed with altered claims: the
+  // backend must reissue it.
+  const historical = await f.issue(body, true), spent = await f.redeem(historical);
+  await downgrade(historical);
+  await assert.rejects(f.sessions.verify(historical.sessionId, spent.credential), { code: 'INVALID_EMBED_TOKEN' });
+  await assert.rejects(f.sessions.renew(await f.context(), historical.sessionId), { code: 'INVALID_EMBED_TOKEN' });
+
+  // Renewal never signs a pending legacy grant's stored claims into a new
+  // grant either.
+  const unspent = await f.issue(body, true);
+  await downgrade(unspent);
+  await assert.rejects(f.sessions.renew(await f.context(), unspent.sessionId), { code: 'INVALID_EMBED_TOKEN' });
+
+  // Untagged legacy grants carry no claims to protect and keep working.
+  const plain = await f.issue(request({ Namespace: 'virtual', AuthorizedResourceArns: [f.arn('dashboard', 'dashboard')] }), true);
+  const plainActive = await f.redeem(plain);
+  await downgrade(plain);
+  assert.deepEqual((await f.sessions.verify(plain.sessionId, plainActive.credential)).session.tags, {});
+});
