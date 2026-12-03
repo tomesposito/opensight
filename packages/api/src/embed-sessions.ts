@@ -280,9 +280,15 @@ export class EmbedSessions {
       if (Number(row.redeemed)) embedFailure('EMBED_BOOTSTRAP_REPLAY', 401);
       if (Number(row.bootstrap_expires_at) <= this.clock()) embedFailure('EMBED_BOOTSTRAP_EXPIRED', 401);
       const config = (await this.configuration(c, grant)).config;
+      // #400: only the appearance-selected images travel in the shell. Every
+      // registered asset may be 64 KiB before base64 and fixed shells are
+      // served uncompressed under a 2 MiB envelope, so shipping the tenant's
+      // whole registry could make a valid branding policy fail to load; the
+      // frame consumes only the selected logo and favicon.
+      const selected = [config.appearance.logoAssetId, config.appearance.faviconAssetId].filter(id => id !== null);
       return { sessionId: id, surface: grant.surface, allowedDomains: grant.allowedDomains, appearance: config.appearance,
         ...(grant.experience.kind === 'full-app' ? { fullApp: { landingRoute: grant.experience.landingRoute } } : {}),
-        assets: Object.fromEntries([...this.policy.assets].filter(([, a]) => a.tenantId === grant.tenantId).map(([id, a]) => [id, a.dataUrl])) };
+        assets: Object.fromEntries(selected.flatMap(id => { const asset = this.policy.assets.get(id); return asset && asset.tenantId === grant.tenantId ? [[id, asset.dataUrl]] : []; })) };
     });
   }
   async redeem(id: string, raw: unknown) {
