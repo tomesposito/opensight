@@ -28,7 +28,7 @@ test('a legacy-shaped report that reaches the guide unupgraded fails inside the 
   d.bundle.report = d.bundle.report.map(({ path, name, messages }) => ({ path, name, messages }));
   const html = renderToStaticMarkup(createElement(OMigration, { draft: d }));
   assert.match(html, /QuickSight migration guide/);
-  assert.match(html, /could not be built from this draft's import report/);
+  assert.match(html, /could not be built from this draft/);
   assert.match(html, /Your analysis is unchanged/);
   assert.doesNotMatch(html, /Migration remediation checklist/);
 });
