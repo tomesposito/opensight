@@ -13,7 +13,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
-- Embed sessions without claims now keep the pre-#338 bare-digest bootstrap verifier, so during a rolling upgrade an older node can redeem a session a newer node issued (and the reverse already worked); sessions carrying claims keep the signed verifier format and stay unusable on older nodes (#398).
+- Embed sessions without claims now keep the pre-#338 bare-digest bootstrap verifier, so during a rolling upgrade an older node can redeem a session a newer node issued (and the reverse already worked). Sessions carrying claims keep the signed verifier format, so an older node cannot redeem them, and a registered session carrying claims (including an explicitly empty SessionTags) keeps its salted credential hash, so its credential stays unusable on older nodes too (#398).
 
 - A migrated analysis now reopens in the embedded editor through its verified dataset binding: the editor validates the definition's single declaration against the server-resolved binding instead of demanding the literal `opensight:dataset:` ARN, so an imported single-dataset analysis opens and saves again while its source ARN is preserved for round-trip export (#396).
 

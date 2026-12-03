@@ -84,10 +84,17 @@ function signedBootstrap(key: EmbedKey, id: string, nonce: string, grantBody: st
   const signature = createHmac('sha256', key.secret).update(`OpenSight:embed:v2:${payload}:${digest(grantBody)}`).digest('base64url');
   return `${payload}.${signature}`;
 }
+/** The one claimed predicate (#338/#397/#398): a grant carries claims when
+ * its tag map is non-empty OR SessionTags was present in the request — an
+ * explicitly empty SessionTags still counts, so issuance, grant reads,
+ * renewal and credential hashing never disagree about a grant's class. */
+function claimedGrant(grant: SessionGrant): boolean {
+  return Object.keys(grant.tags).length > 0 || grant.request.SessionTags !== undefined;
+}
 function credentialHash(credential: string, grant: SessionGrant, row: SqlRow): string {
   // A pre-338 node checks only digest(credential) and would ignore registered
   // claims. Its credential check must fail even after a newer node redeems.
-  if (!grant.anonymous && Object.keys(grant.tags).length) return digest(`OpenSight:embed:claims:${row.bootstrap_hash}:${credential}`);
+  if (!grant.anonymous && claimedGrant(grant)) return digest(`OpenSight:embed:claims:${row.bootstrap_hash}:${credential}`);
   return digest(credential);
 }
 export function resourceArn(namespaceId: string, kind: string, id: string): string { return `urn:opensight:${namespaceId}:${kind}/${id}`; }
@@ -187,7 +194,7 @@ export class EmbedSessions {
     // cannot be authenticated either — fail with the reissuance error, not
     // a type error. Authentic legacy grants always carry both fields.
     if (legacy && (grant.tags === null || typeof grant.tags !== 'object' || grant.request === null || typeof grant.request !== 'object')) embedFailure('INVALID_EMBED_TOKEN', 401);
-    const claimed = Object.keys(grant.tags).length > 0 || grant.request.SessionTags !== undefined;
+    const claimed = claimedGrant(grant);
     // #397: a legacy row carries no HMAC, so its stored claims cannot be
     // authenticated. Registered claimed grants are rejected outright (a
     // pre-338 node would ignore the claims). Anonymous claimed grants are
@@ -256,8 +263,7 @@ export class EmbedSessions {
     // the bare digest — see credentialHash). A claimed grant keeps the
     // signed nonce format: older nodes must reject it, never redeem it
     // while ignoring the claims. The claimed predicate matches readGrant.
-    const claimed = Object.keys(snapshot.tags).length > 0 || snapshot.request.SessionTags !== undefined;
-    const verifier = claimed ? `${nonce}:${digest(bootstrap)}` : digest(bootstrap), bootstrapExpiresAt = this.clock() + 300000;
+    const verifier = claimedGrant(snapshot) ? `${nonce}:${digest(bootstrap)}` : digest(bootstrap), bootstrapExpiresAt = this.clock() + 300000;
     await this.database.transaction(async c => {
       const row = { session_id: id, key_id: key.id, revoked: 0, grant_body: grantBody, bootstrap_hash: verifier };
       await this.check(c, row);
@@ -371,7 +377,7 @@ export class EmbedSessions {
     // already rejects registered and redeemed-anonymous claimed legacy
     // grants; this also covers pending anonymous ones — the backend
     // reissues those instead of renewing them.
-    if (/^[a-f0-9]{64}$/.test(String(row.bootstrap_hash)) && (Object.keys(grant.tags).length || grant.request.SessionTags !== undefined)) embedFailure('INVALID_EMBED_TOKEN', 401);
+    if (/^[a-f0-9]{64}$/.test(String(row.bootstrap_hash)) && claimedGrant(grant)) embedFailure('INVALID_EMBED_TOKEN', 401);
     const result = await this.issue(context, grant.request, grant.anonymous);
     try {
       await this.database.transaction(async c => {

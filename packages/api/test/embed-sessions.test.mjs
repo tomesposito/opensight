@@ -280,11 +280,16 @@ test('#398 untagged issuance keeps the pre-338 verifier so older nodes redeem it
   }
 
   // Claimed grants keep the signed nonce format at issuance: a pre-338
-  // redeemer's bare-digest comparison fails, and after a new node redeems,
-  // its bare credential comparison fails too — for anonymous tag claims as
-  // well as registered ones.
+  // redeemer's bare-digest comparison fails for anonymous tag claims as
+  // well as registered ones. After a new node redeems a registered claimed
+  // grant, the pre-338 bare credential comparison fails too (anonymous
+  // credentials stay bare by the #338 design: pre-338 nodes understood
+  // anonymous session tags, and their redemption is already blocked above).
+  // An explicitly empty SessionTags is still a claimed grant (#398 review):
+  // every check uses the same predicate, so its credential is salted too.
   for (const [issued, anonymous] of [
     [await f.issue(request({ SessionTags: [{ Key: 'account', Value: 'north' }] })), false],
+    [await f.issue(request({ SessionTags: [] })), false],
     [await f.issue(request({ Namespace: 'virtual', AuthorizedResourceArns: [f.arn('dashboard', 'dashboard')], SessionTags: [{ Key: 'region', Value: 'east' }] }), true), true],
   ]) {
     assert.match(String((await stored(issued.sessionId)).bootstrap_hash), /^[A-Za-z0-9_-]{43}:[a-f0-9]{64}$/);
