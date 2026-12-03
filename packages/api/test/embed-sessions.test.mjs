@@ -231,8 +231,16 @@ test('#397 legacy anonymous claimed grants: pending upgrades at redemption, rede
   // backend must reissue it.
   const historical = await f.issue(body, true), spent = await f.redeem(historical);
   await downgrade(historical);
+  await editStoredGrant(f, historical.sessionId, grant => {
+    grant.tags.region = 'west';
+    grant.request.SessionTags[0].Value = 'west';
+  });
   await assert.rejects(f.sessions.verify(historical.sessionId, spent.credential), { code: 'INVALID_EMBED_TOKEN' });
   await assert.rejects(f.sessions.renew(await f.context(), historical.sessionId), { code: 'INVALID_EMBED_TOKEN' });
+  // A malformed claims field on a legacy row is also a reissuance failure,
+  // not a type error.
+  await editStoredGrant(f, historical.sessionId, grant => { grant.tags = null; });
+  await assert.rejects(f.sessions.verify(historical.sessionId, spent.credential), { code: 'INVALID_EMBED_TOKEN' });
 
   // Renewal never signs a pending legacy grant's stored claims into a new
   // grant either.

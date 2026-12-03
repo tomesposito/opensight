@@ -183,6 +183,10 @@ export class EmbedSessions {
       if (!match || !equal(digest(signedBootstrap(this.configured(), String(row.session_id), match[1]!, body)), match[2]!)) embedFailure('INVALID_EMBED_TOKEN', 401);
     }
     const grant = JSON.parse(body) as SessionGrant;
+    // A legacy body whose claims fields are not even shaped like a grant
+    // cannot be authenticated either — fail with the reissuance error, not
+    // a type error. Authentic legacy grants always carry both fields.
+    if (legacy && (grant.tags === null || typeof grant.tags !== 'object' || grant.request === null || typeof grant.request !== 'object')) embedFailure('INVALID_EMBED_TOKEN', 401);
     const claimed = Object.keys(grant.tags).length > 0 || grant.request.SessionTags !== undefined;
     // #397: a legacy row carries no HMAC, so its stored claims cannot be
     // authenticated. Registered claimed grants are rejected outright (a
