@@ -250,7 +250,14 @@ export class EmbedSessions {
     await this.authorize(await this.context(snapshot), snapshot);
     const id = randomBytes(24).toString('base64url'), nonce = randomBytes(32).toString('base64url'), key = this.configured();
     const grantBody = JSON.stringify(snapshot), bootstrap = signedBootstrap(key, id, nonce, grantBody);
-    const verifier = `${nonce}:${digest(bootstrap)}`, bootstrapExpiresAt = this.clock() + 300000;
+    // #398 staged verifier rollout: a pre-338 redeemer compares the stored
+    // verifier with a bare digest, so an unclaimed grant keeps that format
+    // and redeems on either node generation (its credential hash is already
+    // the bare digest — see credentialHash). A claimed grant keeps the
+    // signed nonce format: older nodes must reject it, never redeem it
+    // while ignoring the claims. The claimed predicate matches readGrant.
+    const claimed = Object.keys(snapshot.tags).length > 0 || snapshot.request.SessionTags !== undefined;
+    const verifier = claimed ? `${nonce}:${digest(bootstrap)}` : digest(bootstrap), bootstrapExpiresAt = this.clock() + 300000;
     await this.database.transaction(async c => {
       const row = { session_id: id, key_id: key.id, revoked: 0, grant_body: grantBody, bootstrap_hash: verifier };
       await this.check(c, row);
