@@ -5,13 +5,13 @@ import { HostedEmbedding, initializeEmbedding, embeddingPolicy, defaultEmbedConf
 import { EmbedSessions, resourceArn } from '../dist/embed-sessions.js';
 export const parentOrigin = 'https://product.example';
 export const request = (extra = {}) => ({ ExperienceConfiguration: { Dashboard: { InitialDashboardId: 'dashboard' } }, ...extra });
-export async function sessionFixture(t, authorize = async () => {}) {
+export async function sessionFixture(t, authorize = async () => {}, policyAssets = []) {
   const f = await authFixture(t), metadata = new TenantMetadata(f.db, f.db);
   const identity = await f.auth.verify((await f.login()).token);
   const context = () => metadata.authenticate(null, async () => identity);
   await initializeEmbedding(f.db);
   const policyInput = { origins: [{ id: 'canonical', origin: f.config.origin }], tenants: [{ tenantId: f.tenant.tenantId,
-    allowedParentOrigins: [parentOrigin, 'https://second.example', 'https://third.example', 'https://fourth.example'], embedOriginIds: ['canonical'], maxSessionSeconds: 36000 }], assets: [] };
+    allowedParentOrigins: [parentOrigin, 'https://second.example', 'https://third.example', 'https://fourth.example'], embedOriginIds: ['canonical'], maxSessionSeconds: 36000 }], assets: policyAssets.map(a => ({ tenantId: f.tenant.tenantId, ...a })) };
   const policy = embeddingPolicy({ OPENSIGHT_EMBEDDING_POLICY: JSON.stringify(policyInput) }, f.config.origin);
   const embedding = new HostedEmbedding(f.db, metadata, policy), config = { ...defaultEmbedConfig(), enabled: true, allowedParentOrigins: [parentOrigin], embedOriginId: 'canonical', maxSessionSeconds: 36000 };
   config.features.anonymous = true; config.features.authoring = true;

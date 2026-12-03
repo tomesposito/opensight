@@ -1,7 +1,61 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { deflateSync, gunzipSync } from 'node:zlib';
 import { sessionFixture, request, parentOrigin } from './embed-session-helpers.mjs';
+import { httpStack } from './embed-http-helpers.mjs';
+import { dispatchRuntimeRequest } from '../dist/runtime-http-bridge.js';
+
+function pngChunk(type, bytes) {
+  const b = Buffer.alloc(bytes.length + 12); b.writeUInt32BE(bytes.length); b.write(type, 4); bytes.copy(b, 8);
+  let n = 0xffffffff;
+  for (const byte of b.subarray(4, -4)) { n ^= byte; for (let i = 0; i < 8; i++) n = (n >>> 1) ^ (n & 1 ? 0xedb88320 : 0); }
+  b.writeUInt32BE((n ^ 0xffffffff) >>> 0, b.length - 4); return b;
+}
+/** A near-maximum supported PNG: 512x29 RGBA of incompressible pixels, just
+ * under the 64 KiB validatedPng ceiling. */
+function largePng() {
+  const width = 512, height = 29, stride = width * 4 + 1, pixels = randomBytes(stride * height);
+  for (let i = 0; i < pixels.length; i += stride) pixels[i] = 0;
+  const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 6;
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), pngChunk('IHDR', header), pngChunk('IDAT', deflateSync(pixels)), pngChunk('IEND', Buffer.alloc(0))]).toString('base64');
+}
+
+test('#400 shell ships only the appearance-selected branding assets and fits the 2 MiB envelope', async t => {
+  const assets = [{ id: 'logo', kind: 'logo', pngBase64: largePng() }, { id: 'favicon', kind: 'favicon', pngBase64: largePng() },
+    ...Array.from({ length: 30 }, (_, i) => ({ id: `asset-${i}`, kind: i % 2 ? 'favicon' : 'logo', pngBase64: largePng() }))];
+  const f = await sessionFixture(t, async () => {}, assets);
+  // The premise: the tenant's whole registry cannot fit the fixed envelope.
+  const registryBytes = [...f.policy.assets.values()].reduce((sum, a) => sum + a.dataUrl.length, 0);
+  assert.ok(registryBytes > 2 * 1024 * 1024, `registry is ${registryBytes} chars`);
+  // No selection: no assets travel.
+  const unbranded = await f.issue();
+  assert.deepEqual((await f.sessions.shell(unbranded.sessionId)).assets, {});
+  // Select the logo and favicon; the other 30 registered images stay behind.
+  const config = { ...f.config, appearance: { ...f.config.appearance, logoAssetId: 'logo', faviconAssetId: 'favicon' } };
+  await f.embedding.put(await f.context(), config, 1);
+  const issued = await f.issue(), shell = await f.sessions.shell(issued.sessionId);
+  assert.deepEqual(Object.keys(shell.assets).sort(), ['favicon', 'logo']);
+  assert.equal(shell.assets.logo, f.policy.assets.get('logo').dataUrl);
+  assert.equal(shell.assets.favicon, f.policy.assets.get('favicon').dataUrl);
+  assert.ok(JSON.stringify(shell).length < 2 * 1024 * 1024, `shell is ${JSON.stringify(shell).length} chars`);
+  // The complete fixed shell — template, headers and both largest supported
+  // selected assets — must fit the runtime's serialized envelope. The
+  // uncompressed template alone leaves ~13 KB of the bridge's wire bound,
+  // so the route gzips when accepted; assert the real dispatched response.
+  const { server } = await httpStack(t, f);
+  const response = await dispatchRuntimeRequest(server, { method: 'GET', path: `/embed/sessions/${issued.sessionId}`,
+    headers: { host: new URL(f.hostedConfig.origin).host, 'accept-encoding': 'gzip' }, body: Buffer.alloc(0), peer: '127.0.0.1', requestTime: Date.now() }, new AbortController().signal);
+  assert.equal(response.statusCode, 200); assert.equal(response.headers['content-encoding'], 'gzip');
+  assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 2 * 1024 * 1024, 'fixed shell must fit the serialized envelope');
+  const html = gunzipSync(Buffer.from(response.body, 'base64')).toString();
+  assert.ok(html.includes(f.policy.assets.get('logo').dataUrl)); assert.ok(html.includes(f.policy.assets.get('favicon').dataUrl));
+  assert.ok(!html.includes(f.policy.assets.get('asset-0').dataUrl));
+  // Weighted gzip tokens count too; an explicit gzip;q=0 does not.
+  const weighted = await dispatchRuntimeRequest(server, { method: 'GET', path: `/embed/sessions/${issued.sessionId}`,
+    headers: { host: new URL(f.hostedConfig.origin).host, 'accept-encoding': 'br, gzip;q=1' }, body: Buffer.alloc(0), peer: '127.0.0.1', requestTime: Date.now() }, new AbortController().signal);
+  assert.equal(weighted.statusCode, 200); assert.equal(weighted.headers['content-encoding'], 'gzip');
+});
 import { EmbedSessions, activateEmbedKey } from '../dist/embed-sessions.js';
 import { SqliteMetadataDatabase } from '../dist/metadata-db.js';
 import { digest } from '../dist/auth-crypto.js';
