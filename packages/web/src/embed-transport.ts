@@ -16,7 +16,7 @@ export interface EmbedTransport {
 /** No storage, cookies, URL credentials, or credential-bearing parent messages. */
 export function startEmbedTransport(shell: EmbedShell, bootstrapValue: string, changed: (state: SessionState) => void,
   connected: (transport: EmbedTransport) => Promise<void>, view: Window = window, fetcher: typeof fetch = fetch): EmbedTransport {
-  if (shell.idleReconnect && !shell.fullApp) return startOnDemandEmbed(shell, bootstrapValue, changed, connected, view, fetcher);
+  if (shell.idleReconnect) return startOnDemandEmbed(shell, bootstrapValue, changed, connected, view, fetcher);
   let bootstrap = bootstrapValue, credential = '', expiresAt = 0, deadline = 0;
   let destroyed = false, terminal = false, displayed = false;
   let pendingStatus: Promise<void> | undefined;

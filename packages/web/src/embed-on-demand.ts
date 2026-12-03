@@ -109,9 +109,39 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
   const visibility = () => { if (view.document.visibilityState === 'hidden') hide(); else if (credential) valid(); };
   const resumed = () => { if (credential) valid(); };
   const input = (event: Event) => { if (state === 'ready' && !valid()) { event.preventDefault(); event.stopImmediatePropagation(); } };
+  /** Full-app requests share the display lease: no lease, no network; a completed authority response renews conservatively from request start. */
+  const app = async (path: string, init: RequestInit = {}): Promise<Response> => {
+    if (!/^\/(?:api\/[A-Za-z0-9_\/-]+|analysis\/[A-Za-z0-9_-]+|route|session)$/.test(path) || path.includes('//')) throw new Error('EMBED_SCOPE_DENIED');
+    if (!valid()) throw new Error('EMBED_UNAVAILABLE');
+    const current = generation, started = Date.now(), controller = new AbortController(); controllers.add(controller);
+    const timeout = view.setTimeout(() => controller.abort(), 30000);
+    try {
+      const headers = new Headers(init.headers); headers.set('Authorization', `Embed ${credential}`);
+      const response = await fetcher(`/api/embed/sessions/${shell.sessionId}/app${path}`, { ...init, headers, credentials: 'omit', cache: 'no-store', redirect: 'error', signal: init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal });
+      if (current !== generation || destroyed || terminal || controller.signal.aborted) throw new Error('EMBED_UNAVAILABLE');
+      if (!response.ok) {
+        const body = await response.clone().json().catch(() => ({})) as { errorCode?: string };
+        // Only named terminal authority errors end the session; other failures (e.g. a save conflict) return untouched so callers keep their named errors.
+        if (['EMBED_SESSION_EXPIRED', 'EMBED_BOOTSTRAP_EXPIRED', 'EMBED_SESSION_REVOKED', 'EMBED_KEY_REVOKED', 'INVALID_EMBED_TOKEN', 'AUTHORIZATION_REVISED', 'TENANT_UNAVAILABLE', 'EMBED_SUBJECT_UNRESOLVED'].includes(body.errorCode ?? '')) failure(body.errorCode, response.status);
+        return response;
+      }
+      renew(started);
+      if (response.status === 202) {
+        if (!Number.isSafeInteger(shell.resultMaxBytes) || shell.resultMaxBytes! < 1 || shell.resultMaxBytes! > 2147483647) throw new Error('EMBED_UNAVAILABLE');
+        const body = await assembleResult(await response.json(), shell.resultMaxBytes!, resultPath => call(resultPath), () => { if (current !== generation || !valid()) throw new Error('EMBED_UNAVAILABLE'); });
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return response;
+    } catch (error) {
+      if (error instanceof Error && error.message === 'EMBED_UNAVAILABLE') throw error;
+      if (current === generation && !destroyed && !terminal) hide('unavailable');
+      throw new Error('EMBED_UNAVAILABLE');
+    } finally { view.clearTimeout(timeout); controllers.delete(controller); }
+  };
   const transport: EmbedTransport = {
     events: channel,
     connect,
+    ...(shell.fullApp ? { app } : {}),
     async request<T>(action: 'content' | 'question' | 'analysis' | 'save', body?: unknown) { if (!valid()) throw new Error('EMBED_UNAVAILABLE'); return call<T>(action, body); },
     ready() { if (valid()) { state = 'ready'; changed(state); channel.status('ready'); if (frame === undefined) frame = view.requestAnimationFrame(guard); } },
     saved() { if (valid()) finish('saved'); },
