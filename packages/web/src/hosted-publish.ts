@@ -23,7 +23,9 @@ export function hostedAnalysisInput(draft: AuthorDraft): HostedAnalysisInput {
   const hb = draft.bundle?.hostedBinding;
   const native = declarations.length === 1 && declarations[0]!.dataSetArn === `opensight:dataset:${draft.dataset.id}`;
   const migrated = declarations.length === 1 && !!hb && hb.identifier === declarations[0]!.identifier && hb.dataSetArn === declarations[0]!.dataSetArn && hb.datasetId === draft.dataset.id;
-  if (!native && !migrated) throw new Error('UNRESOLVED_BINDING: Reconnect the analysis to its hosted dataset before saving.');
+  // Present binding metadata must be consistent even when the native ARN
+  // would pass on its own; contradictory metadata is never authority.
+  if ((hb && !migrated) || (!native && !migrated)) throw new Error('UNRESOLVED_BINDING: Reconnect the analysis to its hosted dataset before saving.');
   return { name: draft.title, definition, datasetBindings: { [declarations[0]!.identifier]: { kind: 'prepared-dataset', id: draft.dataset.id } } };
 }
 

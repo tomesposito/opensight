@@ -1418,8 +1418,13 @@ export function validateDraft(value: unknown): asserts value is AuthorDraft {
       const members = (b.original as QsBundle).members, resource = members[0]?.resource;
       const declaration = resource?.resourceType === 'analysis' && resource.definition.dataSetIdentifierDeclarations.length === 1 ? resource.definition.dataSetIdentifierDeclarations[0]! : undefined;
       const native = declaration?.dataSetArn === `opensight:dataset:${dataset.id}`;
-      const migrated = !!hb && !!declaration && hb.identifier === declaration.identifier && hb.dataSetArn === declaration.dataSetArn && hb.datasetId === dataset.id;
-      if (members.length !== 1 || resource?.resourceType !== 'analysis' || !declaration || (!native && !migrated)) return fail();
+      // When binding metadata is present it must be fully consistent with the
+      // declaration and the dataset — a native ARN never excuses a
+      // contradictory hostedBinding.
+      const bound = !!declaration && (hb
+        ? hb.identifier === declaration.identifier && hb.dataSetArn === declaration.dataSetArn && hb.datasetId === dataset.id
+        : native);
+      if (members.length !== 1 || resource?.resourceType !== 'analysis' || !declaration || !bound) return fail();
     } else if (hb !== undefined) return fail();
     if (!summary.memberCount || (b.primaryPath && !summary.members.some(m => m.path === b.primaryPath && (m.resourceType === 'analysis' || m.resourceType === 'dashboard'))) || !b.report.every(r => isObject(r) && typeof r.path === 'string' && typeof r.name === 'string' && Array.isArray(r.messages) && r.messages.every(m => typeof m === 'string')) || !b.calculations.every(c => isObject(c) && typeof c.name === 'string' && typeof c.expression === 'string' && (c.role === 'measure' || c.role === 'dimension'))) return fail();
   }

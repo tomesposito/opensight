@@ -131,6 +131,26 @@ test('full-app reopens a migrated analysis through its verified binding and save
   assert.deepEqual(saved.datasetBindings, { sales_data: { kind: 'prepared-dataset', id: 'prepared-9' } });
   // The source ARN survives the save for round-trip export; no second local declaration appears.
   assert.deepEqual(saved.definition.dataSetIdentifierDeclarations, [{ identifier: 'sales_data', dataSetArn: sourceArn }]);
+  // An unchanged migrated visual keeps its original wells on save: the verified
+  // binding is not a remap, so aggregation and field IDs are not regenerated.
+  const measure = { numericalMeasureField: { fieldId: 'metric-1', column: { dataSetIdentifier: 'sales_data', columnName: 'amount' }, aggregationFunction: { simpleNumericalAggregation: 'AVG' } } };
+  const chart = { id: 'charted', name: 'Charted', version: 1,
+    definition: { dataSetIdentifierDeclarations: [{ identifier: 'sales_data', dataSetArn: sourceArn }],
+      sheets: [{ sheetId: 's1', name: 'Sheet 1', visuals: [{ barChartVisual: { visualId: 'v1', fieldWells: { barChartAggregatedFieldWells: { category: [{ numericalDimensionField: { fieldId: 'f1', column: { dataSetIdentifier: 'sales_data', columnName: 'amount' } } }], values: [measure] } } } }] }] },
+    datasetBindings: { sales_data: { kind: 'prepared-dataset', id: 'prepared-9' } },
+    schemas: { sales_data: { columns } } };
+  const savedChart = hostedAnalysisInput(embeddedAnalysisDraft(chart));
+  const wells = savedChart.definition.sheets[0].visuals[0].barChartVisual.fieldWells.barChartAggregatedFieldWells;
+  assert.equal(wells.values[0].numericalMeasureField.fieldId, 'metric-1');
+  assert.equal(wells.values[0].numericalMeasureField.aggregationFunction.simpleNumericalAggregation, 'AVG');
+  // A native declaration and the server binding must agree at reopen.
+  assert.throws(() => embeddedAnalysisDraft({ ...chart, definition: { ...chart.definition, dataSetIdentifierDeclarations: [{ identifier: 'sales_data', dataSetArn: 'opensight:dataset:dataset-a' }] } }), /UNRESOLVED_BINDING/);
+  // Contradictory binding metadata fails even beside a matching native ARN.
+  const nativeDraft = { ...emptyDraft(), title: 'Native', dataset: { id: 'prepared', name: 'Prepared', columns } };
+  const nativeOpened = embeddedAnalysisDraft({ id: 'saved', name: 'Native', version: 1, ...hostedAnalysisInput(nativeDraft), schemas: { sales_data: { columns } } });
+  const contradictory = structuredClone(nativeOpened); contradictory.bundle.hostedBinding.datasetId = 'other';
+  assert.throws(() => validateDraft(contradictory));
+  assert.throws(() => hostedAnalysisInput(contradictory));
   // Fail closed: a dataset id that does not match the verified binding, a forged
   // binding ARN, and a binding whose identifier disagrees with the declaration.
   assert.throws(() => validateDraft({ ...structuredClone(opened), dataset: { ...opened.dataset, id: 'foreign' } }));
