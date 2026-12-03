@@ -22,7 +22,7 @@ import { controlError, validateControls, type AuthorControl } from './controls.j
 import { parameterError, parameterValueError, validateAuthorParameters, serializeParameter } from './parameters.js';
 import type { AuthorParameter, ParameterValue } from './parameters.js';
 import type { BundleAnalysis, BundleColumnField, BundleDimensionField, BundleMeasureField, BundleVisual, BundleVisualBody } from '@opensight/bundle-parser';
-import { summarizeQsBundle } from '@opensight/bundle-parser/browser';
+import { migrationCoverage, safeConstruct, summarizeQsBundle } from '@opensight/bundle-parser/browser';
 import type { QsBundle } from '@opensight/bundle-parser';
 import type { PrepColumn } from '@opensight/bundle-parser/prep';
 import { normalizeVisual, tooltipDetailKinds } from './compiler.js';
@@ -1383,6 +1383,36 @@ export function analysisSettingsError(settings: { title: string; description: st
   if (!analysisDescriptionValid(settings.description)) return 'Use a description of at most 4,000 characters without null characters.';
   if (settings.theme !== undefined && !themeValid(settings.theme)) return 'Choose a supported analysis theme.';
 }
+function reportFindingValid(f: unknown): boolean {
+  if (!isObject(f) || !onlyKeys(f, ['kind', 'construct', 'location', 'sheet', 'visual', 'item', 'outcome', 'code'])) return false;
+  // Canonical findings (migrationFinding) always carry a safe construct, a
+  // kind derived from it, and a code — check the actual types, never coerced.
+  if (typeof f.construct !== 'string' || !f.construct || safeConstruct(f.construct) !== f.construct) return false;
+  if (typeof f.location !== 'string' || !['asset', 'visual', 'field-well'].includes(f.location) || f.kind !== `${f.location}:${f.construct}`) return false;
+  if (typeof f.outcome !== 'string' || !['clean', 'converted-differently', 'failed-closed'].includes(f.outcome)) return false;
+  if (typeof f.code !== 'string' || !['CONVERTED', 'DELIBERATE_PROJECTION', 'UNSUPPORTED_RETAINED', 'REMAP_REQUIRED'].includes(f.code)) return false;
+  if (!Number.isSafeInteger(f.item) || (f.item as number) < 0) return false;
+  if (f.sheet !== undefined && (!Number.isSafeInteger(f.sheet) || (f.sheet as number) < 0)) return false;
+  if (f.visual !== undefined && (!Number.isSafeInteger(f.visual) || (f.visual as number) < 0)) return false;
+  return true;
+}
+/** A bundle report entry is either the pre-#334 legacy shape (path/name/messages
+ * only — upgraded at load, #402) or a current ImportResult whose findings and
+ * coverage must be internally consistent and match the retained member. */
+function classifyReportEntry(r: unknown, member: { path: string; name: string; resourceType: string }, index: number): 'legacy' | 'current' | undefined {
+  if (!isObject(r) || !onlyKeys(r, ['path', 'name', 'messages', 'asset', 'resourceType', 'findings', 'coverage'])) return undefined;
+  if (r.path !== member.path || r.name !== member.name || !Array.isArray(r.messages) || !r.messages.every(m => typeof m === 'string')) return undefined;
+  if (!['asset', 'resourceType', 'findings', 'coverage'].some(k => k in r)) return 'legacy';
+  if (!Number.isSafeInteger(r.asset) || r.asset !== index || r.resourceType !== member.resourceType || !Array.isArray(r.findings) || !r.findings.every(reportFindingValid)) return undefined;
+  if (!isObject(r.coverage) || !onlyKeys(r.coverage, ['total', 'clean', 'convertedDifferently', 'failedClosed'])) return undefined;
+  const expected = migrationCoverage(r.findings as ImportResult['findings']), cov = r.coverage;
+  if (cov.total !== expected.total) return undefined;
+  for (const bucket of ['clean', 'convertedDifferently', 'failedClosed'] as const) {
+    const b = cov[bucket];
+    if (!isObject(b) || !onlyKeys(b, ['count', 'share']) || b.count !== expected[bucket].count || b.share !== expected[bucket].share) return undefined;
+  }
+  return 'current';
+}
 /** localStorage is untrusted: validate every identity, field, layout and display option. */
 export function validateDraft(value: unknown): asserts value is AuthorDraft {
   const fail = (): never => { throw new Error('Invalid or unsupported author draft.'); };
@@ -1426,7 +1456,10 @@ export function validateDraft(value: unknown): asserts value is AuthorDraft {
         : native);
       if (members.length !== 1 || resource?.resourceType !== 'analysis' || !declaration || !bound) return fail();
     } else if (hb !== undefined) return fail();
-    if (!summary.memberCount || (b.primaryPath && !summary.members.some(m => m.path === b.primaryPath && (m.resourceType === 'analysis' || m.resourceType === 'dashboard'))) || !b.report.every(r => isObject(r) && typeof r.path === 'string' && typeof r.name === 'string' && Array.isArray(r.messages) && r.messages.every(m => typeof m === 'string')) || !b.calculations.every(c => isObject(c) && typeof c.name === 'string' && typeof c.expression === 'string' && (c.role === 'measure' || c.role === 'dimension'))) return fail();
+    if (!summary.memberCount || b.report.length !== summary.memberCount || (b.primaryPath && !summary.members.some(m => m.path === b.primaryPath && (m.resourceType === 'analysis' || m.resourceType === 'dashboard'))) || !b.calculations.every(c => isObject(c) && typeof c.name === 'string' && typeof c.expression === 'string' && (c.role === 'measure' || c.role === 'dimension'))) return fail();
+    // Legacy entries are accepted here and rebuilt by upgradeLegacyReport on
+    // the load path (bundle-authoring.ts); validation itself never mutates.
+    for (const [i, r] of b.report.entries()) if (!classifyReportEntry(r, summary.members[i]!, i)) return fail();
   }
   // Retain calculations after removal without treating sample columns as active
   // fields (including name collisions with prepared-data calculations).

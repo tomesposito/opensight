@@ -5,8 +5,8 @@ import { create } from 'react-test-renderer';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { OMigration } from '../build/test/OMigration.js';
 import { OEntry } from '../build/test/OEntry.js';
-import { emptyDraft } from '../build/test/authoring.js';
-import { importBundle } from '../build/test/bundle-authoring.js';
+import { emptyDraft, parseDraft } from '../build/test/authoring.js';
+import { importBundle, upgradeLegacyReport } from '../build/test/bundle-authoring.js';
 const draft = () => importBundle({ members: [{ path: 'analysis/source.json', resource: { resourceType: 'analysis', analysisId: 'source', name: 'Synthetic', definition: {
   dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:data' }], sheets: [{ sheetId: 's', visuals: [{ insightVisual: { visualId: 'v', insightConfiguration: { computations: [{ anomaly: { computationId: 'a' } }] } } }] }] } } }] });
 test('D-97 in-product Ask O offers commands and fingerprinted proposals without applying an authoring change', async () => {
@@ -22,6 +22,23 @@ test('D-97 in-product Ask O offers commands and fingerprinted proposals without 
   assert.equal(tree.root.findAllByType('button').length, 0, 'guidance has no apply control');
   assert.deepEqual(d, before); assert.deepEqual(actions, []);
   await act(async () => tree.unmount());
+});
+test('a legacy-shaped report that reaches the guide unupgraded fails inside the guide, not the render (#402)', () => {
+  const d = draft();
+  d.bundle.report = d.bundle.report.map(({ path, name, messages }) => ({ path, name, messages }));
+  const html = renderToStaticMarkup(createElement(OMigration, { draft: d }));
+  assert.match(html, /QuickSight migration guide/);
+  assert.match(html, /could not be built from this draft/);
+  assert.match(html, /Your analysis is unchanged/);
+  assert.doesNotMatch(html, /Migration remediation checklist/);
+});
+test('a legacy draft upgraded at load renders the remediation checklist (#402)', () => {
+  const legacy = JSON.parse(JSON.stringify(draft()));
+  legacy.bundle.report = legacy.bundle.report.map(({ path, name, messages }) => ({ path, name, messages }));
+  const html = renderToStaticMarkup(createElement(OMigration, { draft: upgradeLegacyReport(parseDraft(JSON.stringify(legacy))) }));
+  assert.match(html, /Migration remediation checklist/);
+  assert.match(html, /visual:anomaly/);
+  assert.doesNotMatch(html, /could not be built/);
 });
 test('D-97 pre-import guidance is available without a dataset or hosted AI provider', () => {
   const html = renderToStaticMarkup(createElement(OMigration, { draft: emptyDraft() }));

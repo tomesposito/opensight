@@ -1,4 +1,5 @@
 import { DRAFT_KEY, parseDraft, validateDraft, type AuthorDraft } from './authoring.js';
+import { upgradeLegacyReport } from './bundle-authoring.js';
 import type { Access } from './access.js';
 
 export const DRAFTS_KEY = 'opensight.author.drafts.v1';
@@ -45,7 +46,7 @@ export function createDraftStore(storage: DraftStorage, access: Access) {
       if (legacy === null) return { version: 1, activeId: null, entries: [] };
       if (legacy.length > MAX_DRAFT_CHARS) throw invalid();
       let draft: AuthorDraft;
-      try { draft = parseDraft(legacy); } catch { throw invalid(); }
+      try { draft = upgradeLegacyReport(parseDraft(legacy)); } catch { throw invalid(); }
       return { version: 1, activeId: 'legacy', entries: [{ id: 'legacy', updatedAt: new Date(0).toISOString(), draft }] };
     }
     if (saved.length > MAX_DRAFT_CHARS) throw invalid();
@@ -72,7 +73,7 @@ export function createDraftStore(storage: DraftStorage, access: Access) {
     return found;
   };
   const checked = (e: Entry): AuthorDraft => {
-    try { const draft = parseDraft(JSON.stringify(e.draft)); return draft; }
+    try { return upgradeLegacyReport(parseDraft(JSON.stringify(e.draft))); }
     catch { throw new Error('This saved analysis is unreadable in this version of OpenSight. Import an exported .qs or JSON copy, or choose another analysis. You can delete this entry from Local drafts.'); }
   };
   const list = (): DraftSummary[] => read().entries.map(e => {
