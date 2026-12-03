@@ -13,6 +13,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- The migration extractor now applies its 1,000-member limit to the selected assets and their dependencies instead of the whole account inventory, so a small selection extracts successfully from an account with more than 1,000 discoverable assets; it also enforces a running byte budget in the exact written bundle representation and aborts with `EXTRACTION_OUTPUT_LIMIT` before an oversized bundle is serialized, instead of retaining every member and failing only at the JSON reader (#403).
+
 - Imported drafts saved before the versioned import report (#334) no longer break the migration guide: their legacy report entries (path, name and messages only) are rebuilt from the retained original bundle when the draft loads, against the author's current edits, so Ask O guidance renders from a full structured report instead of throwing `MIGRATION_REPORT_INVALID`; malformed current reports are rejected at draft load, and any remaining guidance failure is contained inside the guide with the analysis unchanged (#402).
 
 - Bundle imports now keep a target staged when the native planner returns diagnostics for its bound definition (for example an analysis declaring multiple datasets, whose visuals the current query path cannot execute): the diagnostics are recorded as structural failed-closed findings in the versioned import report instead of being discarded, so such a target is no longer marked imported (#401).
