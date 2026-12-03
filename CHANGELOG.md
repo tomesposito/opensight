@@ -13,6 +13,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- A migrated analysis now reopens in the embedded editor through its verified dataset binding: the editor validates the definition's single declaration against the server-resolved binding instead of demanding the literal `opensight:dataset:` ARN, so an imported single-dataset analysis opens and saves again while its source ARN is preserved for round-trip export (#396).
+
 - Full-app embeds on the serverless runtime now honor the D-26 idle-reconnect display lease instead of polling session status every 20 seconds: an idle full-app frame hides its content, makes zero requests until Connect, and keeps unsaved drafts across the reconnect (#395).
 
 ### Changed
