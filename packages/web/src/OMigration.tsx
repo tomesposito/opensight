@@ -24,11 +24,11 @@ export function OMigration({ draft }: { draft: AuthorDraft }) {
   };
   const [os, setOs] = useState<MigrationSetup['os']>('posix');
   const [auth, setAuth] = useState<MigrationSetup['auth']>('sso');
-  const before = useMemo(() => interpretMigration({ phase: 'before-import', setup: { os, auth } }), [os, auth]);
-  // Guidance is advisory: a report that cannot be serialized or interpreted
-  // must fail inside this guide, never in the editor render (#402). Drafts
-  // loaded through parseDraft have legacy reports rebuilt first; this contains
-  // any shape that still slips through.
+  const before = useMemo(() => { try { return interpretMigration({ phase: 'before-import', setup: { os, auth } }); } catch { return undefined; } }, [os, auth]);
+  // Guidance is advisory: any interpreter failure — before-import settings or
+  // a report that cannot be serialized — must fail inside this guide, never
+  // in the editor render (#402). Drafts loaded through the draft store have
+  // legacy reports rebuilt first; this contains any shape that still slips through.
   const local = useMemo(() => {
     if (!draft.bundle) return {};
     try { return { guidance: interpretMigration({ phase: 'after-import', report: serializeImportReport(draft.bundle.report) }) }; }
@@ -40,9 +40,11 @@ export function OMigration({ draft }: { draft: AuthorDraft }) {
     <label>Command shell <select value={os} onChange={e => setOs(e.target.value as MigrationSetup['os'])}><option value="posix">macOS / Linux</option><option value="powershell">Windows PowerShell</option></select></label>{' '}
     <label>AWS sign-in <select value={auth} onChange={e => setAuth(e.target.value as MigrationSetup['auth'])}><option value="sso">SSO profile</option><option value="profile">Existing profile</option><option value="environment">Temporary environment credentials</option></select></label>
     <p>Run these commands from the repository root after npm install. Set your account ID and region locally; replace the example profile and choose a new output directory. Never paste AWS credentials into Ask O.</p>
-    <pre aria-label="Extractor commands">{before.commands.join('\n')}</pre>
-    <p>{before.policyExplanation}</p>
-    <ul>{before.knownLimits.map(limit => <li key={limit.code}>{limit.message}</li>)}</ul>
+    {before ? <>
+      <pre aria-label="Extractor commands">{before.commands.join('\n')}</pre>
+      <p>{before.policyExplanation}</p>
+      <ul>{before.knownLimits.map(limit => <li key={limit.code}>{limit.message}</li>)}</ul>
+    </> : <p role="alert">Migration guidance could not be built for these settings. Your analysis is unchanged.</p>}
     {access.mode === 'hosted' && readStored && <form onSubmit={e => { e.preventDefault(); void loadStored(); }}>
       <label>Stored import ID <input aria-label="Stored import ID" maxLength={128} value={importId} onChange={e => { epoch.current++; setImportId(e.target.value); setStored(undefined); setBusy(false); setError(''); }} /></label>
       <button type="submit" disabled={busy || !/^[A-Za-z0-9_-]{1,128}$/.test(importId)}>Review stored import</button>
@@ -57,6 +59,6 @@ export function OMigration({ draft }: { draft: AuthorDraft }) {
         <p>{item.proposedFix}</p><p>Confirmation required in {item.authoringPath === 'data-sources' ? 'Data sources, then dataset and analysis authoring' : 'the analysis editor'}. This proposal has not applied any changes.</p>
       </details></li>)}</ul> : <p>No remediation findings in this report. Validate the numbers against QuickSight before moving readers.</p>}
     </section>}
-    <p>{before.cutover}</p>
+    {before && <p>{before.cutover}</p>}
   </details>;
 }

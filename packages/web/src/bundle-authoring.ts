@@ -622,6 +622,20 @@ export function importBundle(bundle: QsBundle): AuthorDraft {
   return draft;
 }
 
+/** Pre-#334 drafts carry only path/name/messages per report entry; the #334
+ * serializer needs the full structured result. Rebuild the report from the
+ * retained original bundle — against a fresh import projection, so the report
+ * describes the import itself, not the author's later edits — and copy only
+ * the report (with the legacy messages carried over) onto the loaded draft.
+ * Pure: the caller's draft is never mutated (#402). */
+export function upgradeLegacyReport(draft: AuthorDraft): AuthorDraft {
+  const bundle = draft.bundle;
+  if (!bundle || !bundle.report.some(r => r.findings === undefined || r.asset === undefined || r.resourceType === undefined || r.coverage === undefined)) return draft;
+  const fresh = importBundle(bundle.original);
+  const report = fresh.bundle!.report.map((result, i) => ({ ...result, messages: [...(bundle.report[i]?.messages ?? result.messages)] }));
+  return { ...draft, bundle: { ...bundle, report } };
+}
+
 /** Check File.size before allocating; all parsing is local and atomic. */
 export async function importBundleFile(file: Pick<File, 'name' | 'size' | 'arrayBuffer'>): Promise<AuthorDraft> {
   const json = /\.json$/iu.test(file.name);
