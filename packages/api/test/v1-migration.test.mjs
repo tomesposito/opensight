@@ -110,6 +110,28 @@ test('D-97 import uses normal binding admission and rolls back report plus all a
   assert.equal((await f.request(`${base}/collision/report`)).status, 404);
 });
 
+test('D-97 planner diagnostics keep a bound multi-dataset target staged while a single-dataset twin imports', async t => {
+  const f = await setup(t);
+  const source = await f.request('/api/uploads', post(upload())); assert.equal(source.status, 201); await f.renew();
+  for (const id of ['sales', 'sales-two']) {
+    const prep = await f.request(`/api/datasets/${id}/prep`, { method: 'PUT', body: { name: id, pipeline: { version: 1, input: source.body.id, steps: [] }, expectedVersion: 0 } });
+    assert.equal(prep.status, 200, JSON.stringify(prep.body)); await f.renew();
+  }
+  const visual = { kpiVisual: { visualId: 'v', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'value', column: { dataSetIdentifier: 'data', columnName: 'amount' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } };
+  const two = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:data' }, { identifier: 'extra', dataSetArn: 'urn:synthetic:extra' }], sheets: [{ sheetId: 'sheet', visuals: [visual] }] };
+  const r = await f.request(base, post({ importId: 'planner', bundle: bundle(two), bindings: [{ asset: 0, datasetBindings: { data: { kind: 'prepared-dataset', id: 'sales' }, extra: { kind: 'prepared-dataset', id: 'sales-two' } } }] }));
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.deepEqual(r.body.targets, [{ asset: 0, state: 'staged' }]);
+  assert.ok(r.body.report.assets[0].coverage.failedClosed.count > 0);
+  assert.ok(r.body.report.assets[0].findings.some(x => x.location === 'visual' && x.outcome === 'failed-closed' && x.sheet === 0 && x.visual === 0), JSON.stringify(r.body.report.assets[0].findings));
+  assert.equal((await f.request('/api/v1/analyses/planner-0')).status, 404);
+  assert.doesNotMatch(JSON.stringify(r.body.report), /urn:synthetic|Synthetic analysis/);
+  const one = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:data' }], sheets: [{ sheetId: 'sheet', visuals: [visual] }] };
+  const ok = await f.request(base, post({ importId: 'planner-ok', bundle: bundle(one), bindings: [{ asset: 0, datasetBindings: { data: { kind: 'prepared-dataset', id: 'sales' } } }] }));
+  assert.equal(ok.status, 201, JSON.stringify(ok.body)); assert.equal(ok.body.targets[0].state, 'imported');
+  assert.equal((await f.request('/api/v1/analyses/planner-ok-0')).status, 200);
+});
+
 import { coordinationFixture } from './coordination-helpers.mjs';
 import { migrateV1Durable } from '../dist/v1-durable-schema.js';
 import { DurableV1 } from '../dist/v1-durable.js';

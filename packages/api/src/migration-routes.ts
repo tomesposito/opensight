@@ -79,10 +79,27 @@ export class MigrationRoutes {
         const bound = datasetBindings(bindings.get(asset) ?? {}, r.definition);
         // Binding security failures reject the request; unsupported definitions remain staged.
         const schemas = await backend.resolve(bound);
-        try { analysisName(r.name); validateAnalysisDefinition(r.definition, schemas); }
+        let plannerErrors;
+        try { analysisName(r.name); plannerErrors = validateAnalysisDefinition(r.definition, schemas).Errors; }
         catch (error) {
           if (!(error instanceof QueryEngineError) || ['COLUMN_ACCESS_DENIED', 'SECURITY_REJECTED'].includes(error.code)) throw error;
           result.findings.push(migrationFinding(r.resourceType, 'asset', 'failed-closed', { item: 0 })); continue;
+        }
+        // Planner diagnostics are ordinary visual planning failures returned in
+        // Errors, not thrown. Record them structurally in the versioned report
+        // (no diagnostic text) and keep the original staged: a definition whose
+        // visuals cannot execute is never promoted to imported.
+        if (plannerErrors.length) {
+          plannerErrors.forEach((diagnostic, item) => {
+            const at = /^\$\.definition\.sheets\[(\d+)\]\.visuals\[(\d+)\]/.exec(diagnostic.path);
+            const sheet = at ? Number(at[1]) : undefined, visual = at ? Number(at[2]) : undefined;
+            const variant = sheet !== undefined && visual !== undefined
+              ? Object.keys(r.definition.sheets?.[sheet]?.visuals?.[visual] ?? {})[0] : undefined;
+            result.findings.push(variant !== undefined && sheet !== undefined && visual !== undefined
+              ? migrationFinding(variant, 'visual', 'failed-closed', { sheet, visual, item: 0 })
+              : migrationFinding(r.resourceType, 'asset', 'failed-closed', { item }));
+          });
+          continue;
         }
         // An unsupported construct remains in the staged original; never promote a
         // partly supported definition just because the validator returns diagnostics.
