@@ -36,7 +36,7 @@ function walk(raw: unknown, visit: (value: JsonObject) => void): void {
  * Mutates only the request-local definition's values. The caller re-plans it with
  * the same security context before any source I/O and sends it to the usual worker.
  */
-export function applyEmbedInteractions(definition: JsonObject, plans: QueryPlan[], features: EmbedInteractionFeatures | undefined, state: EmbedInteractionState): EmbedControls {
+export function applyEmbedInteractions(definition: JsonObject, plans: QueryPlan[], features: EmbedInteractionFeatures | undefined, state: EmbedInteractionState, sheetId?: string): EmbedControls {
   const controls: EmbedControls = { filters: [], parameters: [] };
   const activePaths = new Set(plans.flatMap(p => p.filters.map(f => f.path)));
   const usedParameters = new Set<string>();
@@ -45,6 +45,10 @@ export function applyEmbedInteractions(definition: JsonObject, plans: QueryPlan[
   const labels = new Map<string, string>();
   for (const raw of array(definition.Sheets)) {
     const sheet = object(raw);
+    // #399: a visual-only session is issued for one sheet; labels from other
+    // sheets must not replace (or leak into) that sheet's control titles.
+    // Callers without an issued sheet (dashboard/console) collect globally.
+    if (sheetId !== undefined && sheet.SheetId !== sheetId) continue;
     for (const [collection, source] of [['FilterControls', 'SourceFilterId'], ['ParameterControls', 'SourceParameterName']] as const) {
       for (const raw of array(sheet[collection] ?? [])) {
         const control = object(Object.values(object(raw))[0]);
