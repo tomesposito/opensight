@@ -43,6 +43,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Closing a full-app embed or cancelling its invocation now releases tenant capacity used by in-flight queries and prevents an interrupted Ask O answer from consuming a credit (#394).
+
 - Ask O now works inside the full-app embed: the Ask button and Enter key submit through explicit handlers instead of native form submission, which the SDK iframe sandbox (no `allow-forms`) blocks, so embedded readers can ask dashboard-scoped questions again (#393).
 
 - Workspace action history now reads through a composite index on the audit table (tenant, timestamp, event): first and cursor pages no longer scan and sort the whole deployment's audit history, so one tenant's activity no longer raises history read costs for every other tenant. The index is added by the owner migration to existing deployments as well as new ones (#388).

@@ -34,7 +34,7 @@ export class EmbedApp {
       && (declaration.actions?.question === 'visible' || declaration.actions?.question === 'disabled');
     if ((route.area === 'ask' || declaresQuestions) && !(await this.ai.settings.status(context)).configured) embedFailure('AI_NOT_CONFIGURED', 503);
   }
-  async route(request: IncomingMessage, response: ServerResponse, path: string, sessions: EmbedSessions): Promise<boolean> {
+  async route(request: IncomingMessage, response: ServerResponse, path: string, sessions: EmbedSessions, invocation?: AbortSignal): Promise<boolean> {
     const match = /^\/api\/embed\/sessions\/([A-Za-z0-9_-]{32})\/app(\/.*)$/.exec(path);
     if (!match) return false;
     const authorization = request.headers.authorization;
@@ -42,6 +42,7 @@ export class EmbedApp {
     const id = match[1]!, target = match[2]!, credential = authorization.slice(6);
     const { session, context } = await sessions.verify(id, credential);
     if (session.experience.kind !== 'full-app') embedFailure('EMBED_SCOPE_DENIED', 403);
+    this.data.beginRequest(context, request, response, invocation);
     sessions.protectAppWrites(context, id, credential);
     await this.content.metadata.usage?.consume(this.content.metadata, context, 'apiCalls');
     const recheck = async () => { await sessions.verify(id, credential); };

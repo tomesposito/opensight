@@ -15,6 +15,14 @@ export class HostedDataRoutes {
   readonly prep: HostedPrep;
   constructor(readonly data: HostedData, jobs?: JobStore,
     private readonly result?: (request: IncomingMessage, context: TenantContext, status: number, body: unknown, recheck: () => Promise<void>) => Promise<{ status: number; body: unknown }>) { this.prep = new HostedPrep(data, jobs); }
+  beginRequest(context: TenantContext, request: IncomingMessage, response: ServerResponse, invocation?: AbortSignal): void {
+    const disconnect = new AbortController();
+    request.once('aborted', () => disconnect.abort());
+    response.once('close', () => { if (!response.writableFinished) disconnect.abort(); });
+    // Authentication or session verification may have outlasted the connection.
+    if (request.aborted || (response.destroyed && !response.writableFinished)) disconnect.abort();
+    this.data.begin(context, invocation ? AbortSignal.any([disconnect.signal, invocation]) : disconnect.signal);
+  }
   output(request: IncomingMessage, context: TenantContext, status: number, body: unknown, recheck: () => Promise<void>): Promise<{ status: number; body: unknown }> {
     const scoped = this.scopedOutput.get(request);
     if (scoped) return scoped(context, status, body, recheck);
