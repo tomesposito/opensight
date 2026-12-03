@@ -17,7 +17,15 @@ export function hostedAnalysisInput(draft: AuthorDraft): HostedAnalysisInput {
   if (!resource || !('definition' in resource) || !resource.definition) throw new Error('ANALYSIS_DEFINITION_REQUIRED: No analysis definition is available.');
   const definition = resource.definition as BundleAnalysis['definition'];
   const declarations = definition.dataSetIdentifierDeclarations;
-  if (declarations.length !== 1 || declarations[0]!.dataSetArn !== `opensight:dataset:${draft.dataset.id}`) throw new Error('UNRESOLVED_BINDING: Reconnect the analysis to its hosted dataset before saving.');
+  // Native drafts bind by literal opensight ARN. A migrated draft reopened
+  // through its verified hosted binding (#396) keeps the source ARN on the
+  // declaration; the recorded triple ties it to this dataset instead.
+  const hb = draft.bundle?.hostedBinding;
+  const native = declarations.length === 1 && declarations[0]!.dataSetArn === `opensight:dataset:${draft.dataset.id}`;
+  const migrated = declarations.length === 1 && !!hb && hb.identifier === declarations[0]!.identifier && hb.dataSetArn === declarations[0]!.dataSetArn && hb.datasetId === draft.dataset.id;
+  // Present binding metadata must be consistent even when the native ARN
+  // would pass on its own; contradictory metadata is never authority.
+  if ((hb && !migrated) || (!native && !migrated)) throw new Error('UNRESOLVED_BINDING: Reconnect the analysis to its hosted dataset before saving.');
   return { name: draft.title, definition, datasetBindings: { [declarations[0]!.identifier]: { kind: 'prepared-dataset', id: draft.dataset.id } } };
 }
 
