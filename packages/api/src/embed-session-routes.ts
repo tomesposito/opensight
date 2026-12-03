@@ -11,6 +11,20 @@ import { EmbedContent } from './embed-content.js';
 import type { TenantContext } from './metadata.js';
 
 export type EmbedResult = (context: TenantContext, session: EmbedSession, body: unknown, recheck: () => Promise<void>) => Promise<{ status: number; body: unknown }>;
+/** Accept-Encoding with q-values: gzip counts when its own token (or the
+ * wildcard, when gzip is not named) carries q > 0; an explicit gzip;q=0 wins. */
+function acceptsGzip(header: string | undefined): boolean {
+  if (!header) return false;
+  let gzipQ: number | undefined, starQ: number | undefined;
+  for (const part of header.split(',')) {
+    const [name, ...params] = part.trim().split(';');
+    const q = params.map(p => p.trim()).find(p => p.startsWith('q='));
+    const value = q === undefined ? 1 : Number(q.slice(2));
+    if (name!.trim().toLowerCase() === 'gzip') gzipQ = Number.isFinite(value) ? value : 0;
+    else if (name!.trim() === '*') starQ = Number.isFinite(value) ? value : 0;
+  }
+  return (gzipQ ?? starQ ?? 0) > 0;
+}
 export async function embedSessionRoute(request: IncomingMessage, response: ServerResponse, path: string, sessions: EmbedSessions, content: EmbedContent, publishResult?: EmbedResult, resultMaxBytes?: number, idleReconnect?: boolean): Promise<boolean> {
   const shell = /^\/embed\/sessions\/([A-Za-z0-9_-]{32})$/.exec(path);
   if (shell) {
@@ -27,7 +41,7 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
     // alone leaves ~13 KB of the runtime bridge's wire bound, less than one
     // largest supported asset). Compress every shell when the client accepts
     // gzip; the decoded bytes and headers are unchanged.
-    const compressed = /(?:^|,)\s*gzip\s*(?:,|$)/i.test(request.headers['accept-encoding'] ?? '');
+    const compressed = acceptsGzip(request.headers['accept-encoding']);
     const document = compressed ? await promisify(gzip)(html) : html;
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       Vary: 'Accept-Encoding', ...(compressed ? { 'Content-Encoding': 'gzip' } : {}),

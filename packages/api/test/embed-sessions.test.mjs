@@ -51,6 +51,10 @@ test('#400 shell ships only the appearance-selected branding assets and fits the
   const html = gunzipSync(Buffer.from(response.body, 'base64')).toString();
   assert.ok(html.includes(f.policy.assets.get('logo').dataUrl)); assert.ok(html.includes(f.policy.assets.get('favicon').dataUrl));
   assert.ok(!html.includes(f.policy.assets.get('asset-0').dataUrl));
+  // Weighted gzip tokens count too; an explicit gzip;q=0 does not.
+  const weighted = await dispatchRuntimeRequest(server, { method: 'GET', path: `/embed/sessions/${issued.sessionId}`,
+    headers: { host: new URL(f.hostedConfig.origin).host, 'accept-encoding': 'br, gzip;q=1' }, body: Buffer.alloc(0), peer: '127.0.0.1', requestTime: Date.now() }, new AbortController().signal);
+  assert.equal(weighted.statusCode, 200); assert.equal(weighted.headers['content-encoding'], 'gzip');
 });
 import { EmbedSessions, activateEmbedKey } from '../dist/embed-sessions.js';
 import { SqliteMetadataDatabase } from '../dist/metadata-db.js';
