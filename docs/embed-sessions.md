@@ -189,6 +189,16 @@ a rolling upgrade. Renewal carries the original tags forward. To change accounts
 the backend issues a new session. Frame redemption, reader controls and SDK
 mount options cannot override the claims.
 
+Grants stored before the signed format existed (a bare digest verifier)
+carry no integrity proof, so their claims are trusted only until redemption:
+redeeming one with its original bootstrap upgrades the stored verifier to
+the signed format in the same atomic step. A legacy grant that is already
+redeemed and carries claims cannot be authenticated — use fails with
+`INVALID_EMBED_TOKEN` and the backend must issue a fresh session — and
+renewal refuses every legacy grant carrying claims rather than signing its
+stored request into a new grant. Legacy grants without claims are
+unaffected.
+
 Full-app dashboard and Ask O queries use the same dataset tag rules. Direct
 source reads and prepared pipelines lack a dataset tag-rule binding and deny
 access for sessions carrying claims. Cached query and AI retries are scoped

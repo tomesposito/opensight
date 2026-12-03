@@ -29,6 +29,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Legacy (pre-#338) embed grants carrying session-tag claims can no longer be used or renewed on stored claims alone: an already-redeemed legacy anonymous claimed grant now fails closed with `INVALID_EMBED_TOKEN` and must be reissued by the backend, renewal refuses every legacy claimed grant instead of signing its stored request into a new grant, and a pending legacy grant's verifier is upgraded to the signed format atomically when its original bootstrap is redeemed (#397).
+
 - Full-app embed writes now recheck the session deadline immediately before the tenant transaction commits: a session that expires while a guarded write is in flight fails with `EMBED_SESSION_EXPIRED` and the write rolls back — change, usage accounting, and idempotency receipt alike — instead of committing after expiry (#392).
 
 - Full-app embed sessions now enforce the tenant's interaction flags on dashboard queries: the verified session's features travel through the v1 bridge into control resolution, so a parameter override is rejected with `EMBED_FEATURE_DISABLED` when the tenant disabled parameter controls (and a filter override when filtering is disabled), on first execution and on idempotent replay alike; standalone authorized v1 queries are unaffected (#391).
