@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { deflateSync } from 'node:zlib';
+import { deflateSync, gunzipSync } from 'node:zlib';
 import { sessionFixture, request, parentOrigin } from './embed-session-helpers.mjs';
+import { httpStack } from './embed-http-helpers.mjs';
+import { dispatchRuntimeRequest } from '../dist/runtime-http-bridge.js';
 
 function pngChunk(type, bytes) {
   const b = Buffer.alloc(bytes.length + 12); b.writeUInt32BE(bytes.length); b.write(type, 4); bytes.copy(b, 8);
@@ -37,6 +39,18 @@ test('#400 shell ships only the appearance-selected branding assets and fits the
   assert.equal(shell.assets.logo, f.policy.assets.get('logo').dataUrl);
   assert.equal(shell.assets.favicon, f.policy.assets.get('favicon').dataUrl);
   assert.ok(JSON.stringify(shell).length < 2 * 1024 * 1024, `shell is ${JSON.stringify(shell).length} chars`);
+  // The complete fixed shell — template, headers and both largest supported
+  // selected assets — must fit the runtime's serialized envelope. The
+  // uncompressed template alone leaves ~13 KB of the bridge's wire bound,
+  // so the route gzips when accepted; assert the real dispatched response.
+  const { server } = await httpStack(t, f);
+  const response = await dispatchRuntimeRequest(server, { method: 'GET', path: `/embed/sessions/${issued.sessionId}`,
+    headers: { host: new URL(f.hostedConfig.origin).host, 'accept-encoding': 'gzip' }, body: Buffer.alloc(0), peer: '127.0.0.1', requestTime: Date.now() }, new AbortController().signal);
+  assert.equal(response.statusCode, 200); assert.equal(response.headers['content-encoding'], 'gzip');
+  assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 2 * 1024 * 1024, 'fixed shell must fit the serialized envelope');
+  const html = gunzipSync(Buffer.from(response.body, 'base64')).toString();
+  assert.ok(html.includes(f.policy.assets.get('logo').dataUrl)); assert.ok(html.includes(f.policy.assets.get('favicon').dataUrl));
+  assert.ok(!html.includes(f.policy.assets.get('asset-0').dataUrl));
 });
 import { EmbedSessions, activateEmbedKey } from '../dist/embed-sessions.js';
 import { SqliteMetadataDatabase } from '../dist/metadata-db.js';

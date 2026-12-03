@@ -13,7 +13,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
-- Embed session shells now carry only the branding images the tenant's appearance actually selects (its logo and favicon) instead of every registered image: a tenant with many registered images, each up to 64 KiB, could push the uncompressed fixed shell past the runtime's 2 MiB envelope and make a valid embed fail to load (#400).
+- Embed session shells now carry only the branding images the tenant's appearance actually selects (its logo and favicon) instead of every registered image, and fixed shells are gzip-compressed when the client accepts it like full-app shells already were: a tenant with many registered images, each up to 64 KiB, could push the fixed shell past the runtime's 2 MiB envelope and make a valid embed fail to load (#400).
 
 - Visual-only embed sessions now take their filter and parameter control labels from the issued sheet alone: another sheet that labels the same control differently no longer replaces the issued sheet's title or leaks its authored text into the visual-only response, and a sheet with no matching control falls back to the column or parameter name (#399).
 

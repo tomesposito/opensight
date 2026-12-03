@@ -22,12 +22,15 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
     const data = JSON.stringify(payload).replaceAll('<', '\\u003c').replaceAll('&', '\\u0026').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
     const nonce = randomBytes(24).toString('base64');
     const html = template.replace('<!--OPENSIGHT_EMBED_DATA-->', () => `<script type="application/json" id="opensight-embed-data">${data}</script>`).replaceAll('<script', `<script nonce="${nonce}"`);
-    // The complete app exceeds the gateway's inline envelope uncompressed.
-    // Compress only this new surface, preserving fixed-frame bytes and headers.
-    const compressed = payload.fullApp && /(?:^|,)\s*gzip\s*(?:,|$)/i.test(request.headers['accept-encoding'] ?? '');
+    // The complete shell exceeds the gateway's inline envelope uncompressed
+    // once the selected branding images are inlined (#400: the fixed template
+    // alone leaves ~13 KB of the runtime bridge's wire bound, less than one
+    // largest supported asset). Compress every shell when the client accepts
+    // gzip; the decoded bytes and headers are unchanged.
+    const compressed = /(?:^|,)\s*gzip\s*(?:,|$)/i.test(request.headers['accept-encoding'] ?? '');
     const document = compressed ? await promisify(gzip)(html) : html;
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-      ...(payload.fullApp ? { Vary: 'Accept-Encoding' } : {}), ...(compressed ? { 'Content-Encoding': 'gzip' } : {}),
+      Vary: 'Accept-Encoding', ...(compressed ? { 'Content-Encoding': 'gzip' } : {}),
       'Content-Security-Policy': `default-src 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${payload.allowedDomains.join(' ')}` });
     response.end(document); return true;
   }
