@@ -96,6 +96,11 @@ import type { ImportResult } from '@opensight/bundle-parser';
 export interface BundleOrigin {
   original: QsBundle; primaryPath: string; title: string;
   report: ImportResult[]; calculations: CalculatedField[]; emptySheetId?: string;
+  /** Server-resolved binding recorded only by the hosted reopen path (#396): the
+   * original declaration keeps its source ARN for round-trip export, while this
+   * triple ties that declaration to the remapped prepared dataset the server
+   * resolved. validateDraft accepts the source ARN only when all three match. */
+  hostedBinding?: { identifier: string; dataSetArn: string; datasetId: string };
 }
 export interface ReferenceLine { id: string; value: number; label: string; color: string }
 export function referenceLineValid(value: unknown): value is ReferenceLine {
@@ -1401,15 +1406,21 @@ export function validateDraft(value: unknown): asserts value is AuthorDraft {
   validateAuthorParameters(value.parameters);
   if (value.bundle !== undefined) {
     const b = value.bundle;
-    if (!isObject(b) || !onlyKeys(b, ['original', 'primaryPath', 'title', 'report', 'calculations', 'emptySheetId']) || typeof b.primaryPath !== 'string' || typeof b.title !== 'string' || (b.emptySheetId !== undefined && typeof b.emptySheetId !== 'string') || !Array.isArray(b.report) || !Array.isArray(b.calculations)) return fail();
+    if (!isObject(b) || !onlyKeys(b, ['original', 'primaryPath', 'title', 'report', 'calculations', 'emptySheetId', 'hostedBinding']) || typeof b.primaryPath !== 'string' || typeof b.title !== 'string' || (b.emptySheetId !== undefined && typeof b.emptySheetId !== 'string') || !Array.isArray(b.report) || !Array.isArray(b.calculations)) return fail();
+    const hb = b.hostedBinding as { identifier: string; dataSetArn: string; datasetId: string } | undefined;
+    if (hb !== undefined && (!isObject(hb) || !onlyKeys(hb, ['identifier', 'dataSetArn', 'datasetId']) || typeof hb.identifier !== 'string' || !hb.identifier || typeof hb.dataSetArn !== 'string' || !hb.dataSetArn || typeof hb.datasetId !== 'string' || !hb.datasetId)) return fail();
     const summary = summarizeQsBundle(b.original as QsBundle);
     if (dataset) {
       // Hosted reopen retains the exact definition while binding its one prepared
       // dataset. Imported multi-resource bundles cannot acquire a data binding.
+      // A migrated analysis keeps its source ARN: accept it only through the
+      // verified hosted binding triple recorded at reopen (#396).
       const members = (b.original as QsBundle).members, resource = members[0]?.resource;
-      if (members.length !== 1 || resource?.resourceType !== 'analysis' || resource.definition.dataSetIdentifierDeclarations.length !== 1
-        || resource.definition.dataSetIdentifierDeclarations[0]!.dataSetArn !== `opensight:dataset:${dataset.id}`) return fail();
-    }
+      const declaration = resource?.resourceType === 'analysis' && resource.definition.dataSetIdentifierDeclarations.length === 1 ? resource.definition.dataSetIdentifierDeclarations[0]! : undefined;
+      const native = declaration?.dataSetArn === `opensight:dataset:${dataset.id}`;
+      const migrated = !!hb && !!declaration && hb.identifier === declaration.identifier && hb.dataSetArn === declaration.dataSetArn && hb.datasetId === dataset.id;
+      if (members.length !== 1 || resource?.resourceType !== 'analysis' || !declaration || (!native && !migrated)) return fail();
+    } else if (hb !== undefined) return fail();
     if (!summary.memberCount || (b.primaryPath && !summary.members.some(m => m.path === b.primaryPath && (m.resourceType === 'analysis' || m.resourceType === 'dashboard'))) || !b.report.every(r => isObject(r) && typeof r.path === 'string' && typeof r.name === 'string' && Array.isArray(r.messages) && r.messages.every(m => typeof m === 'string')) || !b.calculations.every(c => isObject(c) && typeof c.name === 'string' && typeof c.expression === 'string' && (c.role === 'measure' || c.role === 'dimension'))) return fail();
   }
   // Retain calculations after removal without treating sample columns as active

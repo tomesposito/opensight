@@ -19,7 +19,14 @@ export function embeddedAnalysisDraft(record: EmbeddedAnalysisRecord) {
     const [identifier, binding] = bindings[0]!;
     const columns = record.schemas[identifier]?.columns;
     if (!columns) throw new Error('UNRESOLVED_BINDING');
+    // The binding is the authority, not the ARN text: the definition must carry
+    // exactly one declaration, under the server-resolved identifier. A migrated
+    // analysis keeps its source ARN in that declaration (round-trip export);
+    // record the verified triple so draft validation can tie the two together.
+    const declarations = record.definition.dataSetIdentifierDeclarations;
+    if (declarations.length !== 1 || declarations[0]!.identifier !== identifier) throw new Error('UNRESOLVED_BINDING');
     draft.dataset = { id: binding.id, name: binding.id, columns };
+    if (draft.bundle) draft.bundle.hostedBinding = { identifier, dataSetArn: declarations[0]!.dataSetArn, datasetId: binding.id };
     for (const sheet of draft.sheets) for (const visual of sheet.visuals) {
       if (visual.imported?.dataSets.length === 1 && visual.imported.dataSets[0]!.identifier === identifier) visual.imported.local = true;
     }

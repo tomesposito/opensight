@@ -786,6 +786,12 @@ export function exportBundle(draft: AuthorDraft): QsBundle {
     const d = r.definition, primary = member.path === origin.primaryPath;
     const localIdentifier = draft.dataset ? d.dataSetIdentifierDeclarations[0]!.identifier : LOCAL_IDENTIFIER;
     const localArn = draft.dataset ? `opensight:dataset:${draft.dataset.id}` : LOCAL_SALES_ARN;
+    // A migrated analysis reopened through its verified hosted binding (#396)
+    // keeps the source ARN on its declaration: exports must not reject it as
+    // "bound to another dataset" or push a second local declaration.
+    const hostedBinding = primary ? draft.bundle?.hostedBinding : undefined;
+    const verifiedHosted = !!hostedBinding && !!draft.dataset && hostedBinding.datasetId === draft.dataset.id
+      && d.dataSetIdentifierDeclarations.some(ds => ds.identifier === hostedBinding.identifier && ds.dataSetArn === hostedBinding.dataSetArn);
     if (primary && draft.description !== undefined && draft.description !== d.opensightDescription) d.opensightDescription = draft.description;
     if (primary && draft.theme && !equal(draft.theme, d.opensightTheme)) d.opensightTheme = copy(draft.theme);
     const parameters = draft.parameters.filter(p => !p.memberPath || p.memberPath === member.path);
@@ -866,7 +872,7 @@ export function exportBundle(draft: AuthorDraft): QsBundle {
     }
     const needsLocal = sheets.some(s => s.controls.some(c => c.source?.local && c.source.dataSetIdentifier === localIdentifier) || s.visuals.some(v => !v.imported || usesRemappedDataset(v.imported)));
     if (needsLocal) {
-      if (d.dataSetIdentifierDeclarations.some(ds => ds.identifier === localIdentifier && ds.dataSetArn !== localArn)) throw new Error(`Cannot export: ${localIdentifier} is already bound to another dataset.`);
+      if (!verifiedHosted && d.dataSetIdentifierDeclarations.some(ds => ds.identifier === localIdentifier && ds.dataSetArn !== localArn)) throw new Error(`Cannot export: ${localIdentifier} is already bound to another dataset.`);
       if (!d.dataSetIdentifierDeclarations.some(ds => ds.identifier === localIdentifier)) d.dataSetIdentifierDeclarations.push({ identifier: localIdentifier, dataSetArn: localArn });
       for (const sheet of d.sheets ?? []) for (const visual of sheet.visuals ?? []) {
         const authorSheet = sheets.find(s => (s.imported?.sheetId ?? s.id) === sheet.sheetId);
@@ -911,6 +917,7 @@ export function exportBundle(draft: AuthorDraft): QsBundle {
       const added = draft.calculatedFields.filter(f => !origin.calculations.some(c => c.name === f.name));
       if (added.length) {
         let localIds = d.dataSetIdentifierDeclarations.filter(ds => ds.dataSetArn === localArn).map(ds => ds.identifier);
+        if (!localIds.length && verifiedHosted) localIds = [hostedBinding!.identifier];
         if (!localIds.length) {
           if (d.dataSetIdentifierDeclarations.some(ds => ds.identifier === localIdentifier)) throw new Error(`Cannot export: ${localIdentifier} is already bound to another dataset.`);
           d.dataSetIdentifierDeclarations.push({ identifier: localIdentifier, dataSetArn: localArn }); localIds = [localIdentifier];

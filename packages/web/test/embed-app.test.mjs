@@ -116,6 +116,29 @@ test('full-app opens the server-bound definition as a real editable draft withou
   assert.deepEqual(hostedAnalysisInput(opened).datasetBindings, input.datasetBindings);
 });
 
+test('full-app reopens a migrated analysis through its verified binding and saves it, preserving the source ARN (#396)', () => {
+  const sourceArn = 'arn:aws:quicksight:us-east-1:123456789012:dataset/source-sales';
+  const columns = [{ name: 'amount', type: 'INTEGER' }];
+  const record = { id: 'migrated', name: 'Migrated', version: 3,
+    definition: { dataSetIdentifierDeclarations: [{ identifier: 'sales_data', dataSetArn: sourceArn }],
+      sheets: [{ sheetId: 's1', name: 'Sheet 1', visuals: [{ barChartVisual: { visualId: 'v1', fieldWells: { barChartAggregatedFieldWells: { category: [{ numericalDimensionField: { fieldId: 'f1', column: { dataSetIdentifier: 'sales_data', columnName: 'amount' } } }] } } } }] }] },
+    datasetBindings: { sales_data: { kind: 'prepared-dataset', id: 'prepared-9' } },
+    schemas: { sales_data: { columns } } };
+  const opened = embeddedAnalysisDraft(record);
+  assert.equal(opened.dataset.id, 'prepared-9');
+  assert.doesNotThrow(() => validateDraft(structuredClone(opened)));
+  const saved = hostedAnalysisInput(opened);
+  assert.deepEqual(saved.datasetBindings, { sales_data: { kind: 'prepared-dataset', id: 'prepared-9' } });
+  // The source ARN survives the save for round-trip export; no second local declaration appears.
+  assert.deepEqual(saved.definition.dataSetIdentifierDeclarations, [{ identifier: 'sales_data', dataSetArn: sourceArn }]);
+  // Fail closed: a dataset id that does not match the verified binding, a forged
+  // binding ARN, and a binding whose identifier disagrees with the declaration.
+  assert.throws(() => validateDraft({ ...structuredClone(opened), dataset: { ...opened.dataset, id: 'foreign' } }));
+  const forged = structuredClone(opened); forged.bundle.hostedBinding.dataSetArn = 'arn:aws:quicksight:us-east-1:123456789012:dataset/other';
+  assert.throws(() => validateDraft(forged));
+  assert.throws(() => embeddedAnalysisDraft({ ...record, datasetBindings: { other_data: { kind: 'prepared-dataset', id: 'prepared-9' } }, schemas: { other_data: { columns } } }), /UNRESOLVED_BINDING/);
+});
+
 
 test('full-app reopening preserves visual IDs and opaque definition fields while adding and editing real visuals', () => {
   let draft = { ...emptyDraft(), title: 'Visuals', dataset: { id: 'prepared', name: 'Prepared', columns: [{ name: 'amount', type: 'INTEGER' }] } };
