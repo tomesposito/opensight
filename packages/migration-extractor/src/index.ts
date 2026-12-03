@@ -75,6 +75,11 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
       if (nextToken) tokens.add(nextToken);
     } while (nextToken);
   }
+  // With no selection every inventoried asset is extracted, so an inventory
+  // already over the member limit proves the overflow before any Describe
+  // call is spent on it. (A selection keeps the traversal check below, which
+  // also covers dependencies.)
+  if (options.selection === undefined && inventory.length > ZIP_LIMITS.members) throw new Error('EXTRACTION_ASSET_LIMIT');
   if (options.selection?.some(s => !seenInventory.has(`${s.kind}/${s.id}`))) throw new Error('EXTRACTION_SELECTION_NOT_FOUND');
   const pending = inventory.filter(a => options.selection === undefined || options.selection.some(s => s.kind === a.kind && s.id === a.id));
   pending.sort((a, b) => `${a.kind}/${a.id}`.localeCompare(`${b.kind}/${b.id}`));
@@ -104,9 +109,12 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
         dependencies.push({ kind: ref.kind, id: arn[5]! });
       }
       const body = canonical(resource), bytes = Buffer.byteLength(body);
-      if (bytes > ZIP_LIMITS.memberBytes) throw new Error('DEFINITION_INVALID');
+      // An asset that alone exceeds the written-bundle limit can never be
+      // represented; that is an output limit, not an invalid definition.
+      if (bytes > ZIP_LIMITS.memberBytes) throw new Error('EXTRACTION_OUTPUT_LIMIT');
       prepared = { member: { path: `${kind}/${id}.json`, resource }, body, bytes, constructs: constructInventory(resource), dependencies };
     } catch (error) {
+      if (error instanceof Error && error.message === 'EXTRACTION_OUTPUT_LIMIT') throw error;
       assets.push({ key, resourceType: kind, state: 'failed-closed', code: error instanceof Error && error.message === 'CREDENTIAL_MATERIAL_REFUSED' ? 'CREDENTIAL_MATERIAL_REFUSED' : 'DEFINITION_INVALID', bytes: 0, constructs: {} });
     }
     if (!prepared) continue;
