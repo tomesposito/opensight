@@ -5,7 +5,7 @@ import type { Session } from './access.js';
 import type { DraftStorage } from './local-drafts.js';
 
 /** API-compatible adapter; only the transport closure ever sees the credential. */
-export function embedAppClient(transport: EmbedTransport) {
+export function embedAppClient(transport: EmbedTransport, options: { onDemand?: boolean } = {}) {
   if (!transport.app) throw new Error('EMBED_SCOPE_DENIED');
   const app = transport.app;
   const api = createApiClient('/embed-app', async (input, init) => {
@@ -24,7 +24,8 @@ export function embedAppClient(transport: EmbedTransport) {
     transport.events?.emit({ type: 'save', analysisId: id, version });
     return version;
   };
-  return { api: { ...api, saveHostedAnalysis }, storage, clear: () => values.clear(),
+  // On-demand (idle-reconnect) embeds must not poll in the background: the flag turns off the API clients' refresh intervals so nothing renews the display lease without the user.
+  return { api: { ...api, ...(options.onDemand ? { onDemand: true } : {}), saveHostedAnalysis }, storage, clear: () => values.clear(),
     session: () => checked('/session') as Promise<Session>,
     loadAnalysis: (id: string) => checked(`/analysis/${encodeURIComponent(id)}`) as Promise<EmbeddedAnalysisRecord>,
     authorizeRoute: async (path: string) => { await checked('/route', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }); },

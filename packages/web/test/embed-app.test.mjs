@@ -14,17 +14,21 @@ async function connected(t, respond = () => Response.json({})) {
   const parent = { postMessage: (data, origin) => messages.push({ data, origin }) };
   const view = { parent, location: { origin: 'https://embed.example' }, document: { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} },
     addEventListener: (key, fn) => listeners.set(key, fn), removeEventListener: key => listeners.delete(key),
+    requestAnimationFrame: () => ++timer, cancelAnimationFrame() {},
     setTimeout: fn => { timers.set(++timer, fn); return timer; }, clearTimeout: key => timers.delete(key),
     setInterval: fn => { timers.set(++timer, fn); return timer; }, clearInterval: key => timers.delete(key) };
   const id = 's'.repeat(32), credential = 'c'.repeat(43), expiresAt = Date.now() + 900000;
   const transport = startEmbedTransport({ sessionId: id, allowedDomains: ['https://host.example'], fullApp: { landingRoute: '/data' }, idleReconnect: true }, 'bootstrap', state => states.push(state), async t => t.ready(), view, async (path, init) => {
     calls.push({ path, init });
+    if (path.endsWith('/startup')) return Response.json({ state: 'ready' });
     if (path.endsWith('/redeem')) return Response.json({ credential, expiresAt });
     if (path.endsWith('/status')) return Response.json({ expiresAt });
     return respond(path, init);
   });
   const initialize = { source: parent, origin: 'https://host.example', data: { version: 2, type: 'opensight:initialize', sessionId: id, channelId: 'h'.repeat(32) } };
   listeners.get('message')(initialize); await settle();
+  assert.equal(states.at(-1), 'idle');
+  await transport.connect(); await settle();
   assert.equal(states.at(-1), 'ready');
   t.after(() => transport.destroy());
   return { transport, client: embedAppClient(transport), calls, messages, states, credential, initialize: () => listeners.get('message')?.(initialize) };
@@ -44,7 +48,7 @@ test('full-app lands on every route class, navigates and saves through one redee
   await f.client.authorizeRoute('/data'); f.initialize(); await settle();
   assert.deepEqual(f.messages.filter(m => m.data.payload).map(m => m.data.payload), [1, 2].map(version => ({ type: 'save', analysisId: 'working', version })));
   assert.equal(link.revision, 2); assert.equal(f.calls.filter(c => c.path.endsWith('/redeem')).length, 1);
-  assert.deepEqual(f.states, ['ready']); assert.equal(f.messages.some(m => m.data.event === 'saved'), false);
+  assert.deepEqual(f.states, ['idle', 'connecting', 'ready']); assert.equal(f.messages.some(m => m.data.event === 'saved'), false);
   for (const call of f.calls.filter(c => c.path.includes('/app/'))) {
     assert.equal(call.init.credentials, 'omit'); assert.equal(call.init.redirect, 'error'); assert.equal(call.init.cache, 'no-store');
     assert.equal(call.init.headers.get('Authorization'), `Embed ${f.credential}`);
@@ -55,7 +59,7 @@ test('full-app lands on every route class, navigates and saves through one redee
 test('full-app stale save errors retain their named errors and do not tear down editing', async t => {
   const f = await connected(t, () => Response.json({ errorCode: 'METADATA_CONFLICT' }, { status: 409 }));
   await assert.rejects(f.client.api.saveHostedAnalysis('a', { name: 'x', definition: {}, datasetBindings: {} }, 1), /METADATA_CONFLICT/);
-  assert.deepEqual(f.states, ['ready']);
+  assert.deepEqual(f.states, ['idle', 'connecting', 'ready']);
 });
 
 test('full-app credential stays scoped; revocation clears transport and further requests fail', async t => {
@@ -72,6 +76,36 @@ test('full-app recovery storage is isolated in frame memory and can be cleared',
   f.client.storage().setItem('draft', 'protected definition');
   assert.equal(second.storage().getItem('draft'), null);
   f.client.clear(); assert.equal(f.client.storage().getItem('draft'), null);
+});
+
+test('full-app idle reconnect: zero requests while idle, app blocked offline, Connect resumes on a single redeem (#395)', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 });
+  const document = new EventTarget(), view = new EventTarget(), frames = new Map(), states = [], calls = [];
+  let next = 0;
+  document.visibilityState = 'visible';
+  Object.assign(view, { document, parent: { postMessage() {} }, location: { origin: 'https://embed.example' },
+    setTimeout: (...args) => setTimeout(...args), clearTimeout: id => clearTimeout(id),
+    requestAnimationFrame: callback => { frames.set(++next, callback); return next; }, cancelAnimationFrame: id => frames.delete(id) });
+  const id = 's'.repeat(32), credential = 'c'.repeat(43), origin = 'https://host.example', expiresAt = Date.now() + 900000;
+  const transport = startEmbedTransport({ sessionId: id, allowedDomains: [origin], fullApp: { landingRoute: '/data' }, idleReconnect: true, resultMaxBytes: 1024 }, 'bootstrap', state => states.push(state), async current => { await current.app('/session'); current.ready(); }, view, async (url, options) => {
+    calls.push({ url, options });
+    return Response.json(url.endsWith('/startup') ? { state: 'ready' } : url.endsWith('/redeem') ? { credential, expiresAt } : { expiresAt });
+  });
+  t.after(() => transport.destroy());
+  const event = new Event('message');
+  Object.assign(event, { source: view.parent, origin, data: { version: 2, type: 'opensight:initialize', sessionId: id, channelId: 'h'.repeat(32) } });
+  view.dispatchEvent(event);
+  assert.equal(states.at(-1), 'idle'); assert.equal(calls.length, 0);
+  await transport.connect();
+  assert.equal(states.at(-1), 'ready'); assert.equal(calls.length, 4);
+  assert.ok(calls.filter(c => c.url.includes('/app/')).every(c => c.options.headers.get('Authorization') === `Embed ${credential}`));
+  t.mock.timers.tick(44999); await settle(); assert.equal(states.at(-1), 'ready');
+  t.mock.timers.tick(1); await settle(); assert.equal(states.at(-1), 'idle'); assert.equal(calls.length, 4);
+  t.mock.timers.tick(120000); await settle(); assert.equal(states.at(-1), 'idle'); assert.equal(calls.length, 4);
+  await assert.rejects(transport.app('/session'), /EMBED_UNAVAILABLE/); assert.equal(calls.length, 4);
+  await assert.rejects(transport.app('https://evil.example/api/users'), /EMBED_SCOPE_DENIED/); assert.equal(calls.length, 4);
+  await transport.connect();
+  assert.equal(states.at(-1), 'ready'); assert.equal(calls.filter(c => c.url.endsWith('/redeem')).length, 1);
 });
 
 test('full-app opens the server-bound definition as a real editable draft without remapping columns', () => {

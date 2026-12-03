@@ -11,6 +11,10 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ## [Unreleased]
 
+### Fixed
+
+- Full-app embeds on the serverless runtime now honor the D-26 idle-reconnect display lease instead of polling session status every 20 seconds: an idle full-app frame hides its content, makes zero requests until Connect, and keeps unsaved drafts across the reconnect (#395).
+
 ### Changed
 
 - Governed-metric discovery and the metric list now read only the records a page needs: dataset headers for the listing, and schema/calculations for the requested page alone, instead of loading and cloning the whole workspace catalog (analyses, dashboards, metric histories, other owners' sources) before slicing the page (#390).
