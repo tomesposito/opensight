@@ -68,20 +68,24 @@ test('written byte accounting matches the serialized bundle exactly (#403)', asy
   assert.equal(bundleWrittenBytes([]), written({ members: [] }));
 });
 test('running byte budget stops an oversized bundle before whole-bundle serialization (#403)', async () => {
+  // Bulk comes from many small physical tables, not long strings: the
+  // credential scanner's cost grows steeply on very long single strings.
+  const table = dataset.DataSet.PhysicalTableMap.CaseSensitive_Table_ID;
   const client = {
     async list(kind) {
-      if (kind === 'dataset') return { DataSetSummaries: Array.from({ length: 900 }, (_, i) => ({ DataSetId: `big-${i}` })) };
+      if (kind === 'dataset') return { DataSetSummaries: Array.from({ length: 120 }, (_, i) => ({ DataSetId: `big-${i}` })) };
       if (kind === 'analysis') return { AnalysisSummaryList: [] };
       return { DashboardSummaryList: [] };
     },
     async describe(kind, id) {
       if (kind === 'datasource') return structuredClone(source);
-      const raw = structuredClone(dataset); raw.DataSet.DataSetId = id; raw.DataSet.Name = 'x'.repeat(20 * 1024);
+      const raw = structuredClone(dataset); raw.DataSet.DataSetId = id;
+      raw.DataSet.PhysicalTableMap = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`table-${i}`, structuredClone(table)]));
       return raw;
     },
   };
-  // 900 individually valid members (~20 KiB each) stay under the 1,000-member
-  // limit but exceed the 16 MiB written-bundle limit in aggregate.
+  // 120 individually valid members stay far under the 1,000-member limit but
+  // exceed the 16 MiB written-bundle limit in aggregate.
   await assert.rejects(extractQuickSight(client, options), /EXTRACTION_OUTPUT_LIMIT/);
 });
 test('repeat extraction diffs canonical content, ignores key order, and accepts previous import snapshot', async () => {
