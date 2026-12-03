@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { MIGRATION_VERSION, MIGRATION_PRODUCER, MIGRATION_LIMITS, diffExtraction, parseExtractionManifest, parseBundleJson, ZIP_LIMITS,
-  type QsBundle, type ExtractionAsset, type ExtractionManifest } from '@opensight/bundle-parser';
+  type QsBundle, type QsBundleMember, type ExtractionAsset, type ExtractionManifest } from '@opensight/bundle-parser';
 import { assembleResource, constructInventory, referencedAssets, object, text, type AssetKind } from './resources.js';
 export { assertNoCredentials } from './resources.js';
 export { writeExtraction, readPrevious } from './files.js';
@@ -23,6 +23,23 @@ export function canonical(value: unknown): string {
   // Code-unit order is deterministic across customer locales and ICU versions.
   if (value && typeof value === 'object') return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
   return JSON.stringify(value) ?? 'null';
+}
+/** The bundle file is written as `JSON.stringify(bundle, null, 2) + '\n'`
+ * (see files.ts) and the JSON reader enforces ZIP_LIMITS.memberBytes on that
+ * exact representation, so the running budget below accounts in written
+ * bytes: envelope + each member's pretty serialization indented four spaces
+ * + the `,\n` member separators + the trailing newline. */
+const WRITTEN_OPEN = '{\n  "members": [\n', WRITTEN_CLOSE = '\n  ]\n}';
+const WRITTEN_ENVELOPE_BYTES = Buffer.byteLength(WRITTEN_OPEN) + Buffer.byteLength(WRITTEN_CLOSE) + 1;
+export function memberWrittenBytes(member: QsBundleMember): number {
+  const serialized = JSON.stringify(member, null, 2);
+  return Buffer.byteLength(serialized) + 4 * serialized.split('\n').length;
+}
+export function bundleWrittenBytes(members: readonly QsBundleMember[]): number {
+  if (!members.length) return Buffer.byteLength(JSON.stringify({ members: [] }, null, 2) + '\n');
+  let total = WRITTEN_ENVELOPE_BYTES;
+  members.forEach((member, i) => { total += memberWrittenBytes(member) + (i ? 2 : 0); });
+  return total;
 }
 const ids = { analysis: 'AnalysisId', dashboard: 'DashboardId', dataset: 'DataSetId' } as const;
 const lists = { analysis: 'AnalysisSummaryList', dashboard: 'DashboardSummaryList', dataset: 'DataSetSummaries' } as const;
@@ -47,7 +64,10 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
         const key = `${kind}/${id}`;
         if (seenInventory.has(key)) throw new Error('EXTRACTION_DUPLICATE_ASSET');
         seenInventory.add(key); inventory.push({ kind, id });
-        if (inventory.length > ZIP_LIMITS.members) throw new Error('EXTRACTION_ASSET_LIMIT');
+        // No member limit here (#403): inventory is discoverability, not the
+        // extraction. The member limit applies below to the selected assets
+        // and their dependencies (visited), so a small selection succeeds in
+        // an account whose full inventory exceeds the limit.
       }
       const token = response.NextToken;
       if (token !== undefined && (typeof token !== 'string' || !token || tokens.has(token) || tokens.size >= 1000)) throw new Error('EXTRACTION_PAGINATION_INVALID');
@@ -59,6 +79,10 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
   const pending = inventory.filter(a => options.selection === undefined || options.selection.some(s => s.kind === a.kind && s.id === a.id));
   pending.sort((a, b) => `${a.kind}/${a.id}`.localeCompare(`${b.kind}/${b.id}`));
   const bundle: QsBundle = { members: [] }, assets: ExtractionAsset[] = [], visited = new Set<string>();
+  // Running total of the bytes the bundle file will occupy, in the written
+  // representation (see bundleWrittenBytes). Starts at the envelope size so
+  // each member is admitted only if the file stays within the reader limit.
+  let writtenBytes = WRITTEN_ENVELOPE_BYTES;
   for (let i = 0; i < pending.length; i++) {
     const { kind, id } = pending[i]!, identity = `${kind}/${id}`;
     if (visited.has(identity)) continue;
@@ -68,6 +92,7 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
     let response: unknown;
     try { response = await reader.describe(kind, id); }
     catch { assets.push({ key, resourceType: kind, state: 'failed-closed', code: 'DESCRIBE_FAILED', bytes: 0, constructs: {} }); continue; }
+    let prepared: { member: QsBundleMember; body: string; bytes: number; constructs: Record<string, number>; dependencies: { kind: AssetKind; id: string }[] } | undefined;
     try {
       const resource = assembleResource(kind, id, response);
       // Resolve dependency IDs only from exact same-account/region ARNs. Never
@@ -80,18 +105,27 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
       }
       const body = canonical(resource), bytes = Buffer.byteLength(body);
       if (bytes > ZIP_LIMITS.memberBytes) throw new Error('DEFINITION_INVALID');
-      bundle.members.push({ path: `${kind}/${id}.json`, resource });
-      assets.push({ key, resourceType: kind, state: 'extracted', digest: hash(body), bytes, constructs: constructInventory(resource) });
-      for (const dependency of dependencies) if (!pending.some(p => p.kind === dependency.kind && p.id === dependency.id)) pending.push(dependency);
+      prepared = { member: { path: `${kind}/${id}.json`, resource }, body, bytes, constructs: constructInventory(resource), dependencies };
     } catch (error) {
       assets.push({ key, resourceType: kind, state: 'failed-closed', code: error instanceof Error && error.message === 'CREDENTIAL_MATERIAL_REFUSED' ? 'CREDENTIAL_MATERIAL_REFUSED' : 'DEFINITION_INVALID', bytes: 0, constructs: {} });
     }
+    if (!prepared) continue;
+    // Outside the failed-closed catch on purpose (#403): a bundle that cannot
+    // be written within the reader's limit aborts the extraction with a named
+    // error instead of silently omitting the assets that no longer fit.
+    const projected = writtenBytes + memberWrittenBytes(prepared.member) + (bundle.members.length ? 2 : 0);
+    if (projected > ZIP_LIMITS.memberBytes) throw new Error('EXTRACTION_OUTPUT_LIMIT');
+    writtenBytes = projected;
+    bundle.members.push(prepared.member);
+    assets.push({ key, resourceType: kind, state: 'extracted', digest: hash(prepared.body), bytes: prepared.bytes, constructs: prepared.constructs });
+    for (const dependency of prepared.dependencies) if (!pending.some(p => p.kind === dependency.kind && p.id === dependency.id)) pending.push(dependency);
   }
   bundle.members.sort((a, b) => a.path.localeCompare(b.path));
   assets.sort((a, b) => a.key.localeCompare(b.key));
-  // The importer applies the same JSON size/path/shape boundary. A wholly
-  // failed extraction still writes an empty bundle plus an honest manifest.
-  if (bundle.members.length) parseBundleJson(Buffer.from(JSON.stringify(bundle)));
+  // The importer applies the same JSON size/path/shape boundary, checked here
+  // against the representation that will be written. A wholly failed
+  // extraction still writes an empty bundle plus an honest manifest.
+  if (bundle.members.length) parseBundleJson(Buffer.from(JSON.stringify(bundle, null, 2) + '\n'));
   return { bundle, manifest: { schemaVersion: MIGRATION_VERSION, producer: MIGRATION_PRODUCER, artifact: 'extraction-manifest',
     generatedAt, assets, knownLimits: MIGRATION_LIMITS, diff: diffExtraction(assets, previous) } };
 }

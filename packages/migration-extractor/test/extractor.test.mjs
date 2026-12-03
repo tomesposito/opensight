@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdtemp, rm, stat, symlink, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extractQuickSight, writeExtraction, readPrevious, assetExportFallback, canonical } from '../dist/index.js';
+import { extractQuickSight, writeExtraction, readPrevious, assetExportFallback, canonical, bundleWrittenBytes } from '../dist/index.js';
 import { awsReader } from '../dist/aws.js';
 import { runCli } from '../dist/cli.js';
 import { parseBundleJson, serializeImportReport, parseExtractionManifest } from '@opensight/bundle-parser';
@@ -44,6 +44,45 @@ test('selections include dependencies; missing selections fail rather than silen
   const result = await extractQuickSight(mock(), { ...options, selection: [{ kind: 'analysis', id: 'example-analysis' }] });
   assert.deepEqual(result.bundle.members.map(m => m.resource.resourceType), ['analysis', 'dataset', 'datasource']);
   await assert.rejects(extractQuickSight(mock(), { ...options, selection: [{ kind: 'analysis', id: 'absent' }] }), /EXTRACTION_SELECTION_NOT_FOUND/);
+});
+test('member limit applies to the selection and its dependencies, not the whole inventory (#403)', async () => {
+  const many = {
+    async list(kind) {
+      if (kind === 'dataset') return { DataSetSummaries: [{ DataSetId: 'example-dataset' }, ...Array.from({ length: 1000 }, (_, i) => ({ DataSetId: `other-${i}` }))] };
+      if (kind === 'analysis') return { AnalysisSummaryList: [] };
+      return { DashboardSummaryList: [] };
+    },
+    async describe(kind) { return structuredClone(response[kind]); },
+  };
+  const result = await extractQuickSight(many, { ...options, selection: [{ kind: 'dataset', id: 'example-dataset' }] });
+  assert.deepEqual(result.bundle.members.map(m => m.resource.resourceType), ['dataset', 'datasource']);
+  // With no selection every inventoried asset is selected, so the same
+  // inventory still aborts at the member limit.
+  await assert.rejects(extractQuickSight(many, options), /EXTRACTION_ASSET_LIMIT/);
+});
+test('written byte accounting matches the serialized bundle exactly (#403)', async () => {
+  const result = await extractQuickSight(mock(), options);
+  const written = bundle => Buffer.byteLength(JSON.stringify(bundle, null, 2) + '\n');
+  assert.equal(bundleWrittenBytes(result.bundle.members), written(result.bundle));
+  assert.equal(bundleWrittenBytes(result.bundle.members.slice(0, 1)), written({ members: result.bundle.members.slice(0, 1) }));
+  assert.equal(bundleWrittenBytes([]), written({ members: [] }));
+});
+test('running byte budget stops an oversized bundle before whole-bundle serialization (#403)', async () => {
+  const client = {
+    async list(kind) {
+      if (kind === 'dataset') return { DataSetSummaries: Array.from({ length: 900 }, (_, i) => ({ DataSetId: `big-${i}` })) };
+      if (kind === 'analysis') return { AnalysisSummaryList: [] };
+      return { DashboardSummaryList: [] };
+    },
+    async describe(kind, id) {
+      if (kind === 'datasource') return structuredClone(source);
+      const raw = structuredClone(dataset); raw.DataSet.DataSetId = id; raw.DataSet.Name = 'x'.repeat(20 * 1024);
+      return raw;
+    },
+  };
+  // 900 individually valid members (~20 KiB each) stay under the 1,000-member
+  // limit but exceed the 16 MiB written-bundle limit in aggregate.
+  await assert.rejects(extractQuickSight(client, options), /EXTRACTION_OUTPUT_LIMIT/);
 });
 test('repeat extraction diffs canonical content, ignores key order, and accepts previous import snapshot', async () => {
   assert.equal(canonical({ 'ä': 3, a: 2, Z: 1 }), '{"Z":1,"a":2,"ä":3}');
