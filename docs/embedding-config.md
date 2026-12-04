@@ -6,6 +6,8 @@ HQ-5/HQ-6/HQ-7/HQ-12 decisions. Phase 3c v1 remains separate and unchanged:
 registered dashboard/visual snapshots, 60–900 second TTL, default 300 seconds,
 existing signatures, SDK, authorization and exact-origin checks.
 
+For self-hosted workspace and embed charts, see [Tenant chart renderer](tenant-renderer.md) (#412).
+
 ## Resources and concurrency
 
 `GET /api/embedding/config` and `PUT /api/embedding/config` require an active H2

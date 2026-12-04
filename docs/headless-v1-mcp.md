@@ -184,7 +184,8 @@ and status/outcome. Denials and failures are included; history reads are not
 recorded. Tenant lifecycle entries retain their operator actor, and actions by
 other members retain those members' identities. Request bodies, query rows/text
 and credentials are never added to v1 details. The operator-only `/api/host/audit`
-endpoint remains separate. Local fixture servers return `HOSTED_API_REQUIRED`;
+endpoint remains separate. Authenticated self-hosted workspaces use this history
+for [renderer changes and license attestations](tenant-renderer.md). Unauthenticated local fixture servers return `HOSTED_API_REQUIRED`;
 the static demo has no hosted history. See [audit semantics](operator-audit.md).
 
 

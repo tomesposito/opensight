@@ -41,6 +41,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Self-hosted tenant administrators can choose a renderer for workspace charts and embeds. Saving an external preference records the administrator’s license acknowledgement in workspace action history. ECharts continues to render all visuals in this release (#412).
+
 - The waiting list, hosted signup, and operator workspace form now let people share how they heard about OpenSight. People who select an AI assistant can also share their prompt. Operators can review the answers on the request or workspace record (#342).
 
 - Seamless embed step 7: tenants whose appearance config supplies their own product name and logo now get embed frames with no OpenSight branding or notices (D-102 Q7, amending HQ-5 for embedded surfaces only); the `brandingRemoval` capability is supported, and tenants without full branding of their own keep the previous frames exactly (#341).
