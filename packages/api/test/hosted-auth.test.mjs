@@ -110,6 +110,23 @@ test('H2 durable rate limits survive restart and recover only after their window
   await assert.rejects(auth.limit('other-final', 'peer'), { code: 'AUTH_RATE_LIMITED' });
   now += 900000; await auth.limit('same-account', 'peer');
 });
+test('H2 one peer cannot exhaust the global rate-limit bucket (#410)', async t => {
+  const { db, config } = await database(t); const now = 1800000000000;
+  const auth = await HostedAuth.create(db, config, () => now);
+  // Drive 201 attempts from a single peer with distinct principals: only the
+  // first 50 pass the peer cap; the rest are peer-denied and must not burn
+  // the global bucket.
+  for (let i = 0; i < 50; i++) await auth.limit(`attacker-${i}`, 'attacker-peer');
+  for (let i = 50; i < 201; i++) await assert.rejects(auth.limit(`attacker-${i}`, 'attacker-peer'), { code: 'AUTH_RATE_LIMITED' });
+  // A login from a second peer/principal is not denied by the global bucket.
+  await auth.limit('victim@example.test', 'victim-peer');
+});
+test('H2 distributed attempts across many peers still trip the global bucket (#410)', async t => {
+  const { db, config } = await database(t); const now = 1800000000000;
+  const auth = await HostedAuth.create(db, config, () => now);
+  for (let i = 0; i < 200; i++) await auth.limit(`principal-${i}`, `peer-${i}`);
+  await assert.rejects(auth.limit('principal-final', 'peer-final'), { code: 'AUTH_RATE_LIMITED' });
+});
 test('H2 onboarding is idempotent, secret-free in responses, durable before delivery and resumes failed delivery', async t => {
   const { db, config } = await database(t); const mail = new StubMailTransport(); let fail = true;
   const provision = new HostedProvisioning(db, config, { configured: true, async send(message) { if (fail) throw Error('stub failure'); await mail.send(message); } });

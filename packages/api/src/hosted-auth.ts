@@ -100,7 +100,11 @@ export class HostedAuth {
     const allowed = await this.database.transaction(async c => {
       await c.query('DELETE FROM h2_attempts WHERE window_start <= ?', [now - window]);
       let allowed = true;
-      for (const [name, maximum] of [['global', 200], [`peer:${peer}`, 50], [`principal:${principal}`, 10]] as const) {
+      // Charge the narrowest buckets first (#410): a peer or principal denial
+      // breaks out before the global increment commits, so one unauthenticated
+      // peer cannot exhaust the deployment-wide bucket. Distributed abuse
+      // still trips global, which is charged last.
+      for (const [name, maximum] of [[`peer:${peer}`, 50], [`principal:${principal}`, 10], ['global', 200]] as const) {
         const bucket = digest(name);
         const row = (await c.query(`INSERT INTO h2_attempts VALUES (?,?,1)
           ON CONFLICT (bucket) DO UPDATE SET attempts = h2_attempts.attempts + 1 RETURNING attempts`, [bucket, now]))[0]!;
