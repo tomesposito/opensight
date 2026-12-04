@@ -103,12 +103,21 @@ export class HostedAuth {
       // Charge the narrowest buckets first (#410): a peer or principal denial
       // breaks out before the global increment commits, so one unauthenticated
       // peer cannot exhaust the deployment-wide bucket. Distributed abuse
-      // still trips global, which is charged last.
+      // still trips global, which is charged last. When a later bucket denies,
+      // the narrower buckets that passed are refunded, so a global denial does
+      // not consume a peer's or principal's own quota; the denying bucket
+      // keeps its increment, which is what holds the cap.
+      const charged: string[] = [];
       for (const [name, maximum] of [[`peer:${peer}`, 50], [`principal:${principal}`, 10], ['global', 200]] as const) {
         const bucket = digest(name);
         const row = (await c.query(`INSERT INTO h2_attempts VALUES (?,?,1)
           ON CONFLICT (bucket) DO UPDATE SET attempts = h2_attempts.attempts + 1 RETURNING attempts`, [bucket, now]))[0]!;
-        if (Number(row.attempts) > maximum) { allowed = false; break; }
+        if (Number(row.attempts) > maximum) {
+          allowed = false;
+          for (const prior of charged) await c.query('UPDATE h2_attempts SET attempts = attempts - 1 WHERE bucket = ?', [prior]);
+          break;
+        }
+        charged.push(bucket);
       }
       return allowed;
     });

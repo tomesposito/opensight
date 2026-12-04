@@ -121,6 +121,28 @@ test('H2 one peer cannot exhaust the global rate-limit bucket (#410)', async t =
   // A login from a second peer/principal is not denied by the global bucket.
   await auth.limit('victim@example.test', 'victim-peer');
 });
+test('H2 one principal cannot exhaust the global rate-limit bucket (#410)', async t => {
+  const { db, config } = await database(t); const now = 1800000000000;
+  const auth = await HostedAuth.create(db, config, () => now);
+  // One principal attacking from many peers: only the first 10 pass the
+  // principal cap; the rest are principal-denied and must not burn global.
+  for (let i = 0; i < 10; i++) await auth.limit('target@example.test', `peer-${i}`);
+  for (let i = 10; i < 201; i++) await assert.rejects(auth.limit('target@example.test', `peer-${i}`), { code: 'AUTH_RATE_LIMITED' });
+  await auth.limit('other@example.test', 'other-peer');
+});
+test('H2 a global denial does not consume peer or principal quota (#410)', async t => {
+  const { db, config } = await database(t); let now = 1800000000000;
+  const auth = await HostedAuth.create(db, config, () => now);
+  for (let i = 0; i < 200; i++) await auth.limit(`principal-${i}`, `peer-${i}`);
+  // Ten minutes later the late principal is denied by global alone, ten times.
+  // Its own bucket window starts now, so without a refund those global denials
+  // would still lock it out after the global window expires.
+  now += 600000;
+  for (let i = 0; i < 10; i++) await assert.rejects(auth.limit('late@example.test', 'late-peer'), { code: 'AUTH_RATE_LIMITED' });
+  // The global window (started at the first fill) expires; the late buckets live on.
+  now += 300001;
+  for (let i = 0; i < 10; i++) await auth.limit('late@example.test', 'late-peer');
+});
 test('H2 distributed attempts across many peers still trip the global bucket (#410)', async t => {
   const { db, config } = await database(t); const now = 1800000000000;
   const auth = await HostedAuth.create(db, config, () => now);
