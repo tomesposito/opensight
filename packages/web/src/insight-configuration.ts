@@ -37,12 +37,26 @@ export type InsightTemplatePart = { kind: 'text'; text: string } | {
 };
 export const customNarrativeUnsupported = (detail: string): never => insightFail('INSIGHT_CUSTOM_NARRATIVE_UNSUPPORTED',
   `bounded subset supports only plain text, catalog computation/measure placeholders and number/date formats: ${detail}`);
+/**
+ * Custom narrative work budgets (issue #405): the source template is bounded
+ * BEFORE parsing, so an oversized template or a flood of placeholders fails
+ * closed instead of driving parse/substitution work for a narrative whose
+ * rendered form is capped at 1,000 characters anyway. The source allowance
+ * is 4x the rendered cap to leave room for placeholder syntax overhead.
+ */
+export const CUSTOM_NARRATIVE_MAX_SOURCE_CHARS = 4000;
+export const CUSTOM_NARRATIVE_MAX_PLACEHOLDERS = 100;
 
 function parseCustomNarrative(raw: unknown, entries: readonly [Kind, Obj][]): InsightTemplatePart[] {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return customNarrativeUnsupported('expected an object with only narrative');
   const object = raw as Obj;
   if (Object.keys(object).some(key => key !== 'narrative') || typeof object.narrative !== 'string') return customNarrativeUnsupported('expected only a narrative string');
   const template = object.narrative;
+  // Bound the work before parsing (issue #405): length and placeholder count
+  // are checked on the raw source, ahead of the per-placeholder parse loop.
+  if (template.length > CUSTOM_NARRATIVE_MAX_SOURCE_CHARS) return insightFail('INSIGHT_CUSTOM_NARRATIVE_TOO_LARGE', `custom narrative source of ${template.length} characters exceeds the ${CUSTOM_NARRATIVE_MAX_SOURCE_CHARS}-character budget`);
+  const placeholderCount = template.split('{').length - 1;
+  if (placeholderCount > CUSTOM_NARRATIVE_MAX_PLACEHOLDERS) return insightFail('INSIGHT_CUSTOM_NARRATIVE_TOO_LARGE', `custom narrative has ${placeholderCount} placeholders, exceeding the ${CUSTOM_NARRATIVE_MAX_PLACEHOLDERS}-placeholder budget`);
   if (template.includes('$')) return customNarrativeUnsupported('parameters ($) are unsupported');
   const parts: InsightTemplatePart[] = [];
   let cursor = 0;

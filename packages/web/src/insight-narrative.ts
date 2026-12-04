@@ -3,6 +3,7 @@ import type { Cell, Field } from './model.js';
 import type { VisualFormatting } from './formatting.js';
 import { fieldName } from './formatting.js';
 import { insightFail, normalizeInsight, insightTemplate, customNarrativeUnsupported, type InsightTemplatePart } from './insight-configuration.js';
+export { CUSTOM_NARRATIVE_MAX_SOURCE_CHARS, CUSTOM_NARRATIVE_MAX_PLACEHOLDERS } from './insight-configuration.js';
 import { computeForecast, MIN_FORECAST_POINTS, prepareChronological } from './forecast.js';
 export { InsightError } from './insight-configuration.js';
 
@@ -75,7 +76,7 @@ function periodLabel(date: Date, grain: NonNullable<Field['dateGranularity']>): 
 /** Substitution is pure presentation over the same published results as computed prose. */
 function customNarrative(template: InsightTemplatePart[], published: Map<string, PublishedComputation>,
   fieldValue: (id: string) => number | null, formatting?: VisualFormatting): InsightNarrative {
-  const parts = template.map((part): NarrativePart => {
+  const renderPart = (part: InsightTemplatePart): NarrativePart => {
     if (part.kind === 'text') return { text: part.text };
     const { reference, format } = part;
     let output: PublishedValue;
@@ -104,9 +105,19 @@ function customNarrative(template: InsightTemplatePart[], published: Map<string,
     const decimals = format.decimals ?? (output.formatted ? formatting?.decimalPlaces : undefined) ?? (percent ? 2 : undefined);
     const number = formatNumber(n, decimals);
     return { text: `${format.grouping === false ? number.replaceAll(',', '') : number}${percent ? '%' : ''}`, value: n };
-  });
+  };
+  // Enforce the rendered budget incrementally (issue #405): stop at the part
+  // that crosses it instead of substituting and joining the whole template
+  // for a narrative that will be rejected anyway.
+  const parts: NarrativePart[] = [];
+  let renderedLength = 0;
+  for (const part of template) {
+    const renderedPart = renderPart(part);
+    renderedLength += renderedPart.text.length;
+    if (renderedLength > UNIQUE_VALUES_MAX_TEXT_CHARS) return insightFail('INSIGHT_CUSTOM_NARRATIVE_TOO_LARGE', `rendered custom narrative exceeds ${UNIQUE_VALUES_MAX_TEXT_CHARS} characters`);
+    parts.push(renderedPart);
+  }
   const rendered = parts.map(part => part.text).join('');
-  if (rendered.length > UNIQUE_VALUES_MAX_TEXT_CHARS) return insightFail('INSIGHT_CUSTOM_NARRATIVE_TOO_LARGE', `rendered custom narrative exceeds ${UNIQUE_VALUES_MAX_TEXT_CHARS} characters`);
   // Split after substitution, including blank lines in category labels, while
   // retaining numeric value parts for the existing graphic emphasis/layout.
   const paragraphs: NarrativeParagraph[] = [];
@@ -447,6 +458,16 @@ export function insightNarrative(rows: readonly InsightRow[], input: InsightInpu
     if (nulls && ['totalAggregation', 'maximumMinimum', 'topBottomRanked', 'anomaly'].includes(request.kind)) parts.push(text(` ${nulls} null group${nulls === 1 ? '' : 's'} excluded.`));
     return { id: request.id, parts };
   });
-  if (template) return customNarrative(template, published, id => sum(input.measures.findIndex(field => field.id === id)), input.formatting);
+  // Cache each field total (issue #405): a template may repeat the same field
+  // placeholder many times, and each occurrence must not recompute the sum
+  // over every result row.
+  const fieldTotals = new Map<string, number | null>();
+  const fieldValue = (id: string): number | null => {
+    if (fieldTotals.has(id)) return fieldTotals.get(id)!;
+    const total = sum(input.measures.findIndex(field => field.id === id));
+    fieldTotals.set(id, total);
+    return total;
+  };
+  if (template) return customNarrative(template, published, fieldValue, input.formatting);
   return { paragraphs, text: paragraphs.map(p => p.parts.map(part => part.text).join('')).join('\n\n') };
 }
