@@ -5,6 +5,7 @@ import { metricRecord } from './metric-model.js';
 import { analyticsSettingsRoute } from './analytics-settings.js';
 import { localAnalytics } from './analytics-local.js';
 import type { Analytics } from './analytics.js';
+import { TenantRenderers } from './renderer-config.js';
 import { LocalAssets } from './local-assets.js';
 import type { Identity } from './security.js';
 import { MetadataError } from './metadata-db.js';
@@ -175,6 +176,7 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
     return new LocalDashboards(analyses, scopedStore, scopedSales, prepRoutes, identity, recheck, organization, root, !!options.security?.storePath);
   };
   const embedding = organization ? new EmbeddingService(options.embedding, organization, dashboardBackend, analytics) : undefined;
+  const renderers = security && !options.hostedUsage && process.env.OPENSIGHT_MODE !== 'hosted' ? await TenantRenderers.open(security, options.security?.storePath) : undefined;
   const v1 = new V1Routes(undefined, process.env, { analytics });
   const server = createServer((request, response) => {
     void (async () => {
@@ -259,6 +261,11 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
       if (path.startsWith('/api/invitations')) {
         if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Hosted authentication required');
         if (await invitationRoute(request, response, path, query, identity, security, analytics)) return;
+      }
+      if (path === '/api/renderer/config') {
+        if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Authenticated administrator required');
+        if (!renderers) throw new MetadataError('RENDERER_SELF_HOSTED_ONLY', 409);
+        await renderers.route(request, response, identity, query); return;
       }
       if (path === '/api/admin/analytics') {
         if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Hosted administrator access required');
@@ -400,7 +407,7 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
     });
   });
   server.once('listening', () => scheduler.start());
-  server.once('close', () => { v1.close(); scheduler.stop(); void scheduler.idle().then(async () => { await analytics.close(); await localTracking?.close(); await connectorRoutes.close(); }); });
+  server.once('close', () => { v1.close(); void renderers?.db.close(); scheduler.stop(); void scheduler.idle().then(async () => { await analytics.close(); await localTracking?.close(); await connectorRoutes.close(); }); });
   return server;
 }
 

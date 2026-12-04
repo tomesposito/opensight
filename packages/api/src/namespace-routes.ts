@@ -33,6 +33,7 @@ export async function namespaceRoute(request: IncomingMessage, response: ServerR
       if (verb === 'DELETE') {
         if (resourceId === 'default' || state.folders?.some(f => f.namespaceId === resourceId) || state.assets?.some(a => a.namespaceId === resourceId) || service.hasAssets(resourceId!) || state.groups.some(g => g.namespaceId === resourceId) || state.datasets.some(d => d.namespaceId === resourceId) || state.users.some(u => u.namespaceId === resourceId && u.id !== identity.userId)) throw new RequestError(409, 'Namespace must contain only its deleting administrator and no assets or policies');
         state.invitations = state.invitations?.filter(i => i.namespaceId !== resourceId);
+        if (state.rendererScopes) state.rendererScopes = state.rendererScopes.filter(s => s.namespaceId !== resourceId);
         state.namespaces = state.namespaces.filter(n => n.id !== resourceId);
         state.users = state.users.filter(u => u.namespaceId !== resourceId);
       } else {

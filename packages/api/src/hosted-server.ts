@@ -767,6 +767,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         return;
       }
       if (/^\/api\/(namespaces|users|invitations)(?:\/|$)/.test(path)) throw new MetadataError('OPERATOR_REQUIRED', 403);
+      if (path === '/api/renderer/config') throw new MetadataError('RENDERER_SELF_HOSTED_ONLY', 409);
       if (path === '/api/embedding/config') {
         method(request, response, ['GET', 'PUT']);
         const result = request.method === 'GET' ? await embedding.get(context)
