@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateInsightConfiguration, normalizeInsight, insightTemplate, INSIGHT_OUTPUTS } from '../build/test/insight-configuration.js';
+import { validateInsightConfiguration, normalizeInsight, insightTemplate, INSIGHT_OUTPUTS, CUSTOM_NARRATIVE_MAX_SOURCE_CHARS, CUSTOM_NARRATIVE_MAX_PLACEHOLDERS } from '../build/test/insight-configuration.js';
 const computation = (kind = 'totalAggregation', body = {}) => ({ [kind]: { computationId: 'total', ...body } });
 const config = (narrative, computations = [computation()]) => ({ computations, customNarrative: { narrative } });
 const field = column => ({ id: column, column, dataSet: 'sales' });
@@ -106,6 +106,18 @@ test('unavailable scalar outputs never invent values; absent list entries and bi
   assert.throws(() => render('{field.missing}', [], []), error('INSIGHT_CUSTOM_NARRATIVE_REFERENCE'));
   assert.throws(() => render('{total.value|date:DAY}'), error('INSIGHT_CUSTOM_NARRATIVE_UNSUPPORTED'));
   assert.throws(() => render('{total.category|percent:true}', rows, [computation('maximumMinimum', { type: 'MAXIMUM' })]), error('INSIGHT_CUSTOM_NARRATIVE_UNSUPPORTED'));
+});
+
+test('source length and placeholder count are bounded before parsing (issue #405)', () => {
+  assert.doesNotThrow(() => validateInsightConfiguration(config('x'.repeat(CUSTOM_NARRATIVE_MAX_SOURCE_CHARS), [])));
+  assert.throws(() => validateInsightConfiguration(config('x'.repeat(CUSTOM_NARRATIVE_MAX_SOURCE_CHARS + 1), [])), error('INSIGHT_CUSTOM_NARRATIVE_TOO_LARGE'));
+  assert.throws(() => render('x'.repeat(CUSTOM_NARRATIVE_MAX_SOURCE_CHARS + 1), rows, []), error('INSIGHT_CUSTOM_NARRATIVE_TOO_LARGE'));
+  const atLimit = '{field.revenue}'.repeat(CUSTOM_NARRATIVE_MAX_PLACEHOLDERS);
+  assert.doesNotThrow(() => validateInsightConfiguration(config(atLimit, [])));
+  assert.throws(() => validateInsightConfiguration(config(`${atLimit}{field.revenue}`, [])), error('INSIGHT_CUSTOM_NARRATIVE_TOO_LARGE'));
+  // Repeated field placeholders render the cached total identically each time.
+  assert.equal(render('{field.revenue} {field.revenue} {field.revenue}', rows, []).text, '600 600 600');
+  assert.equal(render('{field.revenue}'.repeat(100), rows, []).text, '600'.repeat(100));
 });
 
 test('the rendered size bound applies to literal text and expanded values without truncation', () => {
