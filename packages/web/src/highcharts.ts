@@ -147,7 +147,7 @@ export function compileHighchartsVisual(input: Parameters<typeof compileVisual>[
     const chartType = kind === 'bar' ? (model.horizontal ? 'bar' : 'column')
       : kind === 'combo' ? (model.horizontal ? 'bar' : 'column')
       : kind;
-    const seriesType = (series: RawSeries, index: number): HighchartsSeries['type'] => {
+    const seriesType = (index: number): HighchartsSeries['type'] => {
       if (kind === 'combo') return index === 0 ? chartType : 'line';
       if (kind === 'area') return 'area';
       if (kind === 'line') return 'line';
@@ -161,7 +161,7 @@ export function compileHighchartsVisual(input: Parameters<typeof compileVisual>[
       xAxis: { categories: cats, title: { text: undefined } },
       yAxis: { title: { text: undefined } },
       series: source.map((series, index) => ({
-        type: seriesType(series, index),
+        type: seriesType(index),
         ...(typeof series.name === 'string' ? { name: series.name } : {}),
         data: scalarData(series),
         ...(kind === 'bar' && model.stacked ? { stacking: 'normal' as const } : {}),
