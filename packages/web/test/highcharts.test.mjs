@@ -18,7 +18,7 @@ function extraInput(kind, rows) {
   const wells = {};
   spec.dimensions.forEach(key => { wells[key] = ['group'].map(dim); });
   spec.measures.forEach((key, i) => { wells[key] = (spec.measures.length === 1 ? measures : measures.slice(i, i + 1)).map(measure); });
-  return { source: 'bundle', path: '$.test', bindings: {}, rows: rows ?? [{ group: 'A', a: 10, b: 30 }, { group: 'B', a: 20, b: 20 }], definition: { [spec.variant]: { visualId: kind, chartConfiguration: { fieldWells: spec.wells ? { [spec.wells]: wells } : wells, ...(kind === 'area' ? { type: 'AREA' } : {}) } } } };
+  return { source: 'bundle', path: '$.test', bindings: {}, rows: rows ?? [{ group: 'A', a: 10, b: 30 }, { group: 'B', a: 20, b: 20 }], definition: { [spec.variant]: { visualId: kind, chartConfiguration: { fieldWells: spec.wells ? { [spec.wells]: wells } : wells, ...(kind === 'area' ? { type: 'AREA' } : {}), ...(kind === 'bar100' ? { barsArrangement: 'STACKED_PERCENT' } : {}) } } } };
 }
 
 test('coverage reports exactly the D-104 core kinds', () => {

@@ -70,8 +70,13 @@ const rawAxis = (option: unknown, key: 'xAxis' | 'yAxis'): RawAxis | undefined =
   return axis as RawAxis;
 };
 const categories = (option: unknown): string[] | undefined => {
-  const axis = rawAxis(option, 'xAxis');
-  return Array.isArray(axis?.data) ? axis.data.map(value => String(value)) : undefined;
+  // Horizontal bars put the category axis on the ECharts yAxis; Highcharts
+  // still wants the categories declared once (it inverts for 'bar').
+  for (const key of ['xAxis', 'yAxis'] as const) {
+    const axis = rawAxis(option, key);
+    if (axis?.type === 'category' && Array.isArray(axis.data)) return axis.data.map(value => String(value));
+  }
+  return undefined;
 };
 const axisTitle = (option: unknown, key: 'xAxis' | 'yAxis'): string | undefined => {
   const name = rawAxis(option, key)?.name;
