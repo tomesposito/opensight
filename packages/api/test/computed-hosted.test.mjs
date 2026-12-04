@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { sourceFixture, upload } from './source-helpers.mjs';
 import { HostedData } from '../dist/hosted-data.js';
+import { HostedDataRoutes } from '../dist/hosted-data-routes.js';
 import { HostedPrep } from '../dist/hosted-prep.js';
+import { V1Routes } from '../dist/v1-routes.js';
 import { HostedUsage, initializeUsage, resourceBytes } from '../dist/hosted-usage.js';
 import { StoredTableFiles, storedCapacity } from '../dist/stored-tables.js';
 import { BlazeTable } from '../dist/blaze.js';
@@ -394,6 +398,62 @@ test('delete cleanup cannot remove a generation a recreated dataset publishes du
   await prep.remove(c, id, before.version);
   metadata.remove = removeMetadata; prep.stored = stored;
   assert.ok(recreated); assert.equal(attempt, 'STORED_REFRESH_IN_PROGRESS');
+  // Once the delete settles, the recreated dataset publishes and reads back.
+  assert.equal((await prep.execute(c, id, 'publish')).state, 'current');
+  assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(r => r.amount), [10, 20, 30]);
+});
+test('a v1 asset-route delete serializes its cleanup against a recreate publish (#408, mirroring #357)', async t => {
+  const f = await fixture(t), { prep, metadata, data } = f, c = await f.login();
+  const id = 'computed', key = storedKey(c, id);
+  await prep.execute(c, id, 'publish');
+  const before = await metadata.get(c, key);
+  const fileKey = JSON.stringify([c.tenantId, c.namespaceId, c.userId, 'prep', id]);
+  const generationPath = join(dirname(f.path), 'tables', createHash('sha256').update(fileKey).digest('hex'), `${before.body.materialization.generation}.parquet`);
+  // Drive the real v1 route in-process: V1Routes over a HostedDataRoutes
+  // sharing this fixture's data, so the delete takes the exact branch and
+  // transaction wrapper a DELETE /api/v1/datasets/{id} request takes.
+  const routes = new HostedDataRoutes(data), v1 = new V1Routes(routes, {});
+  t.after(() => v1.close());
+  // Recreate the dataset in the middle of the delete: once the asset
+  // transaction lands, save + configure a fresh dataset under the same id.
+  const assetTransaction = metadata.assetTransaction.bind(metadata);
+  let recreated = false;
+  metadata.assetTransaction = async (...args) => {
+    const result = await assetTransaction(...args);
+    if (!recreated) {
+      await prep.save(c, id, { name: 'Recreated', pipeline: before.body.resource.opensightPrep, expectedVersion: 0 });
+      await prep.configure(c, id, { ...settings, expectedVersion: 1 });
+      recreated = true;
+    }
+    return result;
+  };
+  // Same interleave as #357: the delete's keep-set read (on the routes' own
+  // prep instance) attempts the recreated dataset's publish; the delete
+  // must already hold the per-key exclusion publication uses, so the
+  // publish cannot commit a generation the pending cleanup would retire.
+  const stored = routes.prep.stored.bind(routes.prep);
+  let attempted = false, attempt;
+  routes.prep.stored = async (...args) => {
+    if (recreated && !attempted) {
+      attempted = true;
+      attempt = await prep.execute(c, id, 'publish').then(() => 'committed', (error) => String(error.code));
+    }
+    return stored(...args);
+  };
+  const response = { headers: {}, statusCode: 0, body: undefined,
+    setHeader(name, value) { this.headers[name] = value; },
+    writeHead(status) { this.statusCode = status; },
+    end(json) { this.body = JSON.parse(json); } };
+  const request = { method: 'DELETE', headers: { 'if-match': `"${before.version}"` }, resume() {} };
+  assert.equal(await v1.route(request, response, `/api/v1/datasets/${id}`, c, async () => {}), true);
+  metadata.assetTransaction = assetTransaction; routes.prep.stored = stored;
+  assert.equal(response.statusCode, 200, JSON.stringify(response.body));
+  assert.deepEqual(response.body, { id, removed: true });
+  assert.ok(recreated); assert.equal(attempt, 'STORED_REFRESH_IN_PROGRESS');
+  // The deleted dataset's generation is gone before anything republishes:
+  // a later publish reconciles orphans on its own, so this must be checked
+  // now, while the recreated dataset is still unpublished.
+  await assert.rejects(stat(generationPath), { code: 'ENOENT' });
   // Once the delete settles, the recreated dataset publishes and reads back.
   assert.equal((await prep.execute(c, id, 'publish')).state, 'current');
   assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(r => r.amount), [10, 20, 30]);
