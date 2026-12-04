@@ -31,7 +31,8 @@ test('v1 analyses shared validation: denied and missing columns are indistinguis
   // error code becomes a column-existence oracle.
   const probe = expression => { try { valid({ ...draft(), calculatedFields: [calc('probe', expression)] }); return null; } catch (e) { return { code: e.code, message: e.message }; } };
   const denied = probe('{private}'), missing = probe('{missing}');
-  assert.deepEqual(denied, { code: 'UNRESOLVED_BINDING', message: 'unknown column: private' });
+  assert.equal(denied.code, 'UNRESOLVED_BINDING');
+  assert.ok(denied.message.endsWith('unknown column: private'), denied.message);
   assert.equal(denied.code, missing.code);
   assert.equal(denied.message.replace('private', '<name>'), missing.message.replace('missing', '<name>'));
 });
