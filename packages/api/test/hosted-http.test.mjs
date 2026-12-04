@@ -557,3 +557,17 @@ test('Issue 192 B: suspended tenant people remain inspectable but invitations an
   const remove = await request(`/api/host/tenants/${id}/users/${users.body[0].id}`, { method: 'DELETE', headers, body: {} });
   assert.equal(remove.body.errorCode, 'TENANT_UNAVAILABLE');
 });
+
+test('hosted composition refuses renderer configuration for a tenant administrator and its operator', async t => {
+  const f = await authFixture(t), { request, operator } = await serving(t, f);
+  const headers = { authorization: 'Bearer ' + (await f.login()).token };
+  assert.equal((await request('/api/session', { headers })).body.renderer, undefined);
+  for (const path of ['/api/renderer/config', '/api/namespaces/' + f.tenant.namespaceId + '/renderer/config']) {
+    for (const method of ['GET', 'PUT']) {
+      const result = await request(path, { headers, method });
+      assert.equal(result.status, 409);
+      assert.equal(result.body.errorCode, 'RENDERER_SELF_HOSTED_ONLY');
+    }
+  }
+  assert.ok((await request('/api/renderer/config', { headers: operator })).status >= 400);
+});

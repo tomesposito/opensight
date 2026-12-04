@@ -27,7 +27,7 @@ export function EmbedVisualCard({ visual, events, ...card }: { visual: Visual; e
   & Pick<ComponentProps<typeof VisualCard>, 'loading' | 'provenance' | 'dataMessage'>) {
   const [selection, setSelection] = useState<{ visual: Visual; row: Row }>();
   const selected = selection?.visual === visual ? selection.row : undefined;
-  const select = useCallback((row: Row, { model }: CompiledVisual) => {
+  const select = useCallback((row: Row, { model }: CompiledVisual<unknown>) => {
     setSelection({ visual, row });
     const fields = [...model.dimensions, ...[model.trendDimension, model.facet, model.breakdown].filter(f => f !== undefined)];
     const columns = fields.map(f => f.column).filter(column => Object.hasOwn(visual.contextColumns ?? {}, column));

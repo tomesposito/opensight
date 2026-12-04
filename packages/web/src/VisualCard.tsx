@@ -1,62 +1,19 @@
 import { formatMetric } from './governed-metrics.js';
-import { insightGraphic } from './insight-graphic.js';
+import { useRenderer, type SelectResult } from './renderer.js';
 import { LIGHT_THEME } from './themes.js';
 import { useEmbedVisual } from './EmbedTheme.js';
 import { fieldName, fieldRule, cardChromeStyle, cardLoadingAnimation } from './formatting.js';
-import { rowSelection, brushSelection, type VisualInteraction } from './visual-selection.js';
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { rowSelection, type VisualInteraction } from './visual-selection.js';
+import { Fragment, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { VisualSkeleton } from './VisualSkeleton.js';
-import type { EChartsOption } from 'echarts';
-import { compileVisual, DATA_REQUIRED_LABEL, displayCell, rowGroupKey, rowGroupVisibility, pivotRowGroupHeaders } from './compiler.js';
+import { DATA_REQUIRED_LABEL, displayCell, rowGroupKey, rowGroupVisibility, pivotRowGroupHeaders } from './compiler.js';
 import type { CompiledVisual } from './compiler.js';
-import type { Cell, FixtureVisual, Row } from './model.js';
-import { init } from './echarts.js';
+import type { Cell, FixtureVisual } from './model.js';
 import type { QueryResponse } from './api-client.js';
-
-type SelectResult = (row: Row, compiled: CompiledVisual) => void;
-function Chart({ option, title, compiled, interaction, onResultSelect }: { option: EChartsOption; title: string; compiled: CompiledVisual; onResultSelect?: SelectResult; interaction?: VisualInteraction }) {
-  const container = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!container.current) return;
-    const chart = init(container.current, undefined, { renderer: 'svg' });
-    chart.setOption(interaction?.brush ? { ...option, brush: { toolbox: ['lineX', 'clear'], xAxisIndex: 0, brushMode: 'single', throttleType: 'debounce', throttleDelay: 100 } } : option, { notMerge: true });
-    if (onResultSelect) chart.on('click', event => {
-      if (event.componentType !== 'series' || typeof event.seriesIndex !== 'number') return;
-      const row = compiled.resultRow?.(event.dataIndex, event.seriesIndex);
-      if (row) onResultSelect(row, compiled);
-    });
-    if (interaction) {
-      chart.on('click', event => { if (!['wordCloud', 'histogram', 'box', 'treemap', 'filledMap', 'sankey'].includes(compiled.model.kind) && (event.componentType === 'series' && typeof event.dataIndex === 'number')) { const selection = rowSelection(compiled, event.dataIndex); if (selection) interaction.onSelect(selection); } });
-      if (interaction.brush) chart.on('brushEnd', (event: unknown) => {
-        const areas = (event as { areas?: { coordRange?: unknown }[] }).areas;
-        if (!areas?.length) interaction.onClear?.();
-        else { const selection = brushSelection(compiled, areas[0]?.coordRange); if (selection) interaction.onSelect(selection); }
-      });
-    }
-    const resize = () => {
-      if (compiled.narrative && container.current) {
-        const style = option.textStyle as { fontFamily?: string; color?: string };
-        const layout = insightGraphic(compiled.narrative, { ...LIGHT_THEME, fontFamily: style.fontFamily ?? LIGHT_THEME.fontFamily, textColor: style.color ?? LIGHT_THEME.textColor }, compiled.model.formatting?.fontSize, container.current.clientWidth);
-        chart.resize({ width: container.current.clientWidth, height: Math.max(container.current.clientHeight, layout.height) });
-        chart.setOption({ graphic: layout.graphic }, { replaceMerge: ['graphic'] });
-      } else chart.resize();
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(container.current);
-    return () => { observer.disconnect(); chart.dispose(); };
-  }, [option, compiled, interaction, onResultSelect]);
-  // Separate roots keep disposal of the old ECharts host from clearing the new nested host.
-  if (compiled.kpiTarget || compiled.kpiTrendArrow) return <div key="kpi-adornments" className="chart" role="img" aria-label={`${compiled.model.formatting?.altText ?? title}. ${compiled.kpiTarget ? `Target: ${compiled.kpiTarget.label}.` : ''} ${compiled.kpiTarget?.progress?.label ?? ''} ${compiled.kpiTrendArrow?.label ?? ''}`}>
-    <div ref={container} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
-    {compiled.kpiTarget?.progress && <span className="sr-only" role="progressbar" aria-label="Progress toward target" aria-valuemin={0} aria-valuemax={100} aria-valuenow={compiled.kpiTarget.progress.percent} aria-valuetext={compiled.kpiTarget.progress.label} />}
-  </div>;
-  return <div key="chart" ref={container} className={`chart${compiled.narrative ? ' insight-chart' : ''}`} role="img" aria-label={compiled.model.formatting?.altText ?? (compiled.narrative ? `${title}. ${compiled.narrative.text}` : title)} />;
-}
 
 export type RowGroupToggle = (path: Cell[], collapsed: boolean) => void;
 
-function DataTable({ compiled, interaction, onRowGroupToggle, onResultSelect }: { compiled: CompiledVisual; onResultSelect?: SelectResult; interaction?: VisualInteraction; onRowGroupToggle?: RowGroupToggle }) {
+function DataTable({ compiled, interaction, onRowGroupToggle, onResultSelect }: { compiled: CompiledVisual<unknown>; onResultSelect?: SelectResult; interaction?: VisualInteraction; onRowGroupToggle?: RowGroupToggle }) {
   const { model, table } = compiled, f = model.formatting;
   const dimensionCount = table.dimensionCount ?? (model.kind === 'pivot' ? model.rowDimensions.length : model.dimensions.length);
   const pivot = model.kind === 'pivot' ? f?.pivot : undefined;
@@ -116,12 +73,13 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
   const visual = useEmbedVisual(sourceVisual);
   const headingId = useId();
   const theme = visual.theme ?? LIGHT_THEME;
+  const renderer = useRenderer();
   const selectRows = !!onResultSelect;
   const result = useMemo(() => {
-    try { return { compiled: compileVisual({ ...visual, selectRows }) }; }
-    catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
-  }, [visual, selectRows]);
-  const { compiled, error } = result;
+    try { return { ...renderer.compile({ ...visual, selectRows }), error: undefined }; }
+    catch (error) { return { compiled: undefined, renderChart: undefined, error: error instanceof Error ? error.message : String(error) }; }
+  }, [visual, selectRows, renderer]);
+  const { compiled, renderChart, error } = result;
   const { column, columns, row, rows } = visual.placement;
   return <section className="visual-card" aria-busy={loading} aria-labelledby={headingId} style={{ '--visual-header': theme.background, background: theme.surface, color: theme.textColor, fontFamily: theme.fontFamily, gridColumn: `${column + 1} / span ${columns}`, gridRow: `${row + 1} / span ${rows}`, ...cardChromeStyle(compiled?.model.formatting) } as CSSProperties}>
     <header className="card-heading">
@@ -136,7 +94,7 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
     {error && <div className="visual-error" role="alert"><strong>Unable to render</strong><p>{error}</p></div>}
     {compiled && <>
       <div className="visual-content">
-        {!loading && compiled.state === 'ready' && ((compiled.model.kind === 'table' || compiled.model.kind === 'pivot') ? <DataTable compiled={compiled} interaction={interaction} onResultSelect={onResultSelect} onRowGroupToggle={onRowGroupToggle} /> : <Chart option={compiled.option} title={compiled.model.title} compiled={compiled} interaction={interaction} onResultSelect={onResultSelect} />)}
+        {!loading && compiled.state === 'ready' && ((compiled.model.kind === 'table' || compiled.model.kind === 'pivot') ? <DataTable compiled={compiled} interaction={interaction} onResultSelect={onResultSelect} onRowGroupToggle={onRowGroupToggle} /> : renderChart({ interaction, onResultSelect }))}
         {loading && compiled.state !== 'ready' && <VisualSkeleton kind={compiled.model.kind} animated={cardLoadingAnimation(compiled.model.formatting)} />}
         {!loading && compiled.state !== 'ready' && <div className="empty-state" role="status">
           <strong>{compiled.state === 'unavailable' ? definitionPreview ? 'Definition only' : dataMessage ? 'Unable to load data' : DATA_REQUIRED_LABEL : 'No results'}</strong>

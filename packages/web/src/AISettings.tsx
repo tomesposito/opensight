@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
+import { RendererSettings } from './RendererSettings.js';
 import { allowed, useAccess } from './access.js';
 import type { AnalyticsConfig, AIConfig, createApiClient } from './api-client.js';
 
-type Client = Pick<ReturnType<typeof createApiClient>, 'getAnalyticsConfig' | 'saveAnalyticsConfig' | 'getAIConfig' | 'saveAIConfig' | 'saveAIKey' | 'testAIConnection'>;
+type Client = Pick<ReturnType<typeof createApiClient>, 'getRendererSettings' | 'saveRendererSettings' | 'getAnalyticsConfig' | 'saveAnalyticsConfig' | 'getAIConfig' | 'saveAIConfig' | 'saveAIKey' | 'testAIConnection'>;
 export function AISettings({ client }: { client: Client }) {
   const access = useAccess();
   if (access.mode !== 'hosted' || !allowed(access, 'admin')) return <p role="alert">SECURITY_ADMIN_REQUIRED: Hosted administrator access required.</p>;
@@ -56,6 +57,7 @@ function SettingsForm({ client }: { client: Client }) {
       <button type="button" disabled={busy || dirty || !(config.configured || config.mode === 'managed' && config.managedAvailable)} onClick={() => void run(async () => { await client.testAIConnection(); }, 'Connection succeeded.')}>Test connection</button>
     </>}
     <AnalyticsSettings client={client} />
+    <RendererSettings client={client} />
     {busy && <p role="status">Working…</p>}{message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
   </section>;
 }

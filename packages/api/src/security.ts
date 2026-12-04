@@ -15,6 +15,7 @@ export interface Invitation { id: string; namespaceId: string; name: string; rol
 export interface SecurityState {
   version: 1;
   invitations?: Invitation[];
+  rendererScopes?: { namespaceId: string; tenantId: string }[];
   folders?: Folder[];
   assets?: OrganizedAsset[];
   templates?: { namespaceId: string; resource: import('./metadata-resources.js').MetadataResource }[];
@@ -41,7 +42,7 @@ function rows(raw: unknown): Record<string, unknown>[] {
   return raw as Record<string, unknown>[];
 }
 export function validateSecurityState(raw: unknown, columns: readonly BoundColumn[]): SecurityState {
-  const s = record(raw, ['version', 'namespaces', 'users', 'groups', 'datasets', 'folders', 'assets', 'invitations', 'metrics', 'templates']);
+  const s = record(raw, ['version', 'namespaces', 'users', 'groups', 'datasets', 'folders', 'assets', 'invitations', 'metrics', 'templates', 'rendererScopes']);
   if (s.version !== 1) invalid('$.version', 'expected 1');
   const namespaces = rows(s.namespaces).map(r => { record(r, ['id', 'name']); return { id: id(r.id, '$.id'), name: name(r.name) }; });
   const users = rows(s.users).map(r => {
@@ -79,6 +80,16 @@ export function validateSecurityState(raw: unknown, columns: readonly BoundColum
     if (!(p.type === 'user' ? users : groups).some(v => v.id === p.id && v.namespaceId === d.namespaceId)) invalid('$.principals', 'unresolved principal');
   }
   const result: SecurityState = { version: 1, ...(s.invitations === undefined ? {} : { invitations }), namespaces, users, groups, datasets, ...(s.folders === undefined ? {} : { folders: s.folders as Folder[] }), ...(s.assets === undefined ? {} : { assets: s.assets as OrganizedAsset[] }) };
+  if (s.rendererScopes !== undefined) {
+    const scopes = rows(s.rendererScopes).map(r => {
+      record(r, ['namespaceId', 'tenantId']);
+      if (typeof r.tenantId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(r.tenantId)
+        || !namespaces.some(n => n.id === r.namespaceId)) invalid('$.rendererScopes', 'invalid renderer scope');
+      return { namespaceId: id(r.namespaceId, '$.namespaceId'), tenantId: r.tenantId };
+    });
+    if (new Set(scopes.map(r => r.namespaceId)).size !== scopes.length || new Set(scopes.map(r => r.tenantId)).size !== scopes.length) invalid('$.rendererScopes', 'duplicate renderer scope');
+    result.rendererScopes = scopes;
+  }
   if (s.metrics !== undefined) {
     if (!Array.isArray(s.metrics)) invalid('$.metrics', 'Expected metrics');
     result.metrics = s.metrics as NonNullable<SecurityState['metrics']>;
