@@ -18,12 +18,22 @@ test('v1 analyses shared validation: PascalCase projection round-trips UI fields
   invalid({ ...d, Sheets: [] }, 'INVALID_INPUT');
 });
 test('v1 analyses shared validation: every calculation, including unused and cyclic fields, is admitted by the parser', () => {
-  for (const [expression, code] of [['SELECT * FROM secrets', 'TYPE_MISMATCH'], ['pg_sleep(1)', 'UNSUPPORTED_FEATURE'], ['{amount}; DROP TABLE sales', 'INVALID_INPUT'], ['{region} * 2', 'TYPE_MISMATCH'], ['{private}', 'COLUMN_ACCESS_DENIED'], ['{missing}', 'UNRESOLVED_BINDING']]) {
+  for (const [expression, code] of [['SELECT * FROM secrets', 'TYPE_MISMATCH'], ['pg_sleep(1)', 'UNSUPPORTED_FEATURE'], ['{amount}; DROP TABLE sales', 'INVALID_INPUT'], ['{region} * 2', 'TYPE_MISMATCH'], ['{private}', 'UNRESOLVED_BINDING'], ['{missing}', 'UNRESOLVED_BINDING']]) {
     invalid({ ...draft(), calculatedFields: [calc('unused', expression)] }, code);
   }
   invalid({ ...draft(), calculatedFields: [calc('one', '{two}'), calc('two', '{one}')] }, 'CALCULATION_CYCLE');
   const d = { ...draft(), calculatedFields: [calc('twice', '{amount} * 2'), calc('total', 'sum({twice})'), calc('literal', "'SELECT * FROM secrets; DROP TABLE sales'")] };
   assert.deepEqual(valid(d).Errors, []);
+});
+test('v1 analyses shared validation: denied and missing columns are indistinguishable (#411)', () => {
+  // The shared validator backs analysis save, dashboard publish and migration
+  // import; a denied column must surface exactly like a missing one, or the
+  // error code becomes a column-existence oracle.
+  const probe = expression => { try { valid({ ...draft(), calculatedFields: [calc('probe', expression)] }); return null; } catch (e) { return { code: e.code, message: e.message }; } };
+  const denied = probe('{private}'), missing = probe('{missing}');
+  assert.deepEqual(denied, { code: 'UNRESOLVED_BINDING', message: 'unknown column: private' });
+  assert.equal(denied.code, missing.code);
+  assert.equal(denied.message.replace('private', '<name>'), missing.message.replace('missing', '<name>'));
 });
 test('v1 analyses shared validation: incomplete visuals are diagnostics, invalid calculated measures are errors', () => {
   const d = draft(); assert.deepEqual(valid(d).Errors, []);
@@ -337,7 +347,7 @@ test('v1 analyses legacy dataset bindings check denied columns, missing policies
   const input = create('legacy', draft(), 'dataset'); assert.equal((await f.request(base, { method: 'POST', body: input })).status, 201);
   await put(f, 'policy', 'deny-private', { datasetId: 'sales', dataSetArn: 'urn:synthetic:sales', rowLevel: false, rowRules: [], protectedColumns: ['private'], columnGrants: [] }); await f.renew();
   const invalid = { ...input, analysisId: 'invalid', definition: { ...draft(), calculatedFields: [calc('unused', '{private}')] } };
-  error(await f.request(base, { method: 'POST', body: invalid }), 422, 'COLUMN_ACCESS_DENIED', true);
+  error(await f.request(base, { method: 'POST', body: invalid }), 422, 'UNRESOLVED_BINDING', true);
   const definition = { DashboardId: 'published', Name: 'Published', Definition: projectDefinition(input.definition) };
   await put(f, 'dashboard', 'published', { definition, datasets: [{ kind: 'dataset', id: 'sales' }], folderId: null }); await f.renew();
   assert.equal((await f.request(`${base}/legacy`, { method: 'DELETE', headers: at(1) })).status, 200);
