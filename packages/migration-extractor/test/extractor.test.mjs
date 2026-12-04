@@ -60,6 +60,36 @@ test('member limit applies to the selection and its dependencies, not the whole 
   // inventory still aborts at the member limit.
   await assert.rejects(extractQuickSight(many, options), /EXTRACTION_ASSET_LIMIT/);
 });
+test('no-selection overflow aborts from inventory alone, before any Describe (#403 review)', async () => {
+  let describes = 0;
+  const many = {
+    async list(kind) {
+      if (kind === 'dataset') return { DataSetSummaries: Array.from({ length: 1001 }, (_, i) => ({ DataSetId: `asset-${i}` })) };
+      if (kind === 'analysis') return { AnalysisSummaryList: [] };
+      return { DashboardSummaryList: [] };
+    },
+    async describe(kind) { describes++; return structuredClone(response[kind]); },
+  };
+  await assert.rejects(extractQuickSight(many, options), /EXTRACTION_ASSET_LIMIT/);
+  assert.equal(describes, 0);
+});
+test('a single asset that alone exceeds the written limit aborts with EXTRACTION_OUTPUT_LIMIT (#403 review)', async () => {
+  const table = dataset.DataSet.PhysicalTableMap.CaseSensitive_Table_ID;
+  const client = {
+    async list(kind) {
+      if (kind === 'dataset') return { DataSetSummaries: [{ DataSetId: 'huge-dataset' }] };
+      if (kind === 'analysis') return { AnalysisSummaryList: [] };
+      return { DashboardSummaryList: [] };
+    },
+    async describe(kind) {
+      if (kind === 'datasource') return structuredClone(source);
+      const raw = structuredClone(dataset); raw.DataSet.DataSetId = 'huge-dataset';
+      raw.DataSet.PhysicalTableMap = Object.fromEntries(Array.from({ length: 70000 }, (_, i) => [`table-${i}`, structuredClone(table)]));
+      return raw;
+    },
+  };
+  await assert.rejects(extractQuickSight(client, { ...options, selection: [{ kind: 'dataset', id: 'huge-dataset' }] }), /EXTRACTION_OUTPUT_LIMIT/);
+});
 test('written byte accounting matches the serialized bundle exactly (#403)', async () => {
   const result = await extractQuickSight(mock(), options);
   const written = bundle => Buffer.byteLength(JSON.stringify(bundle, null, 2) + '\n');
