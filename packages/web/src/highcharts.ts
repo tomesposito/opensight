@@ -48,7 +48,7 @@ export interface HighchartsOptions {
   subtitle?: { text: string };
   colors?: string[];
   xAxis?: { categories?: string[]; title?: { text: string } };
-  yAxis?: { title: { text: string } };
+  yAxis?: { title?: { text: string } };
   legend: { enabled: boolean };
   tooltip: { enabled: boolean };
   credits: { enabled: false };
