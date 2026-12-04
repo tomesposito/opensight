@@ -47,6 +47,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Shared analysis validation no longer reveals whether a referenced column exists but is CLS-denied: a denied column now fails with the same `UNRESOLVED_BINDING` "unknown column" diagnostic as a missing one across analysis save, dashboard publish, and bundle import, closing the column-existence oracle the planner and Ask O paths already closed in #180 (#411).
+
 - Hosted auth rate limiting now charges the per-peer and per-principal buckets before the deployment-wide global bucket, so a single unauthenticated peer can no longer exhaust the global bucket and deny every login, enrollment, and invitation acceptance across all tenants; genuinely distributed attempts still trip the global cap (#410).
 
 - Legacy (pre-#338) embed grants carrying session-tag claims can no longer be used or renewed on stored claims alone: an already-redeemed legacy anonymous claimed grant now fails closed with `INVALID_EMBED_TOKEN` and must be reissued by the backend, renewal refuses every legacy claimed grant instead of signing its stored request into a new grant, and a pending legacy grant's verifier is upgraded to the signed format atomically when its original bootstrap is redeemed (#397).

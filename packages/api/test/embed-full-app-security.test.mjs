@@ -37,7 +37,13 @@ test('full-app published queries preserve source and dataset RLS intersection an
   const definition = structuredClone(analysis.body.definition);
   definition.sheets[0].visuals[0].kpiVisual.chartConfiguration.fieldWells.values[0].numericalMeasureField.column.columnName = 'private';
   const denied = await active.app('/api/v1/analyses/analysis', 'PUT', { name: 'Denied column', definition, datasetBindings: analysis.body.datasetBindings }, { 'if-match': `"${analysis.body.version}"` });
-  assert.equal(denied.body.errorCode, 'COLUMN_ACCESS_DENIED');
+  // #411: a denied column is indistinguishable from a missing one on save —
+  // the unified UNRESOLVED_BINDING code is the CLS denial, not a leak.
+  assert.equal(denied.body.errorCode, 'UNRESOLVED_BINDING');
+  const missingDefinition = structuredClone(definition);
+  missingDefinition.sheets[0].visuals[0].kpiVisual.chartConfiguration.fieldWells.values[0].numericalMeasureField.column.columnName = 'missing';
+  const missing = await active.app('/api/v1/analyses/analysis', 'PUT', { name: 'Missing column', definition: missingDefinition, datasetBindings: analysis.body.datasetBindings }, { 'if-match': `"${analysis.body.version}"` });
+  assert.equal(missing.body.errorCode, denied.body.errorCode);
 });
 
 test('full-app Ask O configured landing rechecks configuration without any provider calls', async t => {
