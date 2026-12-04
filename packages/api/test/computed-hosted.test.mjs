@@ -398,6 +398,53 @@ test('delete cleanup cannot remove a generation a recreated dataset publishes du
   assert.equal((await prep.execute(c, id, 'publish')).state, 'current');
   assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(r => r.amount), [10, 20, 30]);
 });
+test('the v1 asset-route delete composition serializes cleanup against a recreate publish (#408, mirroring #357)', async t => {
+  const f = await fixture(t), { prep, metadata } = f, c = await f.login();
+  const id = 'computed', key = storedKey(c, id);
+  await prep.execute(c, id, 'publish');
+  const before = await metadata.get(c, key);
+  // The v1 asset route's commit: the metadata record is removed through an
+  // asset transaction over the shared catalog, not metadata.remove — this
+  // is exactly the commit V1Routes hands to prep.deleteStored (#361/#408).
+  const commit = () => metadata.assetTransaction(c, true, catalog => {
+    const r = catalog.asset('datasets', id, true);
+    catalog.match(r, before.version);
+    catalog.remove(r);
+    return { id: r.id, removed: true };
+  });
+  // Recreate the dataset in the middle of the delete: once the asset
+  // transaction lands, save + configure a fresh dataset under the same id.
+  const assetTransaction = metadata.assetTransaction.bind(metadata);
+  let recreated = false;
+  metadata.assetTransaction = async (...args) => {
+    const result = await assetTransaction(...args);
+    if (!recreated) {
+      await prep.save(c, id, { name: 'Recreated', pipeline: before.body.resource.opensightPrep, expectedVersion: 0 });
+      await prep.configure(c, id, { ...settings, expectedVersion: 1 });
+      recreated = true;
+    }
+    return result;
+  };
+  // Same interleave as #357: the delete's keep-set read attempts the
+  // recreated dataset's publish; the delete must already hold the per-key
+  // exclusion publication uses, so the publish cannot commit a generation
+  // the pending cleanup would retire.
+  const stored = prep.stored.bind(prep);
+  let attempted = false, attempt;
+  prep.stored = async (...args) => {
+    if (recreated && !attempted) {
+      attempted = true;
+      attempt = await prep.execute(c, id, 'publish').then(() => 'committed', (error) => String(error.code));
+    }
+    return stored(...args);
+  };
+  assert.deepEqual(await prep.deleteStored(c, id, commit), { id, removed: true });
+  metadata.assetTransaction = assetTransaction; prep.stored = stored;
+  assert.ok(recreated); assert.equal(attempt, 'STORED_REFRESH_IN_PROGRESS');
+  // Once the delete settles, the recreated dataset publishes and reads back.
+  assert.equal((await prep.execute(c, id, 'publish')).state, 'current');
+  assert.deepEqual((await prep.execute(c, id, 'rows')).rows.map(r => r.amount), [10, 20, 30]);
+});
 test('delete cleanup aborts when the keep-set read fails for any reason but a confirmed delete (#357)', async t => {
   const f = await fixture(t), { prep, metadata, data } = f, c = await f.login();
   const id = 'computed', key = storedKey(c, id);

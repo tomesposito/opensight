@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { serving } from './v1-helpers.mjs';
 import { authFixture } from './hosted-helpers.mjs';
 import { upload } from './source-helpers.mjs';
@@ -131,6 +134,53 @@ test('v1 datasets: create/update/delete honor Idempotency-Key and If-Match', asy
   }
   r = await mutate('/api/v1/datasets/agent', { method: 'DELETE', headers: { 'If-Match': '"1"', 'Idempotency-Key': 'delete-once' } });
   assert.equal(r.status, 200); assert.equal(r.headers['idempotent-replayed'], 'true'); assert.deepEqual(r.body, { id: 'agent', removed: true });
+});
+
+test('v1 datasets: deleting a stored dataset through the asset route retires its generation at once (#408)', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'opensight-408-'));
+  const files = async () => {
+    const walk = async d => { const out = []; for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) out.push(...e.isDirectory() ? await walk(join(d, e.name)) : [join(d, e.name)]); return out; };
+    return walk(dir);
+  };
+  const f = await authFixture(t), call = await serving(t, f, { OPENSIGHT_STORED_TABLES_PATH: dir });
+  let token = (await f.login()).token;
+  const mutate = async (path, options) => { const r = await call(path, { token, ...options }); if (r.status < 400) token = (await f.login()).token; return r; };
+  const source = (await mutate('/api/uploads', { method: 'POST', body: upload() })).body;
+  const publishStored = async id => {
+    let r = await mutate(`/api/v1/datasets/${id}`, { method: 'PUT', body: { name: 'Stored', pipeline: { version: 1, input: source.id, steps: [] }, expectedVersion: 0 } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await mutate(`/api/datasets/${id}/execution`, { method: 'PUT', body: { mode: 'STORED', intervalMinutes: null, expectedVersion: 1 } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await mutate(`/api/datasets/${id}/publish`, { method: 'POST', body: {} });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  };
+  await publishStored('stored1');
+  const published = await files();
+  assert.equal(published.filter(p => p.endsWith('.parquet')).length, 1, 'publish writes exactly one generation file');
+  const version = (await call('/api/v1/datasets/stored1', { token })).body.version;
+  // A delete rejected on its precondition retires nothing.
+  let r = await mutate('/api/v1/datasets/stored1', { method: 'DELETE', headers: { 'If-Match': '"99"' } });
+  assert.equal(r.status, 412); assert.equal(hasErrorCode(r), 'ASSET_PRECONDITION_FAILED');
+  assert.deepEqual(await files(), published);
+  // The generic asset-route delete goes through the serialized stored
+  // cleanup (#361): the generation file is gone when the response returns,
+  // not left for the startup sweep (#309/#355) to reclaim.
+  r = await call('/api/v1/datasets/stored1', { method: 'DELETE', token, headers: { 'If-Match': `"${version}"`, 'Idempotency-Key': 'delete-stored' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.deepEqual(r.body, { id: 'stored1', removed: true });
+  assert.deepEqual(await files(), []);
+  r = await call('/api/v1/datasets/stored1', { method: 'DELETE', token, headers: { 'If-Match': `"${version}"`, 'Idempotency-Key': 'delete-stored' } });
+  assert.equal(r.status, 200); assert.equal(r.headers['idempotent-replayed'], 'true'); assert.deepEqual(r.body, { id: 'stored1', removed: true });
+  assert.equal((await call('/api/v1/datasets/stored1', { token })).status, 404);
+  // Recreating the id publishes a fresh generation, and a second v1 delete
+  // retires that generation — never a stale pointer from the first delete.
+  await publishStored('stored1');
+  const republished = await files();
+  assert.equal(republished.filter(p => p.endsWith('.parquet')).length, 1);
+  assert.notDeepEqual(republished, published);
+  const version2 = (await call('/api/v1/datasets/stored1', { token })).body.version;
+  r = await mutate('/api/v1/datasets/stored1', { method: 'DELETE', headers: { 'If-Match': `"${version2}"` } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(await files(), []);
 });
 
 test('v1 datasets: refresh retries validate the empty body before replay', async t => {
