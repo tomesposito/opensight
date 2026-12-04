@@ -13,6 +13,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Embed custom actions that cannot run are now suppressed before the menu renders instead of closing silently on click with no event delivered: an action whose required columns fall outside the visual's authorized column mapping never appears (absent, denied and ambiguous columns stay indistinguishable), and an action whose columns cannot resolve for the selected row is removed once that row is selected — if no action remains, no action menu renders (#406).
+
 - Custom Insight narratives are now bounded before substitution: a template source over 4,000 characters or with more than 100 placeholders fails closed with `INSIGHT_CUSTOM_NARRATIVE_TOO_LARGE` before parsing, the 1,000-character rendered budget is enforced incrementally as each part is substituted instead of after joining the whole string, and a repeated field placeholder reuses its cached total instead of recomputing the sum over every result row for each occurrence (#405).
 
 - The migration extractor now normalizes AWS SDK timestamps at the reader boundary: `Date` values (for example a date-time parameter's static default, or a timestamp retained in an opaque property) become ISO strings before definition validation, the canonical digest, and file output all derive from that same JSON representation, so a valid asset no longer fails extraction on a `Date` default and a timestamp-only change is no longer reported as unchanged; an invalid `Date` fails the asset closed (#404).

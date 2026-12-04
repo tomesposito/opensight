@@ -48,10 +48,12 @@ test('#340 a selected row reaches the mounted host and menu actions send only th
   const click = node => act(() => node.props.onClick({ stopPropagation() {} }));
   const toggle = () => click(ui.root.findByProps({ 'aria-label': 'Run action' }));
   const item = name => ui.root.findAllByProps({ role: 'menuitem' }).find(button => button.children.join('') === name);
-  await toggle(); assert.equal(item('Use total').props.disabled, true); await toggle();
+  // #406: 'Use private field' needs the unmapped 'private' column, so it is
+  // suppressed outright — before and after selection — instead of closing
+  // the menu silently on click with no event delivered.
+  await toggle(); assert.equal(item('Use total').props.disabled, true); assert.equal(item('Use private field'), undefined); await toggle();
   await click(ui.root.findAllByType('button').find(button => button.children.join('') === 'West'));
-  await toggle(); await click(item('Use total'));
-  await toggle(); await click(item('Use private field'));
+  await toggle(); assert.equal(item('Use private field'), undefined); await click(item('Use total'));
   assert.deepEqual(received, [
     { type: 'selection', visualId: 'sales', values: { region: 'West' } },
     { type: 'customAction', visualId: 'sales', actionId: 'amount', values: { amount: 20 } },

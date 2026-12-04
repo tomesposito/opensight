@@ -34,7 +34,15 @@ export function EmbedVisualCard({ visual, events, ...card }: { visual: Visual; e
     events.emit({ type: 'selection', visualId: visual.id, values: project(visual, row, columns) ?? {} });
   }, [events, visual]);
   const actions = events?.customActions ?? [];
-  const menu = actions.length > 0 && <VisualActionMenu items={actions.map(action => ({ ...action, name: action.label }))} selection={selected}
+  // Suppress actions that cannot deliver an event (#406): a required column
+  // outside the authorized mapping can never resolve — absent, denied and
+  // ambiguous stay indistinguishable — and once a row is selected an action
+  // whose projection for that row is undefined cannot run either. Checking
+  // after the click instead closed the menu silently with no event.
+  const available = actions.filter(action =>
+    action.columns.every(column => Object.hasOwn(visual.contextColumns ?? {}, column))
+    && (!selected || project(visual, selected, action.columns) !== undefined));
+  const menu = available.length > 0 && <VisualActionMenu items={available.map(action => ({ ...action, name: action.label }))} selection={selected}
     onInvoke={action => {
       if (!selected) return;
       const values = project(visual, selected, action.columns);
