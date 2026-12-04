@@ -44,11 +44,11 @@ export interface HighchartsSeries {
 
 export interface HighchartsOptions {
   chart: { type: HighchartsSeries['type'] };
-  title: { text: string | undefined };
-  subtitle: { text: string | undefined };
+  title?: { text: string };
+  subtitle?: { text: string };
   colors?: string[];
-  xAxis?: { categories?: string[]; title?: { text: string | undefined } };
-  yAxis?: { title: { text: string | undefined } };
+  xAxis?: { categories?: string[]; title?: { text: string } };
+  yAxis?: { title: { text: string } };
   legend: { enabled: boolean };
   tooltip: { enabled: boolean };
   credits: { enabled: false };
@@ -98,8 +98,8 @@ export function compileHighchartsVisual(input: Parameters<typeof compileVisual>[
   const source = rawSeries(compiled.option);
   const cats = categories(compiled.option);
   const base: Omit<HighchartsOptions, 'chart' | 'series'> = {
-    title: { text: model.titleVisible ? model.title : undefined },
-    subtitle: { text: model.subtitleVisible && model.subtitle ? model.subtitle : undefined },
+    ...(model.titleVisible && model.title ? { title: { text: model.title } } : {}),
+    ...(model.subtitleVisible && model.subtitle ? { subtitle: { text: model.subtitle } } : {}),
     ...(Array.isArray(compiled.option.color) ? { colors: compiled.option.color as string[] } : {}),
     legend: { enabled: model.legend },
     tooltip: { enabled: model.tooltip },
@@ -136,11 +136,13 @@ export function compileHighchartsVisual(input: Parameters<typeof compileVisual>[
           };
         })
       : [];
+    const xTitle = axisTitle(compiled.option, 'xAxis');
+    const yTitle = axisTitle(compiled.option, 'yAxis');
     options = {
       ...base,
       chart: { type: 'scatter' },
-      xAxis: { title: { text: axisTitle(compiled.option, 'xAxis') } },
-      yAxis: { title: { text: axisTitle(compiled.option, 'yAxis') } },
+      xAxis: { ...(xTitle ? { title: { text: xTitle } } : {}) },
+      yAxis: { ...(yTitle ? { title: { text: yTitle } } : {}) },
       series: [{ type: 'scatter', ...(typeof source[0]?.name === 'string' ? { name: source[0].name } : {}), data }],
     };
   } else {
@@ -158,8 +160,8 @@ export function compileHighchartsVisual(input: Parameters<typeof compileVisual>[
       chart: { type: chartType },
       // Highcharts inverts the axes itself for chart type 'bar', so the
       // categories stay on the xAxis declaration either way.
-      xAxis: { categories: cats, title: { text: undefined } },
-      yAxis: { title: { text: undefined } },
+      xAxis: { categories: cats },
+      yAxis: {},
       series: source.map((series, index) => ({
         type: seriesType(index),
         ...(typeof series.name === 'string' ? { name: series.name } : {}),
