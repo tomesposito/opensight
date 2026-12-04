@@ -175,8 +175,8 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
     const analyses = new LocalAnalyses(scopedStore, scopedSales, prepRoutes, identity, recheck, organization, root, !!options.security?.storePath);
     return new LocalDashboards(analyses, scopedStore, scopedSales, prepRoutes, identity, recheck, organization, root, !!options.security?.storePath);
   };
-  const embedding = organization ? new EmbeddingService(options.embedding, organization, dashboardBackend, analytics) : undefined;
   const renderers = security && !options.hostedUsage && process.env.OPENSIGHT_MODE !== 'hosted' ? await TenantRenderers.open(security, options.security?.storePath) : undefined;
+  const embedding = organization ? new EmbeddingService(options.embedding, organization, dashboardBackend, analytics, renderers) : undefined;
   const v1 = new V1Routes(undefined, process.env, { analytics, auditDatabase: renderers?.db });
   const server = createServer((request, response) => {
     void (async () => {

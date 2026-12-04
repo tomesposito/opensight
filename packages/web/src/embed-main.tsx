@@ -1,12 +1,14 @@
 import { createRoot } from 'react-dom/client';
 import { useEffect, useState } from 'react';
+import type { RendererId } from '@opensight/embedding-sdk/renderer';
+import { RendererContext } from './renderer.js';
 import { VisualCard } from './VisualCard.js';
 import type { FixtureVisual } from './model.js';
 import { EmbedFrame } from './EmbedFrame.js';
 import './style.css';
 import './embed.css';
 
-interface EmbedData { dashboardId: string; visualId?: string; title: string; parentOrigin: string; expiresAt: number; visuals: (FixtureVisual & { id: string; sheet: string })[] }
+interface EmbedData { renderer?: RendererId; dashboardId: string; visualId?: string; title: string; parentOrigin: string; expiresAt: number; visuals: (FixtureVisual & { id: string; sheet: string })[] }
 const data = JSON.parse(document.getElementById('opensight-embed-data')?.textContent ?? 'null') as EmbedData | null;
 function EmbeddedDashboard({ data }: { data: EmbedData }) {
   const [expired, setExpired] = useState(false);
@@ -22,7 +24,7 @@ function EmbeddedDashboard({ data }: { data: EmbedData }) {
   }, [data]);
   if (expired) return <EmbedFrame state="expired" />;
   return <EmbedFrame state={data.visuals.length ? 'ready' : 'empty'} title={data.title}>
-    <div className="dashboard-grid">{data.visuals.map(visual => <VisualCard key={visual.id} visual={visual} />)}</div>
+    <RendererContext.Provider value={data.renderer}><div className="dashboard-grid">{data.visuals.map(visual => <VisualCard key={visual.id} visual={visual} />)}</div></RendererContext.Provider>
   </EmbedFrame>;
 }
 const root = createRoot(document.getElementById('root')!);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
+import { RENDERER_LICENSE_NOTICE } from '@opensight/embedding-sdk/renderer';
 import { organizationApi } from './organization-helpers.mjs';
 const origin = 'https://api.example.com', parentOrigin = 'https://app.example.com';
 const endpoint = '/dashboards/sales-dashboard/embed-url';
@@ -139,4 +140,25 @@ test('identical dashboard and user IDs in two namespaces embed against independe
   const claims = JSON.parse(Buffer.from(encoded, 'base64url')); claims.namespaceId = 'default';
   changedNamespace.searchParams.set('token', `${Buffer.from(JSON.stringify(claims)).toString('base64url')}.${mac}`);
   assert.equal((await load(api, changedNamespace)).status, 401);
+});
+
+test('signed dashboard and single-visual embeds resolve the current tenant renderer without admin metadata', async t => {
+  const api = await embeddedApi(t);
+  const config = { renderer: 'external', acknowledgedNotice: RENDERER_LICENSE_NOTICE };
+  const set = user => api.api('/api/renderer/config', 'PUT', config, user, { 'If-Match': '"0"' });
+  const urls = [];
+  for (const selection of [{}, { visualId: 'total-revenue' }]) {
+    const signed = await api.api(endpoint, 'POST', { parentOrigin, ...selection }, 'default-alice');
+    urls.push(signed.body.url);
+  }
+  const payload = async url => {
+    const response = await load(api, url);
+    assert.equal(response.status, 200);
+    return JSON.parse(/id="opensight-embed-data">(.*?)<\/script>/.exec(await response.text())[1]);
+  };
+  assert.equal((await set('tenant-admin')).status, 200);
+  const before = await Promise.all(urls.map(payload));
+  assert.ok(before.every(p => !Object.hasOwn(p, 'renderer')));
+  assert.equal((await set('default-admin')).status, 200);
+  for (const [i, url] of urls.entries()) assert.deepEqual(await payload(url), { ...before[i], renderer: 'external' });
 });

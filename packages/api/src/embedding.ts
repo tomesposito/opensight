@@ -1,3 +1,4 @@
+import type { TenantRenderers } from './renderer-config.js';
 import { disabledAnalytics } from './analytics.js';
 import { describeDashboard, dashboardVersion, type DashboardBackend } from './dashboard-model.js';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -49,7 +50,7 @@ function dashboardVisuals(definition: unknown) {
 export class EmbeddingService {
   private readonly secret: string | undefined;
   private readonly options: EmbeddingOptions | undefined;
-  constructor(options: EmbeddingOptions | undefined, private readonly organization: OrganizationService, private readonly dashboards?: (identity: Identity) => DashboardBackend, private readonly analytics = disabledAnalytics) {
+  constructor(options: EmbeddingOptions | undefined, private readonly organization: OrganizationService, private readonly dashboards?: (identity: Identity) => DashboardBackend, private readonly analytics = disabledAnalytics, private readonly renderers?: Pick<TenantRenderers, 'preference'>) {
     // There is deliberately no constructor option, default key, or client-side signer.
     this.secret = process.env.OPENSIGHT_EMBED_SECRET;
     if (options) {
@@ -164,9 +165,10 @@ export class EmbeddingService {
       try { compileVisual(input); } catch { throw new RequestError(422, 'Visual cannot be rendered with supported semantics'); }
       rendered.push({ ...input, id: visual.id, sheet: visual.sheet, placement: { column: 0, columns: 36, row: index * 6, rows: 6 } });
     }
+    const renderer = await this.renderers?.preference(claims.namespaceId);
     // Recheck expiry and resource grants after asynchronous data work.
     this.verify(token, dashboardId); this.definition(claims, dashboardId, claims.dashboardVersion);
-    const payload = JSON.stringify({ dashboardId, visualId: claims.visualId, title: typeof dashboard.Name === 'string' ? dashboard.Name : dashboardId,
+    const payload = JSON.stringify({ ...(renderer === 'external' ? { renderer } : {}), dashboardId, visualId: claims.visualId, title: typeof dashboard.Name === 'string' ? dashboard.Name : dashboardId,
       parentOrigin: claims.parentOrigin, expiresAt: claims.expiresAt, visuals: rendered }).replaceAll('<', '\\u003c').replaceAll('&', '\\u0026').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
     const nonce = randomBytes(24).toString('base64');
     const html = template.replace('<!--OPENSIGHT_EMBED_DATA-->', () => `<script type="application/json" id="opensight-embed-data">${payload}</script>`).replaceAll('<script', `<script nonce="${nonce}"`);
