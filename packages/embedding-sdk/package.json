@@ -12,6 +12,7 @@
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
     "./events": { "types": "./dist/events.d.ts", "import": "./dist/events.js" },
     "./surface": { "types": "./dist/surface.d.ts", "import": "./dist/surface.js" },
+    "./renderer": { "types": "./dist/renderer.d.ts", "import": "./dist/renderer.js" },
     "./appearance": { "types": "./dist/appearance.d.ts", "import": "./dist/appearance.js" }
   },
   "types": "./dist/index.d.ts",
