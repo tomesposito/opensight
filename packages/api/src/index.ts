@@ -213,7 +213,8 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
         if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Hosted authentication is not configured');
         method(request, response, ['GET']);
         if (query) throw new RequestError(400, 'Query parameters are not supported');
-        send(response, 200, security.user(identity)); return;
+        const renderer = await renderers?.preference(identity.namespaceId);
+        send(response, 200, { ...security.user(identity), ...(renderer ? { renderer } : {}) }); return;
       }
       if (security && identity && (/^\/(?:api\/)?analyses(?:\/|$)/.test(path) || /^\/api\/datasets(?:\/sales\/query)?$/.test(path))) security.require(identity, 'build');
       const namespaceId = identity?.namespaceId ?? 'default';

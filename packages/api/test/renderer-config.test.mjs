@@ -82,3 +82,12 @@ test('workspace action history retains the exact notice, actor and timestamp aft
   assert.deepEqual(attested.detail, { revision: 1, renderer: 'external', notice: RENDERER_LICENSE_NOTICE });
   assert.deepEqual((await api(history, 'GET', undefined, 'tenant-admin')).body.items, []);
 });
+
+test('app sessions expose only the authenticated tenant renderer choice to its viewers', async t => {
+  const { api } = await organizationApi(t);
+  await update(api, external, 0);
+  const viewer = (await api('/api/session', 'GET', undefined, 'default-alice')).body;
+  assert.equal(viewer.renderer, 'external');
+  assert.doesNotMatch(JSON.stringify(viewer), /attestedBy|attestedAt|acknowledgedNotice|OEM license/);
+  assert.equal((await api('/api/session', 'GET', undefined, 'tenant-alice')).body.renderer, 'echarts');
+});

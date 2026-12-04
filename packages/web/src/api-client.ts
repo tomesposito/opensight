@@ -1,3 +1,4 @@
+import type { RendererSettings, RendererUpdate } from '@opensight/embedding-sdk/renderer';
 import type { MigrationGuidance } from '@opensight/o-interpreter';
 import type { McpInteraction, McpConnection } from './mcp-oauth.js';
 import type { PrepJoinDiagnostics } from '@opensight/query-engine/browser';
@@ -441,6 +442,9 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const migrationGuidance = (importId: string) => resource<{ migration: MigrationGuidance }>('/api/v1/ai/ask', 'POST', { question: 'Review this QuickSight import', migration: { phase: 'after-import', importId } });
   const generateO = (request: ORequest) => resource<InterpretationResult>('/api/o/generate', 'POST', request);
   const generateCalculation = (request: ORequest) => resource<CalculationResult>('/api/o/calculation', 'POST', request);
+  const getRendererSettings = (signal?: AbortSignal) => resource<RendererSettings>('/api/renderer/config', 'GET', undefined, signal);
+  const saveRendererSettings = (update: RendererUpdate, revision: number) =>
+    rawResource('/api/renderer/config', 'PUT', update, undefined, undefined, { 'If-Match': '"' + revision + '"' }) as Promise<RendererSettings>;
   const getAnalyticsConfig = () => resource<AnalyticsConfig>('/api/admin/analytics');
   const saveAnalyticsConfig = (enabled: boolean) => resource<AnalyticsConfig>('/api/admin/analytics', 'POST', { enabled });
   const getAIConfig = () => resource<AIConfig>('/api/admin/ai');
@@ -473,6 +477,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     const workspaceName = typeof body.workspaceName === 'string' && body.workspaceName ? body.workspaceName : tenantId;
     return {
       id: body.id, namespaceId: body.namespaceId, name: body.name, role: body.role,
+      ...(body.renderer === 'echarts' || body.renderer === 'external' ? { renderer: body.renderer } : {}),
       ...(tenantId ? { tenantId } : {}), ...(workspaceName ? { workspaceName } : {}),
       billingPaused: body.billingPaused === true,
       trial: body.trial && typeof body.trial === 'object' && typeof (body.trial as Record<string, unknown>).endsAt === 'string' && Number.isInteger((body.trial as Record<string, unknown>).daysRemaining)
@@ -672,7 +677,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     checkout, requestPaidPlan, withdrawPaidRequest, exportWorkspace, closeWorkspace, enroll, acceptEnrollment, login, selectWorkspace, restoreSession, logout, clearSession, getTransportCapabilities, uploadDirectFile, getOperation, getUploadReservation, cancelOperation, cancelUploadReservation,
     listJobs, jobRecipients, jobHistory, jobDeliveries, runJob, retryJobDelivery,
     mcpInteraction, mcpAuthorize, mcpConnections, revokeMcpConnection,
-    listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
+    listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
     listNotebooks, getNotebook, createNotebook, updateNotebook, deleteNotebook, runNotebook, notebookDatasets, notebookRuns, snapshotNotebookCell,
     listInputTables, getInputTable, createInputTable, updateInputTable, deleteInputTable, setInputTableEditors, addInputTableRow, updateInputTableRow, deleteInputTableRow, getInputTableAudit,
     queryDataset,

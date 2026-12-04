@@ -50,6 +50,16 @@ export class TenantRenderers {
     return this.security.store.project(s => s.rendererScopes?.find(s => s.namespaceId === namespaceId)?.tenantId);
   }
 
+  /** Viewer projection for the app and embed bootstrap; never exposes the admin record. */
+  async preference(namespaceId: string): Promise<RendererId> {
+    const scope = this.scope(namespaceId);
+    if (!scope) return 'echarts';
+    return this.db.transaction(async c => {
+      const [row] = await c.query('SELECT renderer FROM renderer_config WHERE tenant_id = ?', [scope]);
+      return row?.renderer === 'external' ? 'external' : 'echarts';
+    });
+  }
+
   private async current(c: SqlConnection, scope?: string): Promise<RendererSettings> {
     const row = scope && (await c.query('SELECT * FROM renderer_config WHERE tenant_id = ?', [scope]))[0];
     if (!row) return { config: { renderer: 'echarts', attestation: null }, revision: 0 };
