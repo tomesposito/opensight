@@ -16,5 +16,5 @@
     "./appearance": { "types": "./dist/appearance.d.ts", "import": "./dist/appearance.js" }
   },
   "types": "./dist/index.d.ts",
-  "devDependencies": { "typescript": "^5.6.0" }
+  "devDependencies": { "typescript": "^7.0.2" }
 }
