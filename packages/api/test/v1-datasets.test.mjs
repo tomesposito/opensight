@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serving } from './v1-helpers.mjs';
@@ -138,8 +138,9 @@ test('v1 datasets: create/update/delete honor Idempotency-Key and If-Match', asy
 
 test('v1 datasets: deleting a stored dataset through the asset route retires its generation at once (#408)', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'opensight-408-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const files = async () => {
-    const walk = async d => { const out = []; for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) out.push(...e.isDirectory() ? await walk(join(d, e.name)) : [join(d, e.name)]); return out; };
+    const walk = async d => { const out = []; for (const e of await readdir(d, { withFileTypes: true })) out.push(...e.isDirectory() ? await walk(join(d, e.name)) : [join(d, e.name)]); return out; };
     return walk(dir);
   };
   const f = await authFixture(t), call = await serving(t, f, { OPENSIGHT_STORED_TABLES_PATH: dir });
@@ -167,6 +168,8 @@ test('v1 datasets: deleting a stored dataset through the asset route retires its
   // not left for the startup sweep (#309/#355) to reclaim.
   r = await call('/api/v1/datasets/stored1', { method: 'DELETE', token, headers: { 'If-Match': `"${version}"`, 'Idempotency-Key': 'delete-stored' } });
   assert.equal(r.status, 200, JSON.stringify(r.body)); assert.deepEqual(r.body, { id: 'stored1', removed: true });
+  // The generation file itself is unlinked, not merely unlisted.
+  await assert.rejects(stat(published.find(p => p.endsWith('.parquet'))), { code: 'ENOENT' });
   assert.deepEqual(await files(), []);
   r = await call('/api/v1/datasets/stored1', { method: 'DELETE', token, headers: { 'If-Match': `"${version}"`, 'Idempotency-Key': 'delete-stored' } });
   assert.equal(r.status, 200); assert.equal(r.headers['idempotent-replayed'], 'true'); assert.deepEqual(r.body, { id: 'stored1', removed: true });
