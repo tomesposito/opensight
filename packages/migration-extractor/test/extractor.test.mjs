@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdtemp, rm, stat, symlink, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extractQuickSight, writeExtraction, readPrevious, assetExportFallback, canonical, bundleWrittenBytes } from '../dist/index.js';
+import { extractQuickSight, writeExtraction, readPrevious, assetExportFallback, canonical, bundleWrittenBytes, normalizeSdkValue } from '../dist/index.js';
 import { awsReader } from '../dist/aws.js';
 import { runCli } from '../dist/cli.js';
 import { parseBundleJson, serializeImportReport, parseExtractionManifest } from '@opensight/bundle-parser';
@@ -39,6 +39,40 @@ test('paginates inventory, assembles importer-compatible definitions and retains
   assert.deepEqual(ds.logicalTableMap.CaseSensitive_Logical_ID.source, { physicalTableId: 'CaseSensitive_Table_ID' });
   assert.doesNotMatch(JSON.stringify(result.manifest), /arn:|000000000000|Synthetic|example-analysis|category|example.invalid/);
   assert.ok(result.manifest.knownLimits.some(l => l.code === 'SPICE_REINGEST_REQUIRED'));
+});
+test('SDK Date values normalize to ISO strings before validation, digest and output (#404)', async () => {
+  assert.equal(normalizeSdkValue(new Date('2026-01-02T03:04:05.000Z')), '2026-01-02T03:04:05.000Z');
+  assert.deepEqual(normalizeSdkValue({ a: [new Date('2026-01-02T03:04:05.000Z')], b: 1 }), { a: ['2026-01-02T03:04:05.000Z'], b: 1 });
+  // The digest sees the same representation the file writer emits.
+  assert.equal(canonical(new Date('2026-01-02T03:04:05.000Z')), '"2026-01-02T03:04:05.000Z"');
+  assert.equal(canonical({ stamp: new Date('2026-01-02T03:04:05.000Z') }), canonical({ stamp: '2026-01-02T03:04:05.000Z' }));
+  // A Date in a date-time parameter's static defaults is a valid string
+  // default after normalization, not a failed-closed asset.
+  const dated = structuredClone(analysis);
+  dated.Definition.ParameterDeclarations = [{ DateTimeParameterDeclaration: { Name: 'when', ParameterValueType: 'SINGLE_VALUED', DefaultValues: { StaticValues: [new Date('2026-01-15T00:00:00.000Z')] } } }];
+  const result = await extractQuickSight(mock({ analysis: dated }), options);
+  const member = result.bundle.members.find(m => m.resource.resourceType === 'analysis');
+  assert.ok(member, 'analysis with a Date static default must extract');
+  assert.deepEqual(member.resource.definition.parameterDeclarations[0].dateTimeParameterDeclaration.defaultValues.staticValues, ['2026-01-15T00:00:00.000Z']);
+  assert.equal(result.manifest.assets.find(a => a.resourceType === 'analysis').state, 'extracted');
+});
+test('a timestamp-only change in an opaque property is a change, not unchanged (#404)', async () => {
+  const stamped = stamp => { const raw = structuredClone(source); raw.DataSource.DataSourceParameters.PostgreSqlParameters.Stamp = new Date(stamp); return raw; };
+  const first = await extractQuickSight(mock({ datasource: stamped('2026-01-01T00:00:00.000Z') }), options);
+  const ds = first.bundle.members.find(m => m.resource.resourceType === 'datasource').resource;
+  assert.equal(ds.dataSourceParameters.PostgreSqlParameters.Stamp, '2026-01-01T00:00:00.000Z');
+  const second = await extractQuickSight(mock({ datasource: stamped('2026-02-01T00:00:00.000Z') }), { ...options, previous: first.manifest });
+  assert.equal(second.manifest.diff.changed.length, 1);
+  assert.equal(second.manifest.diff.unchanged.length, 3);
+  const same = await extractQuickSight(mock({ datasource: stamped('2026-01-01T00:00:00.000Z') }), { ...options, previous: first.manifest });
+  assert.equal(same.manifest.diff.unchanged.length, 4);
+});
+test('an invalid SDK Date fails the asset closed, never silently (#404)', async () => {
+  const bad = structuredClone(analysis);
+  bad.Definition.ParameterDeclarations = [{ DateTimeParameterDeclaration: { Name: 'when', ParameterValueType: 'SINGLE_VALUED', DefaultValues: { StaticValues: [new Date(NaN)] } } }];
+  const result = await extractQuickSight(mock({ analysis: bad }), options);
+  assert.equal(result.manifest.assets.filter(a => a.state === 'failed-closed').length, 1);
+  assert.ok(result.bundle.members.every(m => m.resource.resourceType !== 'analysis'));
 });
 test('selections include dependencies; missing selections fail rather than silently omitting', async () => {
   const result = await extractQuickSight(mock(), { ...options, selection: [{ kind: 'analysis', id: 'example-analysis' }] });

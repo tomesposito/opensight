@@ -5,6 +5,19 @@ export function object(value: unknown): Obj {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('DEFINITION_INVALID');
   return value as Obj;
 }
+/** The AWS SDK returns timestamps as `Date` objects, but every downstream
+ * representation is JSON: definition validators require strings, the file
+ * writer serializes a `Date` as its ISO string, and the canonical digest
+ * would otherwise enumerate a `Date`'s (empty) key set and hash it as `{}`.
+ * Normalize at this boundary so validation, digest and output all derive
+ * from the same JSON representation (#404). An invalid `Date` throws here
+ * (RangeError from toISOString) and the caller fails the asset closed. */
+export function normalizeSdkValue(value: unknown): unknown {
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.map(normalizeSdkValue);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, normalizeSdkValue(v)]));
+  return value;
+}
 export function text(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) throw new Error('DEFINITION_INVALID');
   return value;
@@ -33,6 +46,7 @@ const source: Schema = { ...members('DataSourceId Name Type'),
   SslProperties: { target: 'sslProperties', children: members('DisableSsl') },
 };
 function map(value: unknown, schema: Schema): unknown {
+  if (value instanceof Date) return value.toISOString();
   if (Array.isArray(value)) return value.map(v => map(v, schema));
   if (!value || typeof value !== 'object') return value;
   const seen = new Set<string>();
@@ -47,7 +61,7 @@ function map(value: unknown, schema: Schema): unknown {
   }));
 }
 export function assembleResource(kind: AssetKind, id: string, raw: unknown): BundleResource {
-  const response = object(raw);
+  const response = object(normalizeSdkValue(raw));
   assertNoCredentials(response);
   if (Array.isArray(response.Errors) && response.Errors.length || typeof response.Status === 'number' && response.Status >= 400
     || typeof response.ResourceStatus === 'string' && /FAILED|DELETED|IN_PROGRESS/.test(response.ResourceStatus)) throw new Error('DEFINITION_INVALID');
