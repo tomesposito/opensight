@@ -66,3 +66,19 @@ test('choice and server-attributed acknowledgement survive reopening the securit
   assert.deepEqual((await reopened.api(path)).body, saved.body);
   assert.deepEqual((await update(reopened.api, builtin, 1)).body, { ...initial, revision: 2 });
 });
+
+test('workspace action history retains the exact notice, actor and timestamp after clearing the live setting', async t => {
+  const { api } = await organizationApi(t);
+  const history = '/api/v1/workspace/action-history';
+  const { body: saved } = await update(api, external, 0);
+  await update(api, builtin, 0); // stale revision
+  await update(api, { renderer: 'external' }, 1); // missing acknowledgement
+  await update(api, builtin, 1);
+  const { items } = (await api(history, 'GET', undefined, 'default-alice')).body;
+  assert.equal(items.length, 2);
+  const attested = items.find(i => i.action === 'renderer.license.attested');
+  assert.equal(attested.actor, saved.config.attestation.attestedBy);
+  assert.equal(attested.createdAt, saved.config.attestation.attestedAt);
+  assert.deepEqual(attested.detail, { revision: 1, renderer: 'external', notice: RENDERER_LICENSE_NOTICE });
+  assert.deepEqual((await api(history, 'GET', undefined, 'tenant-admin')).body.items, []);
+});

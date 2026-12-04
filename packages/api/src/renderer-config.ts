@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { RENDERER_LICENSE_NOTICE, type RendererId, type RendererSettings, type TenantRendererConfig } from '@opensight/embedding-sdk/renderer';
 import { method, send } from './automation-routes.js';
 import { MetadataError, SqliteMetadataDatabase, type SqlConnection } from './metadata-db.js';
+import { appendOperatorAudit, initializeAudit } from './operator-audit.js';
 import { object } from './metadata-resources.js';
 import { readBody } from './query.js';
 import type { Identity, SecurityService } from './security.js';
@@ -39,6 +40,7 @@ export class TenantRenderers {
         renderer TEXT NOT NULL CHECK (renderer IN ('echarts', 'external')), attested_by TEXT, attested_at TEXT, notice TEXT,
         CHECK ((renderer = 'echarts' AND attested_by IS NULL AND attested_at IS NULL AND notice IS NULL)
           OR (renderer = 'external' AND attested_by IS NOT NULL AND attested_at IS NOT NULL AND notice IS NOT NULL)))`));
+      await db.transaction(initializeAudit);
       return new TenantRenderers(db, security);
     } catch (error) { await db.close(); throw error; }
   }
@@ -81,13 +83,18 @@ export class TenantRenderers {
       const current = await this.current(c, tenantId);
       if (current.revision !== expected) throw new MetadataError('RENDERER_CONFIG_REVISION_CONFLICT', 412);
       const revision = current.revision + 1;
+      const now = Date.now();
       const config: TenantRendererConfig = renderer === 'external'
-        ? { renderer, attestation: { attestedBy: identity.userId, attestedAt: new Date().toISOString(), notice: RENDERER_LICENSE_NOTICE } }
+        ? { renderer, attestation: { attestedBy: identity.userId, attestedAt: new Date(now).toISOString(), notice: RENDERER_LICENSE_NOTICE } }
         : { renderer, attestation: null };
       await c.query(`INSERT INTO renderer_config (tenant_id, revision, renderer, attested_by, attested_at, notice) VALUES (?,?,?,?,?,?)
         ON CONFLICT (tenant_id) DO UPDATE SET revision = excluded.revision, renderer = excluded.renderer,
         attested_by = excluded.attested_by, attested_at = excluded.attested_at, notice = excluded.notice`,
       [tenantId, revision, renderer, config.attestation?.attestedBy ?? null, config.attestation?.attestedAt ?? null, config.attestation?.notice ?? null]);
+      await appendOperatorAudit(c, {
+        actor: identity.userId, tenantId, action: renderer === 'external' ? 'renderer.license.attested' : 'renderer.config.changed',
+        detail: { renderer, revision, ...(config.attestation ? { notice: config.attestation.notice } : {}) },
+      }, now);
       return { config, revision };
     });
   }

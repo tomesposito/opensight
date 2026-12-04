@@ -177,7 +177,7 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
   };
   const embedding = organization ? new EmbeddingService(options.embedding, organization, dashboardBackend, analytics) : undefined;
   const renderers = security && !options.hostedUsage && process.env.OPENSIGHT_MODE !== 'hosted' ? await TenantRenderers.open(security, options.security?.storePath) : undefined;
-  const v1 = new V1Routes(undefined, process.env, { analytics });
+  const v1 = new V1Routes(undefined, process.env, { analytics, auditDatabase: renderers?.db });
   const server = createServer((request, response) => {
     void (async () => {
       const requestId = randomUUID();
@@ -231,7 +231,9 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
         const root = namespaceId === 'default' ? options.dataRoot : options.namespaceDataRoots?.[namespaceId];
         const analyses = new LocalAnalyses(scopedStore, scopedSales, prepRoutes, v1Identity, recheck, organization, root, !!options.security?.storePath);
         await v1.local(request, response, path, analyses, new LocalDashboards(analyses, scopedStore, scopedSales, prepRoutes, v1Identity, recheck, organization, root, !!options.security?.storePath), new LocalAssets(scopedStore, prepRoutes, v1Identity, recheck, organization, root, !!options.security?.storePath, scopedSales),
-          security && identity && organization ? () => askLocalQuestion(request, response, identity, security, organization, ai, scopedSales, analytics, recheck) : undefined); return;
+          security && identity && organization ? () => askLocalQuestion(request, response, identity, security, organization, ai, scopedSales, analytics, recheck) : undefined,
+          path === '/api/v1/workspace/action-history' && renderers && identity
+            ? { tenantId: renderers.scope(identity.namespaceId) ?? 'unconfigured', recheck } : undefined); return;
       }
       if (/^\/api\/notebooks(?:\/|$)/.test(path)) {
         await notebooks.route(request, response, path, query, localIdentity ?? identity); return;

@@ -111,13 +111,17 @@ export class V1Routes {
   }
   close(): void { this.retries.close(); }
   private get routes(): HostedDataRoutes { if (!this.hostedRoutes) throw new MetadataError('HOSTED_API_REQUIRED', 503); return this.hostedRoutes; }
-  async local(request: IncomingMessage, response: ServerResponse, path: string, backend: AnalysisBackend, dashboards: DashboardBackend, assets: MetricBackend & TemplateBackend, ask?: () => Promise<void>): Promise<void> {
+  async local(request: IncomingMessage, response: ServerResponse, path: string, backend: AnalysisBackend, dashboards: DashboardBackend, assets: MetricBackend & TemplateBackend, ask?: () => Promise<void>,
+    history?: { tenantId: string; recheck(): Promise<void> }): Promise<void> {
     try {
       const gate = this.limiter.take(backend.scope.tenantId);
       if (!gate.allowed) { response.setHeader('Retry-After', String(gate.retryAfter)); v1Fail('RATE_LIMIT_EXCEEDED', 429, 'Rate limit exceeded'); }
       if (path === '/api/v1/ai/ask') { await this.ask(request, response, ask); return; }
       if (migrationPath(path)) throw new MetadataError('HOSTED_API_REQUIRED', 503);
-      if (path === '/api/v1/workspace/action-history') throw new MetadataError('HOSTED_API_REQUIRED', 503);
+      if (path === '/api/v1/workspace/action-history') {
+        if (!history) throw new MetadataError('HOSTED_API_REQUIRED', 503);
+        await this.history(request, response, history.tenantId, history.recheck); return;
+      }
       if (digestPath(path)) throw new MetadataError('HOSTED_API_REQUIRED', 503);
       if (this.templates.matches(path)) await this.templates.route(request, response, path, assets);
       else if (this.metrics.matches(path)) await this.metrics.route(request, response, path, assets);
@@ -136,15 +140,7 @@ export class V1Routes {
       if (!gate.allowed) { response.setHeader('Retry-After', String(gate.retryAfter)); v1Fail('RATE_LIMIT_EXCEEDED', 429, `Rate limit exceeded; retry after ${gate.retryAfter}s`); }
       this.routes.data.begin(context, undefined, recheck);
       if (path === '/api/v1/workspace/action-history') {
-        method(request, response, ['GET']);
-        if (!this.options.auditDatabase) throw new MetadataError('HOSTED_API_REQUIRED', 503);
-        const rawLimit = this.header(request, 'limit');
-        if (rawLimit !== undefined && !/^\d+$/.test(rawLimit)) v1Fail('INVALID_PAGINATION', 400, 'Limit must be an integer 1–200');
-        const result = await readWorkspaceAudit(this.options.auditDatabase, context.tenantId,
-          { limit: rawLimit === undefined ? undefined : Number(rawLimit), cursor: this.header(request, 'cursor'),
-            viewer: { namespaceId: context.namespaceId, userId: context.userId, delegated: context.delegated } });
-        await recheck();
-        send(response, 200, result); return true;
+        await this.history(request, response, context.tenantId, recheck, context); return true;
       }
       if (path === '/api/v1/ai/ask') {
         await this.ask(request, response, this.options.ask ? () => this.options.ask!(request, response, context, recheck) : undefined); return true;
@@ -226,6 +222,19 @@ export class V1Routes {
     send(response, status, { errorCode, message, ...(path === undefined ? {} : { path }),
       ...(rawDetail === undefined ? {} : { detail: rawDetail }),
       ...(error instanceof Error && 'diagnostics' in error ? { Errors: error.diagnostics } : {}) });
+  }
+
+  private async history(request: IncomingMessage, response: ServerResponse, tenantId: string, recheck: () => Promise<void>,
+    viewer?: Pick<TenantContext, 'namespaceId' | 'userId' | 'delegated'>) {
+    method(request, response, ['GET']);
+    if (!this.options.auditDatabase) throw new MetadataError('HOSTED_API_REQUIRED', 503);
+    const rawLimit = this.header(request, 'limit');
+    if (rawLimit !== undefined && !/^\d+$/.test(rawLimit)) v1Fail('INVALID_PAGINATION', 400, 'Limit must be an integer 1–200');
+    const result = await readWorkspaceAudit(this.options.auditDatabase, tenantId,
+      { limit: rawLimit === undefined ? undefined : Number(rawLimit), cursor: this.header(request, 'cursor'),
+        viewer });
+    await recheck();
+    send(response, 200, result);
   }
 
   private header(request: IncomingMessage, name: string): string | undefined {
