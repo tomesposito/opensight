@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RENDERER_LICENSE_NOTICE } from '@opensight/embedding-sdk/renderer';
@@ -90,4 +91,30 @@ test('app sessions expose only the authenticated tenant renderer choice to its v
   assert.equal(viewer.renderer, 'external');
   assert.doesNotMatch(JSON.stringify(viewer), /attestedBy|attestedAt|acknowledgedNotice|OEM license/);
   assert.equal((await api('/api/session', 'GET', undefined, 'tenant-alice')).body.renderer, 'echarts');
+});
+
+test('a failed audit append rolls back the renderer update and the same revision can be retried', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'opensight-renderer-audit-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const storePath = join(dir, 'security.json');
+  const { api } = await organizationApi(t, { security: { storePath } });
+  const db = new DatabaseSync(storePath + '.renderer.sqlite');
+  t.after(() => db.close());
+  db.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON h8_audit BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END");
+  assert.equal((await update(api, external, 0)).status, 500);
+  assert.deepEqual((await api(path)).body, initial);
+  assert.deepEqual((await api('/api/v1/workspace/action-history')).body.items, []);
+  db.exec('DROP TRIGGER fail_audit');
+  assert.equal((await update(api, external, 0)).status, 200);
+});
+
+test('recreating a namespace starts with a fresh renderer preference and action history', async t => {
+  const { api } = await organizationApi(t);
+  assert.equal((await update(api, external, 0, 'tenant-admin')).status, 200);
+  for (const resource of ['groups/team', 'users/alice', 'users/bob', 'namespaces/tenant']) {
+    assert.equal((await api('/api/' + resource, 'DELETE', undefined, 'tenant-admin')).status, 200);
+  }
+  assert.equal((await api('/api/namespaces/tenant', 'PUT', { name: 'Replacement' })).status, 200);
+  assert.deepEqual((await api(path, 'GET', undefined, 'tenant-admin')).body, initial);
+  assert.deepEqual((await api('/api/v1/workspace/action-history', 'GET', undefined, 'tenant-admin')).body.items, []);
 });

@@ -25,14 +25,14 @@ export const DATA_REQUIRED_LABEL = 'Needs data';
 
 type ObjectValue = Record<string, unknown>;
 type Input = Pick<FixtureVisual, 'source' | 'rows' | 'bindings' | 'path' | 'theme'> & { definition: unknown; selectRows?: boolean; metrics?: readonly PublishedMetric[] };
-export interface CompiledVisual {
+export interface CompiledVisual<Option = EChartsOption> {
   model: VisualModel;
   /** A single query result behind a selectable point or detail row. */
   resultRow?: (index: number, seriesIndex?: number) => Row | undefined;
   narrative?: InsightNarrative;
   kpiTrendArrow?: { direction: 'up' | 'down'; label: string };
   kpiTarget?: { value: number | null; label: string; progress?: { ratio: number; percent: number; label: string } };
-  option: EChartsOption;
+  option: Option;
   /** Ordered, validated cells also used by the accessible HTML data table. */
   table: { columns: string[]; visibleColumns?: string[]; rows: Cell[][]; rowKinds?: ('detail' | 'subtotal' | 'total')[];
     /** Pivot layouts can move or hide measures; retain their identities for cell formatting. */

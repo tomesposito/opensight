@@ -15,14 +15,15 @@ test('renderer selection preserves the ECharts compiler and card output for abse
   const original = renderToStaticMarkup(card);
   for (const choice of [undefined, null, 'echarts', 'external', 'unknown', {}, false]) {
     const renderer = resolveRenderer(choice);
-    assert.equal(renderer.compile, compileVisual);
-    assert.equal(JSON.stringify(renderer.compile(visual)), JSON.stringify(compileVisual(visual)));
+    assert.equal(JSON.stringify(renderer.compile(visual).compiled), JSON.stringify(compileVisual(visual)));
     assert.equal(renderToStaticMarkup(createElement(RendererContext.Provider, { value: choice }, card)), original);
   }
 });
 
 test('an available external adapter requires an explicit external choice', () => {
-  const external = { compile() { throw Error('unused'); }, Chart: () => null };
-  assert.equal(resolveRenderer('external', external), external);
+  const external = { compile: () => ({ compiled: { option: 'external target' }, renderChart: () => 'external chart' }) };
+  const result = resolveRenderer('external', external).compile({});
+  assert.equal(result.compiled.option, 'external target');
+  assert.equal(result.renderChart({}), 'external chart');
   for (const choice of [undefined, 'echarts', 'other']) assert.equal(resolveRenderer(choice, external), resolveRenderer());
 });

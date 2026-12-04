@@ -13,7 +13,7 @@ import type { QueryResponse } from './api-client.js';
 
 export type RowGroupToggle = (path: Cell[], collapsed: boolean) => void;
 
-function DataTable({ compiled, interaction, onRowGroupToggle, onResultSelect }: { compiled: CompiledVisual; onResultSelect?: SelectResult; interaction?: VisualInteraction; onRowGroupToggle?: RowGroupToggle }) {
+function DataTable({ compiled, interaction, onRowGroupToggle, onResultSelect }: { compiled: CompiledVisual<unknown>; onResultSelect?: SelectResult; interaction?: VisualInteraction; onRowGroupToggle?: RowGroupToggle }) {
   const { model, table } = compiled, f = model.formatting;
   const dimensionCount = table.dimensionCount ?? (model.kind === 'pivot' ? model.rowDimensions.length : model.dimensions.length);
   const pivot = model.kind === 'pivot' ? f?.pivot : undefined;
@@ -76,10 +76,10 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
   const renderer = useRenderer();
   const selectRows = !!onResultSelect;
   const result = useMemo(() => {
-    try { return { compiled: renderer.compile({ ...visual, selectRows }) }; }
-    catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
+    try { return { ...renderer.compile({ ...visual, selectRows }), error: undefined }; }
+    catch (error) { return { compiled: undefined, renderChart: undefined, error: error instanceof Error ? error.message : String(error) }; }
   }, [visual, selectRows, renderer]);
-  const { compiled, error } = result;
+  const { compiled, renderChart, error } = result;
   const { column, columns, row, rows } = visual.placement;
   return <section className="visual-card" aria-busy={loading} aria-labelledby={headingId} style={{ '--visual-header': theme.background, background: theme.surface, color: theme.textColor, fontFamily: theme.fontFamily, gridColumn: `${column + 1} / span ${columns}`, gridRow: `${row + 1} / span ${rows}`, ...cardChromeStyle(compiled?.model.formatting) } as CSSProperties}>
     <header className="card-heading">
@@ -94,7 +94,7 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
     {error && <div className="visual-error" role="alert"><strong>Unable to render</strong><p>{error}</p></div>}
     {compiled && <>
       <div className="visual-content">
-        {!loading && compiled.state === 'ready' && ((compiled.model.kind === 'table' || compiled.model.kind === 'pivot') ? <DataTable compiled={compiled} interaction={interaction} onResultSelect={onResultSelect} onRowGroupToggle={onRowGroupToggle} /> : <renderer.Chart compiled={compiled} interaction={interaction} onResultSelect={onResultSelect} />)}
+        {!loading && compiled.state === 'ready' && ((compiled.model.kind === 'table' || compiled.model.kind === 'pivot') ? <DataTable compiled={compiled} interaction={interaction} onResultSelect={onResultSelect} onRowGroupToggle={onRowGroupToggle} /> : renderChart({ interaction, onResultSelect }))}
         {loading && compiled.state !== 'ready' && <VisualSkeleton kind={compiled.model.kind} animated={cardLoadingAnimation(compiled.model.formatting)} />}
         {!loading && compiled.state !== 'ready' && <div className="empty-state" role="status">
           <strong>{compiled.state === 'unavailable' ? definitionPreview ? 'Definition only' : dataMessage ? 'Unable to load data' : DATA_REQUIRED_LABEL : 'No results'}</strong>

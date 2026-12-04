@@ -3,9 +3,10 @@ import { init } from './echarts.js';
 import { insightGraphic } from './insight-graphic.js';
 import { LIGHT_THEME } from './themes.js';
 import { rowSelection, brushSelection } from './visual-selection.js';
-import type { ChartProps } from './renderer.js';
+import type { CompiledVisual } from './compiler.js';
+import type { ChartInteractionProps } from './renderer.js';
 
-export function EChartsVisual({ compiled, interaction, onResultSelect }: ChartProps) {
+export function EChartsVisual({ compiled, interaction, onResultSelect }: ChartInteractionProps & { compiled: CompiledVisual }) {
   const { option, model: { title } } = compiled;
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
