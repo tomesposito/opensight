@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { MIGRATION_VERSION, MIGRATION_PRODUCER, MIGRATION_LIMITS, diffExtraction, parseExtractionManifest, parseBundleJson, ZIP_LIMITS,
   type QsBundle, type QsBundleMember, type ExtractionAsset, type ExtractionManifest } from '@opensight/bundle-parser';
-import { assembleResource, constructInventory, referencedAssets, object, text, type AssetKind } from './resources.js';
-export { assertNoCredentials } from './resources.js';
+import { assembleResource, constructInventory, referencedAssets, normalizeSdkValue, object, text, type AssetKind } from './resources.js';
+export { assertNoCredentials, normalizeSdkValue } from './resources.js';
 export { writeExtraction, readPrevious } from './files.js';
 export interface QuickSightReader {
   list(kind: Exclude<AssetKind, 'datasource'>, nextToken?: string): Promise<unknown>;
@@ -19,6 +19,10 @@ export interface ExtractionOptions {
 export interface ExtractionResult { bundle: QsBundle; manifest: ExtractionManifest }
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
 export function canonical(value: unknown): string {
+  // Defense in depth (#404): a Date that reaches the digest without SDK
+  // normalization must hash as the ISO string the file writer emits, never
+  // as the empty object its key enumeration would produce.
+  if (value instanceof Date) return JSON.stringify(value.toISOString());
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   // Code-unit order is deterministic across customer locales and ICU versions.
   if (value && typeof value === 'object') return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
@@ -56,7 +60,7 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
     const tokens = new Set<string>();
     do {
       let response: Record<string, unknown>;
-      try { response = object(await reader.list(kind, nextToken)); } catch { throw new Error('EXTRACTION_LIST_FAILED'); }
+      try { response = object(normalizeSdkValue(await reader.list(kind, nextToken))); } catch { throw new Error('EXTRACTION_LIST_FAILED'); }
       if (typeof response.Status === 'number' && response.Status >= 400 || !Array.isArray(response[lists[kind]])) throw new Error('EXTRACTION_LIST_INVALID');
       for (const row of response[lists[kind]] as unknown[]) {
         const id = text(object(row)[ids[kind]]);
