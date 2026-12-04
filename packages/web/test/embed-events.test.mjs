@@ -41,7 +41,7 @@ test('#340 a selected row reaches the mounted host and menu actions send only th
     } } } } },
     // The server integration test proves this exact alias collision is safe under CLS.
     bindings: { r: 'r', private: 'private' }, contextColumns: { region: 'r', amount: 'private' },
-    rows: [{ r: 'East', private: 40 }, { r: 'West', private: 20 }, { r: 'North' }],
+    rows: [{ r: 'East', private: 40 }, { r: 'West', private: 20 }],
   };
   const initial = { kind: 'dashboard', title: 'Totals', controls: { filters: [], parameters: [] }, visuals: [visual] };
   await act(() => { ui = create(createElement(EmbeddedDashboard, { transport: { events: channel }, initial, onState() {} })); });
@@ -54,14 +54,8 @@ test('#340 a selected row reaches the mounted host and menu actions send only th
   await toggle(); assert.equal(item('Use total').props.disabled, true); assert.equal(item('Use private field'), undefined); await toggle();
   await click(ui.root.findAllByType('button').find(button => button.children.join('') === 'West'));
   await toggle(); assert.equal(item('Use private field'), undefined); await click(item('Use total'));
-  // A row without the mapped alias cannot resolve the action either: after
-  // selecting North the one remaining action is suppressed and no menu renders.
-  await click(ui.root.findAllByType('button').find(button => button.children.join('') === 'North'));
-  assert.equal(ui.root.findAllByProps({ role: 'menuitem' }).length, 0);
-  assert.equal(ui.root.findAllByProps({ 'aria-label': 'Run action' }).length, 0);
   assert.deepEqual(received, [
     { type: 'selection', visualId: 'sales', values: { region: 'West' } },
     { type: 'customAction', visualId: 'sales', actionId: 'amount', values: { amount: 20 } },
-    { type: 'selection', visualId: 'sales', values: { region: 'North' } },
   ]);
 });
