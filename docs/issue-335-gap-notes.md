@@ -104,3 +104,31 @@ never stored renders` test: the second CSV request returned 409
 with the original assertions and execution budgets; no code or test changes were
 made. The complete attempt and retry logs are
 `/tmp/issue-335-resumed-root.log` and `/tmp/issue-335-export-retry.log`.
+
+### Completion of the recorded root verification (issue #407, 2026-12-04)
+
+The incomplete post-reboot record above is superseded by a complete root run
+on master `d597b9fe` (a descendant of the reviewed line `606cc84f`), run
+2026-12-04 with no concurrent captures and the Chromium suites pointed at the
+Playwright headless shell: `npm test` exited 0 with **8,825 passed / 0 failed /
+38 skipped** across all workspace suites plus the root conformance and site
+suites, which did run and pass in this attempt.
+
+All 38 skips are accounted for and are the same count as the incomplete
+record: 37 live-Postgres integration tests skipped with `DATABASE_URL is not
+set` and 1 TLS test skipped with `live TLS PostgreSQL is not configured`
+(#91) — the environment-gated live-Postgres class the process contract accepts
+as the only skip. As a spot check, the query-engine live executor suite was
+also run against the local Postgres mock with `DATABASE_URL` set and passed
+**14 passed / 0 failed / 0 skipped**; the remaining live tests need the
+specially provisioned hosted Postgres roles/RLS setups, not the local mock.
+
+The export test that failed intermittently in the post-reboot attempt
+(`v1 dashboards: synchronous CSV/PDF artifacts use frozen definitions and
+live data, never stored renders`, second CSV request returning 409
+`EXECUTION_CANCELLED`) passed in this complete run, consistent with its
+isolated retry (**1 passed / 0 failed / 0 skipped**) recorded above: the
+evidence points to an intermittent cancellation under the earlier attempt's
+conditions, not a standing failure. No code or test changes were made for
+this verification. Full log retained outside the repo as
+`issue-407-root.log` in the goal's hidden files.
