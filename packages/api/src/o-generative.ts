@@ -38,7 +38,9 @@ async function schema(body: Record<string, unknown>, source: GenerativeSchemaSou
     if (!c.name.trim() || /[{}\0]/.test(c.name)) invalid('$.calculatedFields', 'calculated field names must be nonempty and cannot contain braces');
     return { Name: c.name, Expression: c.expression, DataSetIdentifier: metadata.datasetId };
   });
-  const binder = new ExpressionBinder(metadata.datasetId, metadata.columns, declarations, [], {}, (name, path) => {
+  // #420 (option a): denied columns never reach the binder, so a calculated
+  // field named after one cannot probe its existence via a name collision.
+  const binder = new ExpressionBinder(metadata.datasetId, metadata.columns.filter(c => !policy.deniedColumns.includes(c.name)), declarations, [], {}, (name, path) => {
     // #180: match missing-name binding failures before any provider call.
     if (policy.deniedColumns.includes(name)) throw new QueryEngineError('UNRESOLVED_BINDING', path, `unknown column: ${name}`);
   });

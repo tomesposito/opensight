@@ -88,7 +88,10 @@ export function validateAnalysisDefinition(raw: unknown, schemas: ReadonlyMap<st
   const calculations = [...originals, ...array(apiDefinition.CalculatedFields ?? [], `${root}.calculatedFields`).slice(originals.length).map(v => { const c = analysisObject(v, root); return { name: c.Name, expression: c.Expression, dataSetIdentifier: c.DataSetIdentifier }; })];
   const binders = new Map<string, ExpressionBinder>();
   for (const [id, schema] of schemas) {
-    const columns: BoundColumn[] = schema.columns.map(c => ({ name: c.name, type: (c.type === 'BOOLEAN' ? 'STRING' : c.type) as BoundColumn['type'], scalarType: c.type === 'STRING' ? 'string' : c.type === 'DATETIME' ? 'datetime' : c.type === 'BOOLEAN' ? 'boolean' : 'number', nullable: true }));
+    // #420 (Tom's ruling, option a): denied columns are excluded from the binder
+    // entirely, so a calculated field named after one is treated exactly like a
+    // field named after a missing column — no name-collision oracle.
+    const columns: BoundColumn[] = schema.columns.filter(c => !schema.deniedColumns?.includes(c.name)).map(c => ({ name: c.name, type: (c.type === 'BOOLEAN' ? 'STRING' : c.type) as BoundColumn['type'], scalarType: c.type === 'STRING' ? 'string' : c.type === 'DATETIME' ? 'datetime' : c.type === 'BOOLEAN' ? 'boolean' : 'number', nullable: true }));
     const selected = calculations.map((v, i) => ({ c: analysisObject(v, `${root}.calculatedFields[${i}]`), i })).filter(({ c }) => c.dataSetIdentifier === id);
     try {
       const binder = new ExpressionBinder(id, columns, selected.map(({ c }) => ({ Name: c.name, DataSetIdentifier: c.dataSetIdentifier, Expression: c.expression })), bound.declarations, bound.bindings,
