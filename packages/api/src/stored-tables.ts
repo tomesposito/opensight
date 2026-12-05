@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { resolve, join, basename } from 'node:path';
 import { artifactColumns, artifactSample, decodeArtifactSample, readArtifactParquet, writeArtifactParquet, type ArtifactSample } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
@@ -50,9 +50,12 @@ export function checkStoredQuota(limitBytes: number, usedBytes: number, requeste
     nextReclamationAt: null, overdueCount: 0, pendingCleanup: [], protectedObjects: [], protectedBytes: 0 }, requestedBytes);
 }
 const generationPattern = /^[a-f0-9-]{36}$/;
-/** Whether a value is a syntactically valid generation pointer — the same
- * pattern `storedMaterialization` and the file path builder enforce. */
-export const isStoredGeneration = (value: unknown): value is string => typeof value === 'string' && generationPattern.test(value);
+const generationUuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** Whether a value is a generation pointer the writer could have produced
+ * (a `randomUUID` result). Stricter than the legacy character pattern above:
+ * this is the check a destructive sweep trusts, so it must accept exactly
+ * the writer's format, nothing merely shaped like it (#421). */
+export const isStoredGeneration = (value: unknown): value is string => typeof value === 'string' && generationUuidPattern.test(value);
 export interface StoredFileAccounting {
   unlinked(key: string, generations: readonly string[]): Promise<void>;
   reconciled(key: string, retained: ReadonlyMap<string, number>): Promise<void>;
@@ -127,14 +130,16 @@ export class StoredTableFiles {
     }
     return total;
   }
-  /** Whether the file a live generation pointer references is present.
-   * Startup reconciliation verifies every pointer before sweeping (#421):
-   * a pointer whose file is missing means the inventory cannot be trusted,
-   * so the caller fails closed and preserves every generation on disk. */
+  /** Whether the file a live generation pointer references is present as a
+   * regular file. Startup reconciliation verifies every pointer before
+   * sweeping (#421): a missing file, a directory, or a symlink at the
+   * pointer's path means the inventory cannot be trusted, so the caller
+   * fails closed and preserves every generation on disk. Any stat failure
+   * is a failed verification, never a pass. */
   async hasGeneration(key: string, generation: string): Promise<boolean> {
     if (!this.root) return false;
-    try { await stat(this.path(key, generation)); return true; }
-    catch (error) { if (missingFile(error)) return false; throw error; }
+    try { return (await lstat(this.path(key, generation))).isFile(); }
+    catch { return false; }
   }
   /** Delete every generation file in one key directory that `keep` does not
    * reference. A leased generation is never unlinked: it is journaled as
@@ -187,6 +192,13 @@ export class StoredTableFiles {
     let removed = 0;
     const expected = new Map<string, { key: string; keep: Set<string> }>();
     for (const [key, generations] of keepByKey) expected.set(createHash('sha256').update(key).digest('hex'), { key, keep: new Set(generations) });
+    // Verify every live pointer before deleting anything (#421): a pointer
+    // the writer could not have produced, or whose file is not on disk,
+    // means the caller's inventory is damaged — fail closed and preserve
+    // every generation rather than sweep against an untrusted keep set.
+    for (const { key, keep } of expected.values()) for (const generation of keep) {
+      if (!isStoredGeneration(generation) || !(await this.hasGeneration(key, generation))) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
+    }
     let dirs: string[] = [];
     try { dirs = await readdir(resolve(this.root!)); } catch (error) { if (!missingFile(error)) throw error; }
     // A crash after unlink may leave a metadata charge without a directory.

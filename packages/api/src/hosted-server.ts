@@ -247,13 +247,12 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
           }
           if (!materialization || typeof materialization !== 'object' || Array.isArray(materialization)
             || !isStoredGeneration((materialization as { generation?: unknown }).generation)) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
-          // Verify the pointer before the sweep trusts it (#421): a damaged
-          // generation string or a missing referenced file must fail startup
-          // closed, preserving every generation on disk — sweeping against
-          // an unverified pointer would unlink the recoverable live file.
-          const generation = (materialization as { generation: string }).generation, key = scopeKey(row);
-          if (!(await data.data.storedFiles.hasGeneration(key, generation))) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
-          keep.set(key, [generation]);
+          // Reject a damaged pointer here (#421): a generation string the
+          // writer could not have produced must fail startup closed rather
+          // than enter the keep set — the sweep would unlink the dataset's
+          // real file as unreferenced. The sweep itself verifies each kept
+          // pointer's referenced file before deleting anything.
+          keep.set(scopeKey(row), [(materialization as { generation: string }).generation]);
         }
       }
       await data.data.storedFiles.sweep(keep);

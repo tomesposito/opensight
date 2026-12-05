@@ -120,6 +120,18 @@ test('Issue #421 a pointer to a missing generation file fails startup closed and
   assert.equal(await exists(fileFor(root, 'deleted-dataset', orphan.generation)), true);
 });
 
+test('Issue #421 a damaged pointer in a later scope fails startup closed and sweeps nothing', async t => {
+  const { start, root, key, retained, keyTwo, retainedTwo, orphan, db } = await startupFixture(t);
+  await db.transaction(async c => {
+    await c.query("UPDATE h1_resources SET body = ? WHERE tenant_id = 'tenant-two' AND resource_id = 'ds-two'",
+      [JSON.stringify({ materialization: { generation: 'bogus' } })]);
+  });
+  await assert.rejects(start(), { code: 'STORED_TABLE_INVENTORY_INCOMPLETE' });
+  assert.equal(await exists(fileFor(root, key, retained.generation)), true);
+  assert.equal(await exists(fileFor(root, keyTwo, retainedTwo.generation)), true);
+  assert.equal(await exists(fileFor(root, 'deleted-dataset', orphan.generation)), true);
+});
+
 test('startup settles journaled generations, already missing files and legacy publish reservations (#361)', async t => {
   const { start, root, key, retained: current, files, db } = await startupFixture(t);
   const retired = await writeGeneration(files, key, [7]);
