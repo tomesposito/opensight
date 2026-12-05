@@ -336,6 +336,24 @@ test('issue #257: insight planning honors protected datasets and CLS denial', ()
   assert.throws(() => planVisual(denied), { code: 'UNRESOLVED_BINDING' });
 });
 
+test('issue #420: calculated-field name collision does not reveal denied columns on the planner path', () => {
+  const secured = (name) => {
+    const r = request();
+    r.localData.security.dataset = 'protected';
+    r.security = { namespaceId: 'default', userId: 'alice', users: [{ id: 'alice', namespaceId: 'default' }], groups: [],
+      policy: { namespaceId: 'default', dataSetArn: r.localData.dataSetArn, rowLevel: false, rowRules: [], protectedColumns: ['profit'] } };
+    calculation(r, '{revenue} * 2', name);
+    return r;
+  };
+  // Denied, case-variant and missing names are all admitted as calculations:
+  // the binder never sees the denied physical column, so there is no collision.
+  for (const name of ['profit', 'Profit', 'missing']) assert.doesNotThrow(() => planVisual(secured(name)), name);
+  // A name colliding with an authorized column still fails the duplicate check.
+  const authorized = request();
+  calculation(authorized, '{revenue} * 2', 'revenue');
+  assert.throws(() => planVisual(authorized), { code: 'INVALID_INPUT' });
+});
+
 test('physical names cannot shadow internal CTEs', () => {
   const r = request();
   r.dataSet.DataSet.PhysicalTableMap.sales.RelationalTable.Name = '__opensight_filtered';

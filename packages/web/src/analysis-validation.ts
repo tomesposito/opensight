@@ -94,10 +94,10 @@ export function validateAnalysisDefinition(raw: unknown, schemas: ReadonlyMap<st
     const columns: BoundColumn[] = schema.columns.filter(c => !schema.deniedColumns?.includes(c.name)).map(c => ({ name: c.name, type: (c.type === 'BOOLEAN' ? 'STRING' : c.type) as BoundColumn['type'], scalarType: c.type === 'STRING' ? 'string' : c.type === 'DATETIME' ? 'datetime' : c.type === 'BOOLEAN' ? 'boolean' : 'number', nullable: true }));
     const selected = calculations.map((v, i) => ({ c: analysisObject(v, `${root}.calculatedFields[${i}]`), i })).filter(({ c }) => c.dataSetIdentifier === id);
     try {
-      const binder = new ExpressionBinder(id, columns, selected.map(({ c }) => ({ Name: c.name, DataSetIdentifier: c.dataSetIdentifier, Expression: c.expression })), bound.declarations, bound.bindings,
-        // #411: denied and missing names must expose the same binding diagnostic
-        // (#180 pattern) — a distinct code would be a column-existence oracle.
-        (name, p) => { if (schema.deniedColumns?.includes(name)) analysisFail('UNRESOLVED_BINDING', p, `unknown column: ${name}`); });
+      // No authorize callback (#420 supersedes the #411/#180 callback): with
+      // denied columns excluded above, a reference to one already fails as
+      // UNRESOLVED_BINDING "unknown column", identical to a missing column.
+      const binder = new ExpressionBinder(id, columns, selected.map(({ c }) => ({ Name: c.name, DataSetIdentifier: c.dataSetIdentifier, Expression: c.expression })), bound.declarations, bound.bindings);
       // Admission deliberately binds every field, even when no visual uses it.
       for (const { c, i } of selected) binder.bind(text(c.name, `${root}.calculatedFields[${i}].name`), `${root}.calculatedFields[${i}].expression`);
       binders.set(id, binder);

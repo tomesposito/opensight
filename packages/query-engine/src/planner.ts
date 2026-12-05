@@ -791,12 +791,13 @@ export function planVisual(request: PlanRequest, options: PlanOptions = {}): Que
     const supplied = validateParameters(r.parameterDeclarations, r.parameterBindings);
     parameters = validateParameters([...supplied.declarations, ...declaredParameters.declarations], { ...declaredParameters.bindings, ...supplied.bindings });
   } catch (e) { fail('INVALID_INPUT', '$.parameterBindings', e instanceof Error ? e.message : String(e)); }
-  // #420 (option a): denied columns never reach the binder, so a calculated
-  // field named after one cannot probe its existence via a name collision.
-  const binder = new ExpressionBinder(identifier, metadata.columns.filter(c => !security?.deniedColumns.includes(c.name)), definition.CalculatedFields, parameters.declarations, parameters.bindings, (name, path) => {
-    // #180: denied and missing names must expose the same binding diagnostic.
-    if (security?.deniedColumns.includes(name)) fail('UNRESOLVED_BINDING', path, `unknown column: ${name}`);
-  });
+  // #420 (option a, supersedes the #180 authorize callback): denied columns
+  // never reach the binder, so a reference to one fails as unknown — the same
+  // code and message as a missing column — and a calculated field named after
+  // one is admitted like any other, closing the name-collision oracle. (The
+  // old callback also fired on cached calculation bindings, which would have
+  // kept the oracle alive for same-named calculated fields.)
+  const binder = new ExpressionBinder(identifier, metadata.columns.filter(c => !security?.deniedColumns.includes(c.name)), definition.CalculatedFields, parameters.declarations, parameters.bindings);
   const fields = fieldWells(visual, binder, metadata.columns);
   const sheetIds = new Set(array(definition.Sheets, `${dp}.Sheets`).map((s, i) => string(object(s, `${dp}.Sheets[${i}]`).SheetId, `${dp}.Sheets[${i}].SheetId`)));
   const predicates = filters(definition.FilterGroups, visual, all, sheetIds, binder, parameters);

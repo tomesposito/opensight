@@ -24,6 +24,22 @@ for (const endpoint of [route, '/api/o/calculation', '/api/o/plan', '/api/o/revi
     assert.equal(calls, 0);
   }
 });
+test('#420 Ask O: calculated-field NAME collision does not reveal denied columns', async t => {
+  let calls = 0;
+  const { denied, missing } = await columnProbeApis(t, 'profit', {
+    ai: options(async () => { calls++; return response({ question: 'sum revenue' }); }),
+  }, 'author_ai');
+  // Naming a calculated field `profit` collided with the denied physical
+  // column before #420 (INVALID_INPUT, pre-provider); a missing column's name
+  // was always admitted. Both worlds must now behave identically.
+  const body = { dashboardId: 'sales-dashboard', question: 'sum revenue', calculatedFields: [{ name: 'profit', role: 'measure', expression: '{revenue} * 2' }] };
+  const a = await denied(route, 'POST', body, 'default-alice');
+  assert.equal(a.status, 200, JSON.stringify(a.body));
+  assert.ok(calls > 0, 'denied world must reach the provider');
+  const b = await missing(route, 'POST', body, 'default-alice');
+  assert.equal(b.status, 200, JSON.stringify(b.body));
+  assert.deepEqual(a.body, b.body);
+});
 const sensitiveNames = [
   ['email', 'revenue for test.person@example.com'],
   ['SSN', 'SSN 123-45-6789'],

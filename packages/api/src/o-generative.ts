@@ -2,7 +2,7 @@ import { migrationAnswer } from './o-migration.js';
 import { disabledAnalytics } from './analytics.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { interpretQuestion, withGovernedMetrics, type InterpretationResult, type SchemaField } from '@opensight/o-interpreter';
-import { resolveSecurity, ExpressionBinder, parseExpression, QueryEngineError } from '@opensight/query-engine';
+import { resolveSecurity, ExpressionBinder, parseExpression } from '@opensight/query-engine';
 import { method, send } from './automation-routes.js';
 import { AIError } from './ai-providers.js';
 import { generativeInstructions, planInstructions, reviseInstructions, hasFieldNamePII, redactPII } from './ai-guard.js';
@@ -38,12 +38,11 @@ async function schema(body: Record<string, unknown>, source: GenerativeSchemaSou
     if (!c.name.trim() || /[{}\0]/.test(c.name)) invalid('$.calculatedFields', 'calculated field names must be nonempty and cannot contain braces');
     return { Name: c.name, Expression: c.expression, DataSetIdentifier: metadata.datasetId };
   });
-  // #420 (option a): denied columns never reach the binder, so a calculated
-  // field named after one cannot probe its existence via a name collision.
-  const binder = new ExpressionBinder(metadata.datasetId, metadata.columns.filter(c => !policy.deniedColumns.includes(c.name)), declarations, [], {}, (name, path) => {
-    // #180: match missing-name binding failures before any provider call.
-    if (policy.deniedColumns.includes(name)) throw new QueryEngineError('UNRESOLVED_BINDING', path, `unknown column: ${name}`);
-  });
+  // #420 (option a, supersedes the #180 authorize callback): denied columns
+  // never reach the binder, so a reference to one fails as unknown before any
+  // provider call — identical to a missing column — and a calculated field
+  // named after one cannot probe its existence via a name collision.
+  const binder = new ExpressionBinder(metadata.datasetId, metadata.columns.filter(c => !policy.deniedColumns.includes(c.name)), declarations, [], {});
   const fields: SchemaField[] = metadata.columns.filter(c => !policy.deniedColumns.includes(c.name)).map(c => ({ name: c.name, type: c.type }));
   for (const c of declarations) {
     const bound = binder.bind(c.Name, '$.calculatedFields');

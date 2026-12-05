@@ -36,6 +36,18 @@ test('v1 analyses shared validation: denied and missing columns are indistinguis
   assert.equal(denied.code, missing.code);
   assert.equal(denied.message.replace('private', '<name>'), missing.message.replace('missing', '<name>'));
 });
+test('v1 analyses shared validation: calculated-field NAME collision does not reveal denied columns (#420)', () => {
+  // The #411 probe referenced {name}; this probe NAMED a field `name`. A field
+  // named after a denied column must be admitted exactly like one named after
+  // a missing column (Tom's option-a ruling: the binder never sees denied
+  // columns), while the duplicate check still fires for authorized columns.
+  for (const name of ['private', 'Private', 'missing']) {
+    const d = { ...draft(), calculatedFields: [calc(name, '{amount} * 2'), calc('use', `{${name}} + 1`)] };
+    assert.deepEqual(valid(d).Errors, [], name);
+  }
+  invalid({ ...draft(), calculatedFields: [calc('amount', '1')] }, 'INVALID_INPUT');
+  invalid({ ...draft(), calculatedFields: [calc('Amount', '1')] }, 'INVALID_INPUT');
+});
 test('v1 analyses shared validation: incomplete visuals are diagnostics, invalid calculated measures are errors', () => {
   const d = draft(); assert.deepEqual(valid(d).Errors, []);
   d.sheets[0].visuals = [{ kpiVisual: { visualId: 'unfinished' } }];
