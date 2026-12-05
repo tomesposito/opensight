@@ -18,6 +18,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Startup reconciliation for stored tables can no longer delete a recoverable generation: every live generation pointer is verified before the sweep deletes anything — the pointer must be a generation identifier the writer could have produced and its file must be present as a regular file — and any failure fails startup closed with `STORED_TABLE_INVENTORY_INCOMPLETE`, preserving every file on disk instead of sweeping against a damaged pointer (#421).
+
 - Embed custom actions that cannot run are now suppressed before the menu renders instead of closing silently on click with no event delivered: an action whose required columns fall outside the visual's authorized column mapping never appears (absent, denied and ambiguous columns stay indistinguishable), and an action whose columns cannot resolve for the selected row is removed once that row is selected — if no action remains, no action menu renders (#406).
 
 - Custom Insight narratives are now bounded before substitution: a template source over 4,000 characters or with more than 100 placeholders fails closed with `INSIGHT_CUSTOM_NARRATIVE_TOO_LARGE` before parsing, the 1,000-character rendered budget is enforced incrementally as each part is substituted instead of after joining the whole string, and a repeated field placeholder reuses its cached total instead of recomputing the sum over every result row for each occurrence (#405).

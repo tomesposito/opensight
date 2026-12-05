@@ -59,6 +59,19 @@ test('Issue #309 startup sweep removes unknown-key directories and stale generat
   assert.equal(await exists(fileFor(root, 'deleted-dataset', orphan.generation)), false);
 });
 
+test('Issue #421 sweep refuses an unverified keep pointer and deletes nothing', async t => {
+  const { root, files } = await fixture(t);
+  const live = await write(files, 'known', [1]);
+  const stale = await write(files, 'known', [2]);
+  // A well-formed pointer whose file is missing: the inventory is damaged,
+  // so the sweep must fail closed instead of unlinking the surviving file.
+  await assert.rejects(files.sweep(new Map([['known', ['123e4567-e89b-42d3-a456-426614174000']]])), { code: 'STORED_TABLE_INVENTORY_INCOMPLETE' });
+  // A pointer the writer could not have produced is likewise refused.
+  await assert.rejects(files.sweep(new Map([['known', ['bogus']]])), { code: 'STORED_TABLE_INVENTORY_INCOMPLETE' });
+  assert.equal(await exists(fileFor(root, 'known', live.generation)), true);
+  assert.equal(await exists(fileFor(root, 'known', stale.generation)), true);
+});
+
 test('Issue #309 a leased generation is journaled durably, never unlinked early, and recovered by a fresh instance', async t => {
   const { root, files } = await fixture(t), key = 'tenant-c';
   const value = await write(files, key, [1]);

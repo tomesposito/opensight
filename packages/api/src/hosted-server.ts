@@ -3,7 +3,7 @@ import { serveMcp } from './mcp/server.js';
 import { isMcpToolRequest } from './runtime-http-bridge.js';
 import { downloadAdmission, workspaceDownloads } from './table-download.js';
 import { storedFileKey } from './retained-generations.js';
-import { StoredTableFiles } from './stored-tables.js';
+import { StoredTableFiles, isStoredGeneration } from './stored-tables.js';
 import { hostedS3Settings } from './source-s3-config.js';
 import { HostedAIReceipts, initializeAiAnswerReceipts } from './hosted-ai-receipts.js';
 import { DigestStore } from './digest-store.js';
@@ -245,8 +245,13 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
             if (Number((parsed as { storedReservationBytes?: unknown }).storedReservationBytes) > 0) keep.set(scopeKey(row), []);
             continue;
           }
-          if (!materialization || typeof materialization !== 'object' || typeof (materialization as { generation?: unknown }).generation !== 'string'
-            || !(materialization as { generation: string }).generation) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
+          if (!materialization || typeof materialization !== 'object' || Array.isArray(materialization)
+            || !isStoredGeneration((materialization as { generation?: unknown }).generation)) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
+          // Reject a damaged pointer here (#421): a generation string the
+          // writer could not have produced must fail startup closed rather
+          // than enter the keep set — the sweep would unlink the dataset's
+          // real file as unreferenced. The sweep itself verifies each kept
+          // pointer's referenced file before deleting anything.
           keep.set(scopeKey(row), [(materialization as { generation: string }).generation]);
         }
       }
