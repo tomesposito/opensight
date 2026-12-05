@@ -53,7 +53,31 @@ preference without an available adapter, uses the built-in ECharts compiler
 and chart component. Existing embeds pick up the current preference on their
 next load.
 
-Issue #414 adds library loading, runtime fallback and a renderer indicator.
+## External renderer loading (#414)
+
+`packages/web/src/external-renderer.ts` loads a configured external renderer
+from exactly two kinds of source:
+
+- **Deployment file** — a relative `.js` path inside the customer's own
+  deployment. Schemes, hosts, absolute paths and `..` traversal are refused.
+- **Vendor CDN** — `https://code.highcharts.com` only, at a pinned `x.y.z`
+  version named in the URL path, with a `sha256`/`sha384`/`sha512` integrity
+  hash. The fetched bytes are verified against the hash **before** any
+  execution; a tampered or unpinned script is refused and never runs.
+
+Any refusal, fetch failure, execution failure, or a script that does not
+provide its chart library falls back to ECharts — loading never throws into
+the render path. An external preference with no loaded adapter also renders
+with ECharts.
+
+Fallback is per visual: a visual whose kind the external target does not
+cover (see the #413 coverage list), and faceted visuals, render with ECharts
+while covered visuals on the same dashboard use the external renderer. The
+authoring surface shows a `Renderer: External` / `Renderer: ECharts`
+indicator on each visual card; viewers are shown no renderer notices.
+
+Exports, snapshots and scheduled deliveries keep rendering with ECharts
+(D-104 Q7(a)) — a recorded, known difference from the interactive surface.
 
 ## Highcharts compile target (#413)
 

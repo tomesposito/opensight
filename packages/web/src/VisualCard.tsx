@@ -1,10 +1,10 @@
 import { formatMetric } from './governed-metrics.js';
-import { useRenderer, type SelectResult } from './renderer.js';
+import { AuthoringContext, useRenderer, type SelectResult } from './renderer.js';
 import { LIGHT_THEME } from './themes.js';
 import { useEmbedVisual } from './EmbedTheme.js';
 import { fieldName, fieldRule, cardChromeStyle, cardLoadingAnimation } from './formatting.js';
 import { rowSelection, type VisualInteraction } from './visual-selection.js';
-import { Fragment, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useContext, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { VisualSkeleton } from './VisualSkeleton.js';
 import { DATA_REQUIRED_LABEL, displayCell, rowGroupKey, rowGroupVisibility, pivotRowGroupHeaders } from './compiler.js';
 import type { CompiledVisual } from './compiler.js';
@@ -74,12 +74,13 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
   const headingId = useId();
   const theme = visual.theme ?? LIGHT_THEME;
   const renderer = useRenderer();
+  const authoring = useContext(AuthoringContext);
   const selectRows = !!onResultSelect;
   const result = useMemo(() => {
     try { return { ...renderer.compile({ ...visual, selectRows }), error: undefined }; }
-    catch (error) { return { compiled: undefined, renderChart: undefined, error: error instanceof Error ? error.message : String(error) }; }
+    catch (error) { return { compiled: undefined, renderChart: undefined, rendererUsed: undefined, error: error instanceof Error ? error.message : String(error) }; }
   }, [visual, selectRows, renderer]);
-  const { compiled, renderChart, error } = result;
+  const { compiled, renderChart, rendererUsed, error } = result;
   const { column, columns, row, rows } = visual.placement;
   return <section className="visual-card" aria-busy={loading} aria-labelledby={headingId} style={{ '--visual-header': theme.background, background: theme.surface, color: theme.textColor, fontFamily: theme.fontFamily, gridColumn: `${column + 1} / span ${columns}`, gridRow: `${row + 1} / span ${rows}`, ...cardChromeStyle(compiled?.model.formatting) } as CSSProperties}>
     <header className="card-heading">
@@ -89,6 +90,7 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
       </div>
       {actionMenu}
       {compiled && <span className="chart-kind">{compiled.model.kind}</span>}
+      {authoring && compiled && rendererUsed && <span className="renderer-indicator">Renderer: {rendererUsed === 'external' ? 'External' : 'ECharts'}</span>}
     </header>
     {actionNote && <p className="visual-action-problem" role="status">{actionNote}</p>}
     {error && <div className="visual-error" role="alert"><strong>Unable to render</strong><p>{error}</p></div>}
