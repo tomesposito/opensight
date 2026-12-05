@@ -3,7 +3,7 @@ import { serveMcp } from './mcp/server.js';
 import { isMcpToolRequest } from './runtime-http-bridge.js';
 import { downloadAdmission, workspaceDownloads } from './table-download.js';
 import { storedFileKey } from './retained-generations.js';
-import { StoredTableFiles } from './stored-tables.js';
+import { StoredTableFiles, isStoredGeneration } from './stored-tables.js';
 import { hostedS3Settings } from './source-s3-config.js';
 import { HostedAIReceipts, initializeAiAnswerReceipts } from './hosted-ai-receipts.js';
 import { DigestStore } from './digest-store.js';
@@ -245,9 +245,15 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
             if (Number((parsed as { storedReservationBytes?: unknown }).storedReservationBytes) > 0) keep.set(scopeKey(row), []);
             continue;
           }
-          if (!materialization || typeof materialization !== 'object' || typeof (materialization as { generation?: unknown }).generation !== 'string'
-            || !(materialization as { generation: string }).generation) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
-          keep.set(scopeKey(row), [(materialization as { generation: string }).generation]);
+          if (!materialization || typeof materialization !== 'object' || Array.isArray(materialization)
+            || !isStoredGeneration((materialization as { generation?: unknown }).generation)) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
+          // Verify the pointer before the sweep trusts it (#421): a damaged
+          // generation string or a missing referenced file must fail startup
+          // closed, preserving every generation on disk — sweeping against
+          // an unverified pointer would unlink the recoverable live file.
+          const generation = (materialization as { generation: string }).generation, key = scopeKey(row);
+          if (!(await data.data.storedFiles.hasGeneration(key, generation))) throw new MetadataError('STORED_TABLE_INVENTORY_INCOMPLETE', 503);
+          keep.set(key, [generation]);
         }
       }
       await data.data.storedFiles.sweep(keep);

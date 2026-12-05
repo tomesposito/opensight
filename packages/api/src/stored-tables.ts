@@ -50,6 +50,9 @@ export function checkStoredQuota(limitBytes: number, usedBytes: number, requeste
     nextReclamationAt: null, overdueCount: 0, pendingCleanup: [], protectedObjects: [], protectedBytes: 0 }, requestedBytes);
 }
 const generationPattern = /^[a-f0-9-]{36}$/;
+/** Whether a value is a syntactically valid generation pointer — the same
+ * pattern `storedMaterialization` and the file path builder enforce. */
+export const isStoredGeneration = (value: unknown): value is string => typeof value === 'string' && generationPattern.test(value);
 export interface StoredFileAccounting {
   unlinked(key: string, generations: readonly string[]): Promise<void>;
   reconciled(key: string, retained: ReadonlyMap<string, number>): Promise<void>;
@@ -123,6 +126,15 @@ export class StoredTableFiles {
       try { total += (await stat(this.path(key, generation))).size; } catch { /* already gone */ }
     }
     return total;
+  }
+  /** Whether the file a live generation pointer references is present.
+   * Startup reconciliation verifies every pointer before sweeping (#421):
+   * a pointer whose file is missing means the inventory cannot be trusted,
+   * so the caller fails closed and preserves every generation on disk. */
+  async hasGeneration(key: string, generation: string): Promise<boolean> {
+    if (!this.root) return false;
+    try { await stat(this.path(key, generation)); return true; }
+    catch (error) { if (missingFile(error)) return false; throw error; }
   }
   /** Delete every generation file in one key directory that `keep` does not
    * reference. A leased generation is never unlinked: it is journaled as
