@@ -2199,6 +2199,11 @@ do not weaken the high/critical audit gate. Verify the exact lockfile with a
 fresh dependency install, full offline root suite, rebuilt demo and trusted CI.
 This is release maintenance with no change to application behavior or permissions.
 
+Allow the CI build job up to 60 minutes for the complete offline suite, isolated
+PostgreSQL integration, and exact runtime packaging. The previous 35-minute
+allowance expired after the offline suite completed. Keep every validation step,
+the separate audit and publication limits, and all publication gates unchanged.
+
 ### Phase 5 AWS/GitHub readiness (2026-11-21; #110, #117, #209, #236)
 
 Before the next deployment, complete the existing operator handoffs using the
