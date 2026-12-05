@@ -702,11 +702,23 @@ function sql(plan: Omit<QueryPlan, 'sql' | 'parameters'>, parameters: ParameterV
     ctes.push(`${relation} AS (SELECT * FROM ${from} WHERE ${rowSecuritySql(plan.rowSecurity, plan.sourceColumns, bind, plan.dialect)})`);
     from = relation;
   }
+  // #420: a row calculation may share its name with a source column the
+  // binder never saw (a CLS-denied column, excluded at bind time). Projecting
+  // `SELECT *, <expr> AS <name>` would leave two columns with that name and
+  // engines resolve the reference to the physical one — leaking its values.
+  // On a (case-insensitive) collision, project the incoming columns explicitly
+  // without the shadowed physical one so the name denotes the calculation.
+  const incoming = plan.sourceColumns.map(c => c.name);
   for (const [i, calculation] of plan.calculations.entries()) {
     if (calculation.expression.level !== 'row') continue;
     const relation = q(`${prefix}row_${i}`);
-    ctes.push(`${relation} AS (SELECT *, ${expressionSql(calculation.expression, plan.dialect, bind)} AS ${q(calculation.name)} FROM ${from})`);
+    const folded = calculation.name.toLowerCase();
+    const shadowed = incoming.some(name => name.toLowerCase() === folded);
+    const kept = shadowed ? incoming.filter(name => name.toLowerCase() !== folded) : incoming;
+    const projection = shadowed ? `${kept.map(name => `${q(name)}, `).join('')}` : '*, ';
+    ctes.push(`${relation} AS (SELECT ${projection}${expressionSql(calculation.expression, plan.dialect, bind)} AS ${q(calculation.name)} FROM ${from})`);
     from = relation;
+    if (!shadowed) incoming.push(calculation.name);
   }
   if (plan.postProcess) {
     // Shared calculations need the complete source selection: a SQL LIMIT here

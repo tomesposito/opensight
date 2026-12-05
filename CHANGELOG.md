@@ -54,7 +54,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
-- The calculated-field name-collision variant of the CLS column-existence oracle is closed: denied columns are now excluded from the expression binder entirely on the shared analysis validation, planner, and Ask O paths, so naming a calculated field after a denied column is admitted exactly like naming it after a missing column, while a name colliding with an authorized column still fails the duplicate check (#420).
+- The calculated-field name-collision variant of the CLS column-existence oracle is closed: denied columns are now excluded from the expression binder entirely on the shared analysis validation, planner, and Ask O paths, so naming a calculated field after a denied column is admitted exactly like naming it after a missing column, while a name colliding with an authorized column still fails the duplicate check; the planner's row-calculation CTE also projects the shadowed physical column out explicitly, so a calculation that shares a denied column's name returns its own calculated values and never the denied column's (#420).
 
 - Shared analysis validation no longer reveals whether a referenced column exists but is CLS-denied: a denied column now fails with the same `UNRESOLVED_BINDING` "unknown column" diagnostic as a missing one across analysis save, dashboard publish, and bundle import, closing the column-existence oracle the planner and Ask O paths already closed in #180 (#411).
 

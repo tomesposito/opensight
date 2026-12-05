@@ -31,14 +31,22 @@ test('#420 Ask O: calculated-field NAME collision does not reveal denied columns
   }, 'author_ai');
   // Naming a calculated field `profit` collided with the denied physical
   // column before #420 (INVALID_INPUT, pre-provider); a missing column's name
-  // was always admitted. Both worlds must now behave identically.
-  const body = { dashboardId: 'sales-dashboard', question: 'sum revenue', calculatedFields: [{ name: 'profit', role: 'measure', expression: '{revenue} * 2' }] };
-  const a = await denied(route, 'POST', body, 'default-alice');
-  assert.equal(a.status, 200, JSON.stringify(a.body));
-  assert.ok(calls > 0, 'denied world must reach the provider');
-  const b = await missing(route, 'POST', body, 'default-alice');
-  assert.equal(b.status, 200, JSON.stringify(b.body));
-  assert.deepEqual(a.body, b.body);
+  // was always admitted. Both worlds must now behave identically — including
+  // a dependent calculation that binds the first by name (a second, cached
+  // bind) and a case variant of the denied name.
+  for (const name of ['profit', 'Profit']) {
+    const body = { dashboardId: 'sales-dashboard', question: 'sum revenue', calculatedFields: [
+      { name, role: 'measure', expression: '{revenue} * 2' },
+      { name: 'double', role: 'measure', expression: `{${name}} * 2` },
+    ] };
+    const before = calls;
+    const a = await denied(route, 'POST', body, 'default-alice');
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    assert.ok(calls > before, 'denied world must reach the provider');
+    const b = await missing(route, 'POST', body, 'default-alice');
+    assert.equal(b.status, 200, JSON.stringify(b.body));
+    assert.deepEqual(a.body, b.body);
+  }
 });
 const sensitiveNames = [
   ['email', 'revenue for test.person@example.com'],
