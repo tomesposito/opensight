@@ -42,6 +42,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Changed
 
+- The migration extractor's QuickSight SDK client is updated from 3.1169.0 to 3.1182.0, picking up the current QuickSight API endpoint definitions (#415).
 - Governed-metric discovery and the metric list now read only the records a page needs: dataset headers for the listing, and schema/calculations for the requested page alone, instead of loading and cloning the whole workspace catalog (analyses, dashboards, metric histories, other owners' sources) before slicing the page (#390).
 
 ### Added
