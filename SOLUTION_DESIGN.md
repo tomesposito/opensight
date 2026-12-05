@@ -2190,20 +2190,6 @@ pinned fixture files before bundling a full-app surface. This generates local
 fixtures only and preserves fixture hash validation and hosted security behavior.
 Verify the combined dependency tree with the full root test suite and rebuilt demo.
 
-### Phase 5 release dependency repair (2026-12-05)
-
-Resolve the existing cross-spawn dependency to the patched 7.1.2 release within
-its current compatible major range. Preserve all other dependency versions,
-including the existing MIT-licensed fast-uri pin and approved tslib exception;
-do not weaken the high/critical audit gate. Verify the exact lockfile with a
-fresh dependency install, full offline root suite, rebuilt demo and trusted CI.
-This is release maintenance with no change to application behavior or permissions.
-
-Allow the CI build job up to 60 minutes for the complete offline suite, isolated
-PostgreSQL integration, and exact runtime packaging. The previous 35-minute
-allowance expired after the offline suite completed. Keep every validation step,
-the separate audit and publication limits, and all publication gates unchanged.
-
 ### Phase 5 AWS/GitHub readiness (2026-11-21; #110, #117, #209, #236)
 
 Before the next deployment, complete the existing operator handoffs using the
