@@ -23,3 +23,8 @@ changing the parent dependency range. All other installed versions remain pinned
 The moderate fast-uri advisory remains reported: its patched 3.x release uses
 BSD-3-Clause, outside the approved dependency license set. The high/critical CI
 audit threshold remains unchanged.
+
+The CI build job allows 60 minutes for the complete offline suite, isolated
+PostgreSQL integration, and runtime packaging. Its former 35-minute limit expired
+after the offline suite passed and interrupted PostgreSQL integration. All test,
+license, audit, packaging, and attestation gates remain required.
