@@ -10,16 +10,19 @@ export interface ChartInteractionProps {
   interaction?: VisualInteraction;
   onResultSelect?: SelectResult;
 }
+export type RendererUsed = 'echarts' | 'external';
 export interface VisualRenderer {
   compile(input: Parameters<typeof compileVisual>[0]): {
     compiled: CompiledVisual<unknown>;
+    /** Which renderer this visual actually uses (issue #414 per-visual fallback). */
+    rendererUsed?: RendererUsed;
     renderChart(props: ChartInteractionProps): ReactNode;
   };
 }
 const echarts: VisualRenderer = {
   compile(input) {
     const compiled = compileVisual(input);
-    return { compiled, renderChart: props => createElement(EChartsVisual, { ...props, compiled }) };
+    return { compiled, rendererUsed: 'echarts', renderChart: props => createElement(EChartsVisual, { ...props, compiled }) };
   },
 };
 
@@ -28,6 +31,10 @@ export function resolveRenderer(choice: unknown, external?: VisualRenderer): Vis
   return choice === 'external' && external ? external : echarts;
 }
 export const RendererContext = createContext<RendererId | undefined>(undefined);
+/** The loaded external adapter, supplied only by the trusted loader (issue #414). Absent means ECharts. */
+export const ExternalRendererContext = createContext<VisualRenderer | undefined>(undefined);
+/** True only on the authoring surface; viewers never see renderer notices (issue #414). */
+export const AuthoringContext = createContext(false);
 export function useRenderer(): VisualRenderer {
-  return resolveRenderer(useContext(RendererContext));
+  return resolveRenderer(useContext(RendererContext), useContext(ExternalRendererContext));
 }

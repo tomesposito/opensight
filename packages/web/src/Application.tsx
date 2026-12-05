@@ -12,7 +12,7 @@ import { emptyDraft, type AuthorDraft } from './authoring.js';
 import { DataLanding } from './DataLanding.js';
 import { CreateDatasetDialog } from './CreateDatasetDialog.js';
 import { UserManagement } from './UserManagement.js';
-import { RendererContext } from './renderer.js';
+import { AuthoringContext, RendererContext } from './renderer.js';
 import { AISettings } from './AISettings.js';
 import { Dashboard } from './Dashboard.js';
 import { useAccess, allowed } from './access.js';
@@ -116,7 +116,7 @@ function ApplicationWorkspace({ api, fixtures }: { api: ReturnType<typeof create
   };
   const workspace = <div className="app-shell" data-embed-navigation={access.embed?.surface?.menus.navigation} data-embed-header={access.embed?.surface?.chrome.header} data-workspace={access.mode} data-page={mode}>
     {!editing && identity()}
-    <main className={mode === 'author' && !choosingDataset ? 'author-main' : undefined}><RendererContext.Provider value={access.session?.renderer}>{content()}</RendererContext.Provider></main>
+    <main className={mode === 'author' && !choosingDataset ? 'author-main' : undefined}><RendererContext.Provider value={access.session?.renderer}><AuthoringContext.Provider value={mode === 'author'}>{content()}</AuthoringContext.Provider></RendererContext.Provider></main>
     {choosingDataset && <CreateAnalysisDialog client={connected ? api : undefined} sampleAvailable={access.mode === 'demo' || sampleLoaded} offline={!connected}
       onSelect={(dataset, initialDraft) => { setAuthorDataset(dataset); setNewAnalysisChoice({ entry, dataset, initialDraft }); }}
       onCreateDataset={() => navigate({ page: 'data', createDataset: true })}
