@@ -53,7 +53,25 @@ preference without an available adapter, uses the built-in ECharts compiler
 and chart component. Existing embeds pick up the current preference on their
 next load.
 
-Issue #413 adds the Highcharts compile target. Issue #414 adds library loading,
-runtime fallback and a renderer indicator.
+Issue #414 adds library loading, runtime fallback and a renderer indicator.
+
+## Highcharts compile target (#413)
+
+`packages/web/src/highcharts.ts` compiles the same visual definition the
+ECharts target consumes to a plain Highcharts options object — there is no
+second grammar. The target runs the shared compiler (validation, sorting,
+category limits and aggregation are identical) and translates the compiled
+result, so a definition that compiles for ECharts compiles here with the
+same data. No Highcharts code or asset is bundled; the target produces
+option objects only, and conformance is tested on the options produced,
+never on the vendor's rendering of them.
+
+Coverage is the D-104 core set: bar (column, or bar when horizontal;
+stacked bars use normal stacking), line, area, pie/donut (the donut arc
+becomes `innerSize`), scatter, and combo (first measure as columns, the
+rest as lines). `highchartsCovers(kind)` reports coverage; any other kind —
+and faceted (small-multiples) core visuals, whose multi-panel layout has no
+single-chart analogue in this slice — is refused as not covered so the
+render path can fall back to ECharts per visual (#414).
 
 ![Saved external renderer preference with the recorded license acknowledgement](images/renderer-settings.png)

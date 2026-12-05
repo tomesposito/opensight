@@ -11,6 +11,10 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ## [Unreleased]
 
+### Added
+
+- A Highcharts compile target for the core chart kinds (bar, line, area, pie/donut, scatter, combo): the same visual definition the ECharts target consumes now also compiles to a plain Highcharts options object with identical data, with conformance tests on the produced options and kinds outside the core set reported as not covered so the render path can fall back per visual (#413).
+
 ### Fixed
 
 - Embed custom actions that cannot run are now suppressed before the menu renders instead of closing silently on click with no event delivered: an action whose required columns fall outside the visual's authorized column mapping never appears (absent, denied and ambiguous columns stay indistinguishable), and an action whose columns cannot resolve for the selected row is removed once that row is selected — if no action remains, no action menu renders (#406).
