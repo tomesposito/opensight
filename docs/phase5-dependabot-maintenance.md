@@ -16,15 +16,3 @@ These are dependency and build maintenance changes with no new product behavior.
 Validation uses a clean checkout without generated fixture files, the complete
 root test suite and rebuilt static demo. CI also validates the isolated Postgres
 path, exact runtime packaging, release licenses and artifact manifest.
-
-The December 5 release repair updates only cross-spawn from 7.0.6 to 7.1.2
-(MIT), addressing its Windows command/argument injection advisories without
-changing the parent dependency range. All other installed versions remain pinned.
-The moderate fast-uri advisory remains reported: its patched 3.x release uses
-BSD-3-Clause, outside the approved dependency license set. The high/critical CI
-audit threshold remains unchanged.
-
-The CI build job allows 60 minutes for the complete offline suite, isolated
-PostgreSQL integration, and runtime packaging. Its former 35-minute limit expired
-after the offline suite passed and interrupted PostgreSQL integration. All test,
-license, audit, packaging, and attestation gates remain required.

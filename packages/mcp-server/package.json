@@ -25,7 +25,7 @@
     "test": "npm run build && node --test --test-isolation=none test/*.test.mjs"
   },
   "devDependencies": {
-    "@cfworker/json-schema": "4.1.1",
+    "@cfworker/json-schema": "4.1.7",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@types/node": "^26.6.3",
     "esbuild": "0.28.2",
