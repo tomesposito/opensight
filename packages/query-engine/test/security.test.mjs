@@ -4,7 +4,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { executeLocal, planVisual, refreshLocal } from '@opensight/query-engine';
 import { evaluateSqlPlan } from '../dist/evaluate.js';
 import { evaluatePlan } from '@opensight/query-engine/browser';
-import { calculation, fixtureRoot, read, request } from './helpers.mjs';
+import { calculation, fixtureRoot, measure, read, request, wells } from './helpers.mjs';
 
 export const rule = (id = 'east', predicate = { column: 'region', operator: 'eq', value: 'East' }, principals = [{ type: 'group', id: 'east-team' }]) => ({ id, predicate, principals });
 export function secured() {
@@ -32,6 +32,24 @@ for (const dialect of ['duckdb', 'postgres', 'mysql']) test(`#180 ${dialect} den
     });
     assert.throws(() => planVisual(denied, { dialect }), absent);
   }
+});
+test('#420 execution: a calculation named after a denied column returns calculated values, never the denied column', async () => {
+  const run = async (name, dependent = false) => {
+    const r = secured();
+    r.security.policy.protectedColumns = ['profit'];
+    calculation(r, '{revenue} * 2', name);
+    if (dependent) {
+      r.analysis.Definition.CalculatedFields.push({ Name: 'double_it', DataSetIdentifier: 'sales_data', Expression: `{${name}} * 2` });
+      wells(r).Values = [measure('double_it')];
+    }
+    return (await executeLocal(r, { dataRoot: fixtureRoot })).rows;
+  };
+  // East revenue sums to 500, so the row calculation sums to 1000 and a
+  // dependent calculation to 2000; the denied physical profit column sums to
+  // 65 and must never surface through the shared name.
+  assert.deepEqual(await run('profit'), [{ region: 'East', profit: 1000 }]);
+  assert.deepEqual(await run('missing'), [{ region: 'East', missing: 1000 }]);
+  assert.deepEqual(await run('profit', true), [{ region: 'East', double_it: 2000 }]);
 });
 test('RLS executes in DuckDB and PostgreSQL before aggregates, with OR rules and AND predicates', async t => {
   const pg = new PGlite(); t.after(() => pg.close());

@@ -702,11 +702,23 @@ function sql(plan: Omit<QueryPlan, 'sql' | 'parameters'>, parameters: ParameterV
     ctes.push(`${relation} AS (SELECT * FROM ${from} WHERE ${rowSecuritySql(plan.rowSecurity, plan.sourceColumns, bind, plan.dialect)})`);
     from = relation;
   }
+  // #420: a row calculation may share its name with a source column the
+  // binder never saw (a CLS-denied column, excluded at bind time). Projecting
+  // `SELECT *, <expr> AS <name>` would leave two columns with that name and
+  // engines resolve the reference to the physical one — leaking its values.
+  // On a (case-insensitive) collision, project the incoming columns explicitly
+  // without the shadowed physical one so the name denotes the calculation.
+  const incoming = plan.sourceColumns.map(c => c.name);
   for (const [i, calculation] of plan.calculations.entries()) {
     if (calculation.expression.level !== 'row') continue;
     const relation = q(`${prefix}row_${i}`);
-    ctes.push(`${relation} AS (SELECT *, ${expressionSql(calculation.expression, plan.dialect, bind)} AS ${q(calculation.name)} FROM ${from})`);
+    const folded = calculation.name.toLowerCase();
+    const shadowed = incoming.some(name => name.toLowerCase() === folded);
+    const kept = shadowed ? incoming.filter(name => name.toLowerCase() !== folded) : incoming;
+    const projection = shadowed ? `${kept.map(name => `${q(name)}, `).join('')}` : '*, ';
+    ctes.push(`${relation} AS (SELECT ${projection}${expressionSql(calculation.expression, plan.dialect, bind)} AS ${q(calculation.name)} FROM ${from})`);
     from = relation;
+    if (!shadowed) incoming.push(calculation.name);
   }
   if (plan.postProcess) {
     // Shared calculations need the complete source selection: a SQL LIMIT here
@@ -791,10 +803,13 @@ export function planVisual(request: PlanRequest, options: PlanOptions = {}): Que
     const supplied = validateParameters(r.parameterDeclarations, r.parameterBindings);
     parameters = validateParameters([...supplied.declarations, ...declaredParameters.declarations], { ...declaredParameters.bindings, ...supplied.bindings });
   } catch (e) { fail('INVALID_INPUT', '$.parameterBindings', e instanceof Error ? e.message : String(e)); }
-  const binder = new ExpressionBinder(identifier, metadata.columns, definition.CalculatedFields, parameters.declarations, parameters.bindings, (name, path) => {
-    // #180: denied and missing names must expose the same binding diagnostic.
-    if (security?.deniedColumns.includes(name)) fail('UNRESOLVED_BINDING', path, `unknown column: ${name}`);
-  });
+  // #420 (option a, supersedes the #180 authorize callback): denied columns
+  // never reach the binder, so a reference to one fails as unknown — the same
+  // code and message as a missing column — and a calculated field named after
+  // one is admitted like any other, closing the name-collision oracle. (The
+  // old callback also fired on cached calculation bindings, which would have
+  // kept the oracle alive for same-named calculated fields.)
+  const binder = new ExpressionBinder(identifier, metadata.columns.filter(c => !security?.deniedColumns.includes(c.name)), definition.CalculatedFields, parameters.declarations, parameters.bindings);
   const fields = fieldWells(visual, binder, metadata.columns);
   const sheetIds = new Set(array(definition.Sheets, `${dp}.Sheets`).map((s, i) => string(object(s, `${dp}.Sheets[${i}]`).SheetId, `${dp}.Sheets[${i}].SheetId`)));
   const predicates = filters(definition.FilterGroups, visual, all, sheetIds, binder, parameters);
