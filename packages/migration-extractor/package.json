@@ -27,7 +27,7 @@
     "test": "npm run build && node --test --test-isolation=none test/*.test.mjs"
   },
   "dependencies": {
-    "@aws-sdk/client-quicksight": "3.1169.0",
+    "@aws-sdk/client-quicksight": "3.1182.0",
     "@opensight/bundle-parser": "0.0.0"
   },
   "devDependencies": {
