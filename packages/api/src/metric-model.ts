@@ -1,7 +1,8 @@
 import { validatePrepPipeline, type PrepPipeline } from '@opensight/bundle-parser/prep';
 import { parseExpression, compilePrep, hasCapability, METRIC_PREFIX, resolveSecurity, type BoundColumn, type MetricDefinition, type MetricDataset, type PrepSource, type PublishedMetric, type UploadColumn } from '@opensight/query-engine';
-import { containsPII, expressionFieldNames, hasFieldNamePII } from './ai-guard.js';
+import { containsPII, expressionFieldNames, FIELD_NAME_PII_MESSAGE, hasFieldNamePII } from './ai-guard.js';
 import { AssetCatalog, assetFail, assetKey, type MetricDiscoveryDescriptor } from './asset-model.js';
+import { MetadataError } from './metadata-db.js';
 import { object, identifier, resourceKey, type MetadataResource } from './metadata-resources.js';
 import { boundColumns, sourcePolicy } from './source-schema.js';
 
@@ -335,7 +336,7 @@ export function guardMetricDefinitions(definitions: readonly MetricDefinition[],
     fields.push({ name: provenance.name });
     for (const name of expressionFieldNames(provenance.expression)) fields.push({ name });
   }
-  if (hasFieldNamePII(fields)) assetFail('AI_FIELD_NAME_PII', 400);
+  if (hasFieldNamePII(fields)) throw new MetadataError('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
 }
 /** Guard exactly the definitions a view returns: the primary (latest when
  * editable, otherwise published) definition, the published definition, and

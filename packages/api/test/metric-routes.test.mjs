@@ -228,6 +228,13 @@ test('metrics: analysis and frozen dashboard follow latest publication; drafts a
   assert.equal(good(await f.request(`/api/v1/dashboards/${published.DashboardId}`)).Metrics[0].name, 'Renamed revenue');
   assert.equal(good(await f.request('/api/datasets/sales/query', { method: 'POST', body: query })).rows[0].value, 1800);
   assert.deepEqual(good(await f.request('/api/v1/analyses/governed')).Definition.CalculatedFields, []);
+  // The local dashboard also exposes published metrics outside its field wells.
+  const pii = 'person@example.test';
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'other', dataset, definition: { ...def, name: pii, expression: '{profit}', synonyms: [] } } }), 201);
+  good(await f.request('/api/v1/metrics/other/publish', { method: 'POST', body: {}, headers: at(1) }));
+  const stop = await f.request(`/api/v1/dashboards/${published.DashboardId}`);
+  error(stop, 400, 'AI_FIELD_NAME_PII');
+  assert.ok(!JSON.stringify(stop.body).includes(pii));
 });
 
 
@@ -253,6 +260,34 @@ test('dashboard questions: PII result aliases and calculated-field dependencies 
   const literal = await f.request(path, { method: 'POST', body: { query: { ...clean, calculatedFields: [{ name: 'label', expression: `'{${pii}}'` }] } } });
   assert.equal(literal.status, 200, JSON.stringify(literal.body));
   assert.equal(literal.body.rows[0].value, 900);
+});
+
+test('dashboard descriptions guard names, legacy synonyms and field references in the published vocabulary (#425)', async t => {
+  const f = await metricHosted(t), pii = 'person@example.test';
+  const source = good(await f.request('/api/uploads', { method: 'POST', body: upload() }), 201);
+  await f.renew();
+  good(await f.request('/api/datasets/prepared/prep', { method: 'PUT', body: { name: 'Prepared', pipeline: { version: 1, input: source.id, steps: [] }, expectedVersion: 0 } }));
+  const binding = { kind: 'prepared-dataset', id: 'prepared' };
+  const definition = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:prepared' }], sheets: [] };
+  good(await f.request('/api/v1/analyses', { method: 'POST', body: { analysisId: 'vocab', name: 'Vocabulary', definition, datasetBindings: { data: binding } } }), 201);
+  const published = good(await f.request('/api/v1/analyses/vocab/publish', { method: 'POST', body: {} }), 201);
+  const path = `/api/v1/dashboards/${published.DashboardId}`, metric = { ...def, expression: 'sum({amount})' };
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'net', dataset: { ...binding, ownerId: f.identity.userId }, definition: metric } }), 201);
+  good(await f.request('/api/v1/metrics/net/publish', { method: 'POST', body: {}, headers: at(1) }));
+  assert.deepEqual(good(await f.request(path)).Metrics, [{ id: 'net', version: 2, ...metric }]);
+
+  const key = { kind: 'metric', id: 'net' };
+  for (const field of [{ name: pii }, { synonyms: ['turnover', pii] }, { expression: `sum({${pii}})` }]) {
+    const context = await f.context(), stored = await f.metadata.get(context, key);
+    stored.body.versions.at(-1).definition = { ...metric, ...field };
+    await f.metadata.put(context, key, stored.body, stored.version);
+    await f.renew();
+    for (const url of [path, `${path}/versions/1`]) {
+      const stop = await f.request(url);
+      error(stop, 400, 'AI_FIELD_NAME_PII');
+      assert.ok(!JSON.stringify(stop.body).includes(pii));
+    }
+  }
 });
 
 test('hosted metric consumers resolve analyses, dashboards, vocabulary and prep without parsing unrelated assets (#172)', async t => {

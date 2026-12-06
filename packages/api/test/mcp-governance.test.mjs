@@ -9,6 +9,7 @@ import { upload } from './source-helpers.mjs';
 import { totp } from '../dist/auth-crypto.js';
 import { providerAdapters } from '../dist/ai-providers.js';
 import { TenantMetadata } from '../dist/metadata.js';
+import { RetryStore } from '../dist/retry-store.js';
 const query = { dimensions: [{ fieldId: 'region', columnName: 'region' }], measures: [{ fieldId: 'total', columnName: 'amount', aggregation: 'SUM' }], filters: [] };
 const analysis = { analysisId: 'mcp-draft', name: 'MCP draft', definition: { dataSetIdentifierDeclarations: [], sheets: [], calculatedFields: [], filterGroups: [] }, datasetBindings: {} };
 function error(result, code, status) { assert.equal(result.isError, true, JSON.stringify(result)); assert.equal(result.structuredContent.errorCode, code); if (status) assert.equal(result._meta.status, status); assert.equal('rows' in result.structuredContent, false); }
@@ -69,6 +70,81 @@ test('J10 HTTP: discovery stops sensitive field names before either MCP represen
     assert.ok(!JSON.stringify(stop).includes('person@example.test'), name);
   }
 });
+test('J10 HTTP: resolved dataset metrics are guarded on execution and replay of a historical receipt (#425)', async t => {
+  const f = await mcpFixture(t); await dataset(f);
+  const pii = 'person@example.test', identity = await f.auth.verify(f.token());
+  const definition = { name: 'Sales total', expression: 'sum({amount})', defaultAggregation: 'SUM', format: { style: 'number', decimalPlaces: 2 }, description: '', synonyms: ['turnover'] };
+  const write = async (path, method, body, status, version) => {
+    const result = await f.http(path, { token: f.token(), method, body, headers: version ? { 'If-Match': `"${version}"` } : {} });
+    assert.equal(result.status, status, JSON.stringify(result.body));
+  };
+  const metrics = '/api/v1/metrics';
+  await write(metrics, 'POST', { id: 'net', dataset: { kind: 'prepared-dataset', id: 'sales', ownerId: identity.userId }, definition }, 201);
+  await write(`${metrics}/net/publish`, 'POST', {}, 200, 1);
+  const g = await f.grant(readScope);
+  const run = idempotencyKey => f.call(g.access_token, 'run_dataset_query', { id: 'sales', idempotencyKey,
+    query: { dimensions: [], measures: [{ fieldId: 'total', columnName: '__metric_net', aggregation: 'SUM' }], filters: [] } });
+  const stopped = result => { error(result, 'AI_FIELD_NAME_PII', 400); assert.ok(!JSON.stringify(result).includes(pii)); };
+  const reserve = t.mock.method(RetryStore.prototype, 'reserve');
+  const clean = await run('legacy');
+  assert.equal(clean.isError, undefined, JSON.stringify(clean));
+  assert.deepEqual(clean.structuredContent.metrics, [{ ...definition, id: 'net', version: 2 }]);
+  assert.deepEqual((await run('legacy')).structuredContent, clean.structuredContent);
+
+  // Replace the stored response while keeping its real request fingerprint
+  // and revision scope. The live metric and the caller's query stay clean.
+  const { this: store, arguments: [tenant, key] } = reserve.mock.calls[0];
+  const receipt = store.get(key);
+  for (const field of [{ name: pii }, { synonyms: [pii] }, { expression: `sum({${pii}})` }]) {
+    const legacy = structuredClone(receipt);
+    Object.assign(legacy.body.metrics[0], field);
+    store.set(tenant, key, legacy);
+    stopped(await run('legacy'));
+  }
+  await write(`${metrics}/net`, 'PUT', { definition: { ...definition, name: pii } }, 200, 2);
+  await write(`${metrics}/net/publish`, 'POST', {}, 200, 3);
+  stopped(await run());
+  stopped(await run('first-execution'));
+});
+
+test('J10 HTTP: historical analysis fields are guarded on describe while list and delete remain available (#425)', async t => {
+  const f = await mcpFixture(t); await dataset(f);
+  const pii = 'person@example.test', id = 'historical', name = 'Weekly sales';
+  const identity = await f.auth.verify(f.token()), metadata = new TenantMetadata(f.db, f.db);
+  const grant = await f.grant();
+  const call = (tool, args) => f.call(grant.access_token, tool, args);
+  let version = 0;
+  // Seed the stored wire format directly to represent an analysis saved before the write guard.
+  const store = async ({ columnName = 'amount', calcName = 'double', expression = '{amount} * 2' } = {}) => {
+    const field = { FieldId: 'value', Column: { DataSetIdentifier: 'sales', ColumnName: columnName },
+      AggregationFunction: { SimpleNumericalAggregation: 'SUM' } };
+    const Definition = {
+      DataSetIdentifierDeclarations: [{ Identifier: 'sales', DataSetArn: 'urn:synthetic:sales' }],
+      CalculatedFields: [{ Name: calcName, DataSetIdentifier: 'sales', Expression: expression }],
+      Sheets: [{ SheetId: 'weekly', Visuals: [{ KPIVisual: { VisualId: 'v',
+        ChartConfiguration: { FieldWells: { Values: [{ NumericalMeasureField: field }] } } } }] }],
+    };
+    const context = await metadata.authenticate(null, async () => identity);
+    await metadata.put(context, { kind: 'analysis', id }, { definition: { AnalysisId: id, Name: name, Definition }, folderId: null,
+      datasets: [{ kind: 'prepared-dataset', id: 'sales', ownerId: identity.userId }] }, version);
+    version++;
+    return Definition;
+  };
+  const clean = await store();
+  assert.deepEqual((await call('describe_analysis', { id })).structuredContent.Definition, clean);
+  for (const fields of [{ columnName: pii }, { expression: `{${pii}} * 2` }, { calcName: pii }]) {
+    await store(fields);
+    const result = await call('describe_analysis', { id });
+    error(result, 'AI_FIELD_NAME_PII', 400);
+    assert.ok(!JSON.stringify(result).includes(pii));
+  }
+  const list = await call('list_analyses');
+  assert.deepEqual(list.structuredContent.items.find(item => item.id === id), { kind: 'analysis', id, name });
+  assert.ok(!JSON.stringify(list).includes(pii));
+  const removed = await call('delete_analysis', { id, ifMatch: `"${version}"` });
+  assert.deepEqual(removed.structuredContent, { id, removed: true });
+});
+
 test('J10 HTTP: member roles, cross-owner/tenant isolation and action history attribution survive the transport', async t => {
   const f = await mcpFixture(t); await dataset(f); const other = await member(f); await f.renew();
   const g = await f.grant(), reader = await f.grant(undefined, other.token);

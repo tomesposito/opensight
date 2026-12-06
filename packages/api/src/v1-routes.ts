@@ -4,6 +4,7 @@ import type { DigestStore } from './digest-store.js';
 import { PrepTemplateRoutes, type TemplateBackend } from './prep-template-routes.js';
 import { disabledAnalytics, type Analytics } from './analytics.js';
 import { MetricRoutes, type MetricBackend } from './metric-routes.js';
+import { guardMetricDefinitions } from './metric-model.js';
 import { AssetRoutes } from './asset-routes.js';
 import type { AssetBackend } from './asset-model.js';
 import { DashboardRoutes } from './dashboard-routes.js';
@@ -60,7 +61,7 @@ export type DurableV1Factory = (context: TenantContext) => RetryAdapter & { take
  * lands — this router deliberately does not version them.
  */
 const DEFAULT_LIMIT = 100, MAX_LIMIT = 1000;
-interface Receipt { fingerprint: string; status: number; body: unknown }
+interface Receipt<T> { fingerprint: string; status: number; body: T }
 
 function canonical(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
@@ -279,25 +280,32 @@ export class V1Routes {
   }
 
   /** Replay or record a response bound to the request's Idempotency-Key and contents. */
-  private async idempotent(request: IncomingMessage, response: ServerResponse, context: TenantContext, path: string,
-    contents: unknown, run: () => Promise<{ status: number; body: unknown }>,
+  private async idempotent<T>(request: IncomingMessage, response: ServerResponse, context: TenantContext, path: string,
+    contents: unknown, run: () => Promise<{ status: number; body: T }>,
     publish: (status: number, body: unknown) => void | Promise<void> = (status, body) => send(response, status, body),
-    revisionScope = ''): Promise<void> {
+    revisionScope = '', guardBody?: (body: T) => void): Promise<void> {
+    const execute = async () => {
+      const result = await run();
+      guardBody?.(result.body);
+      return result;
+    };
     const key = this.header(request, 'idempotency-key');
-    if (key === undefined) { const r = await run(); await publish(r.status, r.body); return; }
+    if (key === undefined) { const r = await execute(); await publish(r.status, r.body); return; }
     const storeKey = `${context.tenantId}:${context.namespaceId}:${context.userId}:${request.method}:${path}:${identifier(key)}:${revisionScope}`;
     const fingerprint = createHash('sha256').update(canonical(contents)).digest('hex');
     const store = this.options.durable?.(context) ?? this.retries;
     await this.serial(storeKey, async () => {
       const now = Date.now();
-      const receiptKey = `v1:${storeKey}`, seen = await store.get<Receipt>(receiptKey);
+      const receiptKey = `v1:${storeKey}`, seen = await store.get<Receipt<T>>(receiptKey);
       if (seen) {
         if (seen.fingerprint !== fingerprint) v1Fail('IDEMPOTENCY_CONFLICT', 409, 'Idempotency-Key was already used with different request contents');
+        // Stored responses may predate the current egress guard.
+        guardBody?.(seen.body);
         response.setHeader('Idempotent-Replayed', 'true'); await publish(seen.status, seen.body); return;
       }
-      const reservation = await store.reserve<Receipt>(context.tenantId, receiptKey);
+      const reservation = await store.reserve<Receipt<T>>(context.tenantId, receiptKey);
       try {
-        const result = await run();
+        const result = await execute();
         // Result size is only known after execution. An oversized result returns
         // capacity failure after work completed, with no receipt retained.
         reservation.prepare({ fingerprint, status: result.status, body: result.body });
@@ -369,7 +377,9 @@ export class V1Routes {
         const result = await this.routes.prep.execute(context, id, 'query', body);
         return { status: 200, body: { ...result, ...(dataset.execution.mode === 'BLAZE'
           ? { execution: { mode: 'BLAZE', cached: true } } : {}) } };
-      }, publish, JSON.stringify(revisions));
+      }, publish, JSON.stringify(revisions), result => {
+        if ('metrics' in result && result.metrics) guardMetricDefinitions(result.metrics);
+      });
       return;
     }
     if (path === '/api/v1/datasets') {
