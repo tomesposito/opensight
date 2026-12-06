@@ -233,8 +233,15 @@ export function validateAnalysisDefinition(raw: unknown, schemas: ReadonlyMap<st
         // binder above — denied columns excluded — or its duplicate-name
         // diagnostic for a calculation named after a denied column becomes a
         // column-existence oracle (the #420 fixture had no visuals, so this
-        // pass never ran).
-        planPreparedVisual(schema.columns.filter(c => !schema.deniedColumns?.includes(c.name)) as readonly PrepColumn[], { ResourceType: 'Analysis', AnalysisId: 'validation', Name: 'Validation', Definition: apiDefinition }, visualIdentity(v, vp), String(analysisObject(declarations[0], root).dataSetArn));
+        // pass never ran). When CLS denies every column the projection is
+        // empty and the planner would refuse the schema itself, failing even
+        // a calculation-only visual that references no column; a synthetic
+        // placeholder column keeps that case planning. It can never be
+        // referenced: every column reference and expression is binder-checked
+        // against the real projection before this pass.
+        const authorized = schema.columns.filter(c => !schema.deniedColumns?.includes(c.name));
+        const plannerColumns = authorized.length || !schema.columns.length ? authorized : [{ name: 'opensight-empty-projection', type: 'STRING' }];
+        planPreparedVisual(plannerColumns as readonly PrepColumn[], { ResourceType: 'Analysis', AnalysisId: 'validation', Name: 'Validation', Definition: apiDefinition }, visualIdentity(v, vp), String(analysisObject(declarations[0], root).dataSetArn));
       }
       catch (error) {
         if (!(error instanceof CompileError) && !(error instanceof QueryEngineError)) throw error;
