@@ -809,8 +809,13 @@ export function planVisual(request: PlanRequest, options: PlanOptions = {}): Que
   // one is admitted like any other, closing the name-collision oracle. (The
   // old callback also fired on cached calculation bindings, which would have
   // kept the oracle alive for same-named calculated fields.)
-  const binder = new ExpressionBinder(identifier, metadata.columns.filter(c => !security?.deniedColumns.includes(c.name)), definition.CalculatedFields, parameters.declarations, parameters.bindings);
-  const fields = fieldWells(visual, binder, metadata.columns);
+  const authorizedColumns = metadata.columns.filter(c => !security?.deniedColumns.includes(c.name));
+  const binder = new ExpressionBinder(identifier, authorizedColumns, definition.CalculatedFields, parameters.declarations, parameters.bindings);
+  // #423: field wells see only the authorized projection too — the
+  // uniqueValues COUNT carrier is chosen from these columns, and choosing
+  // from the full schema would bind a denied carrier and disclose its name
+  // in the unknown-column diagnostic for a field the caller never supplied.
+  const fields = fieldWells(visual, binder, authorizedColumns);
   const sheetIds = new Set(array(definition.Sheets, `${dp}.Sheets`).map((s, i) => string(object(s, `${dp}.Sheets[${i}]`).SheetId, `${dp}.Sheets[${i}].SheetId`)));
   const predicates = filters(definition.FilterGroups, visual, all, sheetIds, binder, parameters);
   for (const [i, raw] of array(r.parameterFilters ?? [], '$.parameterFilters').entries()) {

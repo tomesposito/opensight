@@ -354,6 +354,30 @@ test('issue #420: calculated-field name collision does not reveal denied columns
   assert.throws(() => planVisual(authorized), { code: 'INVALID_INPUT' });
 });
 
+test('issue #423: unique-values carrier is chosen from permitted columns only', () => {
+  const securedUnique = (protectedColumns) => {
+    const r = insightRequest([{ UniqueValues: { ComputationId: 'uv', Category: insightCatField() } }]);
+    r.analysis.Definition.FilterGroups = [];
+    r.localData.security.dataset = 'protected';
+    r.security = { namespaceId: 'default', userId: 'alice', users: [{ id: 'alice', namespaceId: 'default' }], groups: [],
+      policy: { namespaceId: 'default', dataSetArn: r.localData.dataSetArn, rowLevel: false, rowRules: [], protectedColumns } };
+    return r;
+  };
+  // order_id is the first numeric column and the caller never supplied it:
+  // denying it must not leak its name via the carrier bind, and the insight
+  // plans on the next permitted numeric column instead of failing.
+  const p = planVisual(securedUnique(['order_id']));
+  assert.equal(p.measures[0].fieldId, '__unique_count');
+  assert.equal(p.measures[0].columnName, 'revenue');
+  assert.match(p.sql, /COUNT\("revenue"\) AS "__unique_count"/);
+  assert.doesNotMatch(p.sql, /order_id/);
+  // With every numeric column denied, the carrier falls back to the bound
+  // (hence permitted) dimension column.
+  const fallback = planVisual(securedUnique(['order_id', 'revenue', 'profit']));
+  assert.equal(fallback.measures[0].columnName, 'region');
+  assert.match(fallback.sql, /COUNT\("region"\) AS "__unique_count"/);
+});
+
 test('physical names cannot shadow internal CTEs', () => {
   const r = request();
   r.dataSet.DataSet.PhysicalTableMap.sales.RelationalTable.Name = '__opensight_filtered';
