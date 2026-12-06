@@ -3,7 +3,7 @@ import { projectDefinition } from '@opensight/bundle-parser';
 import { retainGeneration, RetainedGenerations } from './retained-generations.js';
 import { checkStoredQuota, storedMaterialization, type StoredMaterialization } from './stored-tables.js';
 import { AssetCatalog, assetKey, type MetricDiscoveryItem, type MetricDiscoveryPage, type MetricListPage } from './asset-model.js';
-import { MetricCatalog, guardMetricView, metricDataset, metricRecord, metricView } from './metric-model.js';
+import { MetricCatalog, guardMetricView, metricDataset, metricDiscoveryError, metricRecord, metricView } from './metric-model.js';
 import { changeDashboard, changeDashboardGrants, describeDashboard, dashboardVersion, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
 import type { AssetGrant } from './organization.js';
 import { hasCapability, type MetricDataset, type MetricResolution, type PublishedMetric } from '@opensight/query-engine';
@@ -11,7 +11,6 @@ import { MetadataError, missing, type Database, type SqlConnection, type SqlRow 
 import { identifier, insertLinks, insertResource, object, resourceKey, resourceKinds, resourceLinks, type MetadataKind, type MetadataResource, type ResourceKey, type Scope } from './metadata-resources.js';
 import type { JsonObject } from './mapping.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
-import { hasFieldNamePII } from './ai-guard.js';
 import { resourceBytes, type HostedUsage } from './hosted-usage.js';
 import { sourceBody } from './source-schema.js';
 import type { RetryCommit } from './retry-store.js';
@@ -385,14 +384,8 @@ export class TenantMetadata {
   async metricVocabulary(context: TenantContext, ref: MetricDataset): Promise<PublishedMetric[]> {
     return this.readMetrics(context, ref, false, (catalog, dataset) => catalog.vocabulary(dataset));
   }
-  /** #390: governed-metric discovery without the catalog clone. The descriptor
-   * pass reads only dataset/prepared-dataset rows — the assets being listed —
-   * and sorts them exactly as the route did; schema and calculations resolve
-   * afterwards, per page item only, from that dataset's own records (for a
-   * prepared dataset also its owner's prepared datasets and sources, which
-   * prep compilation may reference). Analysis, dashboard, metric, folder and
-   * group bodies are never loaded, so a one-item page costs the page, not the
-   * workspace catalog and its histories. */
+  /** List shared dataset descriptors, then authorize only the requested page
+   * using namespace principals, policies and that page's physical sources. */
   async metricDiscovery(context: TenantContext, paging: () => { offset: number; limit: number }): Promise<MetricDiscoveryPage> {
     return this.checked(context, async (c, _revisions, user) => {
       const rows = await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind IN ('dataset','prepared-dataset')", scopeValues(context));
@@ -408,26 +401,28 @@ export class TenantMetadata {
         // catalog per descriptor keeps the pass linear instead of re-scanning
         // the dataset array for every row.
         const canPublish = new MetricCatalog(new AssetCatalog(context, [userResource, r])).canPublish(dataset);
-        return { dataset, name: String(name ?? r.id), canPublish, owned: r.ownerId === context.userId, row: r };
+        return { dataset, name: String(name ?? r.id), canPublish, owned: r.ownerId === context.userId };
       }).sort((a, b) => a.name.localeCompare(b.name) || JSON.stringify(a.dataset).localeCompare(JSON.stringify(b.dataset)));
       const items: MetricDiscoveryItem[] = [];
-      for (const d of descriptors.slice(page.offset, page.offset + page.limit)) {
-        const descriptor = { dataset: d.dataset, name: d.name, canPublish: d.canPublish, owned: d.owned };
-        try {
-          const resources: MetadataResource[] = [userResource, d.row];
-          if (d.dataset.kind === 'prepared-dataset') {
-            resources.push(...datasets.filter(r => r.kind === 'prepared-dataset' && r.ownerId === d.dataset.ownerId && r !== d.row));
-            const sources = await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'source' AND owner_id = ?", [...scopeValues(context), d.dataset.ownerId ?? '']);
-            resources.push(...sources.map(resource));
-          }
-          const itemCatalog = new MetricCatalog(new AssetCatalog(context, resources));
-          const schema = itemCatalog.schema(d.dataset);
-          // The column PII stop precedes calculation extraction, as on the
-          // catalog path: a calculation error must not mask it.
-          if (hasFieldNamePII(schema.columns)) { items.push({ ...descriptor, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' }); continue; }
-          const calculations = itemCatalog.calculations(d.dataset).map(calc => { try { return { ...calc, definition: itemCatalog.promotionDefinition(d.dataset, calc.id, schema) }; } catch (e) { return { ...calc, errorCode: e && typeof e === 'object' && 'code' in e ? String((e as { code: unknown }).code) : 'METRIC_INVALID_EXPRESSION' }; } });
-          items.push({ ...descriptor, columns: schema.columns, calculations });
-        } catch (error) { items.push({ ...descriptor, errorCode: error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : 'METRIC_SCHEMA_UNAVAILABLE' }); }
+      const slice = descriptors.slice(page.offset, page.offset + page.limit);
+      if (slice.length) {
+        const security = await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind IN ('policy','user','group')", scopeValues(context));
+        const assets = new AssetCatalog(context, [...security.map(resource), ...datasets]);
+        const catalog = new MetricCatalog(assets);
+        for (const descriptor of slice) {
+          try {
+            const ref = descriptor.dataset;
+            if (ref.kind === 'prepared-dataset') {
+              const { sourceIds } = catalog.preparedInputs(ref);
+              const ids = [...sourceIds].filter(id => !assets.find('source', id, ref.ownerId));
+              if (ids.length) {
+                const sources = await c.query(`SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'source' AND owner_id = ? AND resource_id IN (${ids.map(() => '?').join(',')})`, [...scopeValues(context), ref.ownerId!, ...ids]);
+                assets.resources.push(...sources.map(resource));
+              }
+            }
+            items.push(catalog.discoveryItem(descriptor));
+          } catch (error) { items.push(metricDiscoveryError(descriptor, error)); }
+        }
       }
       return { total: descriptors.length, offset: page.offset, items };
     });

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { MetricDataset } from '@opensight/query-engine';
-import { expressionFieldNames, hasFieldNamePII } from './ai-guard.js';
 import { AssetCatalog, assetFail, type AssetBackend } from './asset-model.js';
 import { MetricCatalog, guardMetricDefinitions as guardDefinitions, guardMetricHistory as guardHistory, guardMetricView as guardView, metricDataset, metricDiscoveryError, metricRecord, metricView as view, type MetricSchema } from './metric-model.js';
 import { identifier, object } from './metadata-resources.js';
@@ -22,22 +21,8 @@ export class MetricRoutes {
     if (path === '/api/v1/metric-datasets') {
       method(request, response, ['GET']);
       if (backend.metricDiscovery) {
-        // #390 targeted read: the store resolves descriptors for every dataset
-        // but schema/calculations only for this page, never loading unrelated
-        // asset bodies. The #370 field-name PII guards still run here, per
-        // item; a guard that itself fails on a malformed stored calculation
-        // fails that item closed, exactly as the catalog path's per-item catch.
-        const discovery = await backend.metricDiscovery(() => this.protocol.paging(request));
-        const items = discovery.items.map(d => {
-          const descriptor = { dataset: d.dataset, name: d.name, canPublish: d.canPublish, owned: d.owned };
-          if ('errorCode' in d && !('columns' in d)) return { ...descriptor, columns: [] as { name: string; type: string }[], errorCode: d.errorCode };
-          try {
-            if (hasFieldNamePII(d.columns)) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
-            if (hasFieldNamePII(d.calculations.flatMap(calc => [{ name: calc.name }, ...expressionFieldNames(calc.expression).map(name => ({ name })), ...(calc.definition ? expressionFieldNames(calc.definition.expression).map(name => ({ name })) : [])]))) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
-          } catch (error) { return { ...descriptor, columns: [] as { name: string; type: string }[], errorCode: error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : 'METRIC_SCHEMA_UNAVAILABLE' }; }
-          return d;
-        });
-        send(response, 200, { items, nextCursor: discovery.offset + items.length < discovery.total ? Buffer.from(JSON.stringify({ offset: discovery.offset + items.length })).toString('base64') : null });
+        const { items, offset, total } = await backend.metricDiscovery(() => this.protocol.paging(request));
+        send(response, 200, { items, nextCursor: offset + items.length < total ? Buffer.from(JSON.stringify({ offset: offset + items.length })).toString('base64') : null });
         return;
       }
       const all = await backend.transaction(false, a => {
