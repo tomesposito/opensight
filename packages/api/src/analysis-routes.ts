@@ -37,8 +37,17 @@ export class AnalysisRoutes {
     this.tails.set(key, tail);
     try { return await result; } finally { if (this.tails.get(key) === tail) this.tails.delete(key); }
   }
-  private async describe(record: AnalysisRecord, backend: AnalysisBackend) {
-    const checked = validateAnalysisDefinition(record.definition, await backend.resolve(record.datasetBindings));
+  private async describe(record: AnalysisRecord, backend: AnalysisBackend, guardFieldNames: boolean) {
+    const schemas = await backend.resolve(record.datasetBindings);
+    if (guardFieldNames) {
+      // Validation diagnostics can also name fields from a historical definition.
+      const names = collectColumnNames(record.definition);
+      for (const field of record.definition.calculatedFields ?? []) {
+        if (field && typeof field === 'object' && 'name' in field && typeof field.name === 'string') names.push(field.name);
+      }
+      if (hasFieldNamePII(names.map(name => ({ name })))) throw new MetadataError('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
+    }
+    const checked = validateAnalysisDefinition(record.definition, schemas);
     return describeAnalysis(record, projectDefinition(checked.definition), checked.Errors);
   }
   async route(request: IncomingMessage, response: ServerResponse, path: string, backend: AnalysisBackend): Promise<void> {
@@ -52,7 +61,7 @@ export class AnalysisRoutes {
     if (verb === 'GET') {
       await backend.authorize(pathId); const stamp = await backend.stamp();
       if (pathId) {
-        const record = await backend.get(pathId), body = await this.describe(record, backend);
+        const record = await backend.get(pathId), body = await this.describe(record, backend, true);
         await backend.check(stamp); response.setHeader('ETag', `"${record.version}"`); send(response, 200, body);
       } else {
         const { offset, limit } = this.protocol.paging(request), all = await backend.list(), items = all.slice(offset, offset + limit);
@@ -84,18 +93,10 @@ export class AnalysisRoutes {
           await backend.authorizeRemoved(seen.access);
         } else {
           await backend.authorize(seen.record.id, true);
-          await this.describe(await backend.get(seen.record.id), backend);
+          await this.describe(await backend.get(seen.record.id), backend, false);
         }
         // Validate the replay's definition against current data access too.
-        await this.describe(seen.record, backend);
-        // A receipt minted before the alias/dependency guard (#381) must not
-        // replay a definition the current guard would stop.
-        if (!seen.removed) {
-          const replayNames = [...collectColumnNames(seen.record.definition),
-            ...(seen.record.definition.calculatedFields ?? []).map(f => (f as { name?: unknown } | null)?.name)
-              .filter((n): n is string => typeof n === 'string')];
-          if (hasFieldNamePII(replayNames.map(name => ({ name })))) throw new MetadataError('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
-        }
+        await this.describe(seen.record, backend, !seen.removed);
         if (seen.fingerprint !== fingerprint) throw new MetadataError('IDEMPOTENCY_CONFLICT', 409);
         await backend.check(stamp);
         response.setHeader('Idempotent-Replayed', 'true'); this.publish(response, seen.reply); return;
@@ -152,18 +153,7 @@ export class AnalysisRoutes {
         const hadVisual = previous?.hasHadVisual === true || !!previous?.definition.sheets?.some(s => s.visuals?.length);
         const hasVisual = !!record.definition.sheets?.some(s => s.visuals?.length);
         record.hasHadVisual = hadVisual || hasVisual;
-        // Field-name egress guard (#328): an analysis carrying a personal-
-        // looking field name must not be stored through the v1/MCP surface —
-        // the same AI_FIELD_NAME_PII stop as the generative routes, applied
-        // to every columnName in the definition plus calculated-field names.
-        // Deletion of an existing record is not blocked.
-        if (!removed) {
-          const fieldNames = [...collectColumnNames(record.definition),
-            ...(record.definition.calculatedFields ?? []).map(f => (f as { name?: unknown } | null)?.name)
-              .filter((n): n is string => typeof n === 'string')];
-          if (hasFieldNamePII(fieldNames.map(name => ({ name })))) throw new MetadataError('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
-        }
-        const body = await this.describe(record, backend);
+        const body = await this.describe(record, backend, !removed);
         const reply: Reply = removed ? { status: 200, body: { id, removed: true } } : { status: pathId ? 200 : 201, body, version: record.version };
         // Retain and reserve all components before saving/removing anything. This
         // includes the definition and access snapshot, even for a small delete reply.
@@ -180,7 +170,7 @@ export class AnalysisRoutes {
         await reservation?.commit();
         const publication = await backend.stamp();
         if (removed) await backend.authorizeRemoved(access); else await backend.authorize(id, true);
-        await this.describe(record, backend); await backend.check(publication);
+        await this.describe(record, backend, false); await backend.check(publication);
         this.publish(response, reply);
       } finally { await reservation?.release(); }
     });

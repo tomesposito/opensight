@@ -107,6 +107,44 @@ test('J10 HTTP: resolved dataset metrics are guarded on execution and replay of 
   stopped(await run('first-execution'));
 });
 
+test('J10 HTTP: historical analysis fields are guarded on describe while list and delete remain available (#425)', async t => {
+  const f = await mcpFixture(t); await dataset(f);
+  const pii = 'person@example.test', id = 'historical', name = 'Weekly sales';
+  const identity = await f.auth.verify(f.token()), metadata = new TenantMetadata(f.db, f.db);
+  const grant = await f.grant();
+  const call = (tool, args) => f.call(grant.access_token, tool, args);
+  let version = 0;
+  // Seed the stored wire format directly to represent an analysis saved before the write guard.
+  const store = async ({ columnName = 'amount', calcName = 'double', expression = '{amount} * 2' } = {}) => {
+    const field = { FieldId: 'value', Column: { DataSetIdentifier: 'sales', ColumnName: columnName },
+      AggregationFunction: { SimpleNumericalAggregation: 'SUM' } };
+    const Definition = {
+      DataSetIdentifierDeclarations: [{ Identifier: 'sales', DataSetArn: 'urn:synthetic:sales' }],
+      CalculatedFields: [{ Name: calcName, DataSetIdentifier: 'sales', Expression: expression }],
+      Sheets: [{ SheetId: 'weekly', Visuals: [{ KPIVisual: { VisualId: 'v',
+        ChartConfiguration: { FieldWells: { Values: [{ NumericalMeasureField: field }] } } } }] }],
+    };
+    const context = await metadata.authenticate(null, async () => identity);
+    await metadata.put(context, { kind: 'analysis', id }, { definition: { AnalysisId: id, Name: name, Definition }, folderId: null,
+      datasets: [{ kind: 'prepared-dataset', id: 'sales', ownerId: identity.userId }] }, version);
+    version++;
+    return Definition;
+  };
+  const clean = await store();
+  assert.deepEqual((await call('describe_analysis', { id })).structuredContent.Definition, clean);
+  for (const fields of [{ columnName: pii }, { expression: `{${pii}} * 2` }, { calcName: pii }]) {
+    await store(fields);
+    const result = await call('describe_analysis', { id });
+    error(result, 'AI_FIELD_NAME_PII', 400);
+    assert.ok(!JSON.stringify(result).includes(pii));
+  }
+  const list = await call('list_analyses');
+  assert.deepEqual(list.structuredContent.items.find(item => item.id === id), { kind: 'analysis', id, name });
+  assert.ok(!JSON.stringify(list).includes(pii));
+  const removed = await call('delete_analysis', { id, ifMatch: `"${version}"` });
+  assert.deepEqual(removed.structuredContent, { id, removed: true });
+});
+
 test('J10 HTTP: member roles, cross-owner/tenant isolation and action history attribution survive the transport', async t => {
   const f = await mcpFixture(t); await dataset(f); const other = await member(f); await f.renew();
   const g = await f.grant(), reader = await f.grant(undefined, other.token);
