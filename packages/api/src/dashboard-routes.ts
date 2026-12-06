@@ -1,4 +1,5 @@
 import { dashboardQuestion } from './metric-consumption.js';
+import { guardMetricDefinitions } from './metric-model.js';
 import { validateQuery } from './query.js';
 import { disabledAnalytics } from './analytics.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -10,7 +11,7 @@ import { method, send } from './automation-routes.js';
 import { readBody } from './query.js';
 import { dashboardVersion, describeDashboard, type DashboardBackend, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
 import { dashboardControls } from './dashboard-controls.js';
-import { collectColumnNames, expressionFieldNames, FIELD_NAME_PII_MESSAGE, hasFieldNamePII } from './ai-guard.js';
+import { collectColumnNames, FIELD_NAME_PII_MESSAGE, hasFieldNamePII } from './ai-guard.js';
 import { dashboardExport } from './dashboard-export.js';
 import type { AnalysisProtocol } from './analysis-routes.js';
 import { RetryStore, type RetryAdapter } from './retry-store.js';
@@ -74,8 +75,7 @@ export class DashboardRoutes {
       // Governed metrics resolved during execution carry their published
       // name, synonyms and expression into the response (#381): the same
       // stop applies to them before anything is published to the caller.
-      const resolvedMetrics = (result as { metrics?: readonly { name: string; synonyms?: readonly string[]; expression: string }[] }).metrics ?? [];
-      if (hasFieldNamePII(resolvedMetrics.flatMap(m => [{ name: m.name, synonyms: m.synonyms }, ...expressionFieldNames(m.expression).map(name => ({ name }))]))) throw new MetadataError('AI_FIELD_NAME_PII', 400, FIELD_NAME_PII_MESSAGE);
+      if (result.metrics) guardMetricDefinitions(result.metrics);
       const check = async () => { await backend.analyses.check(stamp); await backend.authorizeQuestion!(question[1]!); };
       await check();
       if (this.protocol.publishData) await this.protocol.publishData(request, response, 200, result, check); else send(response, 200, result);
@@ -99,7 +99,12 @@ export class DashboardRoutes {
           body = (await backend.grants(pathId))?.find(g => g.principal.type === principalType && g.principal.id === principalId);
           if (!body) fail('RESOURCE_NOT_FOUND', 404);
         } else if (versions && !pinned) body = this.page(request, record.versions.map(v => ({ version: v.version, publishedAt: v.publishedAt, publishedBy: v.publishedBy })));
-        else { const metrics = await backend.metricVocabulary?.(dashboardVersion(record, pinned)); body = { ...describeDashboard(record, pinned), ...(metrics?.length ? { Metrics: metrics } : {}) }; etag = pinned ?? await backend.revision(pathId); }
+        else {
+          const metrics = await backend.metricVocabulary?.(dashboardVersion(record, pinned));
+          if (metrics) guardMetricDefinitions(metrics);
+          body = { ...describeDashboard(record, pinned), ...(metrics?.length ? { Metrics: metrics } : {}) };
+          etag = pinned ?? await backend.revision(pathId);
+        }
       }
       await backend.analyses.check(stamp); await backend.authorize(pathId, principalId ? 'admin' : 'read');
       if (pathId && !principalId && (!versions || pinned)) this.analytics.track(backend.analyses.scope, { name: 'dashboard_viewed' });
