@@ -48,6 +48,32 @@ test('v1 analyses shared validation: calculated-field NAME collision does not re
   invalid({ ...draft(), calculatedFields: [calc('amount', '1')] }, 'INVALID_INPUT');
   invalid({ ...draft(), calculatedFields: [calc('Amount', '1')] }, 'INVALID_INPUT');
 });
+test('v1 analyses shared validation: NAME collision does not reveal denied columns when a visual is present (#422)', () => {
+  // The #420 fixture used an empty visuals array, so the per-visual planner
+  // never ran. The planner must receive the same authorized projection as the
+  // binder: with a supported visual present, a field named after a denied
+  // column is admitted exactly like one named after a missing column, or the
+  // planner's duplicate-name diagnostic becomes a column-existence oracle
+  // (migration import also surfaces these diagnostics by keeping the target
+  // staged). The duplicate check still fires for authorized columns.
+  for (const name of ['private', 'Private', 'missing']) {
+    const d = draft(); d.sheets[0].visuals = [visual()];
+    d.calculatedFields = [calc(name, '{amount} * 2'), calc('use', `{${name}} + 1`)];
+    assert.deepEqual(valid(d).Errors, [], name);
+  }
+  const d = draft(); d.sheets[0].visuals = [visual()];
+  assert.throws(() => { d.calculatedFields = [calc('amount', '1')]; valid(d); }, e => e.code === 'INVALID_INPUT');
+});
+test('v1 analyses shared validation: a calculation-only visual still validates when every column is denied (#422)', () => {
+  // The authorized projection can be empty (CLS denies every column). A KPI
+  // over a constant calculation references no column at all, so it must keep
+  // validating exactly as it did when the planner saw the full schema —
+  // the projection change must not turn an empty schema into a failure.
+  const allDenied = new Map([['sales', { columns: [{ name: 'amount', type: 'INTEGER' }], deniedColumns: ['amount'] }]]);
+  const d = draft(); d.calculatedFields = [calc('one', '1')];
+  d.sheets[0].visuals = [{ kpiVisual: { visualId: 'v', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'm', column: { dataSetIdentifier: 'sales', columnName: 'one' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } }];
+  assert.deepEqual(validateAnalysisDefinition(d, allDenied).Errors, []);
+});
 test('v1 analyses shared validation: incomplete visuals are diagnostics, invalid calculated measures are errors', () => {
   const d = draft(); assert.deepEqual(valid(d).Errors, []);
   d.sheets[0].visuals = [{ kpiVisual: { visualId: 'unfinished' } }];

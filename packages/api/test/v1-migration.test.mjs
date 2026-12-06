@@ -143,6 +143,33 @@ test('D-97 planner diagnostics keep a bound multi-dataset target staged while a 
   assert.equal((await f.request('/api/v1/analyses/planner-ok-0')).status, 200);
 });
 
+test('D-97 import: a calculation named after a CLS-denied column imports exactly like one named after a missing column (#422)', async t => {
+  const f = await setup(t);
+  const source = await f.request('/api/uploads', post(upload())); assert.equal(source.status, 201, JSON.stringify(source.body)); await f.renew();
+  const ctx = await f.context();
+  await f.metadata.put(ctx, { kind: 'dataset', id: 'sales' }, { definition: { DataSet: { DataSetId: 'sales' } }, sources: [{ kind: 'source', id: source.body.id, ownerId: f.identity.userId }] });
+  await f.metadata.put(ctx, { kind: 'policy', id: 'deny-private' }, { datasetId: 'sales', dataSetArn: 'urn:synthetic:sales', rowLevel: false, rowRules: [], protectedColumns: ['private'], columnGrants: [] });
+  const visual = { kpiVisual: { visualId: 'v', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'value', column: { dataSetIdentifier: 'data', columnName: 'amount' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } };
+  const findings = [];
+  for (const name of ['private', 'missing']) {
+    await f.renew();
+    const d = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:sales' }], sheets: [{ sheetId: 'sheet', visuals: [visual] }],
+      calculatedFields: [{ dataSetIdentifier: 'data', name, expression: '{amount} * 2' }, { dataSetIdentifier: 'data', name: 'use', expression: `{${name}} + 1` }] };
+    const r = await f.request(base, post({ importId: `cls-${name}`, bundle: bundle(d), bindings: [{ asset: 0, datasetBindings: { data: { kind: 'dataset', id: 'sales' } } }] }));
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    // Foreign calculated fields are retained display-only, so both variants
+    // stay staged; the #422 oracle was in the REPORT: before the fix, the
+    // planner's duplicate-name diagnostic against the full schema flipped the
+    // denied-name variant's visual findings to failed-closed while the
+    // missing-name variant's stayed clean. The two reports must now agree.
+    assert.deepEqual(r.body.targets, [{ asset: 0, state: 'staged' }], name);
+    findings.push(r.body.report.assets[0].findings);
+    assert.equal((await f.request(`/api/v1/analyses/cls-${name}-0`)).status, 404);
+  }
+  assert.deepEqual(findings[0], findings[1]);
+  assert.ok(findings[0].some(x => x.location === 'visual' && x.outcome === 'clean'));
+});
+
 import { coordinationFixture } from './coordination-helpers.mjs';
 import { migrateV1Durable } from '../dist/v1-durable-schema.js';
 import { DurableV1 } from '../dist/v1-durable.js';
