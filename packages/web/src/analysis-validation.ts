@@ -229,7 +229,12 @@ export function validateAnalysisDefinition(raw: unknown, schemas: ReadonlyMap<st
         normalizeVisual('bundle', v, vp);
         if (ids.size > 1 || identifiers.size !== 1) throw new CompileError(vp, 'Current visual query path requires one dataset');
         const id = [...identifiers][0]!, schema = schemas.get(id)!;
-        planPreparedVisual(schema.columns as readonly PrepColumn[], { ResourceType: 'Analysis', AnalysisId: 'validation', Name: 'Validation', Definition: apiDefinition }, visualIdentity(v, vp), String(analysisObject(declarations[0], root).dataSetArn));
+        // #422: the planner receives the same authorized projection as the
+        // binder above — denied columns excluded — or its duplicate-name
+        // diagnostic for a calculation named after a denied column becomes a
+        // column-existence oracle (the #420 fixture had no visuals, so this
+        // pass never ran).
+        planPreparedVisual(schema.columns.filter(c => !schema.deniedColumns?.includes(c.name)) as readonly PrepColumn[], { ResourceType: 'Analysis', AnalysisId: 'validation', Name: 'Validation', Definition: apiDefinition }, visualIdentity(v, vp), String(analysisObject(declarations[0], root).dataSetArn));
       }
       catch (error) {
         if (!(error instanceof CompileError) && !(error instanceof QueryEngineError)) throw error;
