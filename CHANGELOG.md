@@ -58,6 +58,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Governed-metric discovery now shows editors only the columns and calculations their dataset and source policies allow. A prepared dataset that needs a denied column returns an item error without exposing its schema (#424).
+
 - The Unique Values insight no longer discloses a denied column name the caller never supplied: its implicit COUNT carrier is now chosen from the authorized column projection the planner already binds against, so an insight over a permitted dimension plans on the next permitted numeric column (or the permitted dimension itself when no numeric column is permitted) instead of failing with a diagnostic naming a restricted field (#423).
 
 - The visual-present variant of the CLS column-existence oracle is closed: the per-visual planner pass in shared analysis validation now receives the same authorized column projection as the expression binder, so a calculated field named after a denied column no longer produces a duplicate-name diagnostic when the analysis contains a visual — it is admitted exactly like one named after a missing column, on the save, dashboard publish, and bundle import paths alike (#422).

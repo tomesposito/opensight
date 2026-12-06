@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { MetricDataset } from '@opensight/query-engine';
-import { expressionFieldNames, hasFieldNamePII } from './ai-guard.js';
 import { AssetCatalog, assetFail, type AssetBackend } from './asset-model.js';
-import { MetricCatalog, guardMetricDefinitions as guardDefinitions, guardMetricHistory as guardHistory, guardMetricView as guardView, metricDataset, metricRecord, metricView as view, type MetricSchema } from './metric-model.js';
+import { MetricCatalog, guardMetricDefinitions as guardDefinitions, guardMetricHistory as guardHistory, guardMetricView as guardView, metricDataset, metricDiscoveryError, metricRecord, metricView as view, type MetricSchema } from './metric-model.js';
 import { identifier, object } from './metadata-resources.js';
 import { method, send } from './automation-routes.js';
 import { readBody } from './query.js';
@@ -22,22 +21,8 @@ export class MetricRoutes {
     if (path === '/api/v1/metric-datasets') {
       method(request, response, ['GET']);
       if (backend.metricDiscovery) {
-        // #390 targeted read: the store resolves descriptors for every dataset
-        // but schema/calculations only for this page, never loading unrelated
-        // asset bodies. The #370 field-name PII guards still run here, per
-        // item; a guard that itself fails on a malformed stored calculation
-        // fails that item closed, exactly as the catalog path's per-item catch.
-        const discovery = await backend.metricDiscovery(() => this.protocol.paging(request));
-        const items = discovery.items.map(d => {
-          const descriptor = { dataset: d.dataset, name: d.name, canPublish: d.canPublish, owned: d.owned };
-          if ('errorCode' in d && !('columns' in d)) return { ...descriptor, columns: [] as { name: string; type: string }[], errorCode: d.errorCode };
-          try {
-            if (hasFieldNamePII(d.columns)) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
-            if (hasFieldNamePII(d.calculations.flatMap(calc => [{ name: calc.name }, ...expressionFieldNames(calc.expression).map(name => ({ name })), ...(calc.definition ? expressionFieldNames(calc.definition.expression).map(name => ({ name })) : [])]))) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
-          } catch (error) { return { ...descriptor, columns: [] as { name: string; type: string }[], errorCode: error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : 'METRIC_SCHEMA_UNAVAILABLE' }; }
-          return d;
-        });
-        send(response, 200, { items, nextCursor: discovery.offset + items.length < discovery.total ? Buffer.from(JSON.stringify({ offset: discovery.offset + items.length })).toString('base64') : null });
+        const { items, offset, total } = await backend.metricDiscovery(() => this.protocol.paging(request));
+        send(response, 200, { items, nextCursor: offset + items.length < total ? Buffer.from(JSON.stringify({ offset: offset + items.length })).toString('base64') : null });
         return;
       }
       const all = await backend.transaction(false, a => {
@@ -51,16 +36,9 @@ export class MetricRoutes {
       const { offset, limit } = this.protocol.paging(request);
       const items = await Promise.all(all.slice(offset, offset + limit).map(async d => {
         try {
-          const schema = backend.metricSchema ? await backend.metricSchema(d.dataset) : await backend.transaction(false, a => new MetricCatalog(a).schema(d.dataset));
-          // Field-name egress guard (#370): this discovery item returns the
-          // schema columns and calculation names verbatim; a PII-shaped name
-          // fails the item closed instead of reaching a model host.
-          if (hasFieldNamePII(schema.columns)) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
-          const calculations = await backend.transaction(false, a => { const c = new MetricCatalog(a); return c.calculations(d.dataset).map(calc => { try { return { ...calc, definition: c.promotionDefinition(d.dataset, calc.id, schema) }; } catch (e) { return { ...calc, errorCode: e && typeof e === 'object' && 'code' in e ? String(e.code) : 'METRIC_INVALID_EXPRESSION' }; } }); });
-          if (hasFieldNamePII(calculations.flatMap(calc => [{ name: calc.name }, ...expressionFieldNames(calc.expression).map(name => ({ name })), ...('definition' in calc && calc.definition ? expressionFieldNames(calc.definition.expression).map(name => ({ name })) : [])]))) return { ...d, columns: [], calculations: [], errorCode: 'AI_FIELD_NAME_PII' };
-          return { ...d, columns: schema.columns, calculations };
-        }
-        catch (error) { return { ...d, columns: [], errorCode: error && typeof error === 'object' && 'code' in error ? String(error.code) : 'METRIC_SCHEMA_UNAVAILABLE' }; }
+          const localSchema = await backend.metricSchema?.(d.dataset);
+          return await backend.transaction(false, a => new MetricCatalog(a).discoveryItem(d, localSchema));
+        } catch (error) { return metricDiscoveryError(d, error); }
       }));
       send(response, 200, { items, nextCursor: offset + items.length < all.length ? Buffer.from(JSON.stringify({ offset: offset + items.length })).toString('base64') : null }); return;
     }

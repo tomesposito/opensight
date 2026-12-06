@@ -27,9 +27,9 @@ export interface MetricDiscoveryDescriptor {
   dataset: import('@opensight/query-engine').MetricDataset; name: string; canPublish: boolean; owned: boolean;
 }
 export interface MetricDiscoveryCalculation { id: string; name: string; expression: string; definition?: import('@opensight/query-engine').MetricDefinition; errorCode?: string }
-export type MetricDiscoveryItem = MetricDiscoveryDescriptor & (
-  | { columns: readonly { name: string; type: string }[]; calculations: MetricDiscoveryCalculation[]; errorCode?: string }
-  | { errorCode: string });
+export interface MetricDiscoveryItem extends MetricDiscoveryDescriptor {
+  columns: readonly { name: string; type: string }[]; calculations: MetricDiscoveryCalculation[]; errorCode?: string;
+}
 export interface MetricDiscoveryPage { total: number; offset: number; items: MetricDiscoveryItem[] }
 export interface MetricListPage { total: number; offset: number; items: unknown[]; canCreate?: boolean; canPublish?: boolean }
 export const assetKey = (r: ResourceKey) => JSON.stringify([r.kind, r.ownerId ?? '', r.id]);

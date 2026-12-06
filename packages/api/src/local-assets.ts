@@ -59,6 +59,7 @@ export class LocalAssets implements AssetBackend {
     const resources: MetadataResource[] = [
       ...state.users.filter(u => u.namespaceId === ns).map(u => ({ kind: 'user' as const, id: u.id, version: 1, body: { name: u.id, role: u.role } })),
       ...state.groups.filter(g => g.namespaceId === ns).map(g => ({ kind: 'group' as const, id: g.id, version: 1, body: { name: g.id, userIds: g.userIds } })),
+      ...state.datasets.filter(p => p.namespaceId === ns).map(({ namespaceId, ...policy }) => ({ kind: 'policy' as const, id: policy.datasetId, version: 1, body: policy })),
       ...(state.folders ?? []).filter(f => f.namespaceId === ns).map(f => ({ kind: 'folder' as const, id: f.id, version: f.version ?? 1, body: { name: f.name, ...(f.grants === undefined ? {} : { grants: f.grants }), ...(f.updatedAt ? { updatedAt: f.updatedAt } : {}) } })),
     ];
     const keys = new Map([...(this.store?.list() ?? []), ...(state.assets ?? []).filter(a => a.namespaceId === ns)].map(a => [`${a.kind}/${a.id}`, a]));

@@ -5,10 +5,23 @@ import { totp } from '../dist/auth-crypto.js';
 import { decode32 } from './hosted-helpers.mjs';
 import { metricLocal, metricHosted } from './metric-helpers.mjs';
 import { upload } from './source-helpers.mjs';
+import { insertResource } from '../dist/metadata-resources.js';
 const def = { name: 'Net sales', expression: 'sum({revenue})', defaultAggregation: 'SUM', format: { style: 'number', decimalPlaces: 2 }, description: 'Governed sales', synonyms: ['turnover'] };
 const at = n => ({ 'If-Match': `"${n}"` });
 const good = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.body)); return r.body; };
 const error = (r, status, code) => { assert.equal(r.status, status, JSON.stringify(r.body)); assert.equal(r.body.errorCode, code); };
+
+async function memberToken(f, role) {
+  const email = `${role}@example.test`, password = randomBytes(24).toString('base64');
+  await f.provisioning.inviteMember(`metric-${role}`, f.tenant.tenantId, { email, name: role, role });
+  const invitation = f.mail.messages.at(-1).html.match(/<code>([^<]+)<\/code>/)[1];
+  const enrollment = await f.auth.enroll(invitation, password, 'local'), secret = decode32(enrollment.secret);
+  const code = () => totp(secret, Math.floor(f.clock() / 30000));
+  await f.auth.accept(invitation, password, code(), 'local'); f.advance();
+  await f.renew();
+  const token = (await f.auth.login(email, password, code(), f.tenant.tenantId, 'local')).token; f.advance();
+  return token;
+}
 
 test('metric routes: approval, restart, exact history/export, current publication and retry', async t => {
   const f = await metricLocal(t), dataset = { kind: 'dataset', id: 'sales' };
@@ -157,16 +170,8 @@ test('metric routes: hosted author and reader sessions survive draft creation, u
   await f.renew(); // Source creation also bumps policy, before the metric-session regression begins.
   good(await f.request('/api/datasets/prepared/prep', { method: 'PUT', body: { name: 'Prepared', pipeline: { version: 1, input: source.id, steps: [] }, expectedVersion: 0 } }));
   const dataset = { kind: 'prepared-dataset', id: 'prepared', ownerId: f.identity.userId };
-  const email = 'reader@example.test', password = randomBytes(24).toString('base64');
-  await f.provisioning.inviteMember('metric-reader', f.tenant.tenantId, { email, name: 'Reader', role: 'reader' });
-  const invitation = f.mail.messages.at(-1).html.match(/<code>([^<]+)<\/code>/)[1];
-  const enrollment = await f.auth.enroll(invitation, password, 'local'), secret = decode32(enrollment.secret);
-  const code = () => totp(secret, Math.floor(f.clock() / 30000));
-  await f.auth.accept(invitation, password, code(), 'local'); f.advance();
-  // Inviting changes authorization. Establish both sessions before any metric write;
-  // neither token is renewed during the draft/save/publish and reload sequence.
-  await f.renew();
-  const readerToken = (await f.auth.login(email, password, code(), f.tenant.tenantId, 'local')).token; f.advance();
+  // Both sessions stay live throughout draft, save, publish and reload.
+  const readerToken = await memberToken(f, 'reader');
   assert.deepEqual(good(await f.request('/api/v1/metrics')).items, []);
   assert.deepEqual(good(await f.request('/api/v1/metrics', { token: readerToken })).items, []);
   const definition = { ...def, expression: 'sum({amount})' }, edited = { ...definition, expression: 'sum({amount}) * 2' };
@@ -294,6 +299,7 @@ test('hosted metric discovery and list never load unrelated assets and paginate 
   await insert('analysis', 'unrelated-broken');
   await insert('dashboard', 'unrelated-broken');
   await insert('source', 'unrelated-broken', 'someone-else');
+  await insert('source', 'unused-broken', f.identity.userId);
   await assert.rejects(f.metadata.assetTransaction(context, false, () => null), SyntaxError);
   const page1 = good(await f.request('/api/v1/metric-datasets', { headers: { Limit: '1' } }));
   assert.equal(page1.items.length, 1); assert.equal(page1.items[0].dataset.id, 'aardvark'); assert.ok(page1.nextCursor);
@@ -324,6 +330,100 @@ test('metric dataset catalog exposes real fields for editor drafts and preserves
   error(await f.request('/api/v1/metric-datasets', { user: 'reader' }), 403, 'METADATA_WRITE_FORBIDDEN');
 });
 
+test('hosted discovery hides restricted fields and every dependent calculation, including forward references (#424)', async t => {
+  const f = await metricHosted(t), token = await memberToken(f, 'author');
+  const editor = await f.auth.verify(token), context = await f.context();
+  const transforms = [
+    ['forecast', '{margin} * 2'], ['margin', '{unit_cost} * 3'], ['unit_cost', '{units}'],
+    ['doubled', '{units} * 2'], ['broken', '{missing} + 1'],
+  ];
+  const definition = { Name: 'Inventory', OutputColumns: ['units', 'unit_cost', 'margin', 'forecast', 'doubled'].map(Name => ({ Name, Type: 'INTEGER' })),
+    LogicalTableMap: { inventory: { DataTransforms: [{ CreateColumnsOperation: {
+      Columns: transforms.map(([ColumnName, Expression], i) => ({ ColumnId: String(i), ColumnName, Expression })),
+    } }] } } };
+  await f.db.transaction(async c => {
+    await insertResource(c, context, { kind: 'dataset', id: 'inventory' }, { definition: { DataSet: definition }, sources: [] });
+    await insertResource(c, context, { kind: 'group', id: 'buyers' }, { name: 'Buyers', userIds: [editor.userId] });
+    await insertResource(c, context, { kind: 'policy', id: 'discovery-policy' }, {
+      datasetId: 'inventory', dataSetArn: 'urn:inventory', rowLevel: false, rowRules: [], protectedColumns: ['unit_cost'],
+      columnGrants: [{ id: 'price', column: 'unit_cost', effect: 'allow', principals: [{ type: 'group', id: 'buyers' }] }],
+    });
+  });
+  const restricted = good(await f.request('/api/v1/metric-datasets'));
+  const [item] = restricted.items;
+  assert.deepEqual(item.columns.map(c => c.name), ['units', 'doubled']);
+  assert.deepEqual(item.calculations.map(c => c.name), ['doubled', 'broken']);
+  assert.equal(item.calculations[0].definition.defaultAggregation, 'SUM');
+  assert.equal(item.calculations[1].errorCode, 'METRIC_UNKNOWN_FIELD');
+  for (const name of ['unit_cost', 'margin', 'forecast']) assert.ok(!JSON.stringify(restricted).includes(name));
+  const [allowed] = good(await f.request('/api/v1/metric-datasets', { token })).items;
+  assert.deepEqual(allowed.columns.map(c => c.name), definition.OutputColumns.map(c => c.Name));
+  assert.deepEqual(allowed.calculations.map(c => c.definition?.name ?? c.errorCode), ['forecast', 'margin', 'unit_cost', 'doubled', 'METRIC_UNKNOWN_FIELD']);
+});
+
+test('hosted discovery resolves nested prep sources for the editor and fails a dependent step closed (#424)', async t => {
+  const f = await metricHosted(t), source = good(await f.request('/api/uploads', { method: 'POST', body: upload() }), 201);
+  await f.renew();
+  const save = (id, input, steps) => f.request(`/api/datasets/${id}/prep`, { method: 'PUT', body: { name: id, expectedVersion: 0, pipeline: { version: 1, input, steps } } });
+  const calc = (name, expression) => ({ id: name, kind: 'calculate', config: { name, expression } });
+  good(await save('base', source.id, []));
+  good(await save('nested', { dataset: 'base' }, [calc('label', '{region}')]));
+  good(await save('dependent', { dataset: 'base' }, [calc('forecast', '{amount} * 2')]));
+  good(await f.request(`/api/sources/${source.id}/bind`, { method: 'POST', body: { expectedVersion: 1, policy: {
+    rowLevel: false, rowRules: [], protectedColumns: ['amount'], columnGrants: [
+      { id: 'owner', column: 'amount', effect: 'allow', principals: [{ type: 'user', id: f.identity.userId }] },
+    ],
+  } } }));
+  const token = await memberToken(f, 'author');
+  const restricted = good(await f.request('/api/v1/metric-datasets', { token }));
+  const nested = restricted.items.find(i => i.name === 'nested'), dependent = restricted.items.find(i => i.name === 'dependent');
+  assert.equal(nested.owned, false);
+  assert.deepEqual(nested.columns.map(c => c.name), ['region', 'private', 'label']);
+  assert.deepEqual(nested.calculations.map(c => c.definition.name), ['label']);
+  assert.equal(dependent.errorCode, 'PREP_SCHEMA_MISMATCH');
+  assert.deepEqual(dependent.columns, []); assert.deepEqual(dependent.calculations, []);
+  for (const name of ['amount', 'forecast']) assert.ok(!JSON.stringify(restricted).includes(name));
+  const owner = good(await f.request('/api/v1/metric-datasets')).items.find(i => i.name === 'dependent');
+  assert.ok(owner.columns.some(c => c.name === 'amount'));
+  assert.equal(owner.calculations[0].definition.expression, '{amount} * 2');
+});
+
+test('discovery keeps missing or ambiguous policies, row denials and PII failures local to each item (#424)', async t => {
+  const f = await metricHosted(t), context = await f.context();
+  const pii = 'jane.doe@example.com';
+  await f.db.transaction(async c => {
+    const add = (kind, id, body) => insertResource(c, context, { kind, id }, body);
+    for (const [id, declaration] of [['cls', { ColumnLevelPermissionRules: [] }], ['rls', { RowLevelPermissionDataSet: {} }],
+      ['tags', { RowLevelPermissionTagConfiguration: { Status: 'ENABLED' } }], ['duplicate', {}], ['row-denied', {}], ['pii', {}], ['open', {}]]) {
+      await add('dataset', id, { sources: [], definition: { ...declaration, OutputColumns: [{ Name: id === 'pii' ? pii : 'units', Type: 'INTEGER' }] } });
+    }
+    const policy = (datasetId, extra) => ({ datasetId, dataSetArn: `urn:${datasetId}`, rowLevel: false, rowRules: [], ...extra });
+    await add('policy', 'first', policy('duplicate'));
+    await add('policy', 'second', policy('duplicate'));
+    await add('policy', 'rows', policy('row-denied', { rowLevel: true }));
+    await add('policy', 'fields', policy('pii', { protectedColumns: [pii] }));
+  });
+  const page = good(await f.request('/api/v1/metric-datasets'));
+  for (const item of page.items) {
+    if (item.name === 'open') { assert.deepEqual(item.columns.map(c => c.name), ['units']); continue; }
+    assert.equal(item.errorCode, ({ 'row-denied': 'ROW_ACCESS_DENIED', pii: 'AI_FIELD_NAME_PII' })[item.name] ?? 'SOURCE_POLICY_REQUIRED', item.name);
+    assert.deepEqual(item.columns, []); assert.deepEqual(item.calculations, []);
+  }
+  assert.equal(page.items.length, 7);
+  assert.ok(!JSON.stringify(page).includes(pii));
+});
+
+test('local metric discovery applies the saved dataset policy to the requesting editor (#424)', async t => {
+  const f = await metricLocal(t);
+  good(await f.request('/api/datasets/sales/column-grants/cost', { user: 'admin', method: 'PUT', body: {
+    column: 'profit', effect: 'allow', principals: [{ type: 'user', id: 'author' }],
+  } }));
+  const discover = async user => good(await f.request('/api/v1/metric-datasets', { user })).items.find(i => i.dataset.id === 'sales');
+  const denied = await discover('peer');
+  assert.ok(denied.columns.some(c => c.name === 'revenue'));
+  assert.ok(!JSON.stringify(denied).includes('profit'));
+  assert.ok((await discover('author')).columns.some(c => c.name === 'profit'));
+});
 
 test('hosted v1 query pins published metric history, excludes unrelated metrics and rejects draft/missing versions (#327)', async t => {
   const f = await metricHosted(t);

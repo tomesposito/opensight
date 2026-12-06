@@ -1,7 +1,9 @@
-import { parseExpression, compilePrep, hasCapability, METRIC_PREFIX, type MetricDefinition, type MetricDataset, type PublishedMetric } from '@opensight/query-engine';
+import { validatePrepPipeline, type PrepPipeline } from '@opensight/bundle-parser/prep';
+import { parseExpression, compilePrep, hasCapability, METRIC_PREFIX, resolveSecurity, type BoundColumn, type MetricDefinition, type MetricDataset, type PrepSource, type PublishedMetric, type UploadColumn } from '@opensight/query-engine';
 import { containsPII, expressionFieldNames, hasFieldNamePII } from './ai-guard.js';
-import { AssetCatalog, assetFail, assetKey } from './asset-model.js';
+import { AssetCatalog, assetFail, assetKey, type MetricDiscoveryDescriptor } from './asset-model.js';
 import { object, identifier, resourceKey, type MetadataResource } from './metadata-resources.js';
+import { boundColumns, sourcePolicy } from './source-schema.js';
 
 export interface MetricVersion { version: number; state: 'draft' | 'published'; definition: MetricDefinition; actor: string; at: string }
 export interface MetricRecord {
@@ -10,6 +12,16 @@ export interface MetricRecord {
   versions: MetricVersion[]; audit: { action: 'create' | 'promote' | 'edit' | 'publish'; actor: string; at: string; version: number }[];
 }
 export interface MetricSchema { columns: readonly { name: string; type: string }[]; unsafeJoin?: boolean }
+type DatasetCalculation = { id: string; name: string; expression: string };
+function errorCode(error: unknown, fallback: string) {
+  return error && typeof error === 'object' && 'code' in error ? String(error.code) : fallback;
+}
+export function metricDiscoveryError(descriptor: MetricDiscoveryDescriptor, error: unknown) {
+  return { ...descriptor, columns: [], calculations: [], errorCode: errorCode(error, 'METRIC_SCHEMA_UNAVAILABLE') };
+}
+function guardSchema(schema: MetricSchema) {
+  if (hasFieldNamePII(schema.columns)) assetFail('AI_FIELD_NAME_PII', 400);
+}
 export function metricDataset(raw: unknown): MetricDataset {
   const d = resourceKey(object(raw, ['kind', 'id', 'ownerId']) as unknown as MetricDataset);
   if (d.kind !== 'dataset' && d.kind !== 'prepared-dataset') assetFail('METRIC_INVALID_DATASET');
@@ -72,7 +84,7 @@ export function validateMetricRecord(raw: unknown): MetricRecord {
 export class MetricCatalog {
   constructor(readonly assets: AssetCatalog) {}
   dataset(ref: MetricDataset) { return this.assets.find(ref.kind, ref.id, ref.ownerId) ?? assetFail('METRIC_DATASET_NOT_FOUND', 404); }
-  calculations(ref: MetricDataset): { id: string; name: string; expression: string }[] {
+  calculations(ref: MetricDataset): DatasetCalculation[] {
     this.assets.build(); const r = this.dataset(ref);
     if (ref.kind === 'prepared-dataset') {
       const p = object(r.body.resource).opensightPrep as import('@opensight/bundle-parser/prep').PrepPipeline;
@@ -90,6 +102,9 @@ export class MetricCatalog {
   }
   promotionDefinition(ref: MetricDataset, calculationId: string, schema: MetricSchema): MetricDefinition {
     const calc = this.calculations(ref).find(c => c.id === calculationId) ?? assetFail('METRIC_CALCULATION_NOT_FOUND', 404);
+    return this.calculationDefinition(calc, schema);
+  }
+  private calculationDefinition(calc: DatasetCalculation, schema: MetricSchema): MetricDefinition {
     // COUNT validates every scalar type without guessing currency or percentage semantics.
     const base: MetricDefinition = { name: calc.name, expression: calc.expression, defaultAggregation: 'COUNT', format: { style: 'number', decimalPlaces: 2 }, description: '', synonyms: [] };
     const sourceSchema = { columns: schema.columns.filter(c => c.name.toLowerCase() !== calc.name.toLowerCase()) };
@@ -115,9 +130,98 @@ export class MetricCatalog {
       if (!Array.isArray(d.OutputColumns)) assetFail('METRIC_SCHEMA_UNAVAILABLE', 422);
       return { columns: d.OutputColumns.map(raw => { const c = object(raw); return { name: String(c.Name), type: String(c.Type) }; }) };
     }
-    const datasets = this.assets.resources.filter(r => r.kind === 'prepared-dataset' && r.ownerId === ref.ownerId).map(r => ({ id: r.id, pipeline: object(r.body.resource).opensightPrep as import('@opensight/bundle-parser/prep').PrepPipeline }));
-    const sources = this.assets.resources.filter(r => r.kind === 'source' && r.ownerId === ref.ownerId).map((r, i) => ({ id: r.id, table: `metric_schema_${i}`, connectorId: 'file', security: 'unrestricted' as const, columns: object(r.body.binding).columns as import('@opensight/bundle-parser/prep').PrepColumn[] }));
-    return { columns: compilePrep(datasets.find(d => d.id === ref.id)!.pipeline, sources, { datasets, datasetId: ref.id }).columns };
+    return this.preparedSchema(ref, false).schema;
+  }
+  /** Collect only inputs reachable from the page item, including nested recipes. */
+  preparedInputs(ref: MetricDataset) {
+    const datasets: { id: string; pipeline: PrepPipeline }[] = [], sourceIds = new Set<string>();
+    const pending = new Set([ref.id]);
+    for (const id of pending) {
+      const row = this.assets.find('prepared-dataset', id, ref.ownerId) ?? assetFail('PREP_SOURCE_NOT_FOUND', 422);
+      const pipeline = validatePrepPipeline(object(row.body.resource).opensightPrep);
+      datasets.push({ id, pipeline });
+      const inputs = [pipeline.input, ...pipeline.steps.flatMap(s => s.kind === 'join' || s.kind === 'append' ? [s.config.source] : [])];
+      for (const input of inputs) {
+        if (typeof input === 'string') sourceIds.add(input);
+        else if ('dataset' in input) pending.add(input.dataset);
+      }
+    }
+    return { datasets, sourceIds };
+  }
+  private deniedColumns(policy: Record<string, unknown>, columns: readonly BoundColumn[], dataSetArn: string) {
+    const { namespaceId, userId } = this.assets.scope;
+    const users = this.assets.resources.filter(r => r.kind === 'user').map(r => ({ id: r.id, namespaceId }));
+    const groups = this.assets.resources.filter(r => r.kind === 'group').map(r => ({ id: r.id, namespaceId, userIds: r.body.userIds }));
+    return resolveSecurity({ namespaceId, userId, users, groups, policy: { ...policy, namespaceId } }, columns, dataSetArn).deniedColumns;
+  }
+  private preparedSchema(ref: MetricDataset, forDiscovery: boolean) {
+    const { datasets, sourceIds } = this.preparedInputs(ref);
+    const rows = [...sourceIds].map(id => this.assets.find('source', id, ref.ownerId) ?? assetFail('PREP_SOURCE_NOT_FOUND', 422));
+    const sources = rows.map((r, i) => ({ id: r.id, table: `metric_schema_${i}`, connectorId: 'file', security: 'unrestricted' as const,
+      columns: object(r.body.binding).columns as UploadColumn[] }));
+    const compile = (bindings: PrepSource[]) => ({ columns: compilePrep(datasets[0]!.pipeline, bindings, { datasets, datasetId: ref.id }).columns });
+    const schema = compile(sources), denied = new Set<string>();
+    if (!forDiscovery) return { schema, denied };
+    // Only the PII guard sees the original output schema. Neither plan is executed.
+    guardSchema(schema);
+    const permitted = new Set<string>();
+    const filtered = sources.map((source, i) => {
+      const dataSetArn = `urn:opensight:source:${source.id}`;
+      const policy = sourcePolicy(rows[i]!.body.policy, source.columns);
+      const hidden = this.deniedColumns({ ...policy, dataSetArn }, boundColumns(source.columns), dataSetArn);
+      for (const name of hidden) denied.add(name);
+      const columns = source.columns.filter(c => !hidden.includes(c.name));
+      for (const c of columns) permitted.add(c.name);
+      return { ...source, columns };
+    });
+    const authorized = denied.size ? compile(filtered) : schema;
+    // A join may expose an allowed column of the same name from a different source.
+    for (const name of permitted) denied.delete(name);
+    return { schema: authorized, denied };
+  }
+  private discoverySchema(ref: MetricDataset, localSchema?: MetricSchema) {
+    if (ref.kind === 'prepared-dataset' && (!localSchema || this.assets.resources.some(r => r.kind === 'source' && r.ownerId === ref.ownerId))) {
+      return this.preparedSchema(ref, true);
+    }
+    // The local prep store supplies its compiled schema directly. Its bindings
+    // have no catalog policy rows and its compiler rejects protected sources.
+    const schema = localSchema ?? this.schema(ref);
+    guardSchema(schema);
+    const denied = new Set<string>();
+    if (ref.kind === 'dataset') {
+      const wire = object(this.dataset(ref).body.definition), d = object(wire.DataSet ?? wire);
+      const policies = this.assets.resources.filter(r => r.kind === 'policy' && r.body.datasetId === ref.id);
+      if (policies.length > 1 || !policies.length && (d.RowLevelPermissionDataSet || d.ColumnLevelPermissionRules || object(d.RowLevelPermissionTagConfiguration ?? {}).Status === 'ENABLED')) assetFail('SOURCE_POLICY_REQUIRED', 403);
+      if (policies[0]) {
+        const { datasetId: _id, ...policy } = policies[0].body;
+        const columns = boundColumns(schema.columns.map(({ name, type }) => ({ name,
+          type: type === 'STRING' || type === 'DATETIME' || type === 'BOOLEAN' || type === 'INTEGER' ? type : 'DECIMAL' })));
+        for (const name of this.deniedColumns(policy, columns, String(d.Arn ?? policy.dataSetArn))) denied.add(name);
+      }
+    }
+    return { schema, denied };
+  }
+  discoveryItem(descriptor: MetricDiscoveryDescriptor, localSchema?: MetricSchema) {
+    const { schema, denied } = this.discoverySchema(descriptor.dataset, localSchema);
+    const calculations = this.calculations(descriptor.dataset);
+    const dependents = new Map<string, string[]>();
+    for (const calc of calculations) {
+      const fields = expressionFieldNames(calc.expression);
+      if (hasFieldNamePII([{ name: calc.name }, ...fields.map(name => ({ name }))])) assetFail('AI_FIELD_NAME_PII', 400);
+      for (const field of fields) {
+        const names = dependents.get(field);
+        if (names) names.push(calc.name);
+        else dependents.set(field, [calc.name]);
+      }
+    }
+    // Set iteration visits newly added names, including forward references,
+    // and terminates even if stored calculations contain a dependency cycle.
+    for (const name of denied) for (const dependent of dependents.get(name) ?? []) denied.add(dependent);
+    const columns = schema.columns.filter(c => !denied.has(c.name));
+    return { ...descriptor, columns, calculations: calculations.filter(c => !denied.has(c.name)).map(calc => {
+      try { return { ...calc, definition: this.calculationDefinition(calc, { columns }) }; }
+      catch (error) { return { ...calc, errorCode: errorCode(error, 'METRIC_INVALID_EXPRESSION') }; }
+    }) };
   }
   canPublish(ref: MetricDataset) {
     const d = this.dataset(ref), user = this.assets.user();
