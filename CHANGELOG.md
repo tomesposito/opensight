@@ -58,6 +58,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- MCP and v1 now return `AI_FIELD_NAME_PII` without echoing the sensitive name when a dashboard description, a dataset query result, or a stored analysis definition exposes a field name that matches a sensitive-data pattern. The check covers governed metric names, synonyms, and expression references, including those in dataset query receipts saved before this fix (#425).
+
 - Governed-metric discovery now shows editors only the columns and calculations their dataset and source policies allow. A prepared dataset that needs a denied column returns an item error without exposing its schema (#424).
 
 - The Unique Values insight no longer discloses a denied column name the caller never supplied: its implicit COUNT carrier is now chosen from the authorized column projection the planner already binds against, so an insight over a permitted dimension plans on the next permitted numeric column (or the permitted dimension itself when no numeric column is permitted) instead of failing with a diagnostic naming a restricted field (#423).
