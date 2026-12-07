@@ -21,6 +21,21 @@ test('every member has an account connections link and can revoke their listed g
   assert.deepEqual(revoked, ['one']); assert.equal(tree.root.findByProps({ 'aria-label': 'Revoke access for Synthetic connector' }).props.disabled, true);
   assert.match(JSON.stringify(tree.toJSON()), /Access revoked/);
 });
+test('a grant on the second page is reachable and revocable (#432)', async t => {
+  const pageTwo = [{ id: 'two', clientName: 'Older connector', scopes: ['opensight/mcp.read'], createdAt: 500, expiresAt: Date.now() + 100000, revoked: false }];
+  const cursors = [], revoked = [];
+  const client = { mcpConnections: async cursor => { cursors.push(cursor); return cursor === 'cursor-2' ? { connections: pageTwo, nextCursor: null } : { connections: rows, nextCursor: 'cursor-2' }; }, revokeMcpConnection: async id => revoked.push(id) };
+  const tree = await mount(t, client);
+  assert.match(JSON.stringify(tree.toJSON()), /Synthetic connector/);
+  await act(async () => tree.root.findByProps({ children: 'Next page' }).props.onClick());
+  assert.deepEqual(cursors, [undefined, 'cursor-2']);
+  assert.match(JSON.stringify(tree.toJSON()), /Older connector/);
+  await act(async () => tree.root.findByProps({ 'aria-label': 'Revoke access for Older connector' }).props.onClick());
+  assert.deepEqual(revoked, ['two']); assert.equal(tree.root.findByProps({ 'aria-label': 'Revoke access for Older connector' }).props.disabled, true);
+  await act(async () => tree.root.findByProps({ children: 'Previous page' }).props.onClick());
+  assert.deepEqual(cursors, [undefined, 'cursor-2', undefined]);
+  assert.match(JSON.stringify(tree.toJSON()), /Synthetic connector/);
+});
 test('a revoke failure leaves the connection active and retryable', async t => {
   const tree = await mount(t, { mcpConnections: async () => ({ connections: rows }), revokeMcpConnection: async () => { throw Error(); } });
   await act(async () => tree.root.findByType('button').props.onClick());

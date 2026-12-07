@@ -18,6 +18,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- MCP connections past the first page are reachable again: the web client now carries the API's paging cursor and the account connections screen has next/previous page controls, so an older active grant can be found and revoked instead of being hidden after the first 50 (#432).
+
 - MCP OAuth client registration no longer interrupts a live consent: reclamation now runs as bounded, indexed batches instead of four unrestricted cleanup statements, and a client with a pending consent interaction is retained until that interaction lapses, so an approval already on screen can still complete (#431).
 
 - An invocation-mode dataset update can no longer commit while its idempotency receipt records failure: the v1 dataset `PUT` now persists the receipt inside the dataset's own metadata transaction (the analysis-write pattern), so a receipt-capacity failure or a process interruption between the two writes rolls the dataset version back with the receipt instead of leaving a durable update the client can neither replay nor retry into (#430).

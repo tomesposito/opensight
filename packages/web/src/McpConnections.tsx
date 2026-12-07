@@ -8,14 +8,19 @@ export function McpConnections({ client }: { client: Client }) {
   const access = useAccess(), [connections, setConnections] = useState<McpConnection[]>();
   const [error, setError] = useState(''), [busy, setBusy] = useState<string>(), [status, setStatus] = useState('');
   const [attempt, setAttempt] = useState(0);
+  // The API pages the grant list (#378): keep the cursor that produced the
+  // current page plus the stack of cursors behind it, so every grant — not
+  // just the first page — stays reachable for revocation (#432).
+  const [page, setPage] = useState<{ cursor?: string; previous: (string | undefined)[]; next: string | null }>({ previous: [], next: null });
+  useEffect(() => { setPage({ previous: [], next: null }); }, [access.session?.id, access.session?.tenantId]);
   useEffect(() => {
     if (access.mode !== 'hosted') return;
     const controller = new AbortController(); let active = true;
     setConnections(undefined); setError(''); setStatus('');
-    void client.mcpConnections(controller.signal).then(value => { if (active) setConnections(value.connections); })
+    void client.mcpConnections(page.cursor, controller.signal).then(value => { if (active) { setConnections(value.connections); setPage(current => ({ ...current, next: value.nextCursor })); } })
       .catch(() => { if (active) setError('Connections could not be loaded. Try again.'); });
     return () => { active = false; controller.abort(); };
-  }, [client, access.mode, access.session?.id, access.session?.tenantId, attempt]);
+  }, [client, access.mode, access.session?.id, access.session?.tenantId, attempt, page.cursor]);
   async function revoke(connection: McpConnection) {
     if (busy) return;
     setBusy(connection.id); setError(''); setStatus('');
@@ -37,6 +42,10 @@ export function McpConnections({ client }: { client: Client }) {
         const expired = connection.expiresAt <= Date.now();
         return <tr key={connection.id}><th scope="row">{connection.clientName}</th><td>{connection.scopes.map(s => s === mcpRead ? 'Read and query' : 'Create and change').join(', ')}</td><td>{new Date(connection.createdAt).toLocaleDateString()}</td><td>{connection.revoked ? 'Revoked' : expired ? 'Expired' : 'Active'}</td><td><button type="button" aria-label={`Revoke access for ${connection.clientName}`} disabled={!!busy || connection.revoked || expired} onClick={() => void revoke(connection)}>{busy === connection.id ? 'Revoking…' : 'Revoke'}</button></td></tr>;
       })}</tbody></table></div>}
+      {!!connections?.length && (page.previous.length > 0 || page.next) && <nav aria-label="Connection pages">
+        <button type="button" disabled={page.previous.length === 0} onClick={() => setPage(current => ({ cursor: current.previous.at(-1), previous: current.previous.slice(0, -1), next: null }))}>Previous page</button>
+        <button type="button" disabled={!page.next} onClick={() => setPage(current => ({ cursor: current.next ?? undefined, previous: [...current.previous, current.cursor], next: null }))}>Next page</button>
+      </nav>}
     </>}
   </section>;
 }
