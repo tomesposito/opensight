@@ -1,6 +1,6 @@
 import { relativeDifference } from './numeric-summary.js';
 import { fail } from './validation.js';
-import type { QueryPlan, ResultRow, ResultValue, RowExpression, RowFilter, ExpressionLevel } from './types.js';
+import type { QueryPlan, ResultRow, ResultValue, RowExpression, RowFilter, ExpressionLevel, ScalarType } from './types.js';
 import { aggregateValue } from './aggregate.js';
 import { constant, dateUnits, addDate, asDate, truncateDate } from './datetime.js';
 import { functionReference, periodUnits } from './catalog.js';
@@ -28,9 +28,21 @@ export function evaluatePlan(plan: QueryPlan, input: readonly ResultRow[]): Resu
 /** Internal executor entry: input has already passed the SQL security predicate. */
 export function evaluateSqlPlan(plan: QueryPlan, input: readonly ResultRow[]): ResultRow[] {
   const calculations = new Map(plan.calculations.map(c => [c.name, c.expression]));
+  // #429: normalize by the effective projected types, not the physical
+  // schema. SQL projects source columns minus the denied ones, and a row
+  // calculation shadows a same-named physical column (the planner's
+  // postProcess projection), so the physical type must not coerce a value
+  // the calculation produced: that would rewrite it as a timestamp or fail
+  // conversion — and would distinguish the denied name from a missing one.
+  // Calculation values themselves are never coerced here (SQL formats them;
+  // the shared evaluator produces them), so a calculation name only removes
+  // the physical entry it shadows.
+  const rowCalculations = new Set(plan.calculations.filter(c => c.expression.level === 'row').map(c => c.name));
+  const projectedTypes = new Map<string, ScalarType>();
+  for (const column of plan.sourceColumns) if (!plan.deniedColumns?.includes(column.name) && !rowCalculations.has(column.name)) projectedTypes.set(column.name, column.scalarType);
   let rows = input.map(source => {
     const row = { ...source };
-    for (const column of plan.sourceColumns) if (column.scalarType === 'datetime' && row[column.name] != null) row[column.name] = asDate(row[column.name]!).toISOString();
+    for (const [name, scalarType] of projectedTypes) if (scalarType === 'datetime' && Object.hasOwn(row, name) && row[name] != null) row[name] = asDate(row[name]!).toISOString();
     for (const c of plan.calculations) if (c.expression.level === 'row' && !Object.hasOwn(row, c.name)) row[c.name] = evaluate(c.expression, row);
     return row;
   });

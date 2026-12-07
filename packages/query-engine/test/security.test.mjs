@@ -4,7 +4,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { executeLocal, planVisual, refreshLocal } from '@opensight/query-engine';
 import { evaluateSqlPlan } from '../dist/evaluate.js';
 import { evaluatePlan } from '@opensight/query-engine/browser';
-import { calculation, fixtureRoot, measure, read, request, wells } from './helpers.mjs';
+import { calculation, dimension, fixtureRoot, measure, read, request, wells } from './helpers.mjs';
 
 export const rule = (id = 'east', predicate = { column: 'region', operator: 'eq', value: 'East' }, principals = [{ type: 'group', id: 'east-team' }]) => ({ id, predicate, principals });
 export function secured() {
@@ -50,6 +50,41 @@ test('#420 execution: a calculation named after a denied column returns calculat
   assert.deepEqual(await run('profit'), [{ region: 'East', profit: 1000 }]);
   assert.deepEqual(await run('missing'), [{ region: 'East', missing: 1000 }]);
   assert.deepEqual(await run('profit', true), [{ region: 'East', double_it: 2000 }]);
+});
+test('#429 execution: a text calculation named after a denied datetime column keeps its text value through post-processing', async () => {
+  const run = async (name, expression) => {
+    const r = secured();
+    r.security.policy.protectedColumns = ['order_date'];
+    r.analysis.Definition.CalculatedFields.push(
+      { Name: name, DataSetIdentifier: 'sales_data', Expression: expression },
+      // A table calculation forces postProcess, so the SQL-projected rows pass
+      // through the shared evaluator that used to coerce by physical schema.
+      { Name: 'window_total', DataSetIdentifier: 'sales_data', Expression: 'sumOver({revenue}, [], PRE_FILTER)' },
+    );
+    // The text value itself is a dimension, so a silent rewrite is visible in
+    // the output (a strlen measure would be computed by SQL before the
+    // evaluator ever sees the row, hiding the rewrite).
+    wells(r).Category = [dimension('region'), dimension(name)];
+    wells(r).Values = [measure('window_total')];
+    assert.equal(planVisual(r).postProcess, true);
+    return (await executeLocal(r, { dataRoot: fixtureRoot })).rows;
+  };
+  // East revenue sums to 500 pre-filter, so each row's window total is 500:
+  // the Hardware group (3 rows) measures 1500, Software (2 rows) 1000, and
+  // the single literal group (5 rows) 2500. Coercion by the physical
+  // datetime schema throws on the concat text and silently rewrites the
+  // date-shaped literal to a 24-char ISO timestamp. Denied and missing
+  // names must behave the same.
+  assert.deepEqual(await run('order_date', "concat({region}, ' / ', {category})"), [
+    { region: 'East', order_date: 'East / Hardware', window_total: 1500 },
+    { region: 'East', order_date: 'East / Software', window_total: 1000 },
+  ]);
+  assert.deepEqual(await run('missing', "concat({region}, ' / ', {category})"), [
+    { region: 'East', missing: 'East / Hardware', window_total: 1500 },
+    { region: 'East', missing: 'East / Software', window_total: 1000 },
+  ]);
+  assert.deepEqual(await run('order_date', "'2025-01-01'"), [{ region: 'East', order_date: '2025-01-01', window_total: 2500 }]);
+  assert.deepEqual(await run('missing', "'2025-01-01'"), [{ region: 'East', missing: '2025-01-01', window_total: 2500 }]);
 });
 test('RLS executes in DuckDB and PostgreSQL before aggregates, with OR rules and AND predicates', async t => {
   const pg = new PGlite(); t.after(() => pg.close());
