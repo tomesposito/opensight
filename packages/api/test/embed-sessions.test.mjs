@@ -309,45 +309,52 @@ test('#397 legacy anonymous claimed grants: pending upgrades at redemption, rede
   assert.deepEqual((await f.sessions.verify(plain.sessionId, plainActive.credential)).session.tags, {});
 });
 
-test('#398 untagged issuance keeps the pre-338 verifier so older nodes redeem it; claimed issuance does not', async t => {
+test('#427 renewal rejects legacy registered grants with missing claims or no original claims', async t => {
+  const f = await sessionFixture(t);
+  const claimed = await f.issue(request({ SessionTags: [{ Key: 'account', Value: 'north' }] }));
+  const untagged = await f.issue();
+  await editStoredGrant(f, claimed.sessionId, grant => {
+    grant.tags = {};
+    delete grant.request.SessionTags;
+  });
+  for (const issued of [claimed, untagged]) {
+    const bootstrap = new URL(issued.EmbedUrl).hash.slice(11);
+    await f.db.transaction(c => c.query('UPDATE h6_sessions SET bootstrap_hash = ? WHERE session_id = ?',
+      [digest(bootstrap), issued.sessionId]));
+    await assert.rejects(f.sessions.renew(await f.context(), issued.sessionId), { code: 'INVALID_EMBED_TOKEN', status: 401 });
+  }
+});
+
+test('#398/#427 all new grants use signed verifiers after the staged rollout', async t => {
   const f = await sessionFixture(t);
   const stored = id => f.db.transaction(async c => (await c.query('SELECT bootstrap_hash, credential_hash FROM h6_sessions WHERE session_id = ?', [id]))[0]);
-  const bootstrapOf = issued => new URL(issued.EmbedUrl).hash.slice(11);
+  async function assertSignedVerifier(issued) {
+    const { bootstrap_hash } = await stored(issued.sessionId);
+    assert.match(bootstrap_hash, /^[A-Za-z0-9_-]{43}:[a-f0-9]{64}$/);
+    assert.notEqual(bootstrap_hash, digest(new URL(issued.EmbedUrl).hash.slice(11)));
+  }
 
-  // New issuer -> pre-338 redeemer, registered and anonymous: both persisted
-  // comparisons a pre-338 node makes (bare digest of the bootstrap, then of
-  // the credential) match for an untagged grant, so redemption and use
-  // succeed on either node generation.
+  // Untagged sessions keep the bare credential hash after redemption.
   for (const [issued, anonymous] of [
     [await f.issue(), false],
     [await f.issue(request({ Namespace: 'virtual', AuthorizedResourceArns: [f.arn('dashboard', 'dashboard')] }), true), true],
   ]) {
-    assert.equal((await stored(issued.sessionId)).bootstrap_hash, digest(bootstrapOf(issued)));
+    await assertSignedVerifier(issued);
     const active = await f.redeem(issued);
     assert.equal((await stored(issued.sessionId)).credential_hash, digest(active.credential));
     assert.equal((await f.sessions.verify(issued.sessionId, active.credential)).session.anonymous, anonymous);
-    // Renewal reissues through the same staged format.
-    if (!anonymous) {
-      const renewed = await f.sessions.renew(await f.context(), issued.sessionId);
-      assert.equal((await stored(renewed.sessionId)).bootstrap_hash, digest(bootstrapOf(renewed)));
-    }
+    const renewed = await f.sessions.renew(await f.context(), issued.sessionId);
+    await assertSignedVerifier(renewed);
   }
 
-  // Claimed grants keep the signed nonce format at issuance: a pre-338
-  // redeemer's bare-digest comparison fails for anonymous tag claims as
-  // well as registered ones. After a new node redeems a registered claimed
-  // grant, the pre-338 bare credential comparison fails too (anonymous
-  // credentials stay bare by the #338 design: pre-338 nodes understood
-  // anonymous session tags, and their redemption is already blocked above).
-  // An explicitly empty SessionTags is still a claimed grant (#398 review):
-  // every check uses the same predicate, so its credential is salted too.
+  // Registered sessions with SessionTags keep their salted credential hash,
+  // including when the issuer supplies an explicitly empty array.
   for (const [issued, anonymous] of [
     [await f.issue(request({ SessionTags: [{ Key: 'account', Value: 'north' }] })), false],
     [await f.issue(request({ SessionTags: [] })), false],
     [await f.issue(request({ Namespace: 'virtual', AuthorizedResourceArns: [f.arn('dashboard', 'dashboard')], SessionTags: [{ Key: 'region', Value: 'east' }] }), true), true],
   ]) {
-    assert.match(String((await stored(issued.sessionId)).bootstrap_hash), /^[A-Za-z0-9_-]{43}:[a-f0-9]{64}$/);
-    assert.notEqual((await stored(issued.sessionId)).bootstrap_hash, digest(bootstrapOf(issued)));
+    await assertSignedVerifier(issued);
     const active = await f.redeem(issued);
     if (!anonymous) assert.notEqual((await stored(issued.sessionId)).credential_hash, digest(active.credential));
     assert.ok(await f.sessions.verify(issued.sessionId, active.credential));
