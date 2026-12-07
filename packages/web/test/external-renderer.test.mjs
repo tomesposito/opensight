@@ -6,7 +6,7 @@ import { AuthoringContext, ExternalRendererContext, RendererContext } from '../b
 import { VisualCard } from '../build/test/VisualCard.js';
 import { activeSheet, authorReducer, emptyDraft } from '../build/test/authoring.js';
 import { buildAuthorVisual } from '../build/test/author-preview.js';
-import { createExternalRenderer, loadExternalRenderer, validateExternalRendererSource, verifyExternalRendererIntegrity, ExternalRendererError } from '../build/test/external-renderer.js';
+import { createExternalRenderer, loadExternalRenderer, resolveDeploymentRendererUrl, validateExternalRendererSource, verifyExternalRendererIntegrity, ExternalRendererError } from '../build/test/external-renderer.js';
 
 const library = { chart: () => ({ destroy() {} }) };
 const authorVisual = kind => {
@@ -35,6 +35,61 @@ test('source validation accepts only deployment files and the pinned vendor CDN'
   refused({ kind: 'cdn', url: 'https://code.highcharts.com/highcharts.js', version: '12.3.0', integrity: cdn.integrity }, 'cdn-unpinned');
   refused({ kind: 'cdn', url: cdn.url, version: '12.3.0' }, 'integrity-shape');
   refused({ kind: 'other', url: cdn.url }, 'source-shape');
+});
+
+test('deployment validation refuses encoded traversal and non-canonical segments (#428)', () => {
+  const refused = source => assert.throws(() => validateExternalRendererSource(source), error => error instanceof ExternalRendererError && error.reason === 'deployment-path');
+  refused({ kind: 'deployment', path: '%2e%2e/outside.js' });
+  refused({ kind: 'deployment', path: 'vendor/%2e%2e/outside.js' });
+  refused({ kind: 'deployment', path: 'vendor/%2e./outside.js' });
+  refused({ kind: 'deployment', path: 'vendor/./highcharts.js' });
+  refused({ kind: 'deployment', path: 'vendor//highcharts.js' });
+  refused({ kind: 'deployment', path: 'vendor/%2foutside.js' });
+  refused({ kind: 'deployment', path: 'vendor/x%5cy.js' });
+  refused({ kind: 'deployment', path: 'vendor/%zz.js' });
+});
+
+test('deployment resolution enforces the base origin and path on the final URL (#428)', () => {
+  const base = 'https://app.example.com/opensight/';
+  assert.equal(resolveDeploymentRendererUrl('vendor/highcharts.js', base).href, 'https://app.example.com/opensight/vendor/highcharts.js');
+  assert.equal(resolveDeploymentRendererUrl('vendor/highcharts.js', 'https://app.example.com/opensight/index.html').href, 'https://app.example.com/opensight/vendor/highcharts.js');
+  const refused = path => assert.throws(() => resolveDeploymentRendererUrl(path, base), error => error instanceof ExternalRendererError && error.reason === 'deployment-path');
+  refused('../outside.js');
+  refused('%2e%2e/outside.js');
+  refused('https://evil.example/opensight/x.js');
+  refused('//evil.example/opensight/x.js');
+  refused('/opensight/../../etc/x.js');
+  refused('vendor/not-js.txt');
+  assert.throws(() => resolveDeploymentRendererUrl('vendor/highcharts.js', 'not a url'), error => error instanceof ExternalRendererError && error.reason === 'deployment-path');
+});
+
+test('loading with an explicit deployment base enforces it before any fetch (#428)', async () => {
+  let fetches = 0;
+  const deps = { fetchBytes: async () => { fetches += 1; return scriptBytes; }, execute: () => {}, globalLibrary: () => library, deploymentBase: 'https://app.example.com/opensight/' };
+  const loaded = await loadExternalRenderer({ kind: 'deployment', path: 'vendor/highcharts.js' }, deps);
+  assert.equal(loaded.status, 'loaded');
+  assert.equal(fetches, 1);
+  const badBase = await loadExternalRenderer({ kind: 'deployment', path: 'vendor/highcharts.js' }, { ...deps, deploymentBase: 'not a url' });
+  assert.deepEqual([badBase.status, badBase.reason], ['fallback', 'deployment-path']);
+  assert.equal(fetches, 1);
+});
+
+test('the default deployment fetch resolves against the base and refuses redirects (#428)', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  try {
+    globalThis.fetch = async (url, init) => { calls.push([String(url), init]); return { ok: true, arrayBuffer: async () => new Uint8Array(scriptBytes).buffer }; };
+    const loaded = await loadExternalRenderer({ kind: 'deployment', path: 'vendor/highcharts.js' }, { execute: () => {}, globalLibrary: () => library, deploymentBase: 'https://app.example.com/opensight/' });
+    assert.equal(loaded.status, 'loaded');
+    assert.deepEqual(calls, [['https://app.example.com/opensight/vendor/highcharts.js', { redirect: 'error' }]]);
+    // A redirect surfaces as a fetch rejection under redirect:'error' — the
+    // bytes never arrive, nothing executes, and the load falls back.
+    let executions = 0;
+    globalThis.fetch = async () => { throw new TypeError('redirect mode is set to error'); };
+    const redirected = await loadExternalRenderer({ kind: 'deployment', path: 'vendor/highcharts.js' }, { execute: () => { executions += 1; }, globalLibrary: () => library, deploymentBase: 'https://app.example.com/opensight/' });
+    assert.deepEqual([redirected.status, redirected.reason], ['fallback', 'fetch-failed']);
+    assert.equal(executions, 0);
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test('integrity verification matches good bytes and rejects tampered bytes', async () => {
