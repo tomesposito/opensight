@@ -312,8 +312,12 @@ export class V1Routes {
       const reservation = await store.reserve<Receipt<T>>(context.tenantId, receiptKey);
       const factory = (status: number, body: T): RetryCommit | undefined => {
         if (store === this.retries || claimed) return claimed;
+        // A durable adapter whose reservation cannot persist in the caller's
+        // transaction cannot claim the receipt: fall back to the separate
+        // commit below rather than acknowledge a write and discard its receipt.
+        if (typeof reservation.persist !== 'function') return undefined;
         reservation.prepare({ fingerprint, status, body });
-        claimed = { persist: async c => { await reservation.persist?.(c); persisted = true; } };
+        claimed = { persist: async c => { await reservation.persist!(c); persisted = true; } };
         return claimed;
       };
       try {
