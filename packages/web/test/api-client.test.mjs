@@ -20,6 +20,19 @@ test('input-table row patches send the required expectedVersion and preserve ver
     error instanceof ApiError && error.status === 412 && error.errorCode === 'INPUT_TABLE_VERSION_CONFLICT');
 });
 
+test('mcp connections carry the paging cursor in the Cursor header and surface nextCursor (#432)', async () => {
+  const calls = [];
+  const client = createApiClient('/', async (url, options) => {
+    calls.push({ url, headers: options.headers });
+    return response({ connections: [], nextCursor: 'cursor-2' });
+  });
+  assert.deepEqual(await client.mcpConnections(), { connections: [], nextCursor: 'cursor-2' });
+  await client.mcpConnections('cursor-2');
+  assert.equal(calls[0].url, '/api/mcp/connections');
+  assert.equal(calls[0].headers.Cursor, undefined);
+  assert.equal(calls[1].headers.Cursor, 'cursor-2');
+});
+
 test('session errors preserve structured reason and HTTP status without leaking response bodies', async () => {
   for (const [reply, code] of [
     [Response.json({ errorCode: 'SECURITY_NOT_CONFIGURED', Message: 'private details' }, { status: 503 }), 'SECURITY_NOT_CONFIGURED'],

@@ -656,7 +656,13 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   }
   const mcpInteraction = (params: Record<string, string>, signal?: AbortSignal) => resource<McpInteraction>('/api/mcp/oauth/interaction', 'POST', params, signal);
   const mcpAuthorize = (id: string, action: 'approve' | 'deny', scope: string) => resource<{ redirect: string }>('/api/mcp/oauth/authorize', 'POST', { id, action, scope });
-  const mcpConnections = (signal?: AbortSignal) => resource<{ connections: McpConnection[] }>('/api/mcp/connections', 'GET', undefined, signal);
+  // The connections list is paged on the API (#378): the cursor travels in the
+  // Cursor header and the page's nextCursor comes back in the body, so a grant
+  // past the first page stays reachable for revocation (#432).
+  const mcpConnections = async (cursor?: string, signal?: AbortSignal): Promise<{ connections: McpConnection[]; nextCursor: string | null }> => {
+    const page = await rawResource('/api/mcp/connections', 'GET', undefined, signal, undefined, cursor ? { Cursor: cursor } : {}) as { connections: McpConnection[]; nextCursor?: unknown };
+    return { connections: page.connections, nextCursor: typeof page.nextCursor === 'string' ? page.nextCursor : null };
+  };
   const revokeMcpConnection = (id: string) => resource<{ revoked: boolean }>('/api/mcp/connections', 'POST', { id });
   return {
     listMyIdeas: (signal?: AbortSignal) => rawResource('/api/ideas', 'GET', undefined, signal) as Promise<{ ideas: Idea[] }>,
