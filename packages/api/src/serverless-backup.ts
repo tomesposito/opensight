@@ -202,6 +202,20 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
         // baseline to that same value so a populated pre-#380 database is
         // preserved, not rejected.
         if (table === 'h2_login_selections' && upgraded) baseline = baseline.map(row => ({ remember: 0, ...row }));
+        // Issue #431: the client_id column addition backfills legacy MCP
+        // interactions from their params JSON and drops interactions whose
+        // client is already gone (see mcp/schema); normalize the snapshot
+        // baseline the same way so a populated pre-#431 database is
+        // preserved, not rejected.
+        if (table === 'h2_mcp_interactions' && upgraded) {
+          const clients = new Set((snapshot.tables.h2_mcp_clients ?? []).map(row => String(row.client_id)));
+          baseline = baseline.flatMap(row => {
+            let clientId: string | null = null;
+            try { const parsed = (JSON.parse(String(row.params)) as { client_id?: unknown }).client_id; if (typeof parsed === 'string' && parsed) clientId = parsed; } catch { /* unparseable legacy params stay null, as in the migration */ }
+            const normalized = { client_id: clientId, ...row };
+            return normalized.client_id && !clients.has(String(normalized.client_id)) ? [] : [normalized];
+          });
+        }
         if (fingerprint(await c.query(`SELECT * FROM ${table} LIMIT 100001`)) !== fingerprint(baseline)) denied('MIGRATION_PRESERVATION_FAILED');
       }
       if (upgraded && !namedWorkspaces(sourceInventory) && (await c.query('SELECT 1 FROM h2_login_selections LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');

@@ -90,7 +90,12 @@ export class McpOAuth {
   private async reclaimBatch(c: SqlConnection, table: string, pk: string, condition: string, values: readonly (string | number)[]): Promise<void> {
     const batch = 500;
     for (;;) {
-      const rows = await c.query(`DELETE FROM ${table} WHERE ${pk} IN (SELECT ${pk} FROM ${table} WHERE ${condition} LIMIT ${batch}) RETURNING ${pk}`, values);
+      // The condition is checked twice: once in the bounded selection and
+      // again on the target row itself, so a row whose state changed after
+      // selection (a code consumed by a concurrent exchange, a client that
+      // gained a live interaction) is re-evaluated, not deleted on the
+      // stale read (#431).
+      const rows = await c.query(`DELETE FROM ${table} WHERE ${pk} IN (SELECT ${pk} FROM ${table} WHERE ${condition} LIMIT ${batch}) AND ${condition} RETURNING ${pk}`, [...values, ...values]);
       if (rows.length < batch) return;
     }
   }

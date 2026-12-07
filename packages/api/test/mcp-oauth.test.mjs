@@ -275,6 +275,32 @@ test('reclamation retains a client with a live consent interaction, then reclaim
   assert.equal(await count(stale.client_id), 0);
 });
 
+test('initializeMcp upgrades a pre-#431 interactions table in place (#431)', async t => {
+  const { SqliteMetadataDatabase } = await import('../dist/metadata-db.js');
+  const { initializeMcp } = await import('../dist/mcp/schema.js');
+  const db = new SqliteMetadataDatabase(':memory:'); t.after(() => db.close());
+  await db.transaction(async c => {
+    // The pre-#431 schema: four interaction columns, no client_id, no FK.
+    await c.query(`CREATE TABLE h2_mcp_clients (client_id TEXT PRIMARY KEY, name TEXT NOT NULL, redirects TEXT NOT NULL, scopes TEXT NOT NULL, created_at BIGINT NOT NULL)`);
+    await c.query(`CREATE TABLE h2_mcp_interactions (interaction_id TEXT PRIMARY KEY, session_hash TEXT NOT NULL, params TEXT NOT NULL, expires_at BIGINT NOT NULL)`);
+    await c.query(`CREATE TABLE h2_mcp_grants (grant_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, subject TEXT NOT NULL, client_id TEXT NOT NULL, binding TEXT NOT NULL, scopes TEXT NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)`);
+    await c.query(`CREATE TABLE h2_mcp_tokens (token_hash TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, grant_id TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, expires_at BIGINT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)`);
+    await c.query("INSERT INTO h2_mcp_clients VALUES ('legacy-client','Legacy','[]','opensight/mcp.read',1)");
+    await c.query("INSERT INTO h2_mcp_interactions VALUES ('live','hash',?,9999999999999)", [JSON.stringify({ client_id: 'legacy-client' })]);
+    await c.query("INSERT INTO h2_mcp_interactions VALUES ('orphan','hash',?,9999999999999)", [JSON.stringify({ client_id: 'gone-client' })]);
+    await initializeMcp(c);
+    const columns = await c.query('PRAGMA table_info(h2_mcp_interactions)');
+    assert.ok(columns.some(row => row.name === 'client_id'));
+    const rows = await c.query('SELECT interaction_id, client_id FROM h2_mcp_interactions');
+    assert.deepEqual(rows.map(r => [r.interaction_id, r.client_id]), [['live', 'legacy-client']]);
+    const indexes = await c.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'h2_mcp_interactions_client'");
+    assert.equal(indexes.length, 1);
+    // Idempotent: a second initialization changes nothing.
+    await initializeMcp(c);
+    assert.equal((await c.query('SELECT COUNT(*) AS n FROM h2_mcp_interactions'))[0].n, 1);
+  });
+});
+
 test('MCP schema carries the reclamation indexes (#431)', async t => {
   const f = await mcpFixture(t);
   const names = await f.db.transaction(c => c.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name LIKE 'h2_mcp%'"));
