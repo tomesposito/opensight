@@ -118,14 +118,29 @@ test('Redshift post-processing uses all bounded source rows and rejects overflow
   const r = redshiftRequest(); calculation(r, 'percentOfTotal(sum({revenue}))'); r.analysis.Definition.FilterGroups = [];
   const harness = await redshiftHarness(t, { evaluate(sql) {
     assert.doesNotMatch(sql, /\bLIMIT\b/i);
-    assert.match(sql, /ELSE "category" END AS "category", "revenue", "profit"\s+FROM \(SELECT /);
-    return { fields: [{ name: 'region', oid: 1043 }, { name: 'revenue', oid: 1700 }], rows: [['East', '1'], ['West', '3']] };
+    // Post-processing never display-substitutes intermediate rows (#426):
+    // oversized cells are nulled in SQL and the overflow flag rides last.
+    assert.match(sql, /THEN NULL ELSE "category" END AS "category", "revenue", "profit", CASE WHEN OCTET_LENGTH\("region"\) > 16384 OR OCTET_LENGTH\("category"\) > 16384 THEN 1 ELSE 0 END AS "__opensight_cell_overflow"\s+FROM \(SELECT /);
+    assert.doesNotMatch(sql, /\[cell too large\]/);
+    return { fields: [{ name: 'region', oid: 1043 }, { name: 'revenue', oid: 1700 }, { name: '__opensight_cell_overflow', oid: 23 }], rows: [['East', '1', '0'], ['West', '3', '0']] };
   } });
   const bounded = { ...options, maxRows: 2, maxBytes: 10, environment: { ...environment, DB_PORT: String(harness.port) } };
   const result = await executeRedshift(r, bounded);
   assert.equal(result.plan.postProcess, true);
   assert.deepEqual(result.rows, [{ region: 'East', calculated: 0.25 }, { region: 'West', calculated: 0.75 }]);
   await assert.rejects(executeRedshift(r, { ...bounded, maxRows: 1 }), { code: 'EXECUTION_ERROR' });
+  assert.deepEqual(harness.errors, []);
+});
+test('Redshift post-processing rejects on the cell-overflow flag before shared evaluation', async t => {
+  const r = redshiftRequest(); calculation(r, 'percentOfTotal(sum({revenue}))'); r.analysis.Definition.FilterGroups = [];
+  const harness = await redshiftHarness(t, { evaluate: () => ({
+    fields: [{ name: 'region', oid: 1043 }, { name: 'revenue', oid: 1700 }, { name: '__opensight_cell_overflow', oid: 23 }],
+    rows: [['East', '1', '1'], ['West', '3', '0']],
+  }) });
+  // The flagged cell itself is small, so only the flag — not the raw intake —
+  // can reject this; no partial aggregate rows may escape.
+  await assert.rejects(executeRedshift(r, { ...options, environment: { ...environment, DB_PORT: String(harness.port) } }),
+    { code: 'EXECUTION_ERROR', path: '$.redshift', message: '$.redshift: Redshift result cell byte limit exceeded' });
   assert.deepEqual(harness.errors, []);
 });
 for (const mode of ['error', 'drop', 'bad-auth', 'tls-required', 'unknown-type', 'empty-unknown-type', 'nonfinite']) test(`Redshift wire failure is sanitized and closes: ${mode}`, async t => {

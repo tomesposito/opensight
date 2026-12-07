@@ -9,7 +9,7 @@ import { evaluateSqlPlan } from './evaluate.js';
 import { fail, QueryEngineError } from './validation.js';
 import type { PlanRequest, QueryResult, ResultRow, ResultValue } from './types.js';
 import { mysqlSessionSql, mysqlVariantSql, type MySqlVariant } from './mysql-session.js';
-import { boundResultCells, resultBudget, type ResultBudgetOptions } from './result-budget.js';
+import { boundResultCells, rejectCellOverflow, resultBudget, type ResultBudgetOptions } from './result-budget.js';
 
 export interface MySqlExecuteOptions extends ResultBudgetOptions {
   config: unknown;
@@ -89,8 +89,15 @@ export async function executeMySql(request: PlanRequest, options: MySqlExecuteOp
         stream.on('error', stop).on('fields', (metadata: FieldPacket[]) => { fields = metadata; }).on('data', (raw: unknown[]) => {
           if (stopped) return;
           try {
-            intake(raw);
-            converted.push(Object.fromEntries(fields.map((f, i) => [f.name, value(raw[i], numericTypes.has(f.type ?? -1))])));
+            // On post-processing plans the bounded SQL appends the cell-overflow
+            // flag as the last field: consume it by position (a real column may
+            // share its name), keep it out of the intake byte charge, and reject
+            // on it before shared evaluation ever sees the row.
+            const flag = plan.postProcess ? fields.length - 1 : -1;
+            intake(flag >= 0 ? raw.filter((_, i) => i !== flag) : raw);
+            if (flag >= 0) rejectCellOverflow(raw[flag], 'mysql');
+            converted.push(Object.fromEntries(fields.flatMap((f, i): [string, ResultValue][] =>
+              i === flag ? [] : [[f.name, value(raw[i], numericTypes.has(f.type ?? -1))]])));
           } catch (error) { stop(error); }
         }).on('end', resolve);
       });

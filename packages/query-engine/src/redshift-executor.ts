@@ -4,8 +4,8 @@ import { planVisual } from './planner.js';
 import { evaluateSqlPlan } from './evaluate.js';
 import { QueryEngineError } from './validation.js';
 import { redshiftResultValue, redshiftType } from './redshift-sql.js';
-import type { PlanRequest, QueryResult, ResultRow } from './types.js';
-import { boundResultCells, resultBudget, type ResultBudgetOptions } from './result-budget.js';
+import type { PlanRequest, QueryResult, ResultRow, ResultValue } from './types.js';
+import { boundResultCells, rejectCellOverflow, resultBudget, type ResultBudgetOptions } from './result-budget.js';
 
 export interface RedshiftExecuteOptions extends ResultBudgetOptions {
   config: unknown;
@@ -62,8 +62,16 @@ export async function executeRedshift(request: PlanRequest, options: RedshiftExe
         try {
           const fields = result?.fields ?? [];
           fields.forEach(field => redshiftType(field.dataTypeID));
-          intake(raw);
-          rows.push(Object.fromEntries(fields.map((field, i) => [field.name, redshiftResultValue(raw[i], field.dataTypeID)])));
+          // On post-processing plans the bounded SQL appends the cell-overflow
+          // flag as the last field: consume it by position (a real column may
+          // share its name, and Redshift may return the name uppercased), keep
+          // it out of the intake byte charge, and reject on it before shared
+          // evaluation ever sees the row.
+          const flag = plan.postProcess ? fields.length - 1 : -1;
+          intake(flag >= 0 ? raw.filter((_, i) => i !== flag) : raw);
+          if (flag >= 0) rejectCellOverflow(raw[flag], 'redshift');
+          rows.push(Object.fromEntries(fields.flatMap((field, i): [string, ResultValue][] =>
+            i === flag ? [] : [[field.name, redshiftResultValue(raw[i], field.dataTypeID)]])));
         } catch (error) { stop(error); }
       }).on('end', result => {
         if (stopped) return;
