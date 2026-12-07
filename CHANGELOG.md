@@ -60,6 +60,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Embed session renewal now rejects all legacy bare-digest verifiers with `INVALID_EMBED_TOKEN`, preventing a damaged grant from losing its access restrictions during renewal. The backend must issue a fresh session for these grants. All new sessions, including untagged ones, use signed verifiers and can renew normally (#427).
+
 - MCP and v1 now return `AI_FIELD_NAME_PII` without echoing the sensitive name when a dashboard description, a dataset query result, or a stored analysis definition exposes a field name that matches a sensitive-data pattern. The check covers governed metric names, synonyms, and expression references, including those in dataset query receipts saved before this fix (#425).
 
 - Governed-metric discovery now shows editors only the columns and calculations their dataset and source policies allow. A prepared dataset that needs a denied column returns an item error without exposing its schema (#424).
