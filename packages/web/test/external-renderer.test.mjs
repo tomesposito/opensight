@@ -53,6 +53,9 @@ test('deployment resolution enforces the base origin and path on the final URL (
   const base = 'https://app.example.com/opensight/';
   assert.equal(resolveDeploymentRendererUrl('vendor/highcharts.js', base).href, 'https://app.example.com/opensight/vendor/highcharts.js');
   assert.equal(resolveDeploymentRendererUrl('vendor/highcharts.js', 'https://app.example.com/opensight/index.html').href, 'https://app.example.com/opensight/vendor/highcharts.js');
+  // A base naming a directory without its trailing slash is that directory,
+  // never the parent directory raw URL resolution would widen it to.
+  assert.equal(resolveDeploymentRendererUrl('vendor/highcharts.js', 'https://app.example.com/opensight').href, 'https://app.example.com/opensight/vendor/highcharts.js');
   const refused = path => assert.throws(() => resolveDeploymentRendererUrl(path, base), error => error instanceof ExternalRendererError && error.reason === 'deployment-path');
   refused('../outside.js');
   refused('%2e%2e/outside.js');
@@ -72,6 +75,13 @@ test('loading with an explicit deployment base enforces it before any fetch (#42
   const badBase = await loadExternalRenderer({ kind: 'deployment', path: 'vendor/highcharts.js' }, { ...deps, deploymentBase: 'not a url' });
   assert.deepEqual([badBase.status, badBase.reason], ['fallback', 'deployment-path']);
   assert.equal(fetches, 1);
+});
+
+test('a deployment load with no base to resolve against refuses as deployment-path, not fetch-failed (#428)', async () => {
+  // This test environment has no page location, and no base or fetch seam is
+  // supplied, so the default fetch cannot resolve the file anywhere.
+  const refused = await loadExternalRenderer({ kind: 'deployment', path: 'vendor/highcharts.js' }, { execute: () => {}, globalLibrary: () => library });
+  assert.deepEqual([refused.status, refused.reason], ['fallback', 'deployment-path']);
 });
 
 test('the default deployment fetch resolves against the base and refuses redirects (#428)', async () => {

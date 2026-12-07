@@ -45,17 +45,13 @@ export function validateExternalRendererSource(source: unknown): ExternalRendere
   const candidate = source as Record<string, unknown>;
   if (candidate.kind === 'deployment') {
     const { path, integrity } = candidate;
-    // Segment check on the percent-DECODED segments: '%2e%2e', '%2e.' and
-    // friends are dot segments to a URL parser even though they are not the
-    // literal '..' text, and a decoded separator would smuggle a segment
-    // boundary past this check (#428).
+    // No percent escapes in a deployment file name: '%2e%2e' and friends are
+    // dot segments to a URL parser even though they are not the literal
+    // '..' text, and a decoding proxy/server could interpret an escaped
+    // segment differently from this check. A plain relative name never
+    // needs an escape, so refusing '%' closes the whole class (#428).
     const segments = typeof path === 'string' ? path.split('/') : [];
-    const badSegment = segments.some(segment => {
-      if (segment === '' || segment === '.' || segment === '..') return true;
-      let decoded: string;
-      try { decoded = decodeURIComponent(segment); } catch { return true; }
-      return decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\');
-    });
+    const badSegment = segments.some(segment => segment === '' || segment === '.' || segment === '..' || segment.includes('%'));
     if (typeof path !== 'string' || !path
       || path.includes('\\') || path.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith('//')
       || badSegment || !path.endsWith('.js')) {
@@ -94,13 +90,25 @@ export function validateExternalRendererSource(source: unknown): ExternalRendere
  * normalizes dot segments (including percent-encoded ones), so anything
  * that escapes the base fails the origin/prefix checks on the canonical
  * result rather than on the supplied text.
+ *
+ * The base is a directory URL (ends in `/`) or a document URL (its last
+ * segment names a file, e.g. `index.html`); a base whose last segment has
+ * no `.` and no trailing slash is treated as a directory, never silently
+ * widened to the parent directory the way raw URL resolution would (#428).
  */
 export function resolveDeploymentRendererUrl(path: string, base: string | URL): URL {
   let baseUrl: URL;
   try { baseUrl = new URL(base); } catch { throw new ExternalRendererError('deployment-path', 'A deployment renderer requires a valid deployment base URL.'); }
+  if (!baseUrl.pathname.endsWith('/')) {
+    const lastSegment = baseUrl.pathname.slice(baseUrl.pathname.lastIndexOf('/') + 1);
+    baseUrl = new URL(baseUrl.href);
+    baseUrl.pathname = lastSegment.includes('.')
+      ? baseUrl.pathname.slice(0, baseUrl.pathname.lastIndexOf('/') + 1)
+      : `${baseUrl.pathname}/`;
+  }
   let resolved: URL;
   try { resolved = new URL(path, baseUrl); } catch { throw new ExternalRendererError('deployment-path', 'A deployment renderer path could not be resolved against the deployment base.'); }
-  const baseDirectory = baseUrl.pathname.endsWith('/') ? baseUrl.pathname : baseUrl.pathname.slice(0, baseUrl.pathname.lastIndexOf('/') + 1);
+  const baseDirectory = baseUrl.pathname;
   if ((resolved.protocol !== 'https:' && resolved.protocol !== 'http:') || resolved.username || resolved.password
     || resolved.origin !== baseUrl.origin || !resolved.pathname.startsWith(baseDirectory) || !resolved.pathname.endsWith('.js')) {
     throw new ExternalRendererError('deployment-path', 'A deployment renderer file must resolve inside the deployment base, on its origin and under its path.');
@@ -128,10 +136,17 @@ export interface ExternalChartLibrary {
 }
 
 export interface ExternalRendererLoadDeps {
+  /**
+   * Custom fetch seam (tests, non-browser hosts). Supplying one takes over
+   * fetch policy from the default loader fetch: the supplied function owns
+   * honoring the deployment boundary for the paths it receives. With an
+   * explicit `deploymentBase`, resolution is still enforced before this
+   * seam runs (#428).
+   */
   fetchBytes?: (source: ExternalRendererSource) => Promise<Uint8Array>;
   execute?: (bytes: Uint8Array, source: ExternalRendererSource) => Promise<void> | void;
   globalLibrary?: () => unknown;
-  /** Explicit deployment base that deployment-file paths resolve against (#428). Defaults to the document base / page URL in the browser. */
+  /** Explicit deployment base that deployment-file paths resolve against (#428). Defaults to the page's own URL in the browser. */
   deploymentBase?: string;
 }
 
@@ -140,7 +155,10 @@ export type ExternalRendererLoadResult =
   | { status: 'fallback'; reason: ExternalRendererRefusal; message: string };
 
 const defaultDeploymentBase = (): string => {
-  const base = globalThis.document?.baseURI ?? globalThis.location?.href;
+  // The page's own URL — NOT document.baseURI: a <base> element can point
+  // baseURI at another origin or path, which would move the "deployment"
+  // boundary with it (#428).
+  const base = globalThis.location?.href;
   if (!base) throw new ExternalRendererError('deployment-path', 'A deployment renderer file needs a deployment base to resolve against.');
   return base;
 };
@@ -224,7 +242,7 @@ export async function loadExternalRenderer(source: unknown, deps: ExternalRender
   }
   let bytes: Uint8Array;
   try { bytes = await (deps.fetchBytes ? deps.fetchBytes(validated) : defaultFetchBytes(validated, deps.deploymentBase)); }
-  catch (error) { return { status: 'fallback', reason: 'fetch-failed', message: `External renderer could not be fetched: ${error instanceof Error ? error.message : String(error)}` }; }
+  catch (error) { return { status: 'fallback', reason: error instanceof ExternalRendererError ? error.reason : 'fetch-failed', message: `External renderer could not be fetched: ${error instanceof Error ? error.message : String(error)}` }; }
   const integrity = validated.kind === 'cdn' ? validated.integrity : validated.integrity;
   if (integrity) {
     let verified = false;

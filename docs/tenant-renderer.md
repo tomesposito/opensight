@@ -61,7 +61,7 @@ from exactly two kinds of source:
 - **Deployment file** — a relative `.js` path inside the customer's own
   deployment. Schemes, hosts, absolute paths and `..` traversal (including
   percent-encoded dot segments) are refused. At load time the path is
-  resolved against an explicit deployment base (the document base by
+  resolved against an explicit deployment base (the page's own URL by
   default, or a caller-supplied `deploymentBase`): the resolved URL must
   stay on the base's origin and under its path, and the fetch refuses
   redirects, so an accepted local file can never resolve outside the
