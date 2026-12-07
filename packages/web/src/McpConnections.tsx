@@ -37,14 +37,14 @@ export function McpConnections({ client }: { client: Client }) {
       {!connections && !error && <p role="status">Loading connections…</p>}
       {error && <p role="alert">{error} {!connections && <button type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button>}</p>}
       {status && <p role="status">{status}</p>}
-      {connections?.length === 0 && <p className="mcp-empty">No connected apps yet. Add your workspace’s <code>/api/mcp</code> address in your MCP host, then sign in and choose access.</p>}
+      {connections?.length === 0 && <p className="mcp-empty">{page.previous.length > 0 ? 'No connections on this page.' : <>No connected apps yet. Add your workspace’s <code>/api/mcp</code> address in your MCP host, then sign in and choose access.</>}</p>}
       {!!connections?.length && <div className="mcp-table-scroll"><table><caption>Your connections in this workspace</caption><thead><tr><th>App</th><th>Access</th><th>Connected</th><th>Status</th><th>Action</th></tr></thead><tbody>{connections.map(connection => {
         const expired = connection.expiresAt <= Date.now();
         return <tr key={connection.id}><th scope="row">{connection.clientName}</th><td>{connection.scopes.map(s => s === mcpRead ? 'Read and query' : 'Create and change').join(', ')}</td><td>{new Date(connection.createdAt).toLocaleDateString()}</td><td>{connection.revoked ? 'Revoked' : expired ? 'Expired' : 'Active'}</td><td><button type="button" aria-label={`Revoke access for ${connection.clientName}`} disabled={!!busy || connection.revoked || expired} onClick={() => void revoke(connection)}>{busy === connection.id ? 'Revoking…' : 'Revoke'}</button></td></tr>;
       })}</tbody></table></div>}
-      {!!connections?.length && (page.previous.length > 0 || page.next) && <nav aria-label="Connection pages">
-        <button type="button" disabled={page.previous.length === 0} onClick={() => setPage(current => ({ cursor: current.previous.at(-1), previous: current.previous.slice(0, -1), next: null }))}>Previous page</button>
-        <button type="button" disabled={!page.next} onClick={() => setPage(current => ({ cursor: current.next ?? undefined, previous: [...current.previous, current.cursor], next: null }))}>Next page</button>
+      {connections && (page.previous.length > 0 || page.next) && <nav aria-label="Connection pages">
+        <button type="button" disabled={!!busy || page.previous.length === 0} onClick={() => setPage(current => ({ cursor: current.previous.at(-1), previous: current.previous.slice(0, -1), next: null }))}>Previous page</button>
+        <button type="button" disabled={!!busy || !page.next} onClick={() => setPage(current => ({ cursor: current.next ?? undefined, previous: [...current.previous, current.cursor], next: null }))}>Next page</button>
       </nav>}
     </>}
   </section>;
