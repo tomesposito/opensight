@@ -101,6 +101,10 @@ export class McpOAuth {
   }
   private async reclaim(c: SqlConnection): Promise<void> {
     const now = this.clock();
+    // Expired interactions first: a lapsed interaction can never complete,
+    // and its row would otherwise keep its client alive through the
+    // client_id foreign key long after the consent window closed (#431).
+    await this.reclaimBatch(c, 'h2_mcp_interactions', 'interaction_id', 'expires_at <= ?', [now]);
     await this.reclaimBatch(c, 'h2_mcp_tokens', 'token_hash', 'grant_id IN (SELECT grant_id FROM h2_mcp_grants WHERE expires_at <= ?)', [now]);
     await this.reclaimBatch(c, 'h2_mcp_grants', 'grant_id', 'expires_at <= ?', [now]);
     await this.reclaimBatch(c, 'h2_mcp_tokens', 'token_hash', "expires_at <= ? AND (kind = 'access' OR (kind = 'code' AND consumed = 0))", [now]);
