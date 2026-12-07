@@ -96,6 +96,49 @@ test('#376 invocation MCP discovers supported tools and queries the same prepare
   const denied = await rpc('tools/call', { name: 'list_sources', arguments: {} });
   assert.equal(denied.isError, true); assert.equal(denied.structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
 });
+test('#430 invocation dataset PUT rolls back when its receipt cannot persist, then retries under the same key', async t => {
+  const f = await fixture(t, { OPENSIGHT_SERVERLESS_DATA: 'durable' });
+  // Durable data mode verifies the production builtin auth (same seeding as #376).
+  const config = hostedConfig(f.env), { tenantId, namespaceId, userId } = f.contexts[0];
+  await HostedAuth.create(f.db, config);
+  const token = 'mcp_a_' + randomBytes(32).toString('base64url'), scopes = mcpScopes.join(' ');
+  const binding = { tenantId, namespaceId, userId, subject: namespaceId, membershipVersion: 1,
+    origin: config.origin, issuer: config.issuer, audience: config.audience, keyId: config.keyId };
+  const now = Date.now(), expires = now + 3600000;
+  await f.db.transaction(async c => {
+    await c.query("INSERT INTO h2_mcp_clients VALUES ('client','Connector','[]',?,?)", [scopes, now]);
+    await c.query("INSERT INTO h2_mcp_grants VALUES ('grant',?,?,'client',?,?,?,?,0)", [tenantId, namespaceId, JSON.stringify(binding), scopes, now, expires]);
+    await c.query("INSERT INTO h2_mcp_tokens VALUES (?,?,'grant','access','{}',?,0)", [digest(token), tenantId, expires]);
+  });
+  const auth = { authorization: `Bearer ${token}` };
+  const path = '/api/v1/datasets/sales';
+  const create = { name: 'Sales', expectedVersion: 0, pipeline: { version: 1, input: f.uploaded[0].id, steps: [] } };
+  const saved = await f.call(path, 'PUT', create, { ...auth, 'idempotency-key': 'create' });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body)); assert.equal(saved.body.version, 1);
+  // Leave exactly one byte of receipt headroom: the update's reservation is
+  // admitted, but its receipt cannot persist inside the mutation transaction.
+  const used = await f.db.transaction(async c =>
+    (await c.query("SELECT bytes FROM sr_v1_capacity WHERE tenant_id = 'tenant-one'"))[0]?.bytes);
+  f.env.OPENSIGHT_RETRY_CACHE_MAX_BYTES = String(Number(used) + 1);
+  const update = { ...create, name: 'Renamed', expectedVersion: 1 };
+  const failed = await f.call(path, 'PUT', update, { ...auth, 'idempotency-key': 'update' });
+  assert.equal(failed.status, 429, JSON.stringify(failed.body));
+  assert.equal(failed.body.errorCode, 'IDEMPOTENCY_CAPACITY_EXCEEDED');
+  // Pre-#430 the update committed first and only the receipt failed, leaving
+  // version 2 durable under a name the client was told had failed.
+  const after = await f.call(path, 'GET', undefined, auth);
+  assert.equal(after.status, 200, JSON.stringify(after.body));
+  assert.equal(after.body.name, 'Sales'); assert.equal(after.body.version, 1);
+  // With capacity restored, the same key and body execute (not replay) and
+  // only then does an identical retry replay the recorded response.
+  delete f.env.OPENSIGHT_RETRY_CACHE_MAX_BYTES;
+  const retried = await f.call(path, 'PUT', update, { ...auth, 'idempotency-key': 'update' });
+  assert.equal(retried.status, 200, JSON.stringify(retried.body));
+  assert.equal(retried.headers['idempotent-replayed'], undefined);
+  assert.equal(retried.body.name, 'Renamed'); assert.equal(retried.body.version, 2);
+  const replay = await f.call(path, 'PUT', update, { ...auth, 'idempotency-key': 'update' });
+  assert.equal(replay.headers['idempotent-replayed'], 'true'); assert.deepEqual(replay.body, retried.body);
+});
 test('D-86 generated edge, gateway and real invocation composition support save, publish, list, share and replay', async t => {
   const f = await fixture(t);
   const saved = await f.call('/api/v1/analyses', 'POST', draft('draft'), { 'idempotency-key': 'save' });

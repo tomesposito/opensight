@@ -61,6 +61,33 @@ test('D-86 receipt capacity failure rolls back the analysis and outbox atomicall
   assert.equal(await f.store().get('oversize'), undefined); await r.release();
   assert.ok((await f.rows('sr_v1_capacity')).every(r => r.entries === 0 && r.bytes === 0));
 });
+const datasetKey = { kind: 'prepared-dataset', id: 'sales', ownerId: 'admin' };
+async function writeDataset(f, reservation) {
+  const context = f.contexts[0], edit = { key: datasetKey,
+    body: { resource: { resourceType: 'dataset', dataSetId: 'sales', name: 'Sales', physicalTableMap: {}, importMode: 'DIRECT_QUERY', opensightPrep: { version: 1, input: f.uploaded[0].id, steps: [] } }, execution: { mode: 'DIRECT_QUERY', intervalMinutes: null } }, expectedVersion: 0 };
+  await f.metadata.batch(context, [edit], await f.metadata.revisions(context), reservation);
+}
+test('#430 a dataset write and its receipt survive a lost response together', async t => {
+  const f = await fixture(t), r = await f.store().reserve('tenant-one', 'dataset-save');
+  r.prepare({ fingerprint: 'fp', status: 200, body: { id: 'sales', version: 1 } });
+  await writeDataset(f, r);
+  // Simulate process death before reservation.commit() or HTTP response:
+  // the receipt persisted inside the batch transaction is already complete.
+  assert.deepEqual(await f.store().get('dataset-save'), { fingerprint: 'fp', status: 200, body: { id: 'sales', version: 1 } });
+  assert.equal((await f.metadata.get(f.contexts[0], datasetKey)).version, 1);
+  await r.release();
+  assert.deepEqual(await f.store().get('dataset-save'), { fingerprint: 'fp', status: 200, body: { id: 'sales', version: 1 } });
+});
+test('#430 receipt capacity failure rolls back the dataset write atomically', async t => {
+  const f = await fixture(t, { OPENSIGHT_RETRY_CACHE_MAX_BYTES: '5' }), r = await f.store().reserve('tenant-one', 'dataset-oversize');
+  r.prepare({ fingerprint: 'fp', status: 200, body: { id: 'sales', version: 1 } });
+  await assert.rejects(writeDataset(f, r), { code: 'IDEMPOTENCY_CAPACITY_EXCEEDED' });
+  // Pre-#430 the dataset PUT committed first and the receipt failed separately,
+  // leaving a durable version the client could never replay or retry into.
+  await assert.rejects(f.metadata.get(f.contexts[0], datasetKey), { code: 'RESOURCE_NOT_FOUND' });
+  assert.equal(await f.store().get('dataset-oversize'), undefined); await r.release();
+  assert.ok((await f.rows('sr_v1_capacity')).every(r => r.entries === 0 && r.bytes === 0));
+});
 test('D-86 pending entries count against global and per-tenant caps', async t => {
   const f = await fixture(t, { OPENSIGHT_RETRY_CACHE_MAX_ENTRIES: '2', OPENSIGHT_RETRY_CACHE_PER_TENANT_MAX_ENTRIES: '1' });
   const one = await f.store().reserve('tenant-one', 'one');

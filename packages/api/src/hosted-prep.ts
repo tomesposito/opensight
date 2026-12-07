@@ -13,6 +13,7 @@ import { compilePrep, planPreparedQuery, planPreparedVisual, type PrepDataset } 
 import { HostedData, type Admission } from './hosted-data.js';
 import { object, identifier } from './metadata-resources.js';
 import { type TenantContext, type Revisions } from './metadata.js';
+import type { RetryCommit } from './retry-store.js';
 import { MetadataError } from './metadata-db.js';
 import { sourceError } from './source-schema.js';
 import { BlazeTable, executionSettings, directSettings, type ExecutionSettings } from './blaze.js';
@@ -148,16 +149,20 @@ export class HostedPrep {
     await this.data.finish(context, g.leaves, g.revisions);
     return consumed;
   }
-  async save(context: TenantContext, id: string, input: unknown) {
+  async save(context: TenantContext, id: string, input: unknown,
+    receipt?: (result: { resource: BundleDataSet; version: number; execution: ExecutionSettings }) => RetryCommit | undefined) {
     const raw = object(structuredClone(input), ['name', 'pipeline', 'expectedVersion']);
     if (typeof raw.name !== 'string' || !raw.name.trim() || raw.name.length > 512) sourceError('INVALID_PREP_PIPELINE');
     const pipeline = validatePrepPipeline(raw.pipeline), graph = await this.graph(context, id, pipeline);
     const resource: BundleDataSet = { resourceType: 'dataset', dataSetId: identifier(id), name: raw.name, physicalTableMap: {}, importMode: 'DIRECT_QUERY', opensightPrep: pipeline };
     const previous = Number(raw.expectedVersion) > 0 ? await this.stored(context, id) : undefined;
     const execution: ExecutionSettings = previous?.execution.mode === 'STORED' ? previous.execution : graph.reason ? { mode: 'BLAZE', intervalMinutes: null } : directSettings;
-    await this.data.sources.metadata.batch(context, [{ key: this.key(context, id), body: { resource, execution, updatedAt: new Date().toISOString() }, expectedVersion: raw.expectedVersion as number }], graph.revisions);
+    const result = { resource, version: Number(raw.expectedVersion) + 1, execution };
+    // The caller's idempotency receipt persists inside the batch transaction
+    // (#430): if receipt persistence fails, the dataset write rolls back too.
+    await this.data.sources.metadata.batch(context, [{ key: this.key(context, id), body: { resource, execution, updatedAt: new Date().toISOString() }, expectedVersion: raw.expectedVersion as number }], graph.revisions, receipt?.(result));
     this.data.analytics.track(context, { name: 'dataset_prep_saved' });
-    await this.data.cache?.invalidate(this.cacheKey(context, id)); return { resource, version: Number(raw.expectedVersion) + 1, execution };
+    await this.data.cache?.invalidate(this.cacheKey(context, id)); return result;
   }
   async import(context: TenantContext, input: unknown) {
     const raw = object(structuredClone(input), ['resource', 'expectedVersion']), resource = parseBundleResource(raw.resource);

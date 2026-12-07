@@ -18,6 +18,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- An invocation-mode dataset update can no longer commit while its idempotency receipt records failure: the v1 dataset `PUT` now persists the receipt inside the dataset's own metadata transaction (the analysis-write pattern), so a receipt-capacity failure or a process interruption between the two writes rolls the dataset version back with the receipt instead of leaving a durable update the client can neither replay nor retry into (#430).
+
 - A text calculation that shares its name with a column-level-security-denied datetime column now keeps its calculated value through shared post-processing: the evaluator normalizes returned rows by the effective projected types (source columns minus denied ones, with row calculations under their own types) instead of the physical schema, so the value is no longer rewritten as a timestamp or rejected — and a denied name stays indistinguishable from a missing one (#429).
 
 - MySQL and Redshift queries that need shared post-processing no longer substitute the `[cell too large]` display marker into intermediate rows: distinct oversized categories could merge into one group and filters and totals could silently differ across engines. Oversized intermediate cells are now nulled in SQL and carried with a bounded cell-overflow flag, and the query rejects before shared evaluation when an intermediate value exceeds the cell limit; the display marker still bounds final results (#426).
