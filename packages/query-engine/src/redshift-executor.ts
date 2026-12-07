@@ -4,8 +4,8 @@ import { planVisual } from './planner.js';
 import { evaluateSqlPlan } from './evaluate.js';
 import { QueryEngineError } from './validation.js';
 import { redshiftResultValue, redshiftType } from './redshift-sql.js';
-import type { PlanRequest, QueryResult, ResultRow } from './types.js';
-import { boundResultCells, resultBudget, type ResultBudgetOptions } from './result-budget.js';
+import type { PlanRequest, QueryResult, ResultRow, ResultValue } from './types.js';
+import { boundResultCells, cellOverflowColumn, rejectCellOverflow, resultBudget, type ResultBudgetOptions } from './result-budget.js';
 
 export interface RedshiftExecuteOptions extends ResultBudgetOptions {
   config: unknown;
@@ -63,7 +63,10 @@ export async function executeRedshift(request: PlanRequest, options: RedshiftExe
           const fields = result?.fields ?? [];
           fields.forEach(field => redshiftType(field.dataTypeID));
           intake(raw);
-          rows.push(Object.fromEntries(fields.map((field, i) => [field.name, redshiftResultValue(raw[i], field.dataTypeID)])));
+          const overflow = fields.findIndex(field => field.name === cellOverflowColumn);
+          if (overflow >= 0) rejectCellOverflow(raw[overflow], 'redshift'); // Reject before shared evaluation ever sees the row.
+          rows.push(Object.fromEntries(fields.flatMap((field, i): [string, ResultValue][] =>
+            field.name === cellOverflowColumn ? [] : [[field.name, redshiftResultValue(raw[i], field.dataTypeID)]])));
         } catch (error) { stop(error); }
       }).on('end', result => {
         if (stopped) return;

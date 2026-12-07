@@ -24,6 +24,16 @@ export function resolveResultLimits(options: ResultBudgetOptions): Required<Resu
 
 const cellOverflowIndicator = '[cell too large]'; // ASCII so each character is one UTF-8 byte.
 
+/** Extra projection carried on post-processing plans: 1 when any intermediate string cell exceeds the limit. */
+export const cellOverflowColumn = '__opensight_cell_overflow';
+
+/** Reject a streamed row whose bounded overflow flag is set, before shared evaluation can see it. */
+export function rejectCellOverflow(value: unknown, engine: 'redshift' | 'mysql'): void {
+  if (value === 1 || value === '1' || value === true) {
+    throw new QueryEngineError('EXECUTION_ERROR', `$.${engine}`, `${engine === 'redshift' ? 'Redshift' : 'MySQL'} result cell byte limit exceeded`);
+  }
+}
+
 function measureType(plan: QueryPlan, measure: Measure): ScalarType {
   const calculation = plan.calculations.find(c => c.name === measure.columnName);
   if (calculation?.expression.level === 'aggregate') return calculation.expression.scalarType;
@@ -36,21 +46,34 @@ export function boundResultCells(plan: QueryPlan, options: ResultBudgetOptions):
   const { maxCellBytes } = resolveResultLimits(options);
   const quote = (name: string) => quoteIdentifier(name, plan.dialect);
   const indicator = quoteLiteral(cellOverflowIndicator.slice(0, maxCellBytes));
+  // mysql2 receives utf8mb4, which can use more bytes than the column's storage charset.
+  const wireText = (name: string) => plan.dialect === 'mysql' ? `CONVERT(${quote(name)} USING utf8mb4)` : quote(name);
   const project = (name: string, type: ScalarType) => {
     const column = quote(name);
     if (type !== 'string') return column;
-    // mysql2 receives utf8mb4, which can use more bytes than the column's storage charset.
-    const wireText = plan.dialect === 'mysql' ? `CONVERT(${column} USING utf8mb4)` : column;
-    return `CASE WHEN OCTET_LENGTH(${wireText}) > ${maxCellBytes} THEN ${indicator} ELSE ${column} END AS ${column}`;
+    return `CASE WHEN OCTET_LENGTH(${wireText(name)}) > ${maxCellBytes} THEN ${indicator} ELSE ${column} END AS ${column}`;
   };
-  const projections = plan.postProcess ? [
-    ...plan.sourceColumns.filter(c => !plan.deniedColumns?.includes(c.name)).map(c => project(c.name, c.scalarType)),
-    ...plan.calculations.filter(c => c.expression.level === 'row').map(c => project(c.name, c.expression.scalarType)),
-  ] : [
+  if (plan.postProcess) {
+    // Intermediate rows feed shared filtering and grouping, so substituting the
+    // display marker here would merge distinct long values and change totals.
+    // Project the raw values plus a bounded overflow flag instead; the executors
+    // reject on the flag (and on their raw-cell intake) before shared evaluation.
+    const intermediate = [
+      ...plan.sourceColumns.filter(c => !plan.deniedColumns?.includes(c.name)),
+      ...plan.calculations.filter(c => c.expression.level === 'row').map(c => ({ name: c.name, scalarType: c.expression.scalarType })),
+    ];
+    const oversized = intermediate.filter(c => c.scalarType === 'string')
+      .map(c => `OCTET_LENGTH(${wireText(c.name)}) > ${maxCellBytes}`);
+    const flag = oversized.length ? `CASE WHEN ${oversized.join(' OR ')} THEN 1 ELSE 0 END` : '0';
+    const projections = [...intermediate.map(c => quote(c.name)), `${flag} AS ${quote(cellOverflowColumn)}`];
+    const sql = `SELECT ${projections.join(', ')}\nFROM (${plan.sql}) AS ${quote('__opensight_bounded')}`;
+    return { ...plan, sql };
+  }
+  const projections = [
     ...plan.dimensions.map(d => project(d.outputName, d.scalarType)),
     ...plan.measures.map(m => project(m.outputName, measureType(plan, m))),
   ];
-  const ordering = plan.postProcess ? [] : plan.dimensions.map((_, i) =>
+  const ordering = plan.dimensions.map((_, i) =>
     `${i + 1} ASC${plan.dialect === 'mysql' ? '' : ' NULLS FIRST'}`);
   const sql = `SELECT ${projections.join(', ')}\nFROM (${plan.sql}) AS ${quote('__opensight_bounded')}` +
     (ordering.length ? `\nORDER BY ${ordering.join(', ')}` : '');

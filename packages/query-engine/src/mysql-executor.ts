@@ -9,7 +9,7 @@ import { evaluateSqlPlan } from './evaluate.js';
 import { fail, QueryEngineError } from './validation.js';
 import type { PlanRequest, QueryResult, ResultRow, ResultValue } from './types.js';
 import { mysqlSessionSql, mysqlVariantSql, type MySqlVariant } from './mysql-session.js';
-import { boundResultCells, resultBudget, type ResultBudgetOptions } from './result-budget.js';
+import { boundResultCells, cellOverflowColumn, rejectCellOverflow, resultBudget, type ResultBudgetOptions } from './result-budget.js';
 
 export interface MySqlExecuteOptions extends ResultBudgetOptions {
   config: unknown;
@@ -90,7 +90,10 @@ export async function executeMySql(request: PlanRequest, options: MySqlExecuteOp
           if (stopped) return;
           try {
             intake(raw);
-            converted.push(Object.fromEntries(fields.map((f, i) => [f.name, value(raw[i], numericTypes.has(f.type ?? -1))])));
+            const overflow = fields.findIndex(f => f.name === cellOverflowColumn);
+            if (overflow >= 0) rejectCellOverflow(raw[overflow], 'mysql'); // Reject before shared evaluation ever sees the row.
+            converted.push(Object.fromEntries(fields.flatMap((f, i): [string, ResultValue][] =>
+              f.name === cellOverflowColumn ? [] : [[f.name, value(raw[i], numericTypes.has(f.type ?? -1))]])));
           } catch (error) { stop(error); }
         }).on('end', resolve);
       });
