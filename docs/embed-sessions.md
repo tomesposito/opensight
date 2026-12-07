@@ -130,9 +130,10 @@ the HTTP URL or Referer. Unknown fields and unresolved subjects fail closed.
 administrator in the same tenant. `POST /api/embedding/sessions/{id}/renew` requires
 fresh authentication of the original issuer and reauthorizes the current subject,
 config and asset. It returns a new bootstrap and revokes the old session. Expired
-sessions may be renewed this way; explicitly revoked sessions cannot. Concurrent
-renewals have one winner; losing new grants are revoked. A frame credential can
-perform neither operation and cannot authenticate the general API.
+sessions with a signed verifier may be renewed this way. Explicit revocation
+blocks renewal. Concurrent renewals have one winner and losing new grants are
+revoked. A frame credential can perform neither operation and cannot
+authenticate the general API.
 
 ## Data and authoring authorization
 
@@ -183,26 +184,24 @@ the supplied keys. An unknown or unusable key returns
 `EMBED_TAG_CONFIGURATION_REQUIRED`. If no complete rule group matches, access
 fails with `ROW_ACCESS_DENIED`.
 
-The server signs the claims into the grant and rechecks its integrity on use
-and renewal. Older nodes reject a registered session carrying claims during
-a rolling upgrade. The verifier rollout is staged so the upgrade itself is
-safe: a grant without claims keeps the legacy bare-digest verifier, which
-older nodes redeem and verify exactly as before (for tenant configuration
-both generations understand), while a grant carrying claims stores the
-signed format and cannot be redeemed by an older node.
-Renewal carries the original tags forward. To change accounts,
-the backend issues a new session. Frame redemption, reader controls and SDK
-mount options cannot override the claims.
+The server stores a signed verifier for every new grant, including untagged
+grants. It authenticates the stored request and claims on use and renewal.
+Renewal carries the original tags forward. To change accounts, the backend
+issues a new session. Frame redemption, reader controls and SDK mount options
+cannot override the claims.
 
-Grants stored before the signed format existed (a bare digest verifier)
-carry no integrity proof, so their claims are trusted only until redemption:
-redeeming one with its original bootstrap upgrades the stored verifier to
-the signed format in the same atomic step. A legacy grant that is already
-redeemed and carries claims cannot be authenticated — use fails with
-`INVALID_EMBED_TOKEN` and the backend must issue a fresh session — and
-renewal refuses every legacy grant carrying claims rather than signing its
-stored request into a new grant. Legacy grants without claims are
-unaffected.
+Renewal rejects every legacy bare-digest verifier with `INVALID_EMBED_TOKEN`
+(401). The digest cannot authenticate whether the original request carried
+claims, even if the stored grant has no tags. The backend must issue a fresh
+session using the viewer's current entitlements.
+
+Pending untagged and anonymous claimed legacy grants can still redeem with
+their original bootstrap. Successful redemption upgrades the verifier in the
+same transaction, so subsequent use and renewal check the signed grant.
+Already-redeemed untagged legacy sessions can still be used until expiry,
+subject to normal authorization and revocation checks. Registered claimed
+legacy grants and already-redeemed anonymous claimed legacy grants require
+fresh issuance.
 
 Full-app dashboard and Ask O queries use the same dataset tag rules. Direct
 source reads and prepared pipelines lack a dataset tag-rule binding and deny
