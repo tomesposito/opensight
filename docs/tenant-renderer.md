@@ -59,7 +59,13 @@ next load.
 from exactly two kinds of source:
 
 - **Deployment file** — a relative `.js` path inside the customer's own
-  deployment. Schemes, hosts, absolute paths and `..` traversal are refused.
+  deployment. Schemes, hosts, absolute paths and `..` traversal (including
+  percent-encoded dot segments) are refused. At load time the path is
+  resolved against an explicit deployment base (the page's own URL by
+  default, or a caller-supplied `deploymentBase`): the resolved URL must
+  stay on the base's origin and under its path, and the fetch refuses
+  redirects, so an accepted local file can never resolve outside the
+  deployment (#428).
 - **Vendor CDN** — `https://code.highcharts.com` only, at a pinned `x.y.z`
   version named in the URL path, with a `sha256`/`sha384`/`sha512` integrity
   hash. The fetched bytes are verified against the hash **before** any
