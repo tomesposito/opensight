@@ -51,6 +51,32 @@ test('#420 execution: a calculation named after a denied column returns calculat
   assert.deepEqual(await run('missing'), [{ region: 'East', missing: 1000 }]);
   assert.deepEqual(await run('profit', true), [{ region: 'East', double_it: 2000 }]);
 });
+test('#429 execution: a text calculation named after a denied datetime column keeps its text value through post-processing', async () => {
+  const run = async (name, expression) => {
+    const r = secured();
+    r.security.policy.protectedColumns = ['order_date'];
+    r.analysis.Definition.CalculatedFields.push(
+      { Name: name, DataSetIdentifier: 'sales_data', Expression: expression },
+      { Name: 'label_len', DataSetIdentifier: 'sales_data', Expression: `strlen({${name}})` },
+      // A table calculation forces postProcess, so the SQL-projected rows pass
+      // through the shared evaluator that used to coerce by physical schema.
+      { Name: 'window_total', DataSetIdentifier: 'sales_data', Expression: 'sumOver({label_len}, [], PRE_FILTER)' },
+    );
+    wells(r).Values = [measure('window_total')];
+    assert.equal(planVisual(r).postProcess, true);
+    return (await executeLocal(r, { dataRoot: fixtureRoot })).rows;
+  };
+  // East has 5 rows; 'East / Hardware' and 'East / Software' are both 15
+  // chars, so label_len sums to 75 pre-filter and the measured window total
+  // is 75 x 5 rows; the date-shaped literal is 10 chars, giving 50 x 5.
+  // Coercion by the physical datetime schema throws on the first and
+  // silently rewrites the second to a 24-char ISO timestamp. Denied and
+  // missing names must behave the same.
+  assert.deepEqual(await run('order_date', "concat({region}, ' / ', {category})"), [{ region: 'East', window_total: 375 }]);
+  assert.deepEqual(await run('missing', "concat({region}, ' / ', {category})"), [{ region: 'East', window_total: 375 }]);
+  assert.deepEqual(await run('order_date', "'2025-01-01'"), [{ region: 'East', window_total: 250 }]);
+  assert.deepEqual(await run('missing', "'2025-01-01'"), [{ region: 'East', window_total: 250 }]);
+});
 test('RLS executes in DuckDB and PostgreSQL before aggregates, with OR rules and AND predicates', async t => {
   const pg = new PGlite(); t.after(() => pg.close());
   await pg.exec('CREATE TABLE sales (order_id BIGINT, order_date TIMESTAMP, region TEXT, category TEXT, revenue DOUBLE PRECISION, profit DOUBLE PRECISION)');
