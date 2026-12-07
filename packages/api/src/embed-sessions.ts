@@ -373,13 +373,10 @@ export class EmbedSessions {
     const row = await this.database.transaction(c => this.load(c, id));
     if (row.tenant_id !== context.tenantId || row.namespace_id !== context.namespaceId || row.issuer_id !== context.userId) embedFailure('RESOURCE_NOT_FOUND', 404);
     if (Number(row.revoked)) embedFailure('EMBED_SESSION_REVOKED', 401);
+    // A bare digest cannot authenticate whether the original grant carried
+    // claims. The backend must issue a fresh session from a trusted request.
+    if (/^[a-f0-9]{64}$/.test(String(row.bootstrap_hash))) embedFailure('INVALID_EMBED_TOKEN', 401);
     const grant = this.readGrant(row);
-    // #397: renewal signs the stored request into a new grant, so it must
-    // never carry forward claims that cannot be authenticated. readGrant
-    // already rejects registered and redeemed-anonymous claimed legacy
-    // grants; this also covers pending anonymous ones — the backend
-    // reissues those instead of renewing them.
-    if (/^[a-f0-9]{64}$/.test(String(row.bootstrap_hash)) && claimedGrant(grant)) embedFailure('INVALID_EMBED_TOKEN', 401);
     const result = await this.issue(context, grant.request, grant.anonymous);
     try {
       await this.database.transaction(async c => {
