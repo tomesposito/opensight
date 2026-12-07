@@ -84,10 +84,8 @@ function signedBootstrap(key: EmbedKey, id: string, nonce: string, grantBody: st
   const signature = createHmac('sha256', key.secret).update(`OpenSight:embed:v2:${payload}:${digest(grantBody)}`).digest('base64url');
   return `${payload}.${signature}`;
 }
-/** The one claimed predicate (#338/#397/#398): a grant carries claims when
- * its tag map is non-empty OR SessionTags was present in the request — an
- * explicitly empty SessionTags still counts, so issuance, grant reads,
- * renewal and credential hashing never disagree about a grant's class. */
+/** A grant carries claims when its tag map is non-empty or SessionTags was
+ * present in the request. An explicitly empty SessionTags still counts. */
 function claimedGrant(grant: SessionGrant): boolean {
   return Object.keys(grant.tags).length > 0 || grant.request.SessionTags !== undefined;
 }
@@ -257,13 +255,11 @@ export class EmbedSessions {
     await this.authorize(await this.context(snapshot), snapshot);
     const id = randomBytes(24).toString('base64url'), nonce = randomBytes(32).toString('base64url'), key = this.configured();
     const grantBody = JSON.stringify(snapshot), bootstrap = signedBootstrap(key, id, nonce, grantBody);
-    // #398 staged verifier rollout: a pre-338 redeemer compares the stored
-    // verifier with a bare digest, so an unclaimed grant keeps that format
-    // and redeems on either node generation (its credential hash is already
-    // the bare digest — see credentialHash). A claimed grant keeps the
-    // signed nonce format: older nodes must reject it, never redeem it
-    // while ignoring the claims. The claimed predicate matches readGrant.
-    const verifier = claimedGrant(snapshot) ? `${nonce}:${digest(bootstrap)}` : digest(bootstrap), bootstrapExpiresAt = this.clock() + 300000;
+    // #398 kept untagged grants redeemable on pre-338 nodes during rollout.
+    // That window has closed (sessions last at most 600 minutes). Renewal
+    // reuses the stored request, so #427 requires an HMAC check on every
+    // newly issued grant body, including those issued without claims.
+    const verifier = `${nonce}:${digest(bootstrap)}`, bootstrapExpiresAt = this.clock() + 300000;
     await this.database.transaction(async c => {
       const row = { session_id: id, key_id: key.id, revoked: 0, grant_body: grantBody, bootstrap_hash: verifier };
       await this.check(c, row);
