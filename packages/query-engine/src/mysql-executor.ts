@@ -9,7 +9,7 @@ import { evaluateSqlPlan } from './evaluate.js';
 import { fail, QueryEngineError } from './validation.js';
 import type { PlanRequest, QueryResult, ResultRow, ResultValue } from './types.js';
 import { mysqlSessionSql, mysqlVariantSql, type MySqlVariant } from './mysql-session.js';
-import { boundResultCells, cellOverflowColumn, rejectCellOverflow, resultBudget, type ResultBudgetOptions } from './result-budget.js';
+import { boundResultCells, rejectCellOverflow, resultBudget, type ResultBudgetOptions } from './result-budget.js';
 
 export interface MySqlExecuteOptions extends ResultBudgetOptions {
   config: unknown;
@@ -89,11 +89,15 @@ export async function executeMySql(request: PlanRequest, options: MySqlExecuteOp
         stream.on('error', stop).on('fields', (metadata: FieldPacket[]) => { fields = metadata; }).on('data', (raw: unknown[]) => {
           if (stopped) return;
           try {
-            intake(raw);
-            const overflow = fields.findIndex(f => f.name === cellOverflowColumn);
-            if (overflow >= 0) rejectCellOverflow(raw[overflow], 'mysql'); // Reject before shared evaluation ever sees the row.
+            // On post-processing plans the bounded SQL appends the cell-overflow
+            // flag as the last field: consume it by position (a real column may
+            // share its name), keep it out of the intake byte charge, and reject
+            // on it before shared evaluation ever sees the row.
+            const flag = plan.postProcess ? fields.length - 1 : -1;
+            intake(flag >= 0 ? raw.filter((_, i) => i !== flag) : raw);
+            if (flag >= 0) rejectCellOverflow(raw[flag], 'mysql');
             converted.push(Object.fromEntries(fields.flatMap((f, i): [string, ResultValue][] =>
-              f.name === cellOverflowColumn ? [] : [[f.name, value(raw[i], numericTypes.has(f.type ?? -1))]])));
+              i === flag ? [] : [[f.name, value(raw[i], numericTypes.has(f.type ?? -1))]])));
           } catch (error) { stop(error); }
         }).on('end', resolve);
       });

@@ -30,15 +30,16 @@ test('post-processing projects permitted source columns and pushed row calculati
     policy: { namespaceId: 'default', dataSetArn: r.localData.dataSetArn, rowLevel: false, rowRules: [], protectedColumns: ['category'] } };
   const plan = planVisual(r, { dialect: 'redshift' });
   assert.equal(plan.postProcess, true);
-  // Intermediate rows are projected raw — substituting the display marker here
-  // would merge distinct long values before shared filtering and grouping (#426).
-  // Overflow rides in a separate bounded flag the executors reject on instead.
+  // Intermediate rows are never display-substituted — that would merge distinct
+  // long values before shared filtering and grouping (#426). Oversized cells are
+  // nulled in SQL and overflow rides in a final flag the executors reject on.
+  const bound = (name) => `CASE WHEN OCTET_LENGTH("${name}") > 16384 THEN NULL ELSE "${name}" END AS "${name}"`;
   const flag = 'CASE WHEN OCTET_LENGTH("region") > 16384 OR OCTET_LENGTH("label") > 16384 THEN 1 ELSE 0 END AS "__opensight_cell_overflow"';
   assert.equal(boundResultCells(plan, {}).sql,
-    `SELECT "order_id", "order_date", "region", "revenue", "profit", "label", ${flag}\nFROM (${plan.sql}) AS "__opensight_bounded"`);
+    `SELECT "order_id", "order_date", ${bound('region')}, "revenue", "profit", ${bound('label')}, ${flag}\nFROM (${plan.sql}) AS "__opensight_bounded"`);
 });
 
-test('post-processing bounded SQL keeps distinct oversized categories distinct and flags them', t => {
+test('post-processing bounded SQL nulls oversized categories in SQL and flags them', t => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec('CREATE TABLE sales (region TEXT, revenue INTEGER)');
@@ -49,9 +50,10 @@ test('post-processing bounded SQL keeps distinct oversized categories distinct a
     calculations: [], dimensions: [], measures: [] };
   const statement = db.prepare(boundResultCells(plan, { maxCellBytes: 4 }).sql);
   statement.setReturnArrays(true);
-  // Both oversized categories survive unmerged (no '[cell too large]' collapse),
-  // each carrying flag 1; the under-limit row carries flag 0.
-  assert.deepEqual(statement.all(), [['aaaaa', 1, 1], ['aaaab', 2, 1], ['abc', 3, 0]]);
+  // Neither oversized category crosses to the driver (both arrive NULL, never
+  // as one shared '[cell too large]' group), each carrying flag 1; the
+  // under-limit row passes unchanged with flag 0.
+  assert.deepEqual(statement.all(), [[null, 1, 1], [null, 2, 1], ['abc', 3, 0]]);
 });
 
 test('rejectCellOverflow throws the intake error only when the flag is set', () => {

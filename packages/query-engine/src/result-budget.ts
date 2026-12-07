@@ -56,8 +56,10 @@ export function boundResultCells(plan: QueryPlan, options: ResultBudgetOptions):
   if (plan.postProcess) {
     // Intermediate rows feed shared filtering and grouping, so substituting the
     // display marker here would merge distinct long values and change totals.
-    // Project the raw values plus a bounded overflow flag instead; the executors
-    // reject on the flag (and on their raw-cell intake) before shared evaluation.
+    // Project in-limit values unchanged, NULL out any oversized string cell in
+    // SQL (so the driver never receives it), and carry a bounded overflow flag
+    // as the final projection; the executors reject on the flag, by position,
+    // before shared evaluation ever sees the row.
     const intermediate = [
       ...plan.sourceColumns.filter(c => !plan.deniedColumns?.includes(c.name)),
       ...plan.calculations.filter(c => c.expression.level === 'row').map(c => ({ name: c.name, scalarType: c.expression.scalarType })),
@@ -65,7 +67,9 @@ export function boundResultCells(plan: QueryPlan, options: ResultBudgetOptions):
     const oversized = intermediate.filter(c => c.scalarType === 'string')
       .map(c => `OCTET_LENGTH(${wireText(c.name)}) > ${maxCellBytes}`);
     const flag = oversized.length ? `CASE WHEN ${oversized.join(' OR ')} THEN 1 ELSE 0 END` : '0';
-    const projections = [...intermediate.map(c => quote(c.name)), `${flag} AS ${quote(cellOverflowColumn)}`];
+    const projectIntermediate = (c: { name: string; scalarType: ScalarType }) => c.scalarType !== 'string' ? quote(c.name)
+      : `CASE WHEN OCTET_LENGTH(${wireText(c.name)}) > ${maxCellBytes} THEN NULL ELSE ${quote(c.name)} END AS ${quote(c.name)}`;
+    const projections = [...intermediate.map(projectIntermediate), `${flag} AS ${quote(cellOverflowColumn)}`];
     const sql = `SELECT ${projections.join(', ')}\nFROM (${plan.sql}) AS ${quote('__opensight_bounded')}`;
     return { ...plan, sql };
   }

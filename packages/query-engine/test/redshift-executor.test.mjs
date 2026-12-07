@@ -118,11 +118,11 @@ test('Redshift post-processing uses all bounded source rows and rejects overflow
   const r = redshiftRequest(); calculation(r, 'percentOfTotal(sum({revenue}))'); r.analysis.Definition.FilterGroups = [];
   const harness = await redshiftHarness(t, { evaluate(sql) {
     assert.doesNotMatch(sql, /\bLIMIT\b/i);
-    // Post-processing projects source rows raw plus the overflow flag (#426):
-    // no display-marker substitution before shared evaluation.
-    assert.match(sql, /"category", "revenue", "profit", CASE WHEN OCTET_LENGTH\("region"\) > 16384 OR OCTET_LENGTH\("category"\) > 16384 THEN 1 ELSE 0 END AS "__opensight_cell_overflow"\s+FROM \(SELECT /);
+    // Post-processing never display-substitutes intermediate rows (#426):
+    // oversized cells are nulled in SQL and the overflow flag rides last.
+    assert.match(sql, /THEN NULL ELSE "category" END AS "category", "revenue", "profit", CASE WHEN OCTET_LENGTH\("region"\) > 16384 OR OCTET_LENGTH\("category"\) > 16384 THEN 1 ELSE 0 END AS "__opensight_cell_overflow"\s+FROM \(SELECT /);
     assert.doesNotMatch(sql, /\[cell too large\]/);
-    return { fields: [{ name: 'region', oid: 1043 }, { name: 'revenue', oid: 1700 }], rows: [['East', '1'], ['West', '3']] };
+    return { fields: [{ name: 'region', oid: 1043 }, { name: 'revenue', oid: 1700 }, { name: '__opensight_cell_overflow', oid: 23 }], rows: [['East', '1', '0'], ['West', '3', '0']] };
   } });
   const bounded = { ...options, maxRows: 2, maxBytes: 10, environment: { ...environment, DB_PORT: String(harness.port) } };
   const result = await executeRedshift(r, bounded);

@@ -18,7 +18,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
-- MySQL and Redshift queries that need shared post-processing no longer substitute the `[cell too large]` display marker into intermediate rows: distinct oversized categories could merge into one group and filters and totals could silently differ across engines. Intermediate rows now travel raw with a bounded cell-overflow flag, and the query rejects before shared evaluation when an intermediate value exceeds the cell limit; the display marker still bounds final results (#426).
+- MySQL and Redshift queries that need shared post-processing no longer substitute the `[cell too large]` display marker into intermediate rows: distinct oversized categories could merge into one group and filters and totals could silently differ across engines. Oversized intermediate cells are now nulled in SQL and carried with a bounded cell-overflow flag, and the query rejects before shared evaluation when an intermediate value exceeds the cell limit; the display marker still bounds final results (#426).
 
 - Startup reconciliation for stored tables can no longer delete a recoverable generation: every live generation pointer is verified before the sweep deletes anything — the pointer must be a generation identifier the writer could have produced and its file must be present as a regular file — and any failure fails startup closed with `STORED_TABLE_INVENTORY_INCOMPLETE`, preserving every file on disk instead of sweeping against a damaged pointer (#421).
 
