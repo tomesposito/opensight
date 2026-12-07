@@ -253,6 +253,35 @@ test('registration reclaims abandoned clients and expired families, recovering c
   assert.equal(listed.body.connections.length, 1); assert.equal(listed.body.nextCursor, null);
 });
 
+test('reclamation retains a client with a live consent interaction, then reclaims it once the interaction lapses (#431)', async t => {
+  const f = await mcpFixture(t), client = await f.register();
+  const count = async id => Number((await f.db.transaction(c => c.query('SELECT COUNT(*) AS n FROM h2_mcp_clients WHERE client_id = ?', [id])))[0].n);
+  // Age the client past the abandonment threshold; it has no grant, so only
+  // a live interaction can protect it.
+  await f.db.transaction(c => c.query('UPDATE h2_mcp_clients SET created_at = ? WHERE client_id = ?', [f.clock() - 31 * 86400000, client.client_id]));
+  const i = await f.interaction(client); assert.equal(i.result.status, 200);
+  // A fresh registration triggers reclamation; the client survives it.
+  await f.register();
+  assert.equal(await count(client.client_id), 1);
+  // And the consent that was already open still completes.
+  const consent = await f.browser('/api/mcp/oauth/authorize', { id: i.result.body.id, action: 'approve', scope: allScopes });
+  assert.equal(consent.status, 200); assert.ok(new URL(consent.body.redirect).searchParams.get('code'));
+  // A second old client whose interaction has lapsed is reclaimed as before.
+  const stale = await f.register();
+  await f.db.transaction(c => c.query('UPDATE h2_mcp_clients SET created_at = ? WHERE client_id = ?', [f.clock() - 31 * 86400000, stale.client_id]));
+  const lapsed = await f.interaction(stale); assert.equal(lapsed.result.status, 200);
+  await f.db.transaction(c => c.query('UPDATE h2_mcp_interactions SET expires_at = 0'));
+  await f.register();
+  assert.equal(await count(stale.client_id), 0);
+});
+
+test('MCP schema carries the reclamation indexes (#431)', async t => {
+  const f = await mcpFixture(t);
+  const names = await f.db.transaction(c => c.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name LIKE 'h2_mcp%'"));
+  const present = new Set(names.map(r => String(r.name)));
+  for (const index of ['h2_mcp_clients_created', 'h2_mcp_grants_expiry', 'h2_mcp_grants_client', 'h2_mcp_tokens_expiry', 'h2_mcp_interactions_expiry', 'h2_mcp_interactions_client']) assert.ok(present.has(index), index);
+});
+
 test('reclamation retains replay evidence while a family is live (#378)', async t => {
   const f = await mcpFixture(t), g = await f.grant();
   const next = await refresh(f, g); assert.equal(next.status, 200);

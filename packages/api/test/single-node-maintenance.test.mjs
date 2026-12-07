@@ -105,7 +105,7 @@ test('#387 single-node backup preserves MCP client registrations and history whi
   await f.db.transaction(async c => {
     await initializeMcp(c);
     await c.query("INSERT INTO h2_mcp_clients VALUES ('client-one','Test Client','[]','mcp:read',1)");
-    await c.query("INSERT INTO h2_mcp_interactions VALUES ('interaction-one','hash','{}',9999999999999)");
+    await c.query("INSERT INTO h2_mcp_interactions VALUES ('interaction-one','hash','{}',9999999999999,'client-one')");
     await c.query("INSERT INTO h2_mcp_grants VALUES ('grant-one','tenant-one','one','client-one','binding','mcp:read',1,9999999999999,0)");
     await c.query("INSERT INTO h2_mcp_tokens VALUES ('tokenhash-one','tenant-one','grant-one','access','data',9999999999999,0)");
   });
