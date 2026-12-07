@@ -82,13 +82,36 @@ export class McpOAuth {
    * expired unconsumed codes; consumed codes and refresh tokens are retained
    * for the family's whole life (#373). A registration is abandoned when no
    * grant remains and it is at least one grant lifetime old; a client with a
-   * live grant is never disturbed. */
+   * live grant is never disturbed, and neither is a client with a live
+   * consent interaction — deleting it mid-consent would fail the approval
+   * after the consent screen has opened (#431). Every delete runs in
+   * bounded batches over the expiry/client indexes (schema.ts), so no
+   * single statement scans or removes an unbounded set. */
+  private async reclaimBatch(c: SqlConnection, table: string, pk: string, condition: string, values: readonly (string | number)[]): Promise<void> {
+    const batch = 500;
+    for (;;) {
+      // The condition is checked twice: once in the bounded selection and
+      // again on the target row itself, so a row whose state changed after
+      // selection (a code consumed by a concurrent exchange, a client that
+      // gained a live interaction) is re-evaluated, not deleted on the
+      // stale read (#431).
+      const rows = await c.query(`DELETE FROM ${table} WHERE ${pk} IN (SELECT ${pk} FROM ${table} WHERE ${condition} LIMIT ${batch}) AND ${condition} RETURNING ${pk}`, [...values, ...values]);
+      if (rows.length < batch) return;
+    }
+  }
   private async reclaim(c: SqlConnection): Promise<void> {
     const now = this.clock();
-    await c.query('DELETE FROM h2_mcp_tokens WHERE grant_id IN (SELECT grant_id FROM h2_mcp_grants WHERE expires_at <= ?)', [now]);
-    await c.query('DELETE FROM h2_mcp_grants WHERE expires_at <= ?', [now]);
-    await c.query("DELETE FROM h2_mcp_tokens WHERE expires_at <= ? AND (kind = 'access' OR (kind = 'code' AND consumed = 0))", [now]);
-    await c.query('DELETE FROM h2_mcp_clients WHERE created_at <= ? AND NOT EXISTS (SELECT 1 FROM h2_mcp_grants g WHERE g.client_id = h2_mcp_clients.client_id)', [now - lifetime]);
+    // Expired interactions first: a lapsed interaction can never complete,
+    // and its row would otherwise keep its client alive through the
+    // client_id foreign key long after the consent window closed (#431).
+    await this.reclaimBatch(c, 'h2_mcp_interactions', 'interaction_id', 'expires_at <= ?', [now]);
+    await this.reclaimBatch(c, 'h2_mcp_tokens', 'token_hash', 'grant_id IN (SELECT grant_id FROM h2_mcp_grants WHERE expires_at <= ?)', [now]);
+    await this.reclaimBatch(c, 'h2_mcp_grants', 'grant_id', 'expires_at <= ?', [now]);
+    await this.reclaimBatch(c, 'h2_mcp_tokens', 'token_hash', "expires_at <= ? AND (kind = 'access' OR (kind = 'code' AND consumed = 0))", [now]);
+    await this.reclaimBatch(c, 'h2_mcp_clients', 'client_id',
+      'created_at <= ? AND NOT EXISTS (SELECT 1 FROM h2_mcp_grants g WHERE g.client_id = h2_mcp_clients.client_id)'
+      + ' AND NOT EXISTS (SELECT 1 FROM h2_mcp_interactions i WHERE i.client_id = h2_mcp_clients.client_id AND i.expires_at > ?)',
+      [now - lifetime, now]);
   }
   private async register(input: unknown): Promise<unknown> {
     const p = object(input, ['client_name', 'redirect_uris', 'token_endpoint_auth_method', 'grant_types', 'response_types', 'scope', 'client_uri', 'logo_uri']);
@@ -120,7 +143,7 @@ export class McpOAuth {
       if (requested.some(s => !String(client.scopes).split(' ').includes(s))) throw new OAuthError('invalid_scope');
       const params = { ...p, scope: requested.join(' ') }, id = random();
       await c.query('DELETE FROM h2_mcp_interactions WHERE expires_at <= ?', [this.clock()]);
-      await c.query('INSERT INTO h2_mcp_interactions VALUES (?,?,?,?)', [digest(id), digest(token), JSON.stringify(params), this.clock() + 600000]);
+      await c.query('INSERT INTO h2_mcp_interactions (interaction_id, session_hash, params, expires_at, client_id) VALUES (?,?,?,?,?)', [digest(id), digest(token), JSON.stringify(params), this.clock() + 600000, String(client.client_id)]);
       const tenant = (await c.query('SELECT display_name FROM h1_tenants WHERE tenant_id = ?', [binding.tenantId]))[0];
       return { id, clientName: client.name, redirectUri: p.redirect_uri, scopes: requested, workspaceName: workspaceLabel(tenant?.display_name, binding.tenantId) };
     });

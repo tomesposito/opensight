@@ -18,6 +18,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- MCP OAuth client registration no longer interrupts a live consent: reclamation now runs as bounded, indexed batches instead of four unrestricted cleanup statements, and a client with a pending consent interaction is retained until that interaction lapses, so an approval already on screen can still complete (#431).
+
 - An invocation-mode dataset update can no longer commit while its idempotency receipt records failure: the v1 dataset `PUT` now persists the receipt inside the dataset's own metadata transaction (the analysis-write pattern), so a receipt-capacity failure or a process interruption between the two writes rolls the dataset version back with the receipt instead of leaving a durable update the client can neither replay nor retry into (#430).
 
 - A text calculation that shares its name with a column-level-security-denied datetime column now keeps its calculated value through shared post-processing: the evaluator normalizes returned rows by the effective projected types (source columns minus denied ones, with row calculations under their own types) instead of the physical schema, so the value is no longer rewritten as a timestamp or rejected — and a denied name stays indistinguishable from a missing one (#429).

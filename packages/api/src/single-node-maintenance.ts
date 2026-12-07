@@ -134,7 +134,7 @@ export class ReferenceMaintenance {
         && (await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) failure('RESTORE_TARGET_NOT_EMPTY');
       // Inside the transaction, after the target checks, so a rejected restore
       // leaves the target schema untouched (#387).
-      if (snapshotMcp.length) await initializeMcp(c);
+      if (snapshotMcp.length) await initializeMcp(c, this.db.dialect ?? 'sqlite');
       const tables: string[] = [...referenceTables];
       for (const table of optionalReferenceTables) if (await hasErasureTable(c, table)) tables.push(table);
       for (const table of [...tables].reverse()) await c.query(`DELETE FROM ${table}`);

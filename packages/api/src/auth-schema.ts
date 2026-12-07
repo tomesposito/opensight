@@ -75,7 +75,7 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
         JOIN h2_sessions own_session ON own_session.session_id = h2_refresh_tokens.session_id
         WHERE peer_session.subject = own_session.subject) WHERE family_id IS NULL`);
     }
-    await initializeMcp(c);
+    await initializeMcp(c, dialect);
   });
   await initializeJobs(database, dialect);
 }
