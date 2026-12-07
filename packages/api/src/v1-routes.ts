@@ -25,7 +25,7 @@ import { collectColumnNames, FIELD_NAME_PII_MESSAGE, hasFieldNamePII } from './a
 import { BlazeError } from './blaze.js';
 import type { HostedDataRoutes } from './hosted-data-routes.js';
 import type { TenantContext } from './metadata.js';
-import { RetryStore, RETRY_TTL_MS, v1RateLimit, type RetryAdapter } from './retry-store.js';
+import { RetryStore, RETRY_TTL_MS, v1RateLimit, type RetryAdapter, type RetryCommit } from './retry-store.js';
 import { serverlessV1Methods } from './v1-route-contract.js';
 import { readWorkspaceAudit } from './operator-audit.js';
 import type { EmbedInteractionFeatures } from './embed-sessions.js';
@@ -279,18 +279,24 @@ export class V1Routes {
     try { return await result; } finally { if (this.tails.get(key) === tail) this.tails.delete(key); }
   }
 
-  /** Replay or record a response bound to the request's Idempotency-Key and contents. */
+  /** Replay or record a response bound to the request's Idempotency-Key and contents.
+   * `run` may claim the receipt factory: when the store is durable, the factory
+   * prepares the reservation and returns a commit the mutation persists inside
+   * its own transaction (#430, the analysis-write pattern), so the write and
+   * its receipt succeed or fail together. Claimed receipts skip the separate
+   * commit below; every other run keeps the post-execution commit flow. */
   private async idempotent<T>(request: IncomingMessage, response: ServerResponse, context: TenantContext, path: string,
-    contents: unknown, run: () => Promise<{ status: number; body: T }>,
+    contents: unknown, run: (receipt: (status: number, body: T) => RetryCommit | undefined) => Promise<{ status: number; body: T }>,
     publish: (status: number, body: unknown) => void | Promise<void> = (status, body) => send(response, status, body),
     revisionScope = '', guardBody?: (body: T) => void): Promise<void> {
-    const execute = async () => {
-      const result = await run();
+    let claimed: RetryCommit | undefined, persisted = false;
+    const execute = async (receipt: (status: number, body: T) => RetryCommit | undefined) => {
+      const result = await run(receipt);
       guardBody?.(result.body);
       return result;
     };
     const key = this.header(request, 'idempotency-key');
-    if (key === undefined) { const r = await execute(); await publish(r.status, r.body); return; }
+    if (key === undefined) { const r = await execute(() => undefined); await publish(r.status, r.body); return; }
     const storeKey = `${context.tenantId}:${context.namespaceId}:${context.userId}:${request.method}:${path}:${identifier(key)}:${revisionScope}`;
     const fingerprint = createHash('sha256').update(canonical(contents)).digest('hex');
     const store = this.options.durable?.(context) ?? this.retries;
@@ -304,13 +310,21 @@ export class V1Routes {
         response.setHeader('Idempotent-Replayed', 'true'); await publish(seen.status, seen.body); return;
       }
       const reservation = await store.reserve<Receipt<T>>(context.tenantId, receiptKey);
+      const factory = (status: number, body: T): RetryCommit | undefined => {
+        if (store === this.retries || claimed) return claimed;
+        reservation.prepare({ fingerprint, status, body });
+        claimed = { persist: async c => { await reservation.persist?.(c); persisted = true; } };
+        return claimed;
+      };
       try {
-        const result = await execute();
-        // Result size is only known after execution. An oversized result returns
-        // capacity failure after work completed, with no receipt retained.
-        reservation.prepare({ fingerprint, status: result.status, body: result.body });
-        // Durable capacity checks happen at commit, before the response goes out.
-        if (store !== this.retries) await reservation.commit();
+        const result = await execute(factory);
+        if (!persisted) {
+          // Result size is only known after execution. An oversized result returns
+          // capacity failure after work completed, with no receipt retained.
+          reservation.prepare({ fingerprint, status: result.status, body: result.body });
+          // Durable capacity checks happen at commit, before the response goes out.
+          if (store !== this.retries) await reservation.commit();
+        }
         await publish(result.status, result.body);
         if (store === this.retries) reservation.commit(now + RETRY_TTL_MS);
       } finally { await reservation.release(); }
@@ -412,10 +426,14 @@ export class V1Routes {
         }
         if (verb === 'PUT') {
           const raw = object(structuredClone(await input()), ['name', 'pipeline', 'expectedVersion']);
-          await this.idempotent(request, response, context, path, raw, async () => {
-            const saved = await this.routes.prep.save(context, id, raw);
+          await this.idempotent(request, response, context, path, raw, async receipt => {
+            // The receipt persists inside the save's batch transaction (#430),
+            // built from the same result the response returns.
+            const bodyOf = (saved: { resource: { name: string }; version: number; execution: { mode: string; intervalMinutes: number | null } }) =>
+              ({ id, name: saved.resource.name, version: saved.version, execution: { mode: saved.execution.mode, intervalMinutes: saved.execution.intervalMinutes } });
+            const saved = await this.routes.prep.save(context, id, raw, result => receipt(200, bodyOf(result)));
             await this.routes.data.sources.metadata.revisions(context);
-            return { status: 200, body: { id, name: saved.resource.name, version: saved.version, execution: { mode: saved.execution.mode, intervalMinutes: saved.execution.intervalMinutes } } };
+            return { status: 200, body: bodyOf(saved) };
           });
         } else {
           const expectedVersion = this.ifMatch(request);

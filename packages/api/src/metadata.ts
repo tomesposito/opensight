@@ -568,7 +568,7 @@ export class TenantMetadata {
     const { generation, bytes } = storedMaterialization(body.materialization);
     await retainGeneration(c, scope, key.ownerId!, key.id, generation, bytes);
   }
-  async batch(context: TenantContext, edits: readonly MetadataEdit[], expectedRevisions?: Revisions): Promise<void> {
+  async batch(context: TenantContext, edits: readonly MetadataEdit[], expectedRevisions?: Revisions, receipt?: RetryCommit): Promise<void> {
     this.assertContext(context);
     // Snapshot before awaiting; caller mutation cannot change a checked write mid-transaction.
     const changes = structuredClone(edits);
@@ -614,6 +614,11 @@ export class TenantMetadata {
           [authorization, policy, configuration, ...scopeValues(context)]);
         await appendMetadataEvent(c, context, 'metadata.changed');
       }
+      // A caller-owned idempotency receipt persists in this same transaction
+      // (#430, following mutateAnalysis): a capacity failure or interruption
+      // rolls the edits back with it instead of leaving a durable write whose
+      // retry receipt records failure.
+      await receipt?.persist?.(c);
     }, true);
   }
 }
