@@ -108,6 +108,28 @@ test('a failed audit append rolls back the renderer update and the same revision
   assert.equal((await update(api, external, 0)).status, 200);
 });
 
+test('a stored attestation the admin reader rejects no longer selects the external renderer for viewers', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'opensight-renderer-stale-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const storePath = join(dir, 'security.json');
+  const { api } = await organizationApi(t, { security: { storePath } });
+  assert.equal((await update(api, external, 0)).status, 200);
+  assert.equal((await api('/api/session', 'GET', undefined, 'default-alice')).body.renderer, 'external');
+  const db = new DatabaseSync(storePath + '.renderer.sqlite');
+  t.after(() => db.close());
+  // A stale record, e.g. restored after the license notice changed: the
+  // attestation no longer matches the current notice and needs renewal.
+  db.exec("UPDATE renderer_config SET notice = 'A superseded notice.'");
+  assert.equal((await api('/api/session', 'GET', undefined, 'default-alice')).body.renderer, 'echarts');
+  const rejected = await api(path);
+  assert.equal(rejected.status, 500);
+  assert.equal(rejected.body.errorCode, 'RENDERER_CONFIG_INVALID');
+  // Same for a garbled attribution on an otherwise current notice.
+  db.prepare('UPDATE renderer_config SET notice = ?, attested_at = ?').run(RENDERER_LICENSE_NOTICE, '');
+  assert.equal((await api('/api/session', 'GET', undefined, 'default-alice')).body.renderer, 'echarts');
+  assert.equal((await api(path)).status, 500);
+});
+
 test('recreating a namespace starts with a fresh renderer preference and action history', async t => {
   const { api } = await organizationApi(t);
   assert.equal((await update(api, external, 0, 'tenant-admin')).status, 200);

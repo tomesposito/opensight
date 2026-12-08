@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { RENDERER_LICENSE_NOTICE, type RendererId, type RendererSettings, type TenantRendererConfig } from '@opensight/embedding-sdk/renderer';
+import { RENDERER_LICENSE_NOTICE, type RendererAttestation, type RendererId, type RendererSettings, type TenantRendererConfig } from '@opensight/embedding-sdk/renderer';
 import { method, send } from './automation-routes.js';
 import { MetadataError, SqliteMetadataDatabase, type SqlConnection } from './metadata-db.js';
 import { appendOperatorAudit, initializeAudit } from './operator-audit.js';
@@ -50,13 +50,25 @@ export class TenantRenderers {
     return this.security.store.project(s => s.rendererScopes?.find(s => s.namespaceId === namespaceId)?.tenantId);
   }
 
+  /**
+   * The one validation of a stored external attestation, shared by both
+   * projections (#439): the stored notice must be the current notice and the
+   * server-attributed actor/timestamp must be present. A stale or restored
+   * record whose attestation no longer validates needs renewal, so no
+   * projection may select the external renderer from it.
+   */
+  private attestation(row: { notice?: unknown; attested_by?: unknown; attested_at?: unknown }): RendererAttestation | null {
+    if (row.notice !== RENDERER_LICENSE_NOTICE || typeof row.attested_by !== 'string' || !row.attested_by || typeof row.attested_at !== 'string' || !row.attested_at) return null;
+    return { attestedBy: row.attested_by, attestedAt: row.attested_at, notice: RENDERER_LICENSE_NOTICE };
+  }
+
   /** Viewer projection for the app and embed bootstrap; never exposes the admin record. */
   async preference(namespaceId: string): Promise<RendererId> {
     const scope = this.scope(namespaceId);
     if (!scope) return 'echarts';
     return this.db.transaction(async c => {
-      const [row] = await c.query('SELECT renderer FROM renderer_config WHERE tenant_id = ?', [scope]);
-      return row?.renderer === 'external' ? 'external' : 'echarts';
+      const [row] = await c.query('SELECT * FROM renderer_config WHERE tenant_id = ?', [scope]);
+      return row?.renderer === 'external' && this.attestation(row) ? 'external' : 'echarts';
     });
   }
 
@@ -65,8 +77,9 @@ export class TenantRenderers {
     if (!row) return { config: { renderer: 'echarts', attestation: null }, revision: 0 };
     let config: TenantRendererConfig = { renderer: 'echarts', attestation: null };
     if (row.renderer === 'external') {
-      if (row.notice !== RENDERER_LICENSE_NOTICE || typeof row.attested_by !== 'string' || typeof row.attested_at !== 'string') throw new MetadataError('RENDERER_CONFIG_INVALID', 500);
-      config = { renderer: 'external', attestation: { attestedBy: row.attested_by, attestedAt: row.attested_at, notice: row.notice } };
+      const attestation = this.attestation(row);
+      if (!attestation) throw new MetadataError('RENDERER_CONFIG_INVALID', 500);
+      config = { renderer: 'external', attestation };
     }
     return { config, revision: Number(row.revision) };
   }
