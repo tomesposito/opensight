@@ -17,7 +17,9 @@ import { CompileError, compileVisual, type CompiledVisual } from './compiler.js'
  * to ECharts per visual (the fallback ships in issue #414). Faceted
  * (small-multiples) core visuals are also not covered by this slice: their
  * multi-panel layout has no single-chart analogue here, so they fall back
- * the same way instead of silently dropping panels.
+ * the same way instead of silently dropping panels. Forecast-enabled
+ * visuals are likewise not covered (#437): their confidence band and
+ * bounded forecast points have no faithful translation here yet.
  */
 export const HIGHCHARTS_CORE_KINDS = ['bar', 'line', 'area', 'pie', 'scatter', 'combo'] as const;
 export type HighchartsCoreKind = (typeof HIGHCHARTS_CORE_KINDS)[number];
@@ -98,6 +100,15 @@ export function compileHighchartsVisual(input: Parameters<typeof compileVisual>[
   const { model } = compiled;
   if (!highchartsCovers(model.kind) || model.facet) {
     throw new CompileError(input.path, `${model.kind} is not covered by the Highcharts compile target`);
+  }
+  if (model.forecast?.enabled) {
+    // A forecast's confidence band is a hidden lower bound plus a stacked
+    // interval width, and its segment points carry lower/upper bounds.
+    // Translating those series as ordinary lines would present the interval
+    // width as an observed series (#437), so a forecast-enabled visual is
+    // not covered either: the render path delegates it to ECharts until
+    // this adapter implements forecast semantics.
+    throw new CompileError(input.path, `${model.kind} with an enabled forecast is not covered by the Highcharts compile target`);
   }
   const kind: HighchartsCoreKind = model.kind;
   const source = rawSeries(compiled.option);

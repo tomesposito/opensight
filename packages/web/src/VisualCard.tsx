@@ -75,7 +75,10 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
   const theme = visual.theme ?? LIGHT_THEME;
   const renderer = useRenderer();
   const authoring = useContext(AuthoringContext);
-  const selectRows = !!onResultSelect;
+  // Interaction counts as row selection for renderer choice (#437): the
+  // external chart discards both callbacks, so a card with either one must
+  // compile through the delegating path and report ECharts as its renderer.
+  const selectRows = !!onResultSelect || !!interaction;
   const result = useMemo(() => {
     try { return { ...renderer.compile({ ...visual, selectRows }), error: undefined }; }
     catch (error) { return { compiled: undefined, renderChart: undefined, rendererUsed: undefined, error: error instanceof Error ? error.message : String(error) }; }
