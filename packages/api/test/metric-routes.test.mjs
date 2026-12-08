@@ -378,6 +378,11 @@ test('hosted metric list pages from summaries without parsing unreferenced datas
   const filtered = good(await f.request('/api/v1/datasets/prepared/metrics'));
   assert.deepEqual(filtered.items.map(m => m.id), ['a-metric', 'b-metric', 'c-draft']);
   assert.equal(filtered.canCreate, true); assert.equal(filtered.canPublish, true);
+  // A metric whose dataset is gone fails the whole unfiltered list, exactly
+  // as MetricCatalog.dataset() does on the catalog path.
+  const ghost = { dataset: { kind: 'dataset', id: 'missing' }, createdBy: 'author', publishedVersion: 1, versions: [], audit: [] };
+  await f.db.transaction(c => c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,?)', [context.tenantId, context.namespaceId, 'metric', '', 'ghost', JSON.stringify(ghost), 1]));
+  error(await f.request('/api/v1/metrics'), 404, 'METRIC_DATASET_NOT_FOUND');
 });
 
 test('metric dataset catalog exposes real fields for editor drafts and preserves dataset ownership', async t => {
