@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { startEmbedTransport } from '../build/test/embed-transport.js';
 import { embedAppClient } from '../build/test/embed-app-client.js';
 import { parseRoute, routeHash } from '../build/test/app-navigation.js';
@@ -8,7 +9,7 @@ import { emptyDraft, authorReducer, validateDraft } from '../build/test/authorin
 import { embeddedAnalysisDraft } from '../build/test/EmbeddedAnalysis.js';
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
-async function connected(t, respond = () => Response.json({})) {
+async function connected(t, respond = () => Response.json({}), shellExtra = {}) {
   const listeners = new Map(), timers = new Map(), messages = [], states = [], calls = [];
   let timer = 0;
   const parent = { postMessage: (data, origin) => messages.push({ data, origin }) };
@@ -18,7 +19,7 @@ async function connected(t, respond = () => Response.json({})) {
     setTimeout: fn => { timers.set(++timer, fn); return timer; }, clearTimeout: key => timers.delete(key),
     setInterval: fn => { timers.set(++timer, fn); return timer; }, clearInterval: key => timers.delete(key) };
   const id = 's'.repeat(32), credential = 'c'.repeat(43), expiresAt = Date.now() + 900000;
-  const transport = startEmbedTransport({ sessionId: id, allowedDomains: ['https://host.example'], fullApp: { landingRoute: '/data' }, idleReconnect: true }, 'bootstrap', state => states.push(state), async t => t.ready(), view, async (path, init) => {
+  const transport = startEmbedTransport({ sessionId: id, allowedDomains: ['https://host.example'], fullApp: { landingRoute: '/data' }, idleReconnect: true, ...shellExtra }, 'bootstrap', state => states.push(state), async t => t.ready(), view, async (path, init) => {
     calls.push({ path, init });
     if (path.endsWith('/startup')) return Response.json({ state: 'ready' });
     if (path.endsWith('/redeem')) return Response.json({ credential, expiresAt });
@@ -54,6 +55,57 @@ test('full-app lands on every route class, navigates and saves through one redee
     assert.equal(call.init.headers.get('Authorization'), `Embed ${f.credential}`);
   }
   assert.ok(!JSON.stringify(f.messages).includes(f.credential));
+});
+
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+function resultDownload(payload) {
+  const bytes = Buffer.from(JSON.stringify(payload)), expiresAt = new Date(Date.now() + 600000).toISOString(), chunks = [];
+  for (let offset = 0, index = 0; offset < bytes.length; offset += 1048576, index++) {
+    const part = bytes.subarray(offset, offset + 1048576);
+    chunks.push({ index, byteLength: part.length, sha256: sha256(part) });
+  }
+  const envelope = { operation: { id: 'op-1', revision: 1, kind: 'result', state: 'completed', resultAvailable: true, expiresAt,
+    result: { version: 1, byteLength: bytes.length, sha256: sha256(bytes), chunks } } };
+  const chunk = index => { const part = bytes.subarray(index * 1048576, (index + 1) * 1048576), meta = chunks[index];
+    return { operationId: 'op-1', revision: 1, index, byteLength: meta.byteLength, sha256: meta.sha256, expiresAt, data: part.toString('base64') }; };
+  const accepted = () => new Response(JSON.stringify(envelope), { status: 202, headers: { 'Content-Type': 'application/json' } });
+  return { accepted, chunk };
+}
+
+test('full-app 202 result downloads assemble chunked results through the app transport (#435)', async t => {
+  const payload = { rows: [1, 2, 3] }, download = resultDownload(payload);
+  const f = await connected(t, path => path.includes('/result/') ? Response.json(download.chunk(Number(path.split('/').at(-1)))) : path.includes('/app/') ? download.accepted() : Response.json({}), { resultMaxBytes: 8388608 });
+  const response = await f.transport.app('/api/v1/query');
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), payload); assert.equal(f.states.at(-1), 'ready');
+});
+
+test('full-app caller cancellation stops a 202 chunk download and never hides the frame (#435)', async t => {
+  const download = resultDownload({ data: 'x'.repeat(1048600) });
+  let chunkCalls = 0; const chunkSignals = [];
+  const f = await connected(t, (path, init) => {
+    if (path.includes('/result/')) { chunkCalls++; chunkSignals.push(init.signal); return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('chunk fetch aborted')))); }
+    return path.includes('/app/') ? download.accepted() : Response.json({});
+  }, { resultMaxBytes: 8388608 });
+  const caller = new AbortController(), pending = f.transport.app('/api/v1/query', { signal: caller.signal });
+  for (let i = 0; i < 50 && chunkCalls === 0; i++) await settle();
+  assert.equal(chunkCalls, 1);
+  caller.abort();
+  await assert.rejects(pending);
+  assert.equal(chunkSignals[0].aborted, true); assert.equal(chunkCalls, 1); assert.equal(f.states.at(-1), 'ready');
+});
+
+test('full-app chunk errors keep their named code and do not hide the frame (#435)', async t => {
+  const download = resultDownload({ rows: [1] });
+  const f = await connected(t, path => path.includes('/result/') ? Response.json({ errorCode: 'RESULT_EXPIRED' }, { status: 410 }) : path.includes('/app/') ? download.accepted() : Response.json({}), { resultMaxBytes: 8388608 });
+  await assert.rejects(f.transport.app('/api/v1/query'), error => error.errorCode === 'RESULT_EXPIRED' && /RESULT_EXPIRED/.test(error.message));
+  assert.equal(f.states.at(-1), 'ready');
+});
+
+test('full-app chunk terminal authority errors still end the session (#435)', async t => {
+  const download = resultDownload({ rows: [1] });
+  const f = await connected(t, path => path.includes('/result/') ? Response.json({ errorCode: 'INVALID_EMBED_TOKEN' }, { status: 401 }) : path.includes('/app/') ? download.accepted() : Response.json({}), { resultMaxBytes: 8388608 });
+  await assert.rejects(f.transport.app('/api/v1/query'), error => error.errorCode === 'INVALID_EMBED_TOKEN');
+  assert.equal(f.states.at(-1), 'error');
 });
 
 test('full-app stale save errors retain their named errors and do not tear down editing', async t => {

@@ -1,7 +1,7 @@
 import { createEmbedChannel } from './embed-channel.js';
 import type { EmbedShell, EmbedTransport, SessionState } from './embed-transport.js';
 import { createWorkspaceStartup } from './workspace-startup.js';
-import { assembleResult } from './object-transfers.js';
+import { assembleResult, TransferError } from './object-transfers.js';
 
 /** A display lease is local and finite; no timer makes a network request. */
 export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, changed: (state: SessionState) => void,
@@ -45,10 +45,13 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
     else if (redeeming || status === 401 || status === 403) finish('error');
     else hide('unavailable');
   };
-  const call = async <T>(action: string, body?: unknown): Promise<T> => {
+  const call = async <T>(action: string, body?: unknown, options?: { signal?: AbortSignal; preserve?: boolean }): Promise<T> => {
     if (destroyed || terminal) throw new Error('EMBED_UNAVAILABLE');
     const current = generation, started = Date.now(), controller = new AbortController(); controllers.add(controller);
+    const forwardAbort = () => controller.abort();
+    if (options?.signal) { if (options.signal.aborted) controller.abort(); else options.signal.addEventListener('abort', forwardAbort, { once: true }); }
     const timeout = view.setTimeout(() => controller.abort(), 8000);
+    let named: unknown; // Preserve mode: a terminal failure() aborts this controller, which would win the race below with EMBED_UNAVAILABLE.
     const aborted = new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(new Error('EMBED_UNAVAILABLE')), { once: true }));
     try {
       const result = await Promise.race([aborted, (async () => {
@@ -57,7 +60,18 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
           headers: { ...(credential ? { Authorization: `Embed ${credential}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
         const value: unknown = await response.json().catch(() => undefined);
         if (current !== generation || destroyed || terminal || controller.signal.aborted) throw new Error('EMBED_UNAVAILABLE');
-        if (!response.ok) { failure(value && typeof value === 'object' && 'errorCode' in value ? value.errorCode : undefined, response.status); throw new Error('EMBED_UNAVAILABLE'); }
+        if (!response.ok) {
+          const code = value && typeof value === 'object' && 'errorCode' in value ? value.errorCode : undefined;
+          if (options?.preserve) {
+            // Preserve mode (result chunks for a full-app download): only terminal authority codes end the session;
+            // operation-specific codes reach the caller named, and the frame is never hidden for a chunk failure.
+            // Carry the code structurally, like a locally detected transfer error, not only in the message.
+            named = typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,95}$/.test(code) ? new TransferError(code, code) : new Error('EMBED_UNAVAILABLE');
+            if (['EMBED_SESSION_EXPIRED', 'EMBED_BOOTSTRAP_EXPIRED', 'EMBED_SESSION_REVOKED', 'EMBED_KEY_REVOKED', 'INVALID_EMBED_TOKEN', 'AUTHORIZATION_REVISED', 'TENANT_UNAVAILABLE', 'EMBED_SUBJECT_UNRESOLVED'].includes(String(code))) failure(code, response.status);
+            throw named;
+          }
+          failure(code, response.status); throw new Error('EMBED_UNAVAILABLE');
+        }
         if (action !== 'redeem') renew(started);
         if (response.status === 202) {
           if (!Number.isSafeInteger(shell.resultMaxBytes) || shell.resultMaxBytes! < 1 || shell.resultMaxBytes! > 2147483647) throw new Error('EMBED_UNAVAILABLE');
@@ -67,10 +81,18 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
       })()]);
       if (current !== generation || destroyed || terminal || controller.signal.aborted || (action !== 'redeem' && !valid())) throw new Error('EMBED_UNAVAILABLE');
       return result as T;
-    } catch {
+    } catch (error) {
+      if (options?.preserve) {
+        if (named) throw named;
+        // A caller cancelling its own download is request-local: surface its abort reason, never a session state change.
+        if (options.signal?.aborted) throw options.signal.reason ?? new Error('EMBED_UNAVAILABLE');
+        if (error instanceof TransferError) throw error;
+        if (error instanceof Error && /^[A-Z][A-Z0-9_]{1,95}$/.test(error.message)) throw error;
+        throw new Error('EMBED_UNAVAILABLE');
+      }
       if (current === generation && !destroyed && !terminal) { if (redeeming) finish('error'); else hide('unavailable'); }
       throw new Error('EMBED_UNAVAILABLE');
-    } finally { view.clearTimeout(timeout); controllers.delete(controller); }
+    } finally { view.clearTimeout(timeout); controllers.delete(controller); options?.signal?.removeEventListener('abort', forwardAbort); }
   };
   const connect = (): Promise<void> => {
     if (flight) return flight;
@@ -120,13 +142,18 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
       const headers = new Headers(init.headers); headers.set('Authorization', `Embed ${credential}`);
       response = await fetcher(`/api/embed/sessions/${shell.sessionId}/app${path}`, { ...init, headers, credentials: 'omit', cache: 'no-store', redirect: 'error', signal: init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal });
     } catch (error) {
+      view.clearTimeout(timeout); controllers.delete(controller);
       // A caller cancelling its own request (e.g. superseded dashboard controls) is request-local: it never hides the frame.
       if (init.signal?.aborted) throw error;
       if (current === generation && !destroyed && !terminal) hide('unavailable');
       throw new Error('EMBED_UNAVAILABLE');
-    } finally { view.clearTimeout(timeout); controllers.delete(controller); }
-    if (current !== generation || destroyed || terminal || controller.signal.aborted) throw new Error('EMBED_UNAVAILABLE');
+    }
+    // Cancellation stays active past the headers: the controller and timeout are released only once a
+    // non-202 response is handed to the caller or a 202 download has been fully assembled (#435).
+    const release = () => { view.clearTimeout(timeout); controllers.delete(controller); };
+    if (current !== generation || destroyed || terminal || controller.signal.aborted) { release(); throw new Error('EMBED_UNAVAILABLE'); }
     if (!response.ok) {
+      release();
       const body = await response.clone().json().catch(() => ({})) as { errorCode?: string };
       // Only named terminal authority errors end the session; other failures (e.g. a save conflict) return untouched so callers keep their named errors.
       if (['EMBED_SESSION_EXPIRED', 'EMBED_BOOTSTRAP_EXPIRED', 'EMBED_SESSION_REVOKED', 'EMBED_KEY_REVOKED', 'INVALID_EMBED_TOKEN', 'AUTHORIZATION_REVISED', 'TENANT_UNAVAILABLE', 'EMBED_SUBJECT_UNRESOLVED'].includes(body.errorCode ?? '')) failure(body.errorCode, response.status);
@@ -134,11 +161,24 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
     }
     renew(started);
     if (response.status === 202) {
-      if (!Number.isSafeInteger(shell.resultMaxBytes) || shell.resultMaxBytes! < 1 || shell.resultMaxBytes! > 2147483647) throw new Error('EMBED_UNAVAILABLE');
-      // Assembly errors keep their named codes (e.g. RESULT_EXPIRED), as in the legacy transport: they are request-local, not a disconnect.
-      const body = await assembleResult(await response.json(), shell.resultMaxBytes!, resultPath => call(resultPath), () => { if (current !== generation || !valid()) throw new Error('EMBED_UNAVAILABLE'); });
-      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (!Number.isSafeInteger(shell.resultMaxBytes) || shell.resultMaxBytes! < 1 || shell.resultMaxBytes! > 2147483647) { release(); throw new Error('EMBED_UNAVAILABLE'); }
+      try {
+        // Assembly errors keep their named codes (e.g. RESULT_EXPIRED), as in the legacy transport: they are request-local, not a disconnect.
+        // The caller's signal reaches every chunk, so a superseded download stops instead of running to completion.
+        const body = await assembleResult(await response.json(), shell.resultMaxBytes!, resultPath => call(resultPath, undefined, { signal: init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal, preserve: true }), () => { if (current !== generation || controller.signal.aborted || !valid()) throw new Error('EMBED_UNAVAILABLE'); });
+        if (init.signal?.aborted) throw init.signal.reason ?? new Error('EMBED_UNAVAILABLE');
+        if (current !== generation || destroyed || terminal || controller.signal.aborted) throw new Error('EMBED_UNAVAILABLE');
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      } catch (error) {
+        if (init.signal?.aborted) throw error;
+        // Named transfer errors (including terminal authority codes the chunk handler already acted on) stay named.
+        if (error instanceof TransferError) throw error;
+        // Session-side cancellation (superseded, hidden, destroyed, or the download timeout) stays EMBED_UNAVAILABLE.
+        if (current !== generation || destroyed || terminal || controller.signal.aborted) throw new Error('EMBED_UNAVAILABLE');
+        throw error;
+      } finally { release(); }
     }
+    release();
     return response;
   };
   const transport: EmbedTransport = {
