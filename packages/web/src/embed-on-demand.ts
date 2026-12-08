@@ -51,6 +51,7 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
     const forwardAbort = () => controller.abort();
     if (options?.signal) { if (options.signal.aborted) controller.abort(); else options.signal.addEventListener('abort', forwardAbort, { once: true }); }
     const timeout = view.setTimeout(() => controller.abort(), 8000);
+    let named: unknown; // Preserve mode: a terminal failure() aborts this controller, which would win the race below with EMBED_UNAVAILABLE.
     const aborted = new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(new Error('EMBED_UNAVAILABLE')), { once: true }));
     try {
       const result = await Promise.race([aborted, (async () => {
@@ -64,8 +65,10 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
           if (options?.preserve) {
             // Preserve mode (result chunks for a full-app download): only terminal authority codes end the session;
             // operation-specific codes reach the caller named, and the frame is never hidden for a chunk failure.
-            if (['EMBED_SESSION_EXPIRED', 'EMBED_BOOTSTRAP_EXPIRED', 'EMBED_SESSION_REVOKED', 'EMBED_KEY_REVOKED', 'AUTHORIZATION_REVISED', 'TENANT_UNAVAILABLE', 'EMBED_SUBJECT_UNRESOLVED'].includes(String(code))) failure(code, response.status);
-            throw new Error(typeof code === 'string' && code ? code : 'EMBED_UNAVAILABLE');
+            // Carry the code structurally, like a locally detected transfer error, not only in the message.
+            named = typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,95}$/.test(code) ? new TransferError(code, code) : new Error('EMBED_UNAVAILABLE');
+            if (['EMBED_SESSION_EXPIRED', 'EMBED_BOOTSTRAP_EXPIRED', 'EMBED_SESSION_REVOKED', 'EMBED_KEY_REVOKED', 'INVALID_EMBED_TOKEN', 'AUTHORIZATION_REVISED', 'TENANT_UNAVAILABLE', 'EMBED_SUBJECT_UNRESOLVED'].includes(String(code))) failure(code, response.status);
+            throw named;
           }
           failure(code, response.status); throw new Error('EMBED_UNAVAILABLE');
         }
@@ -80,6 +83,7 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
       return result as T;
     } catch (error) {
       if (options?.preserve) {
+        if (named) throw named;
         // A caller cancelling its own download is request-local: surface its abort reason, never a session state change.
         if (options.signal?.aborted) throw options.signal.reason ?? new Error('EMBED_UNAVAILABLE');
         if (error instanceof TransferError) throw error;
@@ -161,11 +165,14 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
       try {
         // Assembly errors keep their named codes (e.g. RESULT_EXPIRED), as in the legacy transport: they are request-local, not a disconnect.
         // The caller's signal reaches every chunk, so a superseded download stops instead of running to completion.
-        const body = await assembleResult(await response.json(), shell.resultMaxBytes!, resultPath => call(resultPath, undefined, { signal: init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal, preserve: true }), () => { if (current !== generation || !valid()) throw new Error('EMBED_UNAVAILABLE'); });
+        const body = await assembleResult(await response.json(), shell.resultMaxBytes!, resultPath => call(resultPath, undefined, { signal: init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal, preserve: true }), () => { if (current !== generation || controller.signal.aborted || !valid()) throw new Error('EMBED_UNAVAILABLE'); });
         if (init.signal?.aborted) throw init.signal.reason ?? new Error('EMBED_UNAVAILABLE');
+        if (current !== generation || destroyed || terminal || controller.signal.aborted) throw new Error('EMBED_UNAVAILABLE');
         return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
       } catch (error) {
         if (init.signal?.aborted) throw error;
+        // Named transfer errors (including terminal authority codes the chunk handler already acted on) stay named.
+        if (error instanceof TransferError) throw error;
         // Session-side cancellation (superseded, hidden, destroyed, or the download timeout) stays EMBED_UNAVAILABLE.
         if (current !== generation || destroyed || terminal || controller.signal.aborted) throw new Error('EMBED_UNAVAILABLE');
         throw error;

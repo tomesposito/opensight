@@ -97,8 +97,15 @@ test('full-app caller cancellation stops a 202 chunk download and never hides th
 test('full-app chunk errors keep their named code and do not hide the frame (#435)', async t => {
   const download = resultDownload({ rows: [1] });
   const f = await connected(t, path => path.includes('/result/') ? Response.json({ errorCode: 'RESULT_EXPIRED' }, { status: 410 }) : path.includes('/app/') ? download.accepted() : Response.json({}), { resultMaxBytes: 8388608 });
-  await assert.rejects(f.transport.app('/api/v1/query'), /RESULT_EXPIRED/);
+  await assert.rejects(f.transport.app('/api/v1/query'), error => error.errorCode === 'RESULT_EXPIRED' && /RESULT_EXPIRED/.test(error.message));
   assert.equal(f.states.at(-1), 'ready');
+});
+
+test('full-app chunk terminal authority errors still end the session (#435)', async t => {
+  const download = resultDownload({ rows: [1] });
+  const f = await connected(t, path => path.includes('/result/') ? Response.json({ errorCode: 'INVALID_EMBED_TOKEN' }, { status: 401 }) : path.includes('/app/') ? download.accepted() : Response.json({}), { resultMaxBytes: 8388608 });
+  await assert.rejects(f.transport.app('/api/v1/query'), error => error.errorCode === 'INVALID_EMBED_TOKEN');
+  assert.equal(f.states.at(-1), 'error');
 });
 
 test('full-app stale save errors retain their named errors and do not tear down editing', async t => {
