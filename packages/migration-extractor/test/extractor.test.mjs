@@ -127,6 +127,24 @@ test('the shared serializer is byte-identical to JSON.stringify and stops at its
   assert.equal(serializePrettyCapped(value, Buffer.byteLength(expected)), expected);
   assert.throws(() => serializePrettyCapped(value, Buffer.byteLength(expected) - 1), new RegExp(SERIALIZE_BYTE_LIMIT));
   assert.throws(() => serializePrettyCapped({ huge: 'x'.repeat(100000) }, 64), new RegExp(SERIALIZE_BYTE_LIMIT));
+  // Array holes are `null`, never skipped (Codex review of #438).
+  for (const sparse of [[, 1], Array(2), { holes: [,] }]) assert.equal(serializePrettyCapped(sparse, Number.POSITIVE_INFINITY), JSON.stringify(sparse, null, 2));
+  // Strings longer than one slice, with a surrogate pair and a lone
+  // surrogate straddling slice boundaries, escape identically.
+  const long = 'a'.repeat(4095) + '\u{1F600}' + 'b'.repeat(5000) + '"\n\\' + 'c'.repeat(9000) + '\uD800' + 'd'.repeat(5000);
+  assert.equal(serializePrettyCapped({ long }, Number.POSITIVE_INFINITY), JSON.stringify({ long }, null, 2));
+  assert.equal(serializePrettyCapped({ [long]: 1 }, Number.POSITIVE_INFINITY), JSON.stringify({ [long]: 1 }, null, 2));
+  // Boxed BigInt throws like native JSON instead of emitting an object.
+  assert.throws(() => serializePrettyCapped({ n: Object(1n) }, Number.POSITIVE_INFINITY), TypeError);
+});
+test('rows past the proven overflow are never normalized; a selected run still reaches them (#438 review)', async () => {
+  const page = { AnalysisSummaryList: [...Array.from({ length: 1001 }, (_, i) => ({ AnalysisId: `asset-${i}` })), { AnalysisId: 'bad-row', When: new Date(NaN) }] };
+  const client = {
+    async list(kind) { return kind === 'analysis' ? page : kind === 'dashboard' ? { DashboardSummaryList: [] } : { DataSetSummaries: [] }; },
+    async describe() { assert.fail('no Describe expected'); },
+  };
+  await assert.rejects(extractQuickSight(client, options), /EXTRACTION_ASSET_LIMIT/);
+  await assert.rejects(extractQuickSight(client, { ...options, selection: [{ kind: 'analysis', id: 'asset-0' }] }), /EXTRACTION_LIST_FAILED/);
 });
 test('a single asset that alone exceeds the written limit aborts with EXTRACTION_OUTPUT_LIMIT (#403 review)', async () => {
   const table = dataset.DataSet.PhysicalTableMap.CaseSensitive_Table_ID;

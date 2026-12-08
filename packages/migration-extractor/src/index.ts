@@ -42,13 +42,13 @@ export function memberWrittenBytes(member: QsBundleMember): number {
   return Buffer.byteLength(serialized) + 4 * serialized.split('\n').length;
 }
 /** A member's written bytes measured through the byte-capped serializer
- * (#438): serialization stops at the cap instead of materializing a member
- * that already proves the bundle cannot fit. A member whose own pretty
- * serialization exceeds the reader limit proves the overflow on its own —
- * its written size only adds indentation on top. */
+ * (#438): the cap is charged in written bytes — the serializer's per-line
+ * charge accounts for the four-space envelope indentation as it goes — so
+ * serialization stops at the cap instead of materializing a member that
+ * already proves the bundle cannot fit. */
 function memberWrittenBytesCapped(member: QsBundleMember, capBytes: number): number {
   let serialized: string;
-  try { serialized = serializePrettyCapped(member, capBytes); }
+  try { serialized = serializePrettyCapped(member, capBytes, 4); }
   catch (error) { if (error instanceof Error && error.message === SERIALIZE_BYTE_LIMIT) throw new Error('EXTRACTION_OUTPUT_LIMIT'); throw error; }
   return Buffer.byteLength(serialized) + 4 * serialized.split('\n').length;
 }
@@ -72,11 +72,24 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
     let nextToken: string | undefined;
     const tokens = new Set<string>();
     do {
-      let response: Record<string, unknown>;
-      try { response = object(normalizeSdkValue(await reader.list(kind, nextToken))); } catch { throw new Error('EXTRACTION_LIST_FAILED'); }
-      if (typeof response.Status === 'number' && response.Status >= 400 || !Array.isArray(response[lists[kind]])) throw new Error('EXTRACTION_LIST_INVALID');
-      for (const row of response[lists[kind]] as unknown[]) {
-        const id = text(object(row)[ids[kind]]);
+      let raw: unknown;
+      try { raw = await reader.list(kind, nextToken); } catch { throw new Error('EXTRACTION_LIST_FAILED'); }
+      // Normalize the envelope apart from the row array, and each row only
+      // when the loop reaches it (#438): an unselected run stops at the
+      // first proven overflow row without normalizing — or failing on —
+      // the rest of the page.
+      let envelope: Record<string, unknown>, rows: unknown;
+      try {
+        const rawObject = object(raw);
+        rows = rawObject[lists[kind]];
+        const rest = { ...rawObject }; delete rest[lists[kind]];
+        envelope = object(normalizeSdkValue(rest));
+      } catch { throw new Error('EXTRACTION_LIST_FAILED'); }
+      if (typeof envelope.Status === 'number' && envelope.Status >= 400 || !Array.isArray(rows)) throw new Error('EXTRACTION_LIST_INVALID');
+      for (const rawRow of rows as unknown[]) {
+        let row: Record<string, unknown>;
+        try { row = object(normalizeSdkValue(rawRow)); } catch { throw new Error('EXTRACTION_LIST_FAILED'); }
+        const id = text(row[ids[kind]]);
         if (!/^[A-Za-z0-9_-]{1,512}$/.test(id)) throw new Error('EXTRACTION_ID_INVALID');
         const key = `${kind}/${id}`;
         if (seenInventory.has(key)) throw new Error('EXTRACTION_DUPLICATE_ASSET');
@@ -91,7 +104,7 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
         // page of every kind before rejecting.
         if (options.selection === undefined && inventory.length > ZIP_LIMITS.members) throw new Error('EXTRACTION_ASSET_LIMIT');
       }
-      const token = response.NextToken;
+      const token = envelope.NextToken;
       if (token !== undefined && (typeof token !== 'string' || !token || tokens.has(token) || tokens.size >= 1000)) throw new Error('EXTRACTION_PAGINATION_INVALID');
       nextToken = token as string | undefined;
       if (nextToken) tokens.add(nextToken);
@@ -120,7 +133,7 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
     let response: unknown;
     try { response = await reader.describe(kind, id); }
     catch { assets.push({ key, resourceType: kind, state: 'failed-closed', code: 'DESCRIBE_FAILED', bytes: 0, constructs: {} }); continue; }
-    let prepared: { member: QsBundleMember; body: string; bytes: number; constructs: Record<string, number>; dependencies: { kind: AssetKind; id: string }[] } | undefined;
+    let prepared: { member: QsBundleMember; written: number; body: string; bytes: number; constructs: Record<string, number>; dependencies: { kind: AssetKind; id: string }[] } | undefined;
     try {
       const resource = assembleResource(kind, id, response);
       // Resolve dependency IDs only from exact same-account/region ARNs. Never
@@ -131,11 +144,16 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
         if (!arn || arn[2] !== options.region || arn[3] !== options.accountId || arn[4] !== ref.kind) throw new Error('DEFINITION_INVALID');
         dependencies.push({ kind: ref.kind, id: arn[5]! });
       }
+      const member: QsBundleMember = { path: `${kind}/${id}.json`, resource };
+      // Measure before canonicalizing (#438): the byte-capped measurement
+      // is the cheapest proof that a member cannot fit, and it must land
+      // before any other full serialization of the resource.
+      const written = memberWrittenBytesCapped(member, ZIP_LIMITS.memberBytes);
       const body = canonical(resource), bytes = Buffer.byteLength(body);
       // An asset that alone exceeds the written-bundle limit can never be
       // represented; that is an output limit, not an invalid definition.
       if (bytes > ZIP_LIMITS.memberBytes) throw new Error('EXTRACTION_OUTPUT_LIMIT');
-      prepared = { member: { path: `${kind}/${id}.json`, resource }, body, bytes, constructs: constructInventory(resource), dependencies };
+      prepared = { member, written, body, bytes, constructs: constructInventory(resource), dependencies };
     } catch (error) {
       if (error instanceof Error && error.message === 'EXTRACTION_OUTPUT_LIMIT') throw error;
       assets.push({ key, resourceType: kind, state: 'failed-closed', code: error instanceof Error && error.message === 'CREDENTIAL_MATERIAL_REFUSED' ? 'CREDENTIAL_MATERIAL_REFUSED' : 'DEFINITION_INVALID', bytes: 0, constructs: {} });
@@ -144,9 +162,9 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
     // Outside the failed-closed catch on purpose (#403): a bundle that cannot
     // be written within the reader's limit aborts the extraction with a named
     // error instead of silently omitting the assets that no longer fit. The
-    // measurement itself is byte-capped (#438): a member that alone blows
-    // the remaining budget stops serializing at the cap.
-    const projected = writtenBytes + memberWrittenBytesCapped(prepared.member, ZIP_LIMITS.memberBytes - writtenBytes) + (bundle.members.length ? 2 : 0);
+    // member's written size was already measured through the byte-capped
+    // serializer when it was prepared (#438).
+    const projected = writtenBytes + prepared.written + (bundle.members.length ? 2 : 0);
     if (projected > ZIP_LIMITS.memberBytes) throw new Error('EXTRACTION_OUTPUT_LIMIT');
     writtenBytes = projected;
     bundle.members.push(prepared.member);

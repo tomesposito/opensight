@@ -45,9 +45,12 @@ export async function writeExtraction(path: string, result: ExtractionResult): P
   const manifest = parseExtractionManifest(result.manifest);
   // Serialize through the byte-capped serializer (#438): an over-limit
   // bundle is rejected at the reader's limit instead of allocating the
-  // complete bundle string and buffer first and checking afterwards.
+  // complete bundle string and buffer first and checking afterwards. The
+  // cap leaves one byte for the trailing newline, so the limit error is
+  // the named EXTRACTION_OUTPUT_LIMIT rather than the reader's parse error
+  // surfacing one byte later.
   let bundle: string;
-  try { bundle = serializePrettyCapped(result.bundle, ZIP_LIMITS.memberBytes) + '\n'; }
+  try { bundle = serializePrettyCapped(result.bundle, ZIP_LIMITS.memberBytes - 1) + '\n'; }
   catch (error) { if (error instanceof Error && error.message === SERIALIZE_BYTE_LIMIT) throw new Error('EXTRACTION_OUTPUT_LIMIT'); throw error; }
   if (result.bundle.members.length) parseBundleJson(Buffer.from(bundle));
   else if (Object.keys(result.bundle).length !== 1) throw new Error('DEFINITION_INVALID');
