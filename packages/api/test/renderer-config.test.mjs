@@ -128,6 +128,13 @@ test('a stored attestation the admin reader rejects no longer selects the extern
   db.prepare('UPDATE renderer_config SET notice = ?, attested_at = ?').run(RENDERER_LICENSE_NOTICE, '');
   assert.equal((await api('/api/session', 'GET', undefined, 'default-alice')).body.renderer, 'echarts');
   assert.equal((await api(path)).status, 500);
+  // Renewal stays possible: a replacement against the stored revision
+  // re-attests under the current notice instead of hitting the strict read.
+  const renewed = await update(api, external, 1);
+  assert.equal(renewed.status, 200);
+  assert.equal(renewed.body.revision, 2);
+  assert.equal(renewed.body.config.attestation.notice, RENDERER_LICENSE_NOTICE);
+  assert.equal((await api('/api/session', 'GET', undefined, 'default-alice')).body.renderer, 'external');
 });
 
 test('recreating a namespace starts with a fresh renderer preference and action history', async t => {

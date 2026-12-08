@@ -84,6 +84,17 @@ export class TenantRenderers {
     return { config, revision: Number(row.revision) };
   }
 
+  /**
+   * The stored revision, read tolerantly for a replacement: a record whose
+   * attestation no longer validates still has a revision to conflict-check
+   * against, so an administrator can renew it (or switch back to ECharts)
+   * instead of being blocked by the strict admin read (#439).
+   */
+  private async storedRevision(c: SqlConnection, scope: string): Promise<number> {
+    const [row] = await c.query('SELECT revision FROM renderer_config WHERE tenant_id = ?', [scope]);
+    return row ? Number(row.revision) : 0;
+  }
+
   private async replace(identity: Identity, raw: unknown, expected: number): Promise<RendererSettings> {
     const renderer = choice(raw);
     let scope = this.scope(identity.namespaceId);
@@ -103,9 +114,9 @@ export class TenantRenderers {
     return this.db.transaction(async c => {
       this.security.admin(identity);
       if (this.scope(identity.namespaceId) !== tenantId) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
-      const current = await this.current(c, tenantId);
-      if (current.revision !== expected) throw new MetadataError('RENDERER_CONFIG_REVISION_CONFLICT', 412);
-      const revision = current.revision + 1;
+      const stored = await this.storedRevision(c, tenantId);
+      if (stored !== expected) throw new MetadataError('RENDERER_CONFIG_REVISION_CONFLICT', 412);
+      const revision = stored + 1;
       const now = Date.now();
       const config: TenantRendererConfig = renderer === 'external'
         ? { renderer, attestation: { attestedBy: identity.userId, attestedAt: new Date(now).toISOString(), notice: RENDERER_LICENSE_NOTICE } }
