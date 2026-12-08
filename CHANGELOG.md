@@ -83,6 +83,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- The lockfile now resolves cross-spawn to 7.1.0, clearing CVE-2026-137199 (GHSA-ghv9-86vm-4v8m, command injection on Windows when spawning batch files) that had failed the CI dependency audit on every merge since the advisory published; no direct dependency changed (#445).
+
 - The external renderer loader now enforces the final destination of a deployment file: its path is resolved against an explicit deployment base and the resolved URL must stay on the base's origin and under its path, percent-encoded traversal is refused during validation, and the fetch rejects redirects — a source accepted as a local deployment file can no longer resolve outside the deployment, and any refusal still falls back to ECharts (#428).
 
 - Embed session renewal now rejects all legacy bare-digest verifiers with `INVALID_EMBED_TOKEN`, preventing a damaged grant from losing its access restrictions during renewal. The backend must issue a fresh session for these grants. All new sessions, including untagged ones, use signed verifiers and can renew normally (#427).
