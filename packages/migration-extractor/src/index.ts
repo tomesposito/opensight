@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import { MIGRATION_VERSION, MIGRATION_PRODUCER, MIGRATION_LIMITS, diffExtraction, parseExtractionManifest, parseBundleJson, ZIP_LIMITS,
   type QsBundle, type QsBundleMember, type ExtractionAsset, type ExtractionManifest } from '@opensight/bundle-parser';
 import { assembleResource, constructInventory, referencedAssets, normalizeSdkValue, object, text, type AssetKind } from './resources.js';
+import { serializePrettyCapped, SERIALIZE_BYTE_LIMIT } from './serialize.js';
 export { assertNoCredentials, normalizeSdkValue } from './resources.js';
 export { writeExtraction, readPrevious } from './files.js';
+export { serializePrettyCapped, SERIALIZE_BYTE_LIMIT } from './serialize.js';
 export interface QuickSightReader {
   list(kind: Exclude<AssetKind, 'datasource'>, nextToken?: string): Promise<unknown>;
   describe(kind: AssetKind, id: string): Promise<unknown>;
@@ -36,7 +38,18 @@ export function canonical(value: unknown): string {
 const WRITTEN_OPEN = '{\n  "members": [\n', WRITTEN_CLOSE = '\n  ]\n}';
 const WRITTEN_ENVELOPE_BYTES = Buffer.byteLength(WRITTEN_OPEN) + Buffer.byteLength(WRITTEN_CLOSE) + 1;
 export function memberWrittenBytes(member: QsBundleMember): number {
-  const serialized = JSON.stringify(member, null, 2);
+  const serialized = serializePrettyCapped(member, Number.POSITIVE_INFINITY);
+  return Buffer.byteLength(serialized) + 4 * serialized.split('\n').length;
+}
+/** A member's written bytes measured through the byte-capped serializer
+ * (#438): serialization stops at the cap instead of materializing a member
+ * that already proves the bundle cannot fit. A member whose own pretty
+ * serialization exceeds the reader limit proves the overflow on its own —
+ * its written size only adds indentation on top. */
+function memberWrittenBytesCapped(member: QsBundleMember, capBytes: number): number {
+  let serialized: string;
+  try { serialized = serializePrettyCapped(member, capBytes); }
+  catch (error) { if (error instanceof Error && error.message === SERIALIZE_BYTE_LIMIT) throw new Error('EXTRACTION_OUTPUT_LIMIT'); throw error; }
   return Buffer.byteLength(serialized) + 4 * serialized.split('\n').length;
 }
 export function bundleWrittenBytes(members: readonly QsBundleMember[]): number {
@@ -68,10 +81,15 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
         const key = `${kind}/${id}`;
         if (seenInventory.has(key)) throw new Error('EXTRACTION_DUPLICATE_ASSET');
         seenInventory.add(key); inventory.push({ kind, id });
-        // No member limit here (#403): inventory is discoverability, not the
-        // extraction. The member limit applies below to the selected assets
-        // and their dependencies (visited), so a small selection succeeds in
-        // an account whose full inventory exceeds the limit.
+        // No member limit for a selected run (#403): inventory is
+        // discoverability, not the extraction. The member limit applies
+        // below to the selected assets and their dependencies (visited), so
+        // a small selection succeeds in an account whose full inventory
+        // exceeds the limit. With no selection every inventoried asset is
+        // extracted, so the first row past the limit already proves the
+        // overflow — stop there (#438) instead of retaining every remaining
+        // page of every kind before rejecting.
+        if (options.selection === undefined && inventory.length > ZIP_LIMITS.members) throw new Error('EXTRACTION_ASSET_LIMIT');
       }
       const token = response.NextToken;
       if (token !== undefined && (typeof token !== 'string' || !token || tokens.has(token) || tokens.size >= 1000)) throw new Error('EXTRACTION_PAGINATION_INVALID');
@@ -79,14 +97,15 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
       if (nextToken) tokens.add(nextToken);
     } while (nextToken);
   }
-  // With no selection every inventoried asset is extracted, so an inventory
-  // already over the member limit proves the overflow before any Describe
-  // call is spent on it. (A selection keeps the traversal check below, which
-  // also covers dependencies.)
-  if (options.selection === undefined && inventory.length > ZIP_LIMITS.members) throw new Error('EXTRACTION_ASSET_LIMIT');
+  // (The unselected overflow already threw inside the inventory loop above,
+  // at the first proven row, before any Describe call is spent on it.)
   if (options.selection?.some(s => !seenInventory.has(`${s.kind}/${s.id}`))) throw new Error('EXTRACTION_SELECTION_NOT_FOUND');
-  const pending = inventory.filter(a => options.selection === undefined || options.selection.some(s => s.kind === a.kind && s.id === a.id));
+  // Membership in the selection and in the pending queue is a set lookup
+  // (#438), never a scan per inventory item or per dependency.
+  const selectedKeys = options.selection ? new Set(options.selection.map(s => `${s.kind}/${s.id}`)) : undefined;
+  const pending = inventory.filter(a => selectedKeys === undefined || selectedKeys.has(`${a.kind}/${a.id}`));
   pending.sort((a, b) => `${a.kind}/${a.id}`.localeCompare(`${b.kind}/${b.id}`));
+  const pendingKeys = new Set(pending.map(a => `${a.kind}/${a.id}`));
   const bundle: QsBundle = { members: [] }, assets: ExtractionAsset[] = [], visited = new Set<string>();
   // Running total of the bytes the bundle file will occupy, in the written
   // representation (see bundleWrittenBytes). Starts at the envelope size so
@@ -124,20 +143,28 @@ export async function extractQuickSight(reader: QuickSightReader, options: Extra
     if (!prepared) continue;
     // Outside the failed-closed catch on purpose (#403): a bundle that cannot
     // be written within the reader's limit aborts the extraction with a named
-    // error instead of silently omitting the assets that no longer fit.
-    const projected = writtenBytes + memberWrittenBytes(prepared.member) + (bundle.members.length ? 2 : 0);
+    // error instead of silently omitting the assets that no longer fit. The
+    // measurement itself is byte-capped (#438): a member that alone blows
+    // the remaining budget stops serializing at the cap.
+    const projected = writtenBytes + memberWrittenBytesCapped(prepared.member, ZIP_LIMITS.memberBytes - writtenBytes) + (bundle.members.length ? 2 : 0);
     if (projected > ZIP_LIMITS.memberBytes) throw new Error('EXTRACTION_OUTPUT_LIMIT');
     writtenBytes = projected;
     bundle.members.push(prepared.member);
     assets.push({ key, resourceType: kind, state: 'extracted', digest: hash(prepared.body), bytes: prepared.bytes, constructs: prepared.constructs });
-    for (const dependency of prepared.dependencies) if (!pending.some(p => p.kind === dependency.kind && p.id === dependency.id)) pending.push(dependency);
+    for (const dependency of prepared.dependencies) {
+      const dependencyKey = `${dependency.kind}/${dependency.id}`;
+      if (!pendingKeys.has(dependencyKey)) { pendingKeys.add(dependencyKey); pending.push(dependency); }
+    }
   }
   bundle.members.sort((a, b) => a.path.localeCompare(b.path));
   assets.sort((a, b) => a.key.localeCompare(b.key));
   // The importer applies the same JSON size/path/shape boundary, checked here
   // against the representation that will be written. A wholly failed
-  // extraction still writes an empty bundle plus an honest manifest.
-  if (bundle.members.length) parseBundleJson(Buffer.from(JSON.stringify(bundle, null, 2) + '\n'));
+  // extraction still writes an empty bundle plus an honest manifest. The
+  // budget above already proved the bundle fits, so the capped serializer
+  // (#438) cannot trip here — it only keeps this validation from being a
+  // second uncapped serialization.
+  if (bundle.members.length) parseBundleJson(Buffer.from(serializePrettyCapped(bundle, ZIP_LIMITS.memberBytes) + '\n'));
   return { bundle, manifest: { schemaVersion: MIGRATION_VERSION, producer: MIGRATION_PRODUCER, artifact: 'extraction-manifest',
     generatedAt, assets, knownLimits: MIGRATION_LIMITS, diff: diffExtraction(assets, previous) } };
 }

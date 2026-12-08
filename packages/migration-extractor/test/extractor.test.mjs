@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdtemp, rm, stat, symlink, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extractQuickSight, writeExtraction, readPrevious, assetExportFallback, canonical, bundleWrittenBytes, normalizeSdkValue } from '../dist/index.js';
+import { extractQuickSight, writeExtraction, readPrevious, assetExportFallback, canonical, bundleWrittenBytes, normalizeSdkValue, serializePrettyCapped, SERIALIZE_BYTE_LIMIT } from '../dist/index.js';
 import { awsReader } from '../dist/aws.js';
 import { runCli } from '../dist/cli.js';
 import { parseBundleJson, serializeImportReport, parseExtractionManifest } from '@opensight/bundle-parser';
@@ -107,6 +107,27 @@ test('no-selection overflow aborts from inventory alone, before any Describe (#4
   await assert.rejects(extractQuickSight(many, options), /EXTRACTION_ASSET_LIMIT/);
   assert.equal(describes, 0);
 });
+test('unselected overflow stops at the first proven row, without reading further pages or kinds (#438)', async () => {
+  let lists = 0;
+  const many = {
+    async list(kind) {
+      lists++;
+      if (kind === 'analysis') return { AnalysisSummaryList: Array.from({ length: 1001 }, (_, i) => ({ AnalysisId: `asset-${i}` })), NextToken: 'more-pages' };
+      return kind === 'dashboard' ? { DashboardSummaryList: [] } : { DataSetSummaries: [] };
+    },
+    async describe() { assert.fail('overflow must abort before Describe'); },
+  };
+  await assert.rejects(extractQuickSight(many, options), /EXTRACTION_ASSET_LIMIT/);
+  assert.equal(lists, 1);
+});
+test('the shared serializer is byte-identical to JSON.stringify and stops at its cap (#438)', () => {
+  const value = { z: [1, 'x\ny', null, { deep: [] }], a: {}, when: new Date('2026-01-02T03:04:05.000Z'), skip: undefined, neg: -0, big: 1e21, inf: Infinity };
+  const expected = JSON.stringify(value, null, 2);
+  assert.equal(serializePrettyCapped(value, Number.POSITIVE_INFINITY), expected);
+  assert.equal(serializePrettyCapped(value, Buffer.byteLength(expected)), expected);
+  assert.throws(() => serializePrettyCapped(value, Buffer.byteLength(expected) - 1), new RegExp(SERIALIZE_BYTE_LIMIT));
+  assert.throws(() => serializePrettyCapped({ huge: 'x'.repeat(100000) }, 64), new RegExp(SERIALIZE_BYTE_LIMIT));
+});
 test('a single asset that alone exceeds the written limit aborts with EXTRACTION_OUTPUT_LIMIT (#403 review)', async () => {
   const table = dataset.DataSet.PhysicalTableMap.CaseSensitive_Table_ID;
   const client = {
@@ -209,6 +230,17 @@ test('local files are private, parseable, credential-free and never overwritten 
   await assert.rejects(writeExtraction('https://example.invalid/output', result), /LOCAL_PATH_REQUIRED/);
   const malicious = structuredClone(result); malicious.bundle.members[0].resource.password = 'private-secret';
   await assert.rejects(writeExtraction(join(root, 'unsafe'), malicious), /CREDENTIAL_MATERIAL_REFUSED/);
+  // The written bundle is exactly the pretty serialization the extractor
+  // measured, byte for byte (#438: one shared serializer).
+  assert.equal(await readFile(join(out, 'bundle.json'), 'utf8'), JSON.stringify(result.bundle, null, 2) + '\n');
+  // An over-limit bundle is rejected at the reader's byte limit by the
+  // capped serializer, before any output directory is created (#438).
+  // Bulk from numbers, not strings: the credential scanner's cost grows
+  // steeply (quadratically) on long strings, while numbers scan instantly
+  // and still serialize to well over the 16 MiB bundle limit.
+  const oversized = structuredClone(result); oversized.bundle.members[0].resource.bulk = Array.from({ length: 1200000 }, (_, i) => i);
+  await assert.rejects(writeExtraction(join(root, 'oversized'), oversized), /EXTRACTION_OUTPUT_LIMIT/);
+  await assert.rejects(stat(join(root, 'oversized')), /ENOENT/);
   const bad = join(root, 'bad.json'); await writeFile(bad, JSON.stringify({ ...result.manifest, credentials: 'private-secret' }));
   await assert.rejects(readPrevious(bad), /MIGRATION_MANIFEST_INVALID/);
 });

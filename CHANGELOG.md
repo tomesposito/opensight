@@ -18,6 +18,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Migration extraction now enforces its limits before doing the work they bound: an unselected run stops reading inventory at the first asset that proves the member overflow instead of retaining every page first, selection and dependency membership are set lookups rather than per-item scans, and member measurement plus the bundle writer share one byte-capped serializer that aborts at the reader's byte limit instead of allocating the whole bundle string and buffer before checking it (#438).
+
 - Forecast visuals and selectable charts no longer render through the external (Highcharts) renderer: its translation turned a forecast's confidence band into ordinary lines and its chart discarded selection callbacks, so those visuals now delegate to ECharts until the adapter implements their semantics (#437).
 
 - Branded embed shells no longer inline the selected logo and favicon as base64 data URLs: the shell now references per-session asset URLs and the images are served separately under the session, so a valid maximum-size branding selection fits the gateway envelope with identity encoding instead of only when the client accepts gzip (#436).

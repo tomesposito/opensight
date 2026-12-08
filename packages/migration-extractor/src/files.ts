@@ -3,6 +3,7 @@ import { lstat, mkdir, open, rm } from 'node:fs/promises';
 import { dirname, parse, resolve } from 'node:path';
 import { parseExtractionManifest, parseBundleJson, ZIP_LIMITS } from '@opensight/bundle-parser';
 import { assertNoCredentials } from './resources.js';
+import { serializePrettyCapped, SERIALIZE_BYTE_LIMIT } from './serialize.js';
 import type { ExtractionResult } from './index.js';
 function localPath(path: string): string {
   if (!path || /^[a-z][a-z\d+.-]*:/i.test(path) || path.startsWith('//') || path.includes('\\') || /[\x00-\x1f]/.test(path)) throw new Error('LOCAL_PATH_REQUIRED');
@@ -42,7 +43,12 @@ export async function writeExtraction(path: string, result: ExtractionResult): P
   await validateOutput(path);
   assertNoCredentials(result);
   const manifest = parseExtractionManifest(result.manifest);
-  const bundle = JSON.stringify(result.bundle, null, 2) + '\n';
+  // Serialize through the byte-capped serializer (#438): an over-limit
+  // bundle is rejected at the reader's limit instead of allocating the
+  // complete bundle string and buffer first and checking afterwards.
+  let bundle: string;
+  try { bundle = serializePrettyCapped(result.bundle, ZIP_LIMITS.memberBytes) + '\n'; }
+  catch (error) { if (error instanceof Error && error.message === SERIALIZE_BYTE_LIMIT) throw new Error('EXTRACTION_OUTPUT_LIMIT'); throw error; }
   if (result.bundle.members.length) parseBundleJson(Buffer.from(bundle));
   else if (Object.keys(result.bundle).length !== 1) throw new Error('DEFINITION_INVALID');
   await noSymlinks(dirname(target));
