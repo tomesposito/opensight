@@ -51,7 +51,10 @@ choice. Both pass it to the same visual card resolver, which pairs a compiler
 with its chart component. An absent or invalid preference, or an external
 preference without an available adapter, uses the built-in ECharts compiler
 and chart component. Existing embeds pick up the current preference on their
-next load.
+next load. The viewer choice is derived with the same attestation validation
+as the admin read: an external choice whose stored notice no longer matches
+the current license notice, or whose attribution is missing, falls back to
+ECharts until an administrator re-attests it (#439).
 
 ## External renderer loading (#414)
 
