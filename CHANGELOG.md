@@ -18,6 +18,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Full-app embed result downloads now stay cancellable until assembly finishes: the app transport keeps its timeout and controller live past the response headers, the caller's own cancellation reaches every result chunk so a superseded query stops downloading, and a chunk failure keeps its named error (such as `RESULT_EXPIRED`) instead of hiding the frame as `EMBED_UNAVAILABLE` (#435).
+
 - Listing governed metrics no longer loads every metric's full version history and every dataset body in the workspace to serve a single page: the list now pages from a lightweight summary of each metric, checks dataset existence by key, and loads full records only for the metrics on the requested page, so a large catalog cannot stall other workspace writes behind one list request (#434).
 
 - Refunded login rate-limit attempts no longer leave zero-count bucket rows behind: when a wider bucket denies an attempt, the narrower buckets it charged are now removed if their refund reaches zero, so a saturated window cannot grow the attempts table without bound through fresh principals (#433).
