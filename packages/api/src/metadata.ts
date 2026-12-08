@@ -427,15 +427,25 @@ export class TenantMetadata {
       return { total: descriptors.length, offset: page.offset, items };
     });
   }
-  /** #390: governed-metric list without the catalog clone. Loads only the
-   * metric rows being listed and the dataset rows they reference (plus the
-   * current user); views are built — and their field-name PII guards run —
-   * for the requested page only, exactly as the route's in-transaction path. */
+  /** #434: the paged summary implementation below is the fast path. A stored
+   * body the SQL JSON extraction cannot read (Postgres jsonb rejects a
+   * \\u0000 escape or a lone surrogate that JSON.parse — and therefore the
+   * pre-#434 list — accepts) falls back to the legacy full-body read in a
+   * fresh transaction, so such a body degrades performance for its tenant
+   * instead of breaking the list. */
   async metricList(context: TenantContext, filter: MetricDataset | undefined, paging: () => { offset: number; limit: number }): Promise<MetricListPage> {
+    try { return await this.metricListPaged(context, filter, paging); }
+    catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+      const message = error instanceof Error ? error.message : '';
+      if (code !== '22P02' && !/malformed JSON|JSON path|Unicode escape|invalid input syntax for type json/i.test(message)) throw error;
+      return this.metricListLegacy(context, filter, paging);
+    }
+  }
+  /** The pre-#434 list (#390): every metric and dataset body through the
+   * catalog. Kept only as the extraction-failure fallback above. */
+  private async metricListLegacy(context: TenantContext, filter: MetricDataset | undefined, paging: () => { offset: number; limit: number }): Promise<MetricListPage> {
     return this.checked(context, async (c, _revisions, user) => {
-      // A filtered list reads only the metrics linked to that dataset (the
-      // h1_links join readMetrics uses); an unfiltered list is scoped to the
-      // metric rows themselves plus the dataset rows they reference.
       const metricRows = filter
         ? await c.query(`SELECT r.* FROM h1_links l JOIN h1_resources r
             ON r.tenant_id = l.tenant_id AND r.namespace_id = l.namespace_id AND r.kind = l.kind AND r.owner_id = l.owner_id AND r.resource_id = l.resource_id
@@ -446,12 +456,114 @@ export class TenantMetadata {
       const catalog = new AssetCatalog(context, [{ kind: 'user', id: context.userId, version: 1, body: user }, ...metricRows.map(resource), ...datasetRows.map(resource)]);
       const metrics = new MetricCatalog(catalog);
       const records = metrics.list(filter).sort((a, b) => a.id.localeCompare(b.id));
-      // Lookup/validation errors precede paging errors, as on the catalog path.
       const page = paging();
       const slice = records.slice(page.offset, page.offset + page.limit);
       for (const r of slice) guardMetricView(metrics, r);
       return { total: records.length, offset: page.offset, items: slice.map(r => metricView(metrics, r)),
         ...(filter ? { canCreate: ['administrator', 'author', 'author_ai'].includes(String(user.role)), canPublish: metrics.canPublish(filter) } : {}) };
+    });
+  }
+  /** #390/#434: governed-metric list without the catalog clone and without
+   * loading full histories. SQL projects a summary of every metric (dataset
+   * reference, creator, published version) — bodies, with their version
+   * histories, are fetched only for the requested page. Dataset existence is
+   * a keyed set over light key columns; dataset bodies are fetched only for
+   * datasets a draft's publish check, the filter, or a page item needs.
+   * Visibility mirrors MetricCatalog.get/canEdit/canPublish exactly, and
+   * views are built — and their field-name PII guards run — for the page
+   * only, exactly as the route's in-transaction path. */
+  private async metricListPaged(context: TenantContext, filter: MetricDataset | undefined, paging: () => { offset: number; limit: number }): Promise<MetricListPage> {
+    return this.checked(context, async (c, _revisions, user) => {
+      const pg = this.tenantDatabase.dialect === 'postgres';
+      // Postgres jsonb rejects the \\u0000 escape JSON.parse accepts; the
+      // summary never reads free text, so neutralizing that one escape in
+      // the projection is safe (identifiers cannot contain it). Anything
+      // else extraction rejects is the caller's legacy fallback above.
+      const doc = pg ? `(replace(r.body, '\\u0000', '\\ufffd')::jsonb)` : 'r.body';
+      const summary = pg
+        ? `r.resource_id AS metric_id, (${doc} -> 'dataset' ->> 'kind') AS dataset_kind, (${doc} -> 'dataset' ->> 'id') AS dataset_id, (${doc} -> 'dataset' ->> 'ownerId') AS dataset_owner, CASE WHEN (${doc} -> 'dataset' -> 'ownerId') IS NULL THEN NULL WHEN (${doc} -> 'dataset' ->> 'ownerId') IS NULL THEN 'null' ELSE 'text' END AS dataset_owner_state, (${doc} ->> 'createdBy') AS created_by, (${doc} ->> 'publishedVersion') AS published_version, CASE WHEN (${doc} -> 'publishedVersion') IS NULL THEN NULL WHEN (${doc} ->> 'publishedVersion') IS NULL THEN 'null' ELSE 'value' END AS published_state`
+        : `r.resource_id AS metric_id, json_extract(r.body, '$.dataset.kind') AS dataset_kind, json_extract(r.body, '$.dataset.id') AS dataset_id, json_extract(r.body, '$.dataset.ownerId') AS dataset_owner, json_type(r.body, '$.dataset.ownerId') AS dataset_owner_state, json_extract(r.body, '$.createdBy') AS created_by, json_extract(r.body, '$.publishedVersion') AS published_version, json_type(r.body, '$.publishedVersion') AS published_state`;
+      // A filtered list reads only the metrics linked to that dataset (the
+      // h1_links join readMetrics uses); an unfiltered list is scoped to the
+      // metric rows themselves.
+      const summaryRows = filter
+        ? await c.query(`SELECT ${summary} FROM h1_links l JOIN h1_resources r
+            ON r.tenant_id = l.tenant_id AND r.namespace_id = l.namespace_id AND r.kind = l.kind AND r.owner_id = l.owner_id AND r.resource_id = l.resource_id
+            WHERE l.tenant_id = ? AND l.namespace_id = ? AND l.kind = 'metric' AND l.target_kind = ? AND l.target_owner = ? AND l.target_id = ?
+            ORDER BY r.resource_id`, [...scopeValues(context), filter.kind, filter.ownerId ?? '', filter.id])
+        : await c.query(`SELECT ${summary} FROM h1_resources r WHERE r.tenant_id = ? AND r.namespace_id = ? AND r.kind = 'metric'`, scopeValues(context));
+      const summaries = summaryRows.map(row => ({
+        id: String(row.metric_id),
+        // A JSON-null ownerId is a malformed reference the catalog lookup
+        // can never match (stored rows carry no ownerId key for it), so the
+        // dataset stays undefined and fails/skips exactly as it did there.
+        dataset: (typeof row.dataset_kind === 'string' && typeof row.dataset_id === 'string' && row.dataset_owner_state !== 'null'
+          ? { kind: row.dataset_kind, id: row.dataset_id, ...(typeof row.dataset_owner === 'string' ? { ownerId: row.dataset_owner } : {}) }
+          : undefined) as MetricDataset | undefined,
+        createdBy: typeof row.created_by === 'string' ? row.created_by : '',
+        // Absent publishedVersion is not JSON null: the catalog path tests
+        // `=== null`, so an absent field reads as published, not as a draft.
+        publishedVersion: row.published_state == null ? undefined : row.published_state === 'null' ? null : Number(row.published_version),
+      }));
+      // Dataset existence over key columns only — no dataset body is parsed
+      // to answer it. A metric whose dataset is gone fails the whole list,
+      // exactly as MetricCatalog.dataset() does on the catalog path.
+      const datasetKeyRows = await c.query("SELECT kind, owner_id, resource_id FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind IN ('dataset','prepared-dataset')", scopeValues(context));
+      const datasetKeys = new Set(datasetKeyRows.map(row => assetKey({ kind: row.kind as MetadataKind, id: String(row.resource_id), ...(row.owner_id ? { ownerId: String(row.owner_id) } : {}) })));
+      const datasetBodies = new Map<string, MetadataResource>();
+      const loadDataset = async (ref: MetricDataset): Promise<MetadataResource> => {
+        const key = assetKey(ref), cached = datasetBodies.get(key);
+        if (cached) return cached;
+        if (!datasetKeys.has(key)) throw new MetadataError('METRIC_DATASET_NOT_FOUND', 404);
+        const rows = await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, ref));
+        if (!rows[0]) throw new MetadataError('METRIC_DATASET_NOT_FOUND', 404);
+        const entry = resource(rows[0]); datasetBodies.set(key, entry); return entry;
+      };
+      // MetricCatalog.canPublish, keyed: administrator, then build
+      // capability, then dataset ownership or all-owned sources.
+      const canPublish = async (ref: MetricDataset): Promise<boolean> => {
+        if (String(user.role) === 'administrator') return true;
+        if (!hasCapability(user.role as Parameters<typeof hasCapability>[0], 'build')) return false;
+        if (ref.ownerId) return ref.ownerId === context.userId;
+        const sources = (await loadDataset(ref)).body.sources as { ownerId?: string }[] | undefined;
+        return !!sources?.length && sources.every(s => s.ownerId === context.userId);
+      };
+      if (filter && !datasetKeys.has(assetKey(filter))) throw new MetadataError('METRIC_DATASET_NOT_FOUND', 404);
+      const visible: typeof summaries = [];
+      for (const entry of summaries) {
+        // The catalog list filters on the metric body's own dataset
+        // reference, so a stale link to a different dataset neither lists
+        // the metric under the filter nor fails the list over it.
+        if (filter && (!entry.dataset || assetKey(entry.dataset) !== assetKey(filter))) continue;
+        if (!entry.dataset || !datasetKeys.has(assetKey(entry.dataset))) throw new MetadataError('METRIC_DATASET_NOT_FOUND', 404);
+        if (entry.publishedVersion !== null) { visible.push(entry); continue; }
+        // MetricCatalog.get hides a draft the caller cannot edit:
+        // canEdit = build capability && (canPublish || own draft).
+        if (hasCapability(user.role as Parameters<typeof hasCapability>[0], 'build')
+          && (entry.createdBy === context.userId || await canPublish(entry.dataset))) visible.push(entry);
+      }
+      visible.sort((a, b) => a.id.localeCompare(b.id));
+      // Lookup/validation errors precede paging errors, as on the catalog path.
+      const page = paging();
+      const slice = visible.slice(page.offset, page.offset + page.limit);
+      const items: unknown[] = [];
+      if (slice.length) {
+        const ids = slice.map(entry => entry.id);
+        const metricRows = await c.query(`SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'metric' AND resource_id IN (${ids.map(() => '?').join(',')})`, [...scopeValues(context), ...ids]);
+        const byId = new Map(metricRows.map(row => { const entry = resource(row); return [entry.id, entry] as const; }));
+        const pageDatasets = new Map<string, MetadataResource>();
+        for (const entry of slice) pageDatasets.set(assetKey(entry.dataset!), await loadDataset(entry.dataset!));
+        const catalog = new AssetCatalog(context, [{ kind: 'user', id: context.userId, version: 1, body: user },
+          ...slice.map(entry => byId.get(entry.id)!), ...pageDatasets.values()]);
+        const metrics = new MetricCatalog(catalog);
+        for (const entry of slice) {
+          const record = byId.get(entry.id)!;
+          guardMetricView(metrics, record);
+          items.push(metricView(metrics, record));
+        }
+      }
+      return { total: visible.length, offset: page.offset, items,
+        ...(filter ? { canCreate: ['administrator', 'author', 'author_ai'].includes(String(user.role)), canPublish: await canPublish(filter) } : {}) };
     });
   }
   /** Targeted digest authorization (#231): the same checks digestMetricAccess
