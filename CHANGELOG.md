@@ -18,6 +18,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Listing governed metrics no longer loads every metric's full version history and every dataset body in the workspace to serve a single page: the list now pages from a lightweight summary of each metric, checks dataset existence by key, and loads full records only for the metrics on the requested page, so a large catalog cannot stall other workspace writes behind one list request (#434).
+
 - Refunded login rate-limit attempts no longer leave zero-count bucket rows behind: when a wider bucket denies an attempt, the narrower buckets it charged are now removed if their refund reaches zero, so a saturated window cannot grow the attempts table without bound through fresh principals (#433).
 
 - MCP connections past the first page are reachable again: the web client now carries the API's paging cursor and the account connections screen has next/previous page controls, so an older active grant can be found and revoked instead of being hidden after the first 50 (#432).

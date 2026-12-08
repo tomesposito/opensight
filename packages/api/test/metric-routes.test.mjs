@@ -350,6 +350,36 @@ test('hosted metric discovery and list never load unrelated assets and paginate 
   assert.deepEqual(discovery.items.map(d => d.dataset.id), ['aardvark', 'prepared']);
 });
 
+test('hosted metric list pages from summaries without parsing unreferenced dataset bodies (#434)', async t => {
+  const f = await metricHosted(t);
+  const source = good(await f.request('/api/uploads', { method: 'POST', body: upload() }), 201);
+  await f.renew();
+  good(await f.request('/api/datasets/prepared/prep', { method: 'PUT', body: { name: 'Prepared', pipeline: { version: 1, input: source.id, steps: [] }, expectedVersion: 0 } }));
+  const dataset = { kind: 'prepared-dataset', id: 'prepared', ownerId: f.identity.userId };
+  for (const id of ['b-metric', 'a-metric']) {
+    good(await f.request('/api/v1/metrics', { method: 'POST', body: { id, dataset, definition: { ...def, name: id, synonyms: [], expression: 'sum({amount})' } } }), 201);
+    good(await f.request(`/api/v1/metrics/${id}/publish`, { method: 'POST', body: {}, headers: at(1) }));
+  }
+  // The author's own unpublished draft stays visible to the author.
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'c-draft', dataset, definition: { ...def, name: 'c-draft', synonyms: [], expression: 'sum({amount})' } } }), 201);
+  // An unreferenced dataset row with an unparseable body: the pre-#434 list
+  // parsed every dataset body in the tenant and failed on this row.
+  const context = await f.context();
+  await f.db.transaction(c => c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,?)', [context.tenantId, context.namespaceId, 'dataset', '', 'unused-broken', 'not JSON', 1]));
+  const page1 = good(await f.request('/api/v1/metrics', { headers: { Limit: '1' } }));
+  assert.deepEqual(page1.items.map(m => m.id), ['a-metric']); assert.ok(page1.nextCursor);
+  const page2 = good(await f.request('/api/v1/metrics', { headers: { Limit: '2', Cursor: page1.nextCursor } }));
+  assert.deepEqual(page2.items.map(m => m.id), ['b-metric', 'c-draft']); assert.equal(page2.nextCursor, null);
+  // Another author who cannot publish to the dataset cannot see the draft.
+  const otherToken = await memberToken(f, 'author');
+  const otherList = good(await f.request('/api/v1/metrics', { token: otherToken }));
+  assert.deepEqual(otherList.items.map(m => m.id), ['a-metric', 'b-metric']);
+  // The filtered list reports the same totals and the filter's publish rights.
+  const filtered = good(await f.request('/api/v1/datasets/prepared/metrics'));
+  assert.deepEqual(filtered.items.map(m => m.id), ['a-metric', 'b-metric', 'c-draft']);
+  assert.equal(filtered.canCreate, true); assert.equal(filtered.canPublish, true);
+});
+
 test('metric dataset catalog exposes real fields for editor drafts and preserves dataset ownership', async t => {
   const f = await metricLocal(t);
   const source = good(await f.request('/api/uploads', { method: 'POST', body: { config: { format: 'csv' }, base64: Buffer.from('amount\n2\n').toString('base64') } }), 201);
