@@ -1,5 +1,7 @@
 // Dependency-free, deliberately bounded Markdown renderer for the public docs.
-// Raw HTML is always text. No network, timestamps, scripts or generated CSS.
+// Raw HTML is always text. No network, timestamps, scripts or generated CSS in
+// the rendered article; the one script in the page shell is the analytics
+// snippet below (issue #442).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +19,54 @@ export const manifest = [
   { source: 'docs/open-economics.md', slug: 'open-economics', title: 'Open economics: never paywalled', metaTitle: 'Open economics: features never paywalled', metaDescription: 'OpenSight is Apache-2.0. The hosted service charges for running it, not unlocking it: SSO, row-level security and core governance are never paywalled.' },
   { source: 'docs/migrating-from-quicksight.md', slug: 'migrating-from-quicksight', title: 'Moving from QuickSight to OpenSight', metaDescription: 'A QuickSight bundle carries four kinds of thing: analyses, dashboards, datasets and data sources. OpenSight imports the bundle file directly. Here is the move.' },
 ];
+// Marketing-site analytics (issue #442): the PostHog pageview snippet,
+// privacy-first — pageviews only, no autocapture, no person profiles,
+// memory persistence (nothing in cookies or local storage), no session
+// recording, and a before_send filter that keeps only the page URL
+// (query/fragment stripped) and the referrer's origin. The project token
+// is PostHog's write-only client key, designed to be embedded in page
+// source. The same snippet is pasted into the static site pages;
+// site/check.mjs verifies both copies agree on every sitemap page.
+export const analyticsSnippet = `<script>
+(() => {
+  // Queue initialization for the asynchronously loaded PostHog web SDK.
+  const posthog = window.posthog = [];
+  posthog._i = [['phc_ChCzy42tpAxHXuojJ3wFRTU68C6MbTN4DXNJqQuDPURr', {
+    api_host: 'https://us.i.posthog.com',
+    capture_pageview: true,
+    capture_pageleave: false,
+    autocapture: false,
+    person_profiles: 'never',
+    persistence: 'memory',
+    disable_session_recording: true,
+    disable_external_dependency_loading: true,
+    advanced_disable_flags: true,
+    before_send(event) {
+      if (event.event !== '$pageview') return null;
+
+      // Keep only the no-persistent-identifier event envelope and discard
+      // SDK-added metadata. The referrer is reduced to its origin below,
+      // so no referrer path (which could carry an identifier) is sent.
+      const properties = event.properties;
+      event.properties = {
+        token: properties.token,
+        distinct_id: properties.distinct_id,
+        $process_person_profile: false,
+        $current_url: properties.$current_url?.split(/[?#]/, 1)[0],
+        $referrer: properties.$referrer?.match(/^https?:\\/\\/(\\[[0-9a-fA-F:]+\\]|[A-Za-z0-9.-]+)(:\\d+)?(?=[/?#]|$)/)?.[0],
+      };
+      return event;
+    },
+  }, 'posthog']];
+
+  const script = document.createElement('script');
+  script.src = 'https://us-assets.i.posthog.com/static/array.js';
+  script.async = true;
+  script.crossOrigin = 'anonymous';
+  document.head.appendChild(script);
+})();
+</script>`;
+
 export const docsPath = slug => `/docs/${slug ? `${slug}/` : ''}`;
 export const canonicalUrl = slug => `https://getopensight.org${docsPath(slug)}`;
 const github = 'https://github.com/tomesposito/opensight';
@@ -283,6 +333,7 @@ function pageHtml({ title, summary, slug = '', article, footer, brand, metaTitle
 <meta property="og:image:alt" content="${escapeHtml(pageTitle)}">
 <link rel="canonical" href="${canonicalUrl(slug)}">
 <link rel="stylesheet" href="${slug ? '../' : ''}docs.css">
+${analyticsSnippet}
 </head>
 <body>
 <a class="skip-link" href="#content">Skip to content</a>
