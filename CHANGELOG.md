@@ -13,6 +13,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- The getopensight.org marketing site now carries a privacy-first PostHog pageview tag on every sitemap page (home, pricing, legal, alternatives, versus and docs pages): pageviews only, no autocapture, no person profiles, memory-only persistence and no session recording, with event properties filtered to the page URL and the referrer's origin. The /demo/ app shell is not tagged (#442).
 - A Highcharts compile target for the core chart kinds (bar, line, area, pie/donut, scatter, combo): the same visual definition the ECharts target consumes now also compiles to a plain Highcharts options object with identical data, with conformance tests on the produced options and kinds outside the core set reported as not covered so the render path can fall back per visual (#413).
 - External renderer loading: a configured external renderer loads only from a file placed in the customer's own deployment or from the vendor's official CDN at a pinned version whose integrity hash is verified before execution — any other source, a tampered script, or a failed load falls back to ECharts. Fallback is per visual (kinds the external target does not cover render with ECharts), and the authoring surface shows which renderer each visual uses; exports and scheduled deliveries keep rendering with ECharts (#414).
 

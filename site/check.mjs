@@ -1,4 +1,4 @@
-// Integrity check for the marketing site (issues #93, #106, #134, #176, #183, #184, #185, #186, #187, #210, #237, #238, #239).
+// Integrity check for the marketing site (issues #93, #106, #134, #176, #183, #184, #185, #186, #187, #210, #237, #238, #239, #442).
 // Usage: node site/check.mjs  (exit 0 = pass)
 // Verifies: every local asset referenced from index.html exists, no external
 // requests beyond allowlisted links, required sections and AEO artifacts present.
@@ -6,7 +6,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { canonicalUrl, manifest, renderDocs } from './build-docs.mjs';
+import { analyticsSnippet, canonicalUrl, manifest, renderDocs } from './build-docs.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(resolve(root, 'index.html'), 'utf8');
@@ -224,7 +224,10 @@ for (const { slug } of docsPages) {
   const canonical = [...page.matchAll(/<link rel="canonical" href="([^"]+)">/g)];
   check(canonical.length === 1 && canonical[0][1] === url, `${name}: incorrect canonical URL: ${url}`);
   check(!/<meta\b[^>]*(?:noindex|nofollow)/i.test(page), `${name}: docs must be indexable`);
-  check(!/<(?:script|iframe|object|embed|style)\b/i.test(page), `${name}: scripts and embedded content are not allowed`);
+  // The analytics snippet (issue #442) is the one script a docs page may
+  // carry; anything else script-like is still forbidden.
+  check(!/<(?:script|iframe|object|embed|style)\b/i.test(page.replace(analyticsSnippet, '')),
+    `${name}: scripts and embedded content are not allowed beyond the analytics snippet`);
   check(page.includes(`href="${slug ? '../' : ''}docs.css"`), `${name}: missing relative docs.css`);
   for (const tag of page.matchAll(/<(?:link|img|video|audio|source|input|image)\b[^>]*>/gi)) {
     if (/\brel="canonical"/.test(tag[0])) continue;
@@ -675,6 +678,47 @@ if (pricingLd) {
   check(offers.every(offer => offer['@type'] === 'Offer' && offer.priceCurrency === 'USD'),
     'pricing JSON-LD offers must all be USD Offers');
 }
+
+// 20. Marketing analytics (issue #442): every sitemap page carries exactly
+// one copy of the PostHog pageview snippet, byte-identical to the canonical
+// analyticsSnippet exported by build-docs.mjs (the docs pages get it from
+// the template; the static pages carry the same text). The config is the
+// privacy-first set from the issue: pageviews only, no autocapture, no
+// person profiles, memory persistence, no session recording. This snippet
+// is the site's single allowlisted third-party load (the PostHog array.js
+// bundle); section 4's attribute scan does not see it because it is
+// injected by the inline snippet, so it is verified here instead. The
+// /demo/ app shell is not a sitemap page and must not carry the tag.
+const snippetPages = [
+  'index.html', 'pricing/index.html', 'legal/terms/index.html',
+  'legal/privacy/index.html', 'alternatives/quicksight/index.html',
+  'alternatives/tableau/index.html', 'alternatives/power-bi/index.html',
+  'vs/metabase/index.html', 'vs/superset/index.html',
+  ...docsPages.map(({ slug }) => `docs/${slug ? `${slug}/` : ''}index.html`),
+];
+check(snippetPages.length === publicUrls.length,
+  `analytics coverage must span all ${publicUrls.length} sitemap pages`);
+for (const name of snippetPages) {
+  const page = readArtifact(name);
+  check(page.split(analyticsSnippet).length - 1 === 1,
+    `${name}: exactly one analytics snippet required`);
+}
+for (const marker of [
+  "api_host: 'https://us.i.posthog.com'",
+  'capture_pageview: true',
+  'autocapture: false',
+  "person_profiles: 'never'",
+  "persistence: 'memory'",
+  'disable_session_recording: true',
+  "script.src = 'https://us-assets.i.posthog.com/static/array.js'",
+  'script.async = true',
+]) {
+  check(analyticsSnippet.includes(marker), `analytics snippet missing config: ${marker}`);
+}
+check((analyticsSnippet.match(/phc_[A-Za-z0-9]+/g) ?? []).length === 1,
+  'analytics snippet must carry exactly one PostHog project token');
+check(!analyticsSnippet.includes('identify(') && !analyticsSnippet.includes('capture('),
+  'analytics snippet must not identify people or capture custom events');
 
 if (failures.length) {
   console.error(`site/check.mjs FAILED (${failures.length}):`);
