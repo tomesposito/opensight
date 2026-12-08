@@ -779,6 +779,12 @@ Hosted app session decision:
 | --- | --- | --- |
 | [D-99](idd/D-99-session-restore.md) | Hosted session restore (#282) | ✅ Silent HttpOnly refresh-cookie exchange before access gates; wake first when needed; supersedes HQ-7's no-cookie posture for hosted app sign-in only, embeds unchanged |
 
+Renderer decision:
+
+| ID | Contract | Status / gate |
+| --- | --- | --- |
+| [D-104](idd/D-104-byo-renderer.md) | Bring-your-own renderer (#412–#414) | ✅ Pluggable renderer seam with Highcharts as first target, self-hosted only in v1, customer-supplied library loaded only from deployment files or the pinned integrity-verified vendor CDN (never bundled), core kinds with per-visual ECharts fallback, one tenant-level admin setting with license attestation + OEM notice, exports stay ECharts in v1, option-shape conformance tests; Q1–Q8 ruled 2026-12-03 |
+
 Headless API decision register (issue #95):
 
 | ID | Contract | Status / gate |
