@@ -62,6 +62,14 @@ test('H5 shared frame escapes untrusted text and refuses external, SVG and forge
   const attacks = ['javascript:alert(1)', 'https://evil.example/logo.png', 'data:image/svg+xml,<svg onload=alert(1)>', 'data:image/png;base64,AAAA" onerror="alert(1)', 'data:image/png;base64,' + 'a'.repeat(90001)];
   for (const value of attacks) assert.equal(embedAsset('logo', { logo: value }), undefined);
   assert.equal(embedAsset('constructor', {}), undefined);
+  // #436: the per-session asset URL for the requested id is accepted; the
+  // same shape naming another asset, a traversal, or an off-origin variant
+  // is not.
+  const sessionUrl = `/embed/sessions/${'a'.repeat(32)}/assets/logo`;
+  assert.equal(embedAsset('logo', { logo: sessionUrl }), sessionUrl);
+  assert.equal(embedAsset('favicon', { favicon: sessionUrl }), undefined);
+  assert.equal(embedAsset('logo', { logo: `${sessionUrl}/../favicon` }), undefined);
+  assert.equal(embedAsset('logo', { logo: `https://evil.example${sessionUrl}` }), undefined);
   const html = renderToStaticMarkup(createElement(EmbedFrame, { state: 'ready', appearance: { ...atlasBrand, productName: '<script>alert(1)</script>', iframeTitle: '" onload="alert(1)' }, title: '<img src=x onerror=alert(1)>' }));
   assert.doesNotMatch(html, /<script|<img| onload="/); assert.match(html, /&lt;script&gt;/);
 });

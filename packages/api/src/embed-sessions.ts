@@ -276,15 +276,37 @@ export class EmbedSessions {
       if (Number(row.redeemed)) embedFailure('EMBED_BOOTSTRAP_REPLAY', 401);
       if (Number(row.bootstrap_expires_at) <= this.clock()) embedFailure('EMBED_BOOTSTRAP_EXPIRED', 401);
       const config = (await this.configuration(c, grant)).config;
-      // #400: only the appearance-selected images travel in the shell. Every
+      // #400: only the appearance-selected images travel with the shell. Every
       // registered asset may be 64 KiB before base64 and fixed shells are
       // served uncompressed under a 2 MiB envelope, so shipping the tenant's
       // whole registry could make a valid branding policy fail to load; the
       // frame consumes only the selected logo and favicon.
+      // #436: the selected images do not travel inline either — even two
+      // largest supported assets overflow the gateway's uncompressed wire
+      // bound when gzip is unavailable. The shell carries per-session asset
+      // URLs and the route below serves the bytes separately.
       const selected = [config.appearance.logoAssetId, config.appearance.faviconAssetId].filter(id => id !== null);
       return { sessionId: id, surface: grant.surface, allowedDomains: grant.allowedDomains, appearance: config.appearance,
         ...(grant.experience.kind === 'full-app' ? { fullApp: { landingRoute: grant.experience.landingRoute } } : {}),
-        assets: Object.fromEntries(selected.flatMap(id => { const asset = this.policy.assets.get(id); return asset && asset.tenantId === grant.tenantId ? [[id, asset.dataUrl]] : []; })) };
+        assets: Object.fromEntries(selected.flatMap(assetId => { const asset = this.policy.assets.get(assetId); return asset && asset.tenantId === grant.tenantId ? [[assetId, `/embed/sessions/${id}/assets/${assetId}`]] : []; })) };
+    });
+  }
+  /** The branding bytes behind a shell asset URL (#436). The session id is
+   * the capability, exactly as for the shell page itself: the fetch is live
+   * while the bootstrap is unexpired and unredeemed, or while the redeemed
+   * session is unexpired — the frame renders the logo and favicon after
+   * redemption too. Only the appearance-selected assets of the session's
+   * own tenant are served; anything else is a named 404. */
+  async asset(id: string, assetId: string): Promise<Buffer> {
+    return this.database.transaction(async c => {
+      const row = await this.load(c, id), grant = await this.check(c, row);
+      if (Number(row.redeemed)) { if (Number(row.expires_at) <= this.clock()) embedFailure('EMBED_SESSION_EXPIRED', 401); }
+      else if (Number(row.bootstrap_expires_at) <= this.clock()) embedFailure('EMBED_BOOTSTRAP_EXPIRED', 401);
+      const config = (await this.configuration(c, grant)).config;
+      const selected = [config.appearance.logoAssetId, config.appearance.faviconAssetId].filter(selectedId => selectedId !== null);
+      const asset = selected.includes(assetId) ? this.policy.assets.get(assetId) : undefined;
+      if (!asset || asset.tenantId !== grant.tenantId) embedFailure('EMBED_ASSET_NOT_FOUND', 404);
+      return Buffer.from(asset.dataUrl.slice('data:image/png;base64,'.length), 'base64');
     });
   }
   async redeem(id: string, raw: unknown) {

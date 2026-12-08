@@ -21,7 +21,7 @@ function largePng() {
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), pngChunk('IHDR', header), pngChunk('IDAT', deflateSync(pixels)), pngChunk('IEND', Buffer.alloc(0))]).toString('base64');
 }
 
-test('#400 shell ships only the appearance-selected branding assets and fits the 2 MiB envelope', async t => {
+test('#400/#436 shell references only the selected branding assets, served separately, and fits the envelope without gzip', async t => {
   const assets = [{ id: 'logo', kind: 'logo', pngBase64: largePng() }, { id: 'favicon', kind: 'favicon', pngBase64: largePng() },
     ...Array.from({ length: 30 }, (_, i) => ({ id: `asset-${i}`, kind: i % 2 ? 'favicon' : 'logo', pngBase64: largePng() }))];
   const f = await sessionFixture(t, async () => {}, assets);
@@ -36,25 +36,50 @@ test('#400 shell ships only the appearance-selected branding assets and fits the
   await f.embedding.put(await f.context(), config, 1);
   const issued = await f.issue(), shell = await f.sessions.shell(issued.sessionId);
   assert.deepEqual(Object.keys(shell.assets).sort(), ['favicon', 'logo']);
-  assert.equal(shell.assets.logo, f.policy.assets.get('logo').dataUrl);
-  assert.equal(shell.assets.favicon, f.policy.assets.get('favicon').dataUrl);
+  // #436: the shell carries per-session asset URLs, never the image bytes —
+  // two largest supported assets inlined as base64 overflow the gateway's
+  // uncompressed wire bound when gzip is unavailable.
+  assert.equal(shell.assets.logo, `/embed/sessions/${issued.sessionId}/assets/logo`);
+  assert.equal(shell.assets.favicon, `/embed/sessions/${issued.sessionId}/assets/favicon`);
   assert.ok(JSON.stringify(shell).length < 2 * 1024 * 1024, `shell is ${JSON.stringify(shell).length} chars`);
+  // The asset route serves the exact validated PNG bytes for a selected
+  // asset, and refuses anything not selected for this session's appearance.
+  const logoBytes = Buffer.from(f.policy.assets.get('logo').dataUrl.split(',')[1], 'base64');
+  assert.deepEqual(await f.sessions.asset(issued.sessionId, 'logo'), logoBytes);
+  await assert.rejects(f.sessions.asset(issued.sessionId, 'asset-0'), { code: 'EMBED_ASSET_NOT_FOUND' });
+  await assert.rejects(f.sessions.asset(issued.sessionId, 'missing'), { code: 'EMBED_ASSET_NOT_FOUND' });
   // The complete fixed shell — template, headers and both largest supported
-  // selected assets — must fit the runtime's serialized envelope. The
-  // uncompressed template alone leaves ~13 KB of the bridge's wire bound,
-  // so the route gzips when accepted; assert the real dispatched response.
+  // selected assets referenced by URL — must fit the runtime's serialized
+  // envelope with identity encoding: no Accept-Encoding at all (#436).
   const { server } = await httpStack(t, f);
+  const identity = await dispatchRuntimeRequest(server, { method: 'GET', path: `/embed/sessions/${issued.sessionId}`,
+    headers: { host: new URL(f.hostedConfig.origin).host }, body: Buffer.alloc(0), peer: '127.0.0.1', requestTime: Date.now() }, new AbortController().signal);
+  assert.equal(identity.statusCode, 200); assert.equal(identity.headers['content-encoding'], undefined);
+  assert.ok(Buffer.byteLength(JSON.stringify(identity)) <= 2 * 1024 * 1024, 'fixed shell must fit the serialized envelope');
+  const html = Buffer.from(identity.body, 'base64').toString();
+  assert.ok(html.includes(shell.assets.logo)); assert.ok(html.includes(shell.assets.favicon));
+  assert.ok(!html.includes(f.policy.assets.get('logo').dataUrl)); assert.ok(!html.includes(f.policy.assets.get('asset-0').dataUrl));
+  assert.match(identity.headers['content-security-policy'], /img-src 'self' data:/);
+  // The dispatched asset response carries the PNG itself.
+  const assetResponse = await dispatchRuntimeRequest(server, { method: 'GET', path: shell.assets.logo,
+    headers: { host: new URL(f.hostedConfig.origin).host }, body: Buffer.alloc(0), peer: '127.0.0.1', requestTime: Date.now() }, new AbortController().signal);
+  assert.equal(assetResponse.statusCode, 200); assert.equal(assetResponse.headers['content-type'], 'image/png');
+  assert.deepEqual(Buffer.from(assetResponse.body, 'base64'), logoBytes);
+  // Gzip is still honoured when accepted; an explicit gzip;q=0 does not count.
   const response = await dispatchRuntimeRequest(server, { method: 'GET', path: `/embed/sessions/${issued.sessionId}`,
     headers: { host: new URL(f.hostedConfig.origin).host, 'accept-encoding': 'gzip' }, body: Buffer.alloc(0), peer: '127.0.0.1', requestTime: Date.now() }, new AbortController().signal);
   assert.equal(response.statusCode, 200); assert.equal(response.headers['content-encoding'], 'gzip');
-  assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 2 * 1024 * 1024, 'fixed shell must fit the serialized envelope');
-  const html = gunzipSync(Buffer.from(response.body, 'base64')).toString();
-  assert.ok(html.includes(f.policy.assets.get('logo').dataUrl)); assert.ok(html.includes(f.policy.assets.get('favicon').dataUrl));
-  assert.ok(!html.includes(f.policy.assets.get('asset-0').dataUrl));
-  // Weighted gzip tokens count too; an explicit gzip;q=0 does not.
+  assert.ok(gunzipSync(Buffer.from(response.body, 'base64')).toString().includes(shell.assets.logo));
   const weighted = await dispatchRuntimeRequest(server, { method: 'GET', path: `/embed/sessions/${issued.sessionId}`,
     headers: { host: new URL(f.hostedConfig.origin).host, 'accept-encoding': 'br, gzip;q=1' }, body: Buffer.alloc(0), peer: '127.0.0.1', requestTime: Date.now() }, new AbortController().signal);
   assert.equal(weighted.statusCode, 200); assert.equal(weighted.headers['content-encoding'], 'gzip');
+  // The frame renders the logo and favicon after redemption too, so the
+  // asset stays served for the redeemed session's lifetime — and a revoked
+  // session serves nothing.
+  await f.redeem(issued);
+  assert.deepEqual(await f.sessions.asset(issued.sessionId, 'favicon'), Buffer.from(f.policy.assets.get('favicon').dataUrl.split(',')[1], 'base64'));
+  await f.sessions.revoke(await f.context(), issued.sessionId);
+  await assert.rejects(f.sessions.asset(issued.sessionId, 'logo'), { code: 'EMBED_SESSION_REVOKED' });
 });
 import { EmbedSessions, activateEmbedKey } from '../dist/embed-sessions.js';
 import { SqliteMetadataDatabase } from '../dist/metadata-db.js';

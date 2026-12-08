@@ -18,6 +18,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Branded embed shells no longer inline the selected logo and favicon as base64 data URLs: the shell now references per-session asset URLs and the images are served separately under the session, so a valid maximum-size branding selection fits the gateway envelope with identity encoding instead of only when the client accepts gzip (#436).
+
 - Full-app embed result downloads now stay cancellable until assembly finishes: the app transport keeps its timeout and controller live past the response headers, the caller's own cancellation reaches every result chunk so a superseded query stops downloading, and a chunk failure keeps its named error (such as `RESULT_EXPIRED`) instead of hiding the frame as `EMBED_UNAVAILABLE` (#435).
 
 - Listing governed metrics no longer loads every metric's full version history and every dataset body in the workspace to serve a single page: the list now pages from a lightweight summary of each metric, checks dataset existence by key, and loads full records only for the metrics on the requested page, so a large catalog cannot stall other workspace writes behind one list request (#434).
