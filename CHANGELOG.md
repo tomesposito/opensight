@@ -18,6 +18,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Refunded login rate-limit attempts no longer leave zero-count bucket rows behind: when a wider bucket denies an attempt, the narrower buckets it charged are now removed if their refund reaches zero, so a saturated window cannot grow the attempts table without bound through fresh principals (#433).
+
 - MCP connections past the first page are reachable again: the web client now carries the API's paging cursor and the account connections screen has next/previous page controls, so an older active grant can be found and revoked instead of being hidden after the first 50 (#432).
 
 - MCP OAuth client registration no longer interrupts a live consent: reclamation now runs as bounded, indexed batches instead of four unrestricted cleanup statements, and a client with a pending consent interaction is retained until that interaction lapses, so an approval already on screen can still complete (#431).

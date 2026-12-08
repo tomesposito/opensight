@@ -149,6 +149,31 @@ test('H2 distributed attempts across many peers still trip the global bucket (#4
   for (let i = 0; i < 200; i++) await auth.limit(`principal-${i}`, `peer-${i}`);
   await assert.rejects(auth.limit('principal-final', 'peer-final'), { code: 'AUTH_RATE_LIMITED' });
 });
+test('H2 refunded attempts leave no zero-count bucket rows behind (#433)', async t => {
+  const { db, config } = await database(t); const now = 1800000000000;
+  const auth = await HostedAuth.create(db, config, () => now);
+  const rows = () => db.transaction(c => c.query('SELECT * FROM h2_attempts'));
+  for (let i = 0; i < 200; i++) await auth.limit(`principal-${i}`, `peer-${i}`);
+  // 200 peer rows + 200 principal rows + the global row.
+  assert.equal((await rows()).length, 401);
+  // Under a saturated global bucket, every fresh principal/peer pair is
+  // global-denied and refunded: none of them may leave a row behind,
+  // however many distinct principals the attacker rotates through.
+  for (let i = 0; i < 50; i++) await assert.rejects(auth.limit(`fresh-${i}`, `fresh-peer-${i}`), { code: 'AUTH_RATE_LIMITED' });
+  const after = await rows();
+  assert.equal(after.length, 401);
+  assert.equal(after.filter(row => Number(row.attempts) <= 0).length, 0);
+  // A principal-denied attempt likewise removes the peer bucket it minted:
+  // the capped principal's own row keeps its count, the new peer row is gone.
+  const fresh = await database(t);
+  const auth2 = await HostedAuth.create(fresh.db, fresh.config, () => now);
+  const rows2 = () => fresh.db.transaction(c => c.query('SELECT * FROM h2_attempts'));
+  for (let i = 0; i < 10; i++) await auth2.limit('capped@example.test', `cap-peer-${i}`);
+  const before = (await rows2()).length;
+  await assert.rejects(auth2.limit('capped@example.test', 'brand-new-peer'), { code: 'AUTH_RATE_LIMITED' });
+  assert.equal((await rows2()).length, before);
+  assert.equal((await rows2()).filter(row => Number(row.attempts) <= 0).length, 0);
+});
 test('H2 onboarding is idempotent, secret-free in responses, durable before delivery and resumes failed delivery', async t => {
   const { db, config } = await database(t); const mail = new StubMailTransport(); let fail = true;
   const provision = new HostedProvisioning(db, config, { configured: true, async send(message) { if (fail) throw Error('stub failure'); await mail.send(message); } });
