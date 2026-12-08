@@ -377,6 +377,12 @@ and testable in the conformance suite.
 **Status:** decided — first renderer slice (`packages/web`) compiles bundle visual
 definitions to ECharts options for pie/donut, bar and KPI shapes over local
 fixtures (2026-09-26); broader visual coverage remains future work.
+**Amendment (D-104, decided 2026-12-03):** ECharts stays the default and the
+only bundled renderer — D4 is not reopened — but a tenant may configure an
+external, customer-supplied renderer (Highcharts first) through the pluggable
+renderer seam recorded in [D-104](docs/idd/D-104-byo-renderer.md): self-hosted
+only in v1, never bundled, core chart kinds with per-visual ECharts fallback,
+exports still rendered with ECharts.
 
 ### D5 — Canonical data model = QuickSight bundle format
 

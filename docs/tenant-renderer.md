@@ -1,5 +1,8 @@
 # Tenant chart renderer
 
+Governing decision: [IDD D-104 — bring-your-own renderer](idd/D-104-byo-renderer.md)
+(decided 2026-12-03, Q1–Q8 all option (a)).
+
 In a self-hosted workspace, open **Admin → AI provider settings → Chart renderer**.
 The preference applies to the workspace and its dashboard and single-visual
 embeds. ECharts is the default and the only bundled renderer. Choosing
