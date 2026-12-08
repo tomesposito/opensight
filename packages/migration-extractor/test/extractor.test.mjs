@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdtemp, rm, stat, symlink, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extractQuickSight, writeExtraction, readPrevious, assetExportFallback, canonical, bundleWrittenBytes, normalizeSdkValue } from '../dist/index.js';
+import { extractQuickSight, writeExtraction, readPrevious, assetExportFallback, canonical, bundleWrittenBytes, normalizeSdkValue, serializePrettyCapped, SERIALIZE_BYTE_LIMIT } from '../dist/index.js';
 import { awsReader } from '../dist/aws.js';
 import { runCli } from '../dist/cli.js';
 import { parseBundleJson, serializeImportReport, parseExtractionManifest } from '@opensight/bundle-parser';
@@ -107,6 +107,45 @@ test('no-selection overflow aborts from inventory alone, before any Describe (#4
   await assert.rejects(extractQuickSight(many, options), /EXTRACTION_ASSET_LIMIT/);
   assert.equal(describes, 0);
 });
+test('unselected overflow stops at the first proven row, without reading further pages or kinds (#438)', async () => {
+  let lists = 0;
+  const many = {
+    async list(kind) {
+      lists++;
+      if (kind === 'analysis') return { AnalysisSummaryList: Array.from({ length: 1001 }, (_, i) => ({ AnalysisId: `asset-${i}` })), NextToken: 'more-pages' };
+      return kind === 'dashboard' ? { DashboardSummaryList: [] } : { DataSetSummaries: [] };
+    },
+    async describe() { assert.fail('overflow must abort before Describe'); },
+  };
+  await assert.rejects(extractQuickSight(many, options), /EXTRACTION_ASSET_LIMIT/);
+  assert.equal(lists, 1);
+});
+test('the shared serializer is byte-identical to JSON.stringify and stops at its cap (#438)', () => {
+  const value = { z: [1, 'x\ny', null, { deep: [] }], a: {}, when: new Date('2026-01-02T03:04:05.000Z'), skip: undefined, neg: -0, big: 1e21, inf: Infinity };
+  const expected = JSON.stringify(value, null, 2);
+  assert.equal(serializePrettyCapped(value, Number.POSITIVE_INFINITY), expected);
+  assert.equal(serializePrettyCapped(value, Buffer.byteLength(expected)), expected);
+  assert.throws(() => serializePrettyCapped(value, Buffer.byteLength(expected) - 1), new RegExp(SERIALIZE_BYTE_LIMIT));
+  assert.throws(() => serializePrettyCapped({ huge: 'x'.repeat(100000) }, 64), new RegExp(SERIALIZE_BYTE_LIMIT));
+  // Array holes are `null`, never skipped (Codex review of #438).
+  for (const sparse of [[, 1], Array(2), { holes: [,] }]) assert.equal(serializePrettyCapped(sparse, Number.POSITIVE_INFINITY), JSON.stringify(sparse, null, 2));
+  // Strings longer than one slice, with a surrogate pair and a lone
+  // surrogate straddling slice boundaries, escape identically.
+  const long = 'a'.repeat(4095) + '\u{1F600}' + 'b'.repeat(5000) + '"\n\\' + 'c'.repeat(9000) + '\uD800' + 'd'.repeat(5000);
+  assert.equal(serializePrettyCapped({ long }, Number.POSITIVE_INFINITY), JSON.stringify({ long }, null, 2));
+  assert.equal(serializePrettyCapped({ [long]: 1 }, Number.POSITIVE_INFINITY), JSON.stringify({ [long]: 1 }, null, 2));
+  // Boxed BigInt throws like native JSON instead of emitting an object.
+  assert.throws(() => serializePrettyCapped({ n: Object(1n) }, Number.POSITIVE_INFINITY), TypeError);
+});
+test('rows past the proven overflow are never normalized; a selected run still reaches them (#438 review)', async () => {
+  const page = { AnalysisSummaryList: [...Array.from({ length: 1001 }, (_, i) => ({ AnalysisId: `asset-${i}` })), { AnalysisId: 'bad-row', When: new Date(NaN) }] };
+  const client = {
+    async list(kind) { return kind === 'analysis' ? page : kind === 'dashboard' ? { DashboardSummaryList: [] } : { DataSetSummaries: [] }; },
+    async describe() { assert.fail('no Describe expected'); },
+  };
+  await assert.rejects(extractQuickSight(client, options), /EXTRACTION_ASSET_LIMIT/);
+  await assert.rejects(extractQuickSight(client, { ...options, selection: [{ kind: 'analysis', id: 'asset-0' }] }), /EXTRACTION_LIST_FAILED/);
+});
 test('a single asset that alone exceeds the written limit aborts with EXTRACTION_OUTPUT_LIMIT (#403 review)', async () => {
   const table = dataset.DataSet.PhysicalTableMap.CaseSensitive_Table_ID;
   const client = {
@@ -209,6 +248,17 @@ test('local files are private, parseable, credential-free and never overwritten 
   await assert.rejects(writeExtraction('https://example.invalid/output', result), /LOCAL_PATH_REQUIRED/);
   const malicious = structuredClone(result); malicious.bundle.members[0].resource.password = 'private-secret';
   await assert.rejects(writeExtraction(join(root, 'unsafe'), malicious), /CREDENTIAL_MATERIAL_REFUSED/);
+  // The written bundle is exactly the pretty serialization the extractor
+  // measured, byte for byte (#438: one shared serializer).
+  assert.equal(await readFile(join(out, 'bundle.json'), 'utf8'), JSON.stringify(result.bundle, null, 2) + '\n');
+  // An over-limit bundle is rejected at the reader's byte limit by the
+  // capped serializer, before any output directory is created (#438).
+  // Bulk from numbers, not strings: the credential scanner's cost grows
+  // steeply (quadratically) on long strings, while numbers scan instantly
+  // and still serialize to well over the 16 MiB bundle limit.
+  const oversized = structuredClone(result); oversized.bundle.members[0].resource.bulk = Array.from({ length: 1200000 }, (_, i) => i);
+  await assert.rejects(writeExtraction(join(root, 'oversized'), oversized), /EXTRACTION_OUTPUT_LIMIT/);
+  await assert.rejects(stat(join(root, 'oversized')), /ENOENT/);
   const bad = join(root, 'bad.json'); await writeFile(bad, JSON.stringify({ ...result.manifest, credentials: 'private-secret' }));
   await assert.rejects(readPrevious(bad), /MIGRATION_MANIFEST_INVALID/);
 });
