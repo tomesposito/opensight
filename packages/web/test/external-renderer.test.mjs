@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AuthoringContext, ExternalRendererContext, RendererContext } from '../build/test/renderer.js';
@@ -142,6 +143,53 @@ test('the external adapter falls back per visual for kinds the target does not c
   assert.equal(covered.compiled.option.chart.type, 'column');
   const uncovered = renderer.compile(authorVisual('kpi'));
   assert.equal(uncovered.rendererUsed, 'echarts');
+});
+
+const fixtures = JSON.parse(await readFile(new URL('../src/fixtures.generated.json', import.meta.url), 'utf8'));
+const forecastVisual = () => {
+  const visual = structuredClone(fixtures[1].sheets[0].visuals[1]); // LineChartVisual, MONTH date dimension
+  visual.rows = Array.from({ length: 12 }, (_, i) => ({ month: `2025-${String(i + 1).padStart(2, '0')}`, revenue: 100 + 10 * i + ((i % 3) - 1) * 2 }));
+  visual.definition.LineChartVisual.ChartConfiguration.ForecastConfigurations = [{ PeriodsForward: 3, PeriodsBackward: 2, PredictionInterval: 95, Seasonality: 'NONE' }];
+  return visual;
+};
+
+test('a forecast visual delegates to ECharts with its real forecast values, not ordinary lines (#437)', () => {
+  const renderer = createExternalRenderer(library);
+  const result = renderer.compile(forecastVisual());
+  assert.equal(result.rendererUsed, 'echarts');
+  assert.equal(result.compiled.option.chart, undefined, 'the compiled option is the ECharts option, not a Highcharts one');
+  const seg = result.compiled.option.series.find(s => typeof s.id === 'string' && s.id.startsWith('forecast-seg'));
+  assert.ok(seg, 'forecast segment series present');
+  assert.equal(seg.data[12].forecastKind, 'future');
+  assert.ok(Math.abs(seg.data[12].value - 221.731) < 0.01, 'future point carries the pinned ETS forecast value');
+  assert.ok(typeof seg.data[12].lower === 'number' && typeof seg.data[12].upper === 'number', 'future point keeps its interval bounds');
+  const band = result.compiled.option.series.filter(s => typeof s.id === 'string' && s.id.startsWith('forecast-band'));
+  assert.equal(band.length, 2, 'band stays the hidden lower bound plus stacked width pair');
+});
+
+test('row selection delegates to ECharts so clicks can resolve rows (#437)', () => {
+  const renderer = createExternalRenderer(library);
+  const visual = authorVisual('bar');
+  const selectable = renderer.compile({ ...visual, selectRows: true });
+  assert.equal(selectable.rendererUsed, 'echarts');
+  assert.deepEqual(selectable.compiled.resultRow(0), { region: 'East', revenue: 12 });
+  const plain = renderer.compile(visual);
+  assert.equal(plain.rendererUsed, 'external');
+});
+
+test('render-time interaction props are never discarded by the external chart (#437)', () => {
+  const renderer = createExternalRenderer(library);
+  const covered = renderer.compile(authorVisual('bar'));
+  assert.equal(covered.rendererUsed, 'external');
+  const plain = covered.renderChart({});
+  assert.equal(plain.props.compiled, covered.compiled, 'no interaction props: the external chart renders');
+  const onResultSelect = () => {};
+  const selectable = covered.renderChart({ onResultSelect });
+  assert.notEqual(selectable.props.compiled, covered.compiled, 'a selection callback switches the render to the ECharts compile');
+  assert.equal(selectable.props.compiled.option.chart, undefined);
+  assert.equal(selectable.props.onResultSelect, onResultSelect, 'the callback reaches the chart that can fire it');
+  const interacting = covered.renderChart({ interaction: { onSelect: () => {} } });
+  assert.notEqual(interacting.props.compiled, covered.compiled, 'a cross-filter interaction switches the render to the ECharts compile');
 });
 
 test('a mixed dashboard renders fully; the authoring indicator is per visual and viewers see none', () => {

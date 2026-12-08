@@ -217,11 +217,24 @@ export function createExternalRenderer(library: ExternalChartLibrary): VisualRen
   return {
     compile(input) {
       const probe = compileVisual(input);
-      if (!highchartsCovers(probe.model.kind) || probe.model.facet) {
+      // Delegate to ECharts every configuration the external adapter cannot
+      // carry faithfully (#437): kinds and facets outside its coverage, an
+      // enabled forecast (its band and bounded points would read as ordinary
+      // lines), and row selection (the external chart discards the selection
+      // callbacks, so a selectable visual must render where clicks resolve
+      // rows). The renderChart guard below covers interaction props that
+      // only exist at render time.
+      if (!highchartsCovers(probe.model.kind) || probe.model.facet || probe.model.forecast?.enabled || input.selectRows === true) {
         return { compiled: probe, rendererUsed: 'echarts', renderChart: (props: ChartInteractionProps): ReactNode => createElement(EChartsVisual, { ...props, compiled: probe }) };
       }
       const compiled = compileHighchartsVisual(input);
-      return { compiled, rendererUsed: 'external', renderChart: (): ReactNode => createElement(ExternalVisual, { compiled, library }) };
+      return {
+        compiled,
+        rendererUsed: 'external',
+        renderChart: (props: ChartInteractionProps): ReactNode => (props.interaction || props.onResultSelect)
+          ? createElement(EChartsVisual, { ...props, compiled: probe })
+          : createElement(ExternalVisual, { compiled, library }),
+      };
     },
   };
 }

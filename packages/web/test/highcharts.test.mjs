@@ -119,6 +119,15 @@ test('uncovered kinds are refused with a not-covered CompileError', () => {
   assert.throws(() => compileHighchartsVisual(extraInput('bar100')), /not covered by the Highcharts compile target/);
 });
 
+test('a forecast-enabled line visual is refused instead of misrepresenting its band (#437)', () => {
+  const input = sample('LineChartVisual');
+  input.rows = Array.from({ length: 12 }, (_, i) => ({ month: `2025-${String(i + 1).padStart(2, '0')}`, revenue: 100 + 10 * i + ((i % 3) - 1) * 2 }));
+  body(input).ChartConfiguration.ForecastConfigurations = [{ PeriodsForward: 3, PeriodsBackward: 2, PredictionInterval: 95, Seasonality: 'NONE' }];
+  // The shared compile itself is fine — only the Highcharts translation is not covered.
+  assert.equal(compileVisual(structuredClone(input)).model.forecast.enabled, true);
+  assert.throws(() => compileHighchartsVisual(input), error => error instanceof CompileError && /forecast is not covered by the Highcharts compile target/.test(error.message));
+});
+
 test('produced options are plain JSON with no library code or functions', () => {
   for (const input of [sample('BarChartVisual'), sample('PieChartVisual'), extraInput('scatter'), extraInput('combo')]) {
     const { option } = compileHighchartsVisual(input);
