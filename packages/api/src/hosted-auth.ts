@@ -114,7 +114,17 @@ export class HostedAuth {
           ON CONFLICT (bucket) DO UPDATE SET attempts = h2_attempts.attempts + 1 RETURNING attempts`, [bucket, now]))[0]!;
         if (Number(row.attempts) > maximum) {
           allowed = false;
-          for (const prior of charged) await c.query('UPDATE h2_attempts SET attempts = attempts - 1 WHERE bucket = ?', [prior]);
+          // A refunded bucket that reaches zero is deleted in the same
+          // transaction (#433): a zero-count row carries no quota, and a
+          // bucket minted by this very attempt would otherwise linger for
+          // the whole window — under a saturated global bucket, each fresh
+          // principal would leave one behind, growing the table without
+          // bound. Deleting it also means the refunded attempt never
+          // started that bucket's window.
+          for (const prior of charged) {
+            await c.query('UPDATE h2_attempts SET attempts = attempts - 1 WHERE bucket = ?', [prior]);
+            await c.query('DELETE FROM h2_attempts WHERE bucket = ? AND attempts <= 0', [prior]);
+          }
           break;
         }
         charged.push(bucket);
