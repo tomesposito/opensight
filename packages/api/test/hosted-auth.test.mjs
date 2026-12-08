@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { authFixture, database } from './hosted-helpers.mjs';
 import { HostedAuth, activateAuthKey } from '../dist/hosted-auth.js';
+import { digest } from '../dist/auth-crypto.js';
 import { HostedProvisioning } from '../dist/hosted-provisioning.js';
 import { SqliteMetadataDatabase } from '../dist/metadata-db.js';
 import { StubMailTransport } from '../dist/mail.js';
@@ -139,7 +140,9 @@ test('H2 a global denial does not consume peer or principal quota (#410)', async
   // would still lock it out after the global window expires.
   now += 600000;
   for (let i = 0; i < 10; i++) await assert.rejects(auth.limit('late@example.test', 'late-peer'), { code: 'AUTH_RATE_LIMITED' });
-  // The global window (started at the first fill) expires; the late buckets live on.
+  // The global window (started at the first fill) expires; the refunded late
+  // attempts consumed none of the late principal's own quota (#433: a bucket
+  // refunded to zero is deleted outright, so nothing of it lingers either).
   now += 300001;
   for (let i = 0; i < 10; i++) await auth.limit('late@example.test', 'late-peer');
 });
@@ -173,6 +176,21 @@ test('H2 refunded attempts leave no zero-count bucket rows behind (#433)', async
   await assert.rejects(auth2.limit('capped@example.test', 'brand-new-peer'), { code: 'AUTH_RATE_LIMITED' });
   assert.equal((await rows2()).length, before);
   assert.equal((await rows2()).filter(row => Number(row.attempts) <= 0).length, 0);
+  // A bucket with a positive balance survives a refund intact: only the
+  // refunded charge is removed, and its original window start is kept.
+  const third = await database(t); let now3 = 1800000000000;
+  const auth3 = await HostedAuth.create(third.db, third.config, () => now3);
+  const read3 = name => third.db.transaction(async c => (await c.query('SELECT attempts, window_start FROM h2_attempts WHERE bucket = ?', [digest(name)]))[0]);
+  await auth3.limit('existing', 'existing-peer'); await auth3.limit('existing', 'existing-peer');
+  const principalBefore = await read3('principal:existing'), peerBefore = await read3('peer:existing-peer');
+  await third.db.transaction(c => c.query('UPDATE h2_attempts SET attempts = 200 WHERE bucket = ?', [digest('global')]));
+  now3 += 60000;
+  await assert.rejects(auth3.limit('existing', 'existing-peer'), { code: 'AUTH_RATE_LIMITED' });
+  const principalAfter = await read3('principal:existing'), peerAfter = await read3('peer:existing-peer');
+  assert.equal(Number(principalAfter.attempts), Number(principalBefore.attempts));
+  assert.equal(Number(principalAfter.window_start), Number(principalBefore.window_start));
+  assert.equal(Number(peerAfter.attempts), Number(peerBefore.attempts));
+  assert.equal(Number(peerAfter.window_start), Number(peerBefore.window_start));
 });
 test('H2 onboarding is idempotent, secret-free in responses, durable before delivery and resumes failed delivery', async t => {
   const { db, config } = await database(t); const mail = new StubMailTransport(); let fail = true;
