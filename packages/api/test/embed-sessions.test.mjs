@@ -73,6 +73,13 @@ test('#400/#436 shell references only the selected branding assets, served separ
   const weighted = await dispatchRuntimeRequest(server, { method: 'GET', path: `/embed/sessions/${issued.sessionId}`,
     headers: { host: new URL(f.hostedConfig.origin).host, 'accept-encoding': 'br, gzip;q=1' }, body: Buffer.alloc(0), peer: '127.0.0.1', requestTime: Date.now() }, new AbortController().signal);
   assert.equal(weighted.statusCode, 200); assert.equal(weighted.headers['content-encoding'], 'gzip');
+  // The frame renders the logo and favicon after redemption too, so the
+  // asset stays served for the redeemed session's lifetime — and a revoked
+  // session serves nothing.
+  await f.redeem(issued);
+  assert.deepEqual(await f.sessions.asset(issued.sessionId, 'favicon'), Buffer.from(f.policy.assets.get('favicon').dataUrl.split(',')[1], 'base64'));
+  await f.sessions.revoke(await f.context(), issued.sessionId);
+  await assert.rejects(f.sessions.asset(issued.sessionId, 'logo'), { code: 'EMBED_SESSION_REVOKED' });
 });
 import { EmbedSessions, activateEmbedKey } from '../dist/embed-sessions.js';
 import { SqliteMetadataDatabase } from '../dist/metadata-db.js';

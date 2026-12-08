@@ -1,17 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { adaptGatewayRequest, authorizeIngress, publicPath, viewerPeer, validateViewerRequest } from '../dist/runtime-ingress.js';
+import { serverlessDataPath } from '../dist/serverless-application.js';
 import { createRuntime } from '../dist/runtime.js';
 import { runtimeEnv, event, context } from './runtime-helpers.mjs';
 
 test('SR1 authoring and embed routing preserves authorization and trusted normalized viewer peer', () => {
-  for (const path of ['/api/api/session', '/api/api/auth/login', '/api/api/auth/login/select', '/api/api/sources', '/api/api/uploads', '/api/api/datasets/example/prep', '/api/api/embedding/sessions', '/api/embed/sessions/id/status', '/embed/sessions/id']) {
+  for (const path of ['/api/api/session', '/api/api/auth/login', '/api/api/auth/login/select', '/api/api/sources', '/api/api/uploads', '/api/api/datasets/example/prep', '/api/api/embedding/sessions', '/api/embed/sessions/id/status', '/embed/sessions/id', '/embed/sessions/id/assets/logo']) {
     const e = event(path, ['/api/api/auth/login', '/api/api/auth/login/select', '/api/api/uploads', '/api/api/embedding/sessions'].includes(path) ? 'POST' : 'GET'), input = adaptGatewayRequest(e, runtimeEnv());
     assert.equal(input.path, path.startsWith('/api/api/') ? path.slice(4) : path);
     assert.equal(input.headers.authorization, 'one'); assert.equal(input.headers.host, 'opensight.example'); assert.equal(input.peer, '192.0.2.1');
     assert.equal(input.headers['x-forwarded-for'], undefined); assert.equal(input.headers['x-opensight-ingress-secret'], undefined);
     assert.equal(authorizeIngress(e, runtimeEnv()).isAuthorized, true);
   }
+  // #436: the per-session branding asset route is admitted by both the
+  // gateway path check above and serverless data-path admission.
+  assert.equal(serverlessDataPath('/embed/sessions/id/assets/logo'), true);
+  assert.equal(serverlessDataPath('/embed/sessions/id'), true);
   for (const [value, expected] of [['[2001:0db8:0:0:0:0:0:1]:123', '2001:db8::1'], ['[::ffff:192.0.2.1]:123', '192.0.2.1'], ['[0:0:0:0:0:ffff:c000:201]:1', '192.0.2.1']]) assert.equal(viewerPeer(value), expected);
   for (const peer of [undefined, '', '192.0.2.1', '192.0.2.1:0', '192.0.2.1:65536', '[192.0.2.1]:10', '2001:db8::1:80', '[fe80::1%eth0]:80', '192.0.2.1:443,192.0.2.2:443']) assert.throws(() => viewerPeer(peer));
 });

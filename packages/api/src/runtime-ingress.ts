@@ -42,12 +42,12 @@ export function publicPath(path: unknown): string {
   let internal: string;
   if (path === '/api/access-requests' || isMcpPublicPath(path)) internal = path;
   else if (path.startsWith('/api/api/')) internal = path.slice(4);
-  else if (/^\/api\/embed\/sessions\/[A-Za-z0-9_-]+\/(redeem|status|content|question|analysis|save|app\/[A-Za-z0-9_/-]+)$/.test(path) || /^\/embed\/sessions\/[A-Za-z0-9_-]+$/.test(path)) internal = path;
+  else if (/^\/api\/embed\/sessions\/[A-Za-z0-9_-]+\/(redeem|status|content|question|analysis|save|app\/[A-Za-z0-9_/-]+)$/.test(path) || /^\/embed\/sessions\/[A-Za-z0-9_-]+(?:\/assets\/[A-Za-z0-9_-]{1,512})?$/.test(path)) internal = path;
   else throw new MetadataError('RESOURCE_NOT_FOUND', 404);
   if (path.startsWith('/api/api/embed/') || /^\/api\/namespaces\/[^/]+\/(startup|auth|embed)(?:\/|$)/.test(internal)) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
   if (/^\/api\/(?:host|api|healthz|readyz|metrics|migrate|migration|drain)(?:\/|$)/.test(internal)) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
   const unscoped = internal.replace(/^\/api\/namespaces\/[A-Za-z0-9_-]+\//, '/api/');
-  if (!/^\/embed\/sessions\/[A-Za-z0-9_-]+$/.test(unscoped)
+  if (!/^\/embed\/sessions\/[A-Za-z0-9_-]+(?:\/assets\/[A-Za-z0-9_-]{1,512})?$/.test(unscoped)
     && internal !== '/api/access-requests'
     && !isMcpPublicPath(internal)
     && !serverlessV1Methods(unscoped)

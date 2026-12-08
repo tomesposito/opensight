@@ -47,7 +47,7 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
       'Content-Security-Policy': `default-src 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors ${payload.allowedDomains.join(' ')}` });
     response.end(document); return true;
   }
-  const asset = /^\/embed\/sessions\/([A-Za-z0-9_-]{32})\/assets\/([A-Za-z0-9_-]{1,64})$/.exec(path);
+  const asset = /^\/embed\/sessions\/([A-Za-z0-9_-]{32})\/assets\/([A-Za-z0-9_-]{1,512})$/.exec(path);
   if (asset) {
     method(request, response, ['GET']);
     const bytes = await sessions.asset(asset[1]!, asset[2]!);
