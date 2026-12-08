@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writ
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { buildDocs, canonicalUrl, description, escapeHtml, manifest, renderDocs, renderMarkdown, repoRoot, rewriteLink } from './build-docs.mjs';
+import { analyticsSnippet, buildDocs, canonicalUrl, description, escapeHtml, manifest, renderDocs, renderMarkdown, repoRoot, rewriteLink } from './build-docs.mjs';
 
 test('docs headings, paragraphs and inline formatting preserve text and make unique anchors', () => {
   const result = renderMarkdown('# Hello & `world`\n\nA **bold** and *italic*\nparagraph with __strong__ and _emphasis_.\n\n## Repeat\n## Repeat\n## Repeat-1');
@@ -154,7 +154,10 @@ test('docs current sources render complete HTML5 pages and an index with all tit
     assert.match(page, /<link rel="stylesheet" href="\.\.\/docs.css">/);
     assert.match(page, /<article>[\s\S]*<\/article>/);
     assert.match(page, /<footer class="footer">/);
-    assert.ok(!/<script\b|<meta[^>]*noindex/i.test(page));
+    // The analytics snippet (issue #442) is the one script a docs page may
+    // carry; the rendered article and everything else stays script-free.
+    assert.ok(page.includes(analyticsSnippet));
+    assert.ok(!/<script\b|<meta[^>]*noindex/i.test(page.replace(analyticsSnippet, '')));
     assert.ok(index.includes(escapeHtml(doc.summary)));
     assert.ok(index.includes(`<h2><a href="/docs/${entry.slug}/">${escapeHtml(doc.title)}</a></h2>`));
     assert.ok(page.includes(`<title>${escapeHtml(entry.metaTitle ?? doc.title)} — OpenSight docs</title>`));
