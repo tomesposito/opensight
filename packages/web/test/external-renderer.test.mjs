@@ -188,8 +188,19 @@ test('render-time interaction props are never discarded by the external chart (#
   assert.notEqual(selectable.props.compiled, covered.compiled, 'a selection callback switches the render to the ECharts compile');
   assert.equal(selectable.props.compiled.option.chart, undefined);
   assert.equal(selectable.props.onResultSelect, onResultSelect, 'the callback reaches the chart that can fire it');
+  assert.deepEqual(selectable.props.compiled.resultRow(0), { region: 'East', revenue: 12 }, 'the fallback visual was compiled with selectRows, so a click can actually resolve its row');
   const interacting = covered.renderChart({ interaction: { onSelect: () => {} } });
   assert.notEqual(interacting.props.compiled, covered.compiled, 'a cross-filter interaction switches the render to the ECharts compile');
+});
+
+test('a card with an interaction reports and uses ECharts, never the external chart (#437)', () => {
+  const adapter = createExternalRenderer(library);
+  const markup = renderToStaticMarkup(createElement(RendererContext.Provider, { value: 'external' },
+    createElement(ExternalRendererContext.Provider, { value: adapter },
+      createElement(AuthoringContext.Provider, { value: true },
+        createElement(VisualCard, { visual: authorVisual('bar'), interaction: { onSelect: () => {} } })))));
+  assert.match(markup, /Renderer: ECharts/);
+  assert.doesNotMatch(markup, /Renderer: External/);
 });
 
 test('a mixed dashboard renders fully; the authoring indicator is per visual and viewers see none', () => {

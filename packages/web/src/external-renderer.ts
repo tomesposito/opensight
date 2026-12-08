@@ -228,12 +228,22 @@ export function createExternalRenderer(library: ExternalChartLibrary): VisualRen
         return { compiled: probe, rendererUsed: 'echarts', renderChart: (props: ChartInteractionProps): ReactNode => createElement(EChartsVisual, { ...props, compiled: probe }) };
       }
       const compiled = compileHighchartsVisual(input);
+      // A selection callback that only appears at render time needs a
+      // visual compiled with selectRows, or its clicks can never resolve a
+      // row (the plain probe carries no resultRow). Compile it on demand.
+      let selectable: CompiledVisual | undefined;
       return {
         compiled,
         rendererUsed: 'external',
-        renderChart: (props: ChartInteractionProps): ReactNode => (props.interaction || props.onResultSelect)
-          ? createElement(EChartsVisual, { ...props, compiled: probe })
-          : createElement(ExternalVisual, { compiled, library }),
+        renderChart: (props: ChartInteractionProps): ReactNode => {
+          if (props.onResultSelect) {
+            selectable ??= compileVisual({ ...input, selectRows: true });
+            return createElement(EChartsVisual, { ...props, compiled: selectable });
+          }
+          return props.interaction
+            ? createElement(EChartsVisual, { ...props, compiled: probe })
+            : createElement(ExternalVisual, { compiled, library });
+        },
       };
     },
   };
