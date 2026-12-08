@@ -36,17 +36,24 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
     const data = JSON.stringify(payload).replaceAll('<', '\\u003c').replaceAll('&', '\\u0026').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
     const nonce = randomBytes(24).toString('base64');
     const html = template.replace('<!--OPENSIGHT_EMBED_DATA-->', () => `<script type="application/json" id="opensight-embed-data">${data}</script>`).replaceAll('<script', `<script nonce="${nonce}"`);
-    // The complete shell exceeds the gateway's inline envelope uncompressed
-    // once the selected branding images are inlined (#400: the fixed template
-    // alone leaves ~13 KB of the runtime bridge's wire bound, less than one
-    // largest supported asset). Compress every shell when the client accepts
-    // gzip; the decoded bytes and headers are unchanged.
+    // #436: the shell no longer inlines the selected branding images (they
+    // are served separately under the session), so the uncompressed shell
+    // fits the gateway bound on its own. Gzip stays for clients that
+    // accept it; the decoded bytes and headers are unchanged.
     const compressed = acceptsGzip(request.headers['accept-encoding']);
     const document = compressed ? await promisify(gzip)(html) : html;
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       Vary: 'Accept-Encoding', ...(compressed ? { 'Content-Encoding': 'gzip' } : {}),
-      'Content-Security-Policy': `default-src 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${payload.allowedDomains.join(' ')}` });
+      'Content-Security-Policy': `default-src 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors ${payload.allowedDomains.join(' ')}` });
     response.end(document); return true;
+  }
+  const asset = /^\/embed\/sessions\/([A-Za-z0-9_-]{32})\/assets\/([A-Za-z0-9_-]{1,64})$/.exec(path);
+  if (asset) {
+    method(request, response, ['GET']);
+    const bytes = await sessions.asset(asset[1]!, asset[2]!);
+    response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': `default-src 'none'; sandbox`, 'Content-Length': bytes.length });
+    response.end(bytes); return true;
   }
   const match = /^\/api\/embed\/sessions\/([A-Za-z0-9_-]{32})\/(redeem|status|content|question|analysis|save)$/.exec(path);
   if (!match) return false;

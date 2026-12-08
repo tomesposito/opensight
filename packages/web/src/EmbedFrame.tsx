@@ -30,7 +30,12 @@ export const embedStates = {
 /** Only server-validated raster bytes belong here. No external URL or SVG fallback. */
 export function embedAsset(id: string | null, assets: Readonly<Record<string, string>>): string | undefined {
   const value = id && Object.hasOwn(assets, id) ? assets[id] : undefined;
-  return value && value.length <= 90022 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : undefined;
+  if (!value) return undefined;
+  if (value.length <= 90022 && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
+  // #436: session shells reference the selected images by their per-session
+  // URL instead of inlining them. Only that exact same-origin shape, ending
+  // in the requested asset id, is accepted — no external URL ever passes.
+  return /^\/embed\/sessions\/[A-Za-z0-9_-]{32}\/assets\/[A-Za-z0-9_-]{1,64}$/.test(value) && value.endsWith(`/assets/${id}`) ? value : undefined;
 }
 export function EmbedFrame({ state, appearance = defaultEmbedBrand, assets = {}, title, detail, children, statusTitle, statusAction, header = 'visible', viewLabel = 'Dashboard view', description = 'Dashboard snapshot · rendered with your data access permissions' }: {
   header?: SurfaceState; state: EmbedState; appearance?: EmbedBrand; assets?: Readonly<Record<string, string>>; title?: string; detail?: string; children?: ReactNode; viewLabel?: string; description?: string; statusTitle?: string; statusAction?: ReactNode;
