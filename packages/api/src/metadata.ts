@@ -86,8 +86,12 @@ export class TenantMetadata {
     this.assertContext(context);
     const transaction = async (validate?: () => Promise<void>, connection?: SqlConnection, recheck?: () => Promise<void>): Promise<T> => {
       const checkedWork = async (c: SqlConnection): Promise<T> => {
-        // Serialize admission with tenant edits and lifecycle transitions on both engines.
-        const tenants = await c.query("UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING version", [context.tenantId]);
+        // Preview and save admission can read concurrently. FOR SHARE still
+        // conflicts with the tenant update taken by edits and lifecycle changes.
+        const tenantLock = !writes && this.tenantDatabase.dialect === 'postgres'
+          ? "SELECT version FROM h1_tenants WHERE tenant_id = ? AND state = 'active' FOR SHARE"
+          : "UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING version";
+        const tenants = await c.query(tenantLock, [context.tenantId]);
         if (!tenants.length) throw new MetadataError('TENANT_UNAVAILABLE', 403);
         await validate?.();
         const rows = await c.query('SELECT "authorization", policy, configuration FROM h1_revisions WHERE tenant_id = ? AND namespace_id = ?', scopeValues(context));
