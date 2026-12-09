@@ -62,11 +62,12 @@ export function createWorkspaceStartup(fetcher: typeof fetch = fetch, view: View
         if (response.status !== 429 && !(response.status === 503 && value.errorCode === 'WORKSPACE_STARTING')) {
           throw new StartupError(value.errorCode === 'WORKSPACE_MAINTENANCE' ? 'WORKSPACE_MAINTENANCE' : 'WORKSPACE_UNAVAILABLE');
         }
-        if (attempt === 5) throw new StartupError(response.status === 429 ? 'WORKSPACE_START_RATE_LIMITED' : 'WORKSPACE_STARTUP_TIMEOUT');
+        const exhaustedCode = response.status === 429 ? 'WORKSPACE_START_RATE_LIMITED' : 'WORKSPACE_STARTUP_TIMEOUT';
+        if (attempt === 5) throw new StartupError(exhaustedCode);
         const retry = response.headers.get('retry-after') ?? '', parsed = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
         const jitter = [5000, 10000, 20000, 30000, 30000][attempt]! * (0.5 + Math.max(0, Math.min(1, random())) * 0.5);
         const delay = Math.ceil(Math.max(jitter, Number.isFinite(parsed) && parsed > 0 ? parsed : 0));
-        if (delay >= deadline - Date.now()) throw new StartupError('WORKSPACE_STARTUP_TIMEOUT');
+        if (delay >= deadline - Date.now()) throw new StartupError(exhaustedCode);
         await wait(delay);
       }
     })().finally(() => {
