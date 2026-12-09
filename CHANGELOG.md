@@ -19,6 +19,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Hosted analysis saves now confirm promptly while chart previews are loading. Concurrent previews and saves can verify the same session and read workspace metadata in parallel (#446).
+
 - A stored external-renderer choice whose license attestation no longer validates (a stale notice after renewal, or missing attribution) no longer selects the external renderer for app and embed viewers: the viewer projection now applies the same attestation validation as the admin read and falls back to ECharts until the setting is re-attested (#439).
 
 - Migration extraction now enforces its limits before doing the work they bound: an unselected run stops reading inventory at the first asset that proves the member overflow instead of retaining every page first, selection and dependency membership are set lookups rather than per-item scans, and member measurement plus the bundle writer share one byte-capped serializer that aborts at the reader's byte limit instead of allocating the whole bundle string and buffer before checking it (#438).
