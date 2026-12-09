@@ -245,9 +245,11 @@ test('sign-in and workspace selection each wake before their single-use exchange
   assert.deepEqual(calls, ['/api/api/startup', '/api/auth/login', '/api/api/startup']);
   await act(async () => selectionWake.resolve());
   assert.match(screen(ui), /Connecting to your workspace/);
+  assert.equal(ui.renderer.root.findAllByProps({ className: 'app-shell workspace-loading' }).length, 1);
   assert.equal(ui.renderer.root.findAllByType(Probe).length, 0);
   await act(async () => session.resolve());
   assert.equal(ui.renderer.root.findByType('output').props['data-access'].session.tenantId, 'one');
+  assert.match(screen(ui), /Workspace session ready/);
   await ui.focus(); await act(async () => t.mock.timers.tick(180000));
   assert.deepEqual(calls, ['/api/api/startup', '/api/auth/login', '/api/api/startup', '/api/auth/login/select', '/api/session']);
 });
@@ -308,7 +310,9 @@ for (const onDemand of [false, true]) test(`Issue #282: ${onDemand ? 'on-demand 
     assert.equal(ui.renderer.root.findAllByType(Probe).length, 0);
   };
   noGate(); assert.deepEqual(calls, onDemand ? ['wake'] : ['restore']);
+  if (onDemand) assert.match(screen(ui), /Waking your workspace/);
   await act(async () => wake.resolve()); noGate();
+  if (onDemand) assert.match(screen(ui), /Restoring your sign-in/);
   await act(async () => restore.resolve({ session, expiresAt: Date.now() + 900000 }));
   assert.equal(ui.renderer.root.findByType('output').props['data-access'].session.tenantId, 'workspace');
   assert.deepEqual(calls, onDemand ? ['wake', 'restore'] : ['restore']);

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccessProvider, demoAccess, type Session, type Access } from './access.js';
 import { ApiError, type createApiClient, type LoginInput, type LoginResult, type SignedIn } from './api-client.js';
 import { FirstRun, type StartupIssue } from './FirstRun.js';
+import { WorkspaceLoading, type WorkspaceStage } from './WorkspaceLoading.js';
 import { SignIn } from './SignIn.js';
 import { authNotice, type AuthNotice } from './auth-errors.js';
 import { StartupError } from './workspace-startup.js';
@@ -31,7 +32,6 @@ function canRestore(client: Client): boolean {
   }
 }
 
-type Stage = 'waking' | 'restoring' | 'loading-session';
 type Recovery = { action: 'restore' | 'reconnect'; error: StartupError };
 
 /** Samples are an explicit UI choice, never a credential or auth fallback. */
@@ -45,7 +45,7 @@ export function SessionGate({ client, offline, children, invitation }: { client:
   const [restoring, setRestoring] = useState(() => !offline && canRestore(client));
   const restoredClient = useRef<Client | undefined>(undefined);
   const skipRestoredCheck = useRef(false);
-  const [stage, setStage] = useState<Stage>();
+  const [stage, setStage] = useState<WorkspaceStage>();
   const [recovery, setRecovery] = useState<Recovery>();
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [checking, setChecking] = useState(!client.onDemand);
@@ -68,7 +68,7 @@ export function SessionGate({ client, offline, children, invitation }: { client:
 
   // Startup owns its 120s budget. Only once ready does the single, non-retried
   // auth/session request start its own deadline.
-  async function sessionRequest<T>(controller: AbortController, next: Stage | undefined,
+  async function sessionRequest<T>(controller: AbortController, next: WorkspaceStage | undefined,
     request: (signal: AbortSignal, onAuthenticated: () => void) => Promise<T>): Promise<T> {
     const { signal } = controller;
     authRequest.current = controller;
@@ -262,13 +262,8 @@ export function SessionGate({ client, offline, children, invitation }: { client:
     setRecovery(undefined); setStage(undefined); setDemo(true);
     if (client.onDemand) restoredClient.current = client;
   };
-  const progress = stage || restoring ? <div className="sign-in-page"><main className="sign-in-main">
-    <p className="sign-in-status" role="status">{stage === 'waking' ? 'Waking your workspace…' : client.onDemand ? 'Connecting to your workspace…' : 'Checking your workspace…'}</p>
-    <nav className="sign-in-links" aria-label="Startup options">
-      {stage === 'waking' && <button type="button" onClick={() => authRequest.current?.abort(new StartupError('WORKSPACE_CONNECT_CANCELLED'))}>Cancel</button>}
-      <button type="button" onClick={explore}>Explore sample data</button>
-    </nav>
-  </main></div> : undefined;
+  const progress = client.onDemand && (stage || restoring) ? <WorkspaceLoading stage={stage ?? 'waking'}
+    cancel={() => authRequest.current?.abort(new StartupError('WORKSPACE_CONNECT_CANCELLED'))} explore={explore} /> : undefined;
   if (offline) return <AccessProvider access={demoAccess}>{children}</AccessProvider>;
   if (demo) return <>
     <aside className="fixture-demo-banner" aria-label="Fixture demo">
@@ -277,7 +272,7 @@ export function SessionGate({ client, offline, children, invitation }: { client:
     </aside>
     <AccessProvider access={demoAccess}>{children}</AccessProvider>
   </>;
-  if (restoring || (recovery && progress)) return progress;
+  if (progress && (restoring || recovery)) return progress;
   if (recovery) return <div className="sign-in-page"><main className="sign-in-main">
     <section className="sign-in-card" aria-labelledby="connection-title">
       <h1 id="connection-title">Workspace connection</h1>
@@ -304,13 +299,15 @@ export function SessionGate({ client, offline, children, invitation }: { client:
   // While the first session check is in flight we know nothing yet — render a minimal
   // loading state in the sign-in shell so the landing page never flashes before auth.
   // The sample-data escape hatch stays available for slow checks.
-  if (!session && checking && !issue) return <div className="sign-in-page"><main className="sign-in-main">
+  if (restoring || (!session && checking && !issue)) return <div className="sign-in-page"><main className="sign-in-main">
     <p className="sign-in-status" role="status">Checking your workspace…</p>
     <nav className="sign-in-links" aria-label="Startup options"><button type="button" onClick={explore}>Explore sample data</button></nav>
   </main></div>;
   if (!session) return <FirstRun issue={issue} checking={checking} onRetry={retry} onDemo={explore} />;
   const paused = session.billingPaused === true || session.trial?.daysRemaining === 0;
   if (paused) return <div className="trial-page"><header className="trial-appbar">{session.workspaceName ?? 'OpenSight'}</header><BillingPanel session={session} client={client} paused /></div>;
-  return <AccessProvider access={{ mode: 'hosted', session, aiClient: client, ...(client.logout ? { signOut } : {}) }}>{invitation && client.acceptInvitation
+  return <AccessProvider access={{ mode: 'hosted', session, aiClient: client, ...(client.logout ? { signOut } : {}) }}>
+    {client.onDemand && <span className="sr-only" role="status">Workspace session ready.</span>}
+    {invitation && client.acceptInvitation
     ? <AcceptInvitation key={invitation.token} token={invitation.token} client={{ acceptInvitation: client.acceptInvitation }} onAccepted={invitation.onAccepted} /> : <><TrialBanner key={session.tenantId} session={session} />{children}</>}</AccessProvider>;
 }
