@@ -34,11 +34,19 @@ function rejected(result, status = 401, code = 'AUTHENTICATION_FAILED') {
   assert.equal(result.body.token, undefined); assert.equal(result.body.tenantId, undefined);
 }
 
+function assertSessionHint(result, value = '1') {
+  const [refresh, hint] = result.cookies;
+  const attributes = refresh.split('; HttpOnly; ')[1];
+  assert.ok(attributes);
+  assert.equal(hint, `opensight-session-hint=${value}; Path=/; ${attributes}`);
+}
+
 test('Issue #282: HTTP sign-in sets a private secure cookie; restore returns a fresh bearer, rotates once and preserves deadline', async t => {
   const f = await authFixture(t), request = await serving(t, f);
   const login = await signIn(f, request);
   assert.equal(login.statusCode, 200);
   assert.match(login.cookies[0], /; Path=\/api; HttpOnly; SameSite=Lax; Secure; Max-Age=900;/);
+  assertSessionHint(login);
   const refresh = login.cookie.slice(REFRESH_COOKIE.length + 1);
   assert.match(refresh, /^[A-Za-z0-9_-]{43}$/);
   assert.ok(!login.cookie.includes(login.body.token)); assert.ok(!login.text.includes(refresh));
@@ -46,10 +54,11 @@ test('Issue #282: HTTP sign-in sets a private secure cookie; restore returns a f
   const [stored] = await rows(f, 'SELECT * FROM h2_refresh_tokens');
   assert.equal(stored.token_hash, digest(refresh)); assert.ok(!JSON.stringify(stored).includes(refresh));
   f.advance(60000);
-  const restored = await request('/api/auth/restore', { cookie: login.cookie });
+  const restored = await request('/api/auth/restore', { cookie: `${login.cookie}; opensight-session-hint=1` });
   assert.equal(restored.statusCode, 200); assert.notEqual(restored.body.token, login.body.token);
   assert.notEqual(restored.cookie, login.cookie); assert.equal(restored.body.expiresAt, login.body.expiresAt);
   assert.match(restored.cookies[0], /Max-Age=840;/);
+  assertSessionHint(restored);
   assert.ok(!restored.text.includes(restored.cookie.split('=')[1])); assert.ok(!restored.cookie.includes(restored.body.token));
   assert.equal((await f.auth.verify(restored.body.token)).namespaceId, f.tenant.namespaceId);
   await assert.rejects(f.auth.verify(login.body.token), denied);
@@ -67,6 +76,7 @@ test('Issue #282: remember-me lifetime is enforced server-side, including worksp
     const result = await signIn(f, request, remember);
     assert.equal(result.statusCode, 200); assert.equal(result.body.expiresAt - f.clock(), (remember ? 36000 : 900) * 1000);
     assert.doesNotMatch(result.cookies[0], /; Secure/); assert.match(result.cookies[0], /HttpOnly; SameSite=Lax/);
+    assertSessionHint(result);
     f.advance();
   }
   const second = await f.provisioning.provision('second', { ...f.input, name: 'Second', displayName: 'Second' });
@@ -75,6 +85,7 @@ test('Issue #282: remember-me lifetime is enforced server-side, including worksp
   const challenge = await signIn(f, request, true);
   assert.equal(challenge.body.selectionRequired, true); assert.equal(challenge.cookies, undefined);
   const selected = await request('/api/auth/login/select', { body: { selectionToken: challenge.body.selectionToken, tenantId: second.tenantId, remember: true } });
+  assertSessionHint(selected);
   assert.equal(selected.statusCode, 200); assert.equal(selected.body.expiresAt - f.clock(), 36000000);
   assert.equal((await request('/api/auth/restore', { cookie: selected.cookie })).body.tenantId, second.tenantId);
   rejected(await request('/api/auth/login', { body: { email: f.email, password: f.password, code: f.code(), remember: 'true' } }), 400, 'HOSTED_REQUEST_INVALID');
@@ -82,9 +93,10 @@ test('Issue #282: remember-me lifetime is enforced server-side, including worksp
 
 test('Issue #282: missing, malformed, duplicate, unknown and tampered cookies fail closed; no alternate credential or tenant selector', async t => {
   const f = await authFixture(t), request = await serving(t, f), login = await signIn(f, request);
-  for (const cookie of [undefined, 'unrelated=1', `${REFRESH_COOKIE}=garbage`, `${REFRESH_COOKIE}=${randomBytes(32).toString('base64url')}`,
+  for (const cookie of [undefined, 'opensight-session-hint=1', 'unrelated=1', `${REFRESH_COOKIE}=garbage`, `${REFRESH_COOKIE}=${randomBytes(32).toString('base64url')}`,
     `${REFRESH_COOKIE}=%41${'a'.repeat(42)}`, `${login.cookie}; ${login.cookie}`, `${login.cookie}x`]) {
     const result = await request('/api/auth/restore', { cookie }); rejected(result); assert.match(result.cookies[0], /Max-Age=0;/);
+    assertSessionHint(result, '');
   }
   rejected(await request('/api/auth/restore', { authorization: `Bearer ${login.body.token}` }), 400, 'HOSTED_REQUEST_INVALID');
   rejected(await request('/api/auth/restore', { cookie: login.cookie, body: { tenantId: 'other-tenant' } }), 400, 'METADATA_INVALID');
@@ -112,7 +124,11 @@ for (const kind of ['expired', 'revoked', 'bearer-revoked', 'suspended', 'resume
     if (kind === 'key-rotation') await activateAuthKey(f.db, { ...f.config, keyId: 'rotated', signingKey: randomBytes(32) });
     if (kind.startsWith('foreign-')) await rows(f, `UPDATE h2_sessions SET ${kind.slice(8)} = ?`, ['foreign']);
     if (kind === 'cross-tenant-row') await rows(f, 'UPDATE h2_refresh_tokens SET tenant_id = ?', ['other']);
-    rejected(await request('/api/auth/restore', { cookie: login.cookie }), 401, kind === 'key-rotation' ? 'AUTH_KEY_REVOKED' : 'AUTHENTICATION_FAILED');
+    const result = await request('/api/auth/restore', { cookie: login.cookie });
+    // Key admission can reject the whole request before the restore handler.
+    if (kind === 'key-rotation') assert.equal(result.cookies, undefined);
+    else assertSessionHint(result, '');
+    rejected(result, 401, kind === 'key-rotation' ? 'AUTH_KEY_REVOKED' : 'AUTHENTICATION_FAILED');
   });
 }
 
@@ -132,6 +148,7 @@ for (const mode of ['cookie', 'bearer', 'expired', 'suspended']) test(`Issue #28
   if (mode === 'suspended') await rows(f, "UPDATE h1_tenants SET state = 'suspended'");
   const result = await request('/api/auth/logout', mode === 'bearer' ? { authorization: `Bearer ${login.body.token}` } : { cookie: login.cookie });
   assert.equal(result.statusCode, 200); assert.equal(result.body.loggedOut, true);
+  assertSessionHint(result, '');
   assert.match(result.cookies[0], /opensight_refresh=; Path=\/api; HttpOnly; SameSite=Lax; Secure; Max-Age=0; Expires=Thu, 01 Jan 1970/);
   assert.equal((await rows(f, 'SELECT revoked FROM h2_refresh_tokens'))[0].revoked, 1);
   rejected(await request('/api/auth/restore', { cookie: login.cookie }));
@@ -143,6 +160,7 @@ test('Issue #282: workspace switch replaces cookie binding and old refresh canno
   await f.auth.accept(f.mail.messages.at(-1).html.match(/<code>([^<]+)<\/code>/)[1], f.password, f.code(), 'local'); f.advance();
   const request = await serving(t, f), login = await f.login();
   const switched = await request('/api/auth/switch', { authorization: `Bearer ${login.token}`, body: { tenantId: second.tenantId } });
+  assertSessionHint(switched);
   assert.equal(switched.statusCode, 200); assert.equal(switched.body.expiresAt, login.expiresAt);
   await assert.rejects(f.auth.restore(login.refreshToken), denied);
   assert.equal((await request('/api/auth/restore', { cookie: switched.cookie })).body.tenantId, second.tenantId);

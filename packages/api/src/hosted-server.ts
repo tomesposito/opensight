@@ -30,7 +30,7 @@ import { PrepError } from '@opensight/bundle-parser/prep';
 import { BlazeError } from './blaze.js';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { hasCapability } from '@opensight/query-engine';
-import { readRefreshCookie, refreshCookieHeader } from './session-cookie.js';
+import { readRefreshCookie, sessionCookieHeaders } from './session-cookie.js';
 import { HostedAuth, verifiedScopeActor, type BrowserSession } from './hosted-auth.js';
 import { initializeAuth } from './auth-schema.js';
 import { equal } from './auth-crypto.js';
@@ -138,7 +138,7 @@ function rememberMe(value: unknown): boolean {
   return value === true;
 }
 function sendBrowserSession(response: ServerResponse, session: BrowserSession, origin: string, now: number): void {
-  response.setHeader('Set-Cookie', refreshCookieHeader(session.refreshToken, session.expiresAt, origin, now));
+  response.setHeader('Set-Cookie', sessionCookieHeaders(session.refreshToken, session.expiresAt, origin, now));
   send(response, 200, { token: session.token, expiresAt: session.expiresAt, tenantId: session.tenantId });
 }
 function idempotency(request: IncomingMessage): string { return identifier(request.headers['idempotency-key']); }
@@ -600,7 +600,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
             try { superseded = await options.builtinAuth.restoreSuperseded(presented); } catch { superseded = undefined; }
           }
           if (error instanceof MetadataError && error.status === 401 && superseded === false) {
-            response.setHeader('Set-Cookie', refreshCookieHeader('', 0, config.origin, clock()));
+            response.setHeader('Set-Cookie', sessionCookieHeaders('', 0, config.origin, clock()));
           }
           throw error;
         }
@@ -610,7 +610,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         if (!options.builtinAuth) throw new MetadataError('BUILTIN_AUTH_UNAVAILABLE', 503);
         method(request, response, ['POST']);
         await body(request, []);
-        response.setHeader('Set-Cookie', refreshCookieHeader('', 0, config.origin, clock()));
+        response.setHeader('Set-Cookie', sessionCookieHeaders('', 0, config.origin, clock()));
         const token = request.headers.authorization ? options.builtinAuth.bearer(request) : undefined;
         await options.builtinAuth.logoutBrowser(readRefreshCookie(request), token);
         send(response, 200, { loggedOut: true }); return;
