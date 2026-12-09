@@ -49,6 +49,32 @@ export async function startLocalStack(dataRoot) {
   stack.stop = async () => { await stack.vite?.close(); await close(stack.api); };
   await stack.start(); return stack;
 }
+export async function startSelfHostedStack() {
+  // The self-hosted deployment: the plain API server with a security registry.
+  // Sessions carry a namespace and member ID but no tenantId, which is exactly
+  // what unlocks the workspace renderer setting (#412, D-104).
+  const { createApiServer, emptySecurityState, StubMailTransport } = await import('../../../api/dist/index.js');
+  const dataRoot = await temporaryRoot();
+  const state = emptySecurityState();
+  state.users = [
+    { id: 'admin', namespaceId: 'default', name: 'Self-hosted admin', role: 'administrator' },
+    { id: 'author', namespaceId: 'default', name: 'Self-hosted author', role: 'author' },
+  ];
+  const stack = { origin, dataRoot, tokens: { admin: 'selfhosted-admin', author: 'selfhosted-author' } };
+  stack.api = await createApiServer({ dataRoot, mailTransport: new StubMailTransport(), security: { initialState: state, authenticate: request => {
+    const match = /^Bearer selfhosted-(admin|author)$/.exec(request.headers.authorization ?? '');
+    return match ? { namespaceId: 'default', userId: match[1] } : undefined;
+  } } });
+  stack.apiTransport = await listen(stack.api);
+  stack.vite = await viteServer(); stack.transport = `http://127.0.0.1:${stack.vite.httpServer.address().port}`;
+  stack.stop = async () => { await stack.vite?.close(); await close(stack.api); await rm(dataRoot, { recursive: true, force: true }); };
+  stack.request = async (path, method = 'GET', body, token = stack.tokens.admin, headers = {}) => {
+    const response = await forward(stack.apiTransport + path, method, { authorization: `Bearer ${token}`,
+      'content-type': 'application/json', 'idempotency-key': randomUUID(), ...headers }, body === undefined ? undefined : JSON.stringify(body));
+    return { status: response.status, headers: response.headers, body: JSON.parse(response.body) };
+  };
+  return stack;
+}
 export async function startHostedStack({ invitationSeconds, aiStub = false, usage = false, entitlements = {} } = {}) {
   usage ||= Object.keys(entitlements).length > 0;
   await temporaryRoot().then(p => rm(p, { recursive: true })); // Set SQLite's disk-backed TMPDIR before importing fixtures.

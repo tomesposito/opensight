@@ -67,6 +67,13 @@ await runJourney('j3-first-dashboard', 'Author', async j => {
     assert.equal(await page.locator('.change-type select').inputValue(), 'bar');
     return checkTotal();
   });
+  await j.step('renderer-indicator', page, async () => {
+    const card = page.locator('.author-card');
+    const indicator = card.locator('.renderer-indicator');
+    await indicator.waitFor();
+    assert.equal(await indicator.innerText(), 'Renderer: ECharts');
+    return 'The authoring surface names the renderer per visual: this workspace has no external renderer configured or loaded, so the bar visual honestly reports Renderer: ECharts (the D-104 fallback state). Per-visual external/ECharts mixing and the viewer-hidden rule are pinned in packages/web/test/external-renderer.test.mjs.';
+  });
   await j.step('publication-state', page, async () => {
     await button(page, 'Save draft').click(); await page.getByText('Draft saved on this device.', { exact: true }).waitFor();
     await button(page, 'PUBLISH').click();

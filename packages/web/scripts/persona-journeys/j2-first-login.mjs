@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { assert, button, enrollInBrowser, invitationFrom, launchBrowser, navigate, runJourney, signIn, startHostedStack } from './harness.mjs';
+import { assert, button, enrollInBrowser, invitationFrom, launchBrowser, navigate, runJourney, signIn, startHostedStack, startSelfHostedStack } from './harness.mjs';
 
 await runJourney('j2-first-login', 'Workspace Admin', async j => {
   const stack = await startHostedStack({ invitationSeconds: 604800 }); j.cleanup(stack.stop);
@@ -94,5 +94,46 @@ await runJourney('j2-first-login', 'Workspace Admin', async j => {
     await picker.getByRole('button', { name: /Acme Research/ }).click(); await picker.locator('.app-shell').waitFor();
     await picker.getByLabel('Account', { exact: true }).click();
     assert.equal(await picker.locator('.product-header .account-workspace').innerText(), 'Acme Research');
+  });
+  await j.step('renderer-hosted-tenant-blocked', picker, async () => {
+    await navigate(picker, 'ai-settings');
+    await picker.getByText('Renderer selection is available in self-hosted workspaces only.', { exact: true }).waitFor();
+    assert.equal(await picker.getByRole('combobox', { name: 'Renderer', exact: true }).count(), 0);
+    const blocked = await stack.request('/api/renderer/config');
+    assert.equal(blocked.status, 409); assert.equal(blocked.body.errorCode, 'RENDERER_SELF_HOSTED_ONLY');
+    return 'A hosted tenant admin sees the self-hosted-only notice with no renderer control, and the API itself refuses with 409 RENDERER_SELF_HOSTED_ONLY.';
+  });
+  const selfHosted = await startSelfHostedStack(); j.cleanup(selfHosted.stop);
+  const selfPage = await browser.page(selfHosted, selfHosted.tokens.admin);
+  await j.step('renderer-setting-self-hosted', selfPage, async () => {
+    await selfPage.goto(selfHosted.origin); await selfPage.locator('.app-shell').waitFor();
+    await navigate(selfPage, 'ai-settings');
+    const section = selfPage.locator('section[aria-labelledby="renderer-settings-title"]');
+    await section.getByRole('heading', { name: 'Chart renderer', exact: true }).waitFor();
+    const select = section.getByRole('combobox', { name: 'Renderer', exact: true });
+    await select.waitFor(); assert.equal(await select.inputValue(), 'echarts');
+    const save = button(section, 'Save renderer');
+    await select.selectOption('external');
+    assert.equal(await save.isDisabled(), true, 'External choice cannot be saved before the licence acknowledgement');
+    await section.getByRole('checkbox').check();
+    assert.equal(await save.isEnabled(), true);
+    await save.click();
+    await section.getByRole('status').filter({ hasText: 'Renderer preference saved.' }).waitFor();
+    const attested = section.locator('p').filter({ hasText: /^Attested by admin on / });
+    await attested.waitFor();
+    const saved = await selfHosted.request('/api/renderer/config');
+    assert.equal(saved.status, 200); assert.equal(saved.body.revision, 1);
+    assert.equal(saved.body.config.renderer, 'external');
+    assert.equal(saved.body.config.attestation.attestedBy, 'admin');
+    assert.ok(Number.isFinite(Date.parse(saved.body.config.attestation.attestedAt)), 'Attestation carries a timestamp');
+    assert.match(await attested.innerText(), new RegExp(`^Attested by admin on ${saved.body.config.attestation.attestedAt.replace(/[.*+?^${'{}'}()|[\]\\]/g, '\\$&')}`));
+    const history = await selfHosted.request('/api/v1/workspace/action-history');
+    assert.equal(history.status, 200);
+    const entries = history.body.items.filter(item => item.action === 'renderer.license.attested');
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].actor, 'admin'); assert.equal(entries[0].createdAt, saved.body.config.attestation.attestedAt);
+    assert.equal(entries[0].detail.renderer, 'external'); assert.equal(entries[0].detail.revision, 1);
+    assert.match(entries[0].detail.notice, /OEM/);
+    return 'Self-hosted admin picked the external renderer under Admin → AI provider settings → Chart renderer; saving required the licence acknowledgement, and the choice, saving member ID (admin) and acknowledgement time are recorded in the workspace action history.';
   });
 });
