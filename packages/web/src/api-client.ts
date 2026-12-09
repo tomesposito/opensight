@@ -169,6 +169,15 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     }
     return response;
   }
+  async function fetchRenderRead(url: string, options: RequestInit): Promise<Response> {
+    if (options.signal) {
+      // A replaced render can cancel its reads before they use a server slot.
+      const expected = generation;
+      await Promise.resolve();
+      currentSession(expected, options.signal);
+    }
+    return authenticatedFetch(url, options);
+  }
   async function authResponse(response: Response, enrollment = false): Promise<Record<string, unknown>> {
     const value: unknown = await response.json().catch(() => undefined);
     const body = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -489,7 +498,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   }
   async function getDatasetRefreshStatus(id: string, signal?: AbortSignal): Promise<DatasetRefreshStatus> {
     if (!/^[A-Za-z0-9_-]{1,512}$/.test(id)) throw new ApiError('Invalid dataset ID.');
-    const response = await authenticatedFetch(`${base}/api/datasets/${encodeURIComponent(id)}/refresh-status`, { signal, headers: { Accept: 'application/json' } });
+    const response = await fetchRenderRead(`${base}/api/datasets/${encodeURIComponent(id)}/refresh-status`, { signal, headers: { Accept: 'application/json' } });
     let raw: unknown;
     try { raw = await response.json(); }
     catch { throw new ApiError(`Refresh status returned invalid JSON (HTTP ${response.status}).`, response.status); }
@@ -513,7 +522,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   async function runQuery(route: string, query: QueryRequest | undefined, signal?: AbortSignal, payload: unknown = query): Promise<QueryResponse> {
     const sessionGeneration = generation;
     const attemptQuery = async () => {
-      const response = await authenticatedFetch(`${base}${route}`, {
+      const response = await fetchRenderRead(`${base}${route}`, {
         method: 'POST', signal, headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: controlBody(payload),
       });
       let raw: unknown;

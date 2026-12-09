@@ -116,8 +116,7 @@ export class HostedData {
     return result;
   }
   async admit(context: TenantContext, id: string, path: DataPath, dataset?: DatasetSecurity): Promise<Admission> {
-    const revisions = await this.sources.metadata.revisions(context);
-    await this.sources.capability(context, path === 'ai' ? 'ai' : path === 'prep' ? 'build' : 'view');
+    const { users, groups, revisions } = await this.sources.metadata.sourcePrincipals(context, path === 'ai' ? 'ai' : path === 'prep' ? 'build' : 'view');
     const session = claimedAppSession(context);
     if (session && !dataset) sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
     const source = await this.sources.get(context, id), b = source.binding;
@@ -125,10 +124,7 @@ export class HostedData {
     const tenantPredicate: RowPredicate | undefined = endpoint?.tenantColumn ? { column: endpoint.tenantColumn, operator: 'eq', value: context.tenantId } : undefined;
     const protectedData = source.policy.rowLevel || !!source.policy.protectedColumns?.length || !!tenantPredicate;
     if (path === 'prep' && protectedData) sourceError('PREP_SECURITY_REJECTED', 403);
-    const users = await this.sources.metadata.list(context, 'user'), groups = await this.sources.metadata.list(context, 'group');
-    let security: SecurityContext = { namespaceId: context.namespaceId, userId: context.userId,
-      users: users.map(u => ({ id: u.id, namespaceId: context.namespaceId })),
-      groups: groups.map(g => ({ id: g.id, namespaceId: context.namespaceId, userIds: g.body.userIds as string[] })),
+    let security: SecurityContext = { namespaceId: context.namespaceId, userId: context.userId, users, groups,
       policy: { ...source.policy, namespaceId: context.namespaceId, dataSetArn: `urn:opensight:source:${source.id}` } };
     const columns = boundColumns(b.columns);
     if (dataset) security = datasetSecurity(security, columns, { ...dataset, grant: session ?? dataset.grant });
@@ -142,8 +138,8 @@ export class HostedData {
     return admission;
   }
   async finish(context: TenantContext, admissions: readonly Admission[], expected?: Revisions): Promise<void> {
-    for (const a of admissions) await this.sources.metadata.assertRevisions(context, a.revisions);
-    if (expected) await this.sources.metadata.assertRevisions(context, expected);
+    const stamp = expected ?? admissions[0]?.revisions;
+    if (stamp) await this.sources.metadata.assertRevisions(context, stamp, admissions.map(a => a.revisions));
     for (const a of admissions) this.sources.active(a.source, context);
     await this.cache?.verify?.();
     await this.publicationChecks.get(context)?.();
@@ -158,8 +154,7 @@ export class HostedData {
   }
   private streamer(a: Admission): typeof streamSourcePostgres { return a.source.binding.connectorId === 'redshift-manual' ? this.redshift : a.source.binding.connectorId === 'postgresql' ? this.postgres : this.mysql; }
   async discover(context: TenantContext, path: 'discovery' | 'ai' = 'discovery') {
-    const revisions = await this.sources.metadata.revisions(context);
-    await this.sources.capability(context, path === 'ai' ? 'ai' : 'view');
+    const revisions = await this.sources.capability(context, path === 'ai' ? 'ai' : 'view');
     const results = [];
     for (const r of await this.sources.metadata.list(context, 'source')) {
       if (r.ownerId !== context.userId) continue;

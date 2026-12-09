@@ -94,6 +94,17 @@ test('H1 live Postgres: restricted role, forced RLS, pooled reset, composite con
   assert.equal(results.find(r => r.status === 'rejected').reason.code, 'METADATA_CONFLICT');
   assert.equal((await repo.get(a, { kind: 'dataset', id: 'same' })).version, 2);
   assert.equal((await repo.revisions(a)).configuration, 3);
+  await t.test('hosted save admission can read alongside a chart preview while tenant edits stay exclusive (#446)', async () => {
+    const stamp = await concurrent.revisions(context);
+    // Probe the locks while the preview's real metadata transaction is open.
+    // NOWAIT distinguishes a conflicting lock from a slow test machine.
+    await repo.assetTransaction(a, false, async () => {
+      const activeTenant = 'SELECT version FROM h1_tenants WHERE tenant_id = $1';
+      await adminPool.query(`${activeTenant} FOR SHARE NOWAIT`, [a.tenantId]);
+      await concurrent.assertRevisions(context, stamp);
+      await assert.rejects(adminPool.query(`${activeTenant} FOR NO KEY UPDATE NOWAIT`, [a.tenantId]), { code: '55P03' });
+    });
+  });
   await t.test('asset transactions preserve definitions, links, revisions and folder guards under RLS', async () => {
     await repo.put(await login(repo, 'one'), { kind: 'folder', id: 'assets-folder' }, { name: 'Assets' });
     await repo.put(await login(repo, 'one'), { kind: 'analysis', id: 'asset-source' }, { folderId: null, datasets: [], definition: { AnalysisId: 'asset-source', Name: 'Source', Definition: { DataSetIdentifierDeclarations: [], Opaque: { Preserve: true } } } });

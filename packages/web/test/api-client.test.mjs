@@ -173,3 +173,22 @@ test('an abort during the queue-wait backoff rejects without another query (#325
   await assert.rejects(pending, error => error === controller.signal.reason);
   assert.equal(calls, 1);
 });
+
+test('a superseded render cancels its hosted queries and refresh read before dispatch (#446)', async () => {
+  const calls = [];
+  const client = createApiClient('/', async url => {
+    calls.push(url);
+    return Response.json({ columns: [], rows: [] });
+  });
+  const controller = new AbortController();
+  const preview = client.queryDataset('orders', queryRequest, controller.signal);
+  const refresh = client.getDatasetRefreshStatus('orders', controller.signal);
+  const tile = client.queryDashboardVisual('daily', 1, 'bar', {}, controller.signal);
+  controller.abort();
+  await assert.rejects(preview, error => error === controller.signal.reason);
+  await assert.rejects(refresh, error => error === controller.signal.reason);
+  await assert.rejects(tile, error => error === controller.signal.reason);
+  assert.deepEqual(calls, []);
+  await client.queryDashboardVisual('daily', 1, 'bar', {}, new AbortController().signal);
+  assert.deepEqual(calls, ['/api/v1/dashboards/daily/versions/1/visuals/bar/query']);
+});

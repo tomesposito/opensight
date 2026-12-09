@@ -38,9 +38,8 @@ export class HostedPrep {
     return { resource, materialization: r.body.materialization === undefined ? undefined : storedMaterialization(r.body.materialization), version: r.version, execution: r.body.execution === undefined ? directSettings : executionSettings(r.body.execution) };
   }
   private async graph(context: TenantContext, id: string, pipeline: PrepPipeline, recipeOwner?: string, validate = true): Promise<Graph> {
-    const revisions = await this.data.sources.metadata.revisions(context);
     const reader = recipeOwner !== undefined;
-    await this.data.sources.capability(context, reader ? 'view' : 'build');
+    const revisions = await this.data.sources.capability(context, reader ? 'view' : 'build');
     const datasets: PrepDataset[] = [], leaves: Admission[] = [], done = new Set<string>(), active = new Set<string>(), modes = new Map<string, { version: number; execution: ExecutionSettings }>();
     let steps = 0;
     const visit = async (key: string, p: PrepPipeline, depth: number) => {

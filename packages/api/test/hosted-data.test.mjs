@@ -7,6 +7,21 @@ const protectedPolicy = { rowLevel: true, rowRules: [{ id: 'east', principals: [
 const query = { dimensions: [], measures: [{ fieldId: 'total', columnName: 'amount', aggregation: 'SUM' }], filters: [] };
 const pipe = input => ({ version: 1, input, steps: [] });
 
+test('hosted previews and saves bound metadata transactions for source admission and publication (#446)', async t => {
+  const f = await sourceFixture(t), context = await f.login();
+  const data = new HostedData(f.sources, undefined, f.budgets), source = await f.sources.upload(context, upload());
+  const transactions = t.mock.method(f.db, 'transaction');
+  const admitted = await data.admit(context, source.id, 'prep');
+  // One scoped principal snapshot, one adapter-specific source lookup and
+  // one final revision check, independent of the number of principals.
+  assert.ok(transactions.mock.callCount() <= 3, `source admission used ${transactions.mock.callCount()} transactions`);
+  transactions.mock.resetCalls();
+  await data.finish(context, [admitted, admitted], admitted.revisions);
+  assert.equal(transactions.mock.callCount(), 1);
+  const stale = { ...admitted, revisions: { ...admitted.revisions, policy: admitted.revisions.policy - 1 } };
+  await assert.rejects(data.finish(context, [admitted, stale], admitted.revisions), { code: 'METADATA_REVISED' });
+});
+
 test('H3 discovery, preview, output, query and AI use the same RLS/CLS on uploads and Blaze', async t => {
   const f = await sourceFixture(t), a = await f.login(), data = new HostedData(f.sources, undefined, f.budgets), u = await f.sources.upload(a, upload(protectedPolicy));
   for (const path of ['discovery', 'ai']) assert.deepEqual((await data.schema(a, u.id, path)).columns.map(c => c.name), ['region', 'amount']);
