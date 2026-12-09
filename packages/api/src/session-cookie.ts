@@ -4,8 +4,13 @@ import { MetadataError } from './metadata-db.js';
 export const REFRESH_COOKIE = 'opensight_refresh';
 // /api covers both direct /api/auth and proxy-mounted /api/api/auth routes.
 // No Domain attribute: credentials belong to the exact hosted origin.
-export function refreshCookieHeader(token: string, expiresAt: number, origin: string, now: number): string {
-  return `${REFRESH_COOKIE}=${token}; Path=/api; HttpOnly; SameSite=Lax${new URL(origin).protocol === 'https:' ? '; Secure' : ''}; Max-Age=${Math.max(0, Math.floor((expiresAt - now) / 1000))}; Expires=${new Date(expiresAt).toUTCString()}`;
+export function sessionCookieHeaders(token: string, expiresAt: number, origin: string, now: number): string[] {
+  const attributes = `SameSite=Lax${new URL(origin).protocol === 'https:' ? '; Secure' : ''}; Max-Age=${Math.max(0, Math.floor((expiresAt - now) / 1000))}; Expires=${new Date(expiresAt).toUTCString()}`;
+  return [
+    `${REFRESH_COOKIE}=${token}; Path=/api; HttpOnly; ${attributes}`,
+    // The sign-in page can see this hint at / without access to the credential.
+    `opensight-session-hint=${token ? '1' : ''}; Path=/; ${attributes}`,
+  ];
 }
 
 export function readRefreshCookie(request: IncomingMessage): string | undefined {

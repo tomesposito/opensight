@@ -211,7 +211,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     if (new Set(workspaces.map(w => w.tenantId)).size !== workspaces.length) throw invalid();
     return { kind: 'selection', email: body.email, workspaces, selectionToken: body.selectionToken, selectionExpiresAt: body.selectionExpiresAt };
   }
-  async function establishSession(body: Record<string, unknown>, remember: boolean, signal: AbortSignal | undefined, current: number, started: number): Promise<SignedIn> {
+  async function establishSession(body: Record<string, unknown>, remember: boolean, signal: AbortSignal | undefined, current: number, started: number, onAuthenticated?: () => void): Promise<SignedIn> {
     if (current !== generation || signal?.aborted) throw new ApiError('Sign-in cancelled.', undefined, 'AUTH_REQUEST_SUPERSEDED');
     if (typeof body.token !== 'string' || !/^[A-Za-z0-9_.-]{1,1017}$/.test(body.token) ||
         typeof body.expiresAt !== 'number' || !Number.isSafeInteger(body.expiresAt) || body.expiresAt <= Date.now() || (typeof body.tenantId !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(body.tenantId))) {
@@ -220,13 +220,14 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     const expectedTenant = body.tenantId;
     const expiresAt = Math.min(body.expiresAt, started + (remember ? MAX_SESSION_MS : SHORT_SESSION_MS));
     credential = { token: body.token, expiresAt };
+    onAuthenticated?.();
     const session = await getSession(signal);
     if (current !== generation || signal?.aborted) throw new ApiError('Sign-in cancelled.', undefined, 'AUTH_REQUEST_SUPERSEDED');
     if (session.tenantId !== expectedTenant) throw new ApiError('Invalid authentication response.', undefined, 'AUTH_RESPONSE_INVALID');
     if (expiresAt <= Date.now()) throw new ApiError('Your session has expired.', 401, 'SESSION_EXPIRED');
     return { session, expiresAt };
   }
-  async function login(input: LoginInput, remember: boolean, signal?: AbortSignal): Promise<LoginResult> {
+  async function login(input: LoginInput, remember: boolean, signal?: AbortSignal, onAuthenticated?: () => void): Promise<LoginResult> {
     clearSession();
     const current = generation, started = Date.now();
     try {
@@ -241,13 +242,13 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
         if (current !== generation || signal?.aborted) throw new ApiError('Sign-in cancelled.', undefined, 'AUTH_REQUEST_SUPERSEDED');
         return workspaceSelection(body);
       }
-      return await establishSession(body, remember, signal, current, started);
+      return await establishSession(body, remember, signal, current, started, onAuthenticated);
     } catch (error) {
       if (current === generation) clearSession();
       throw error;
     }
   }
-  async function selectWorkspace(selectionToken: string, tenantId: string, remember: boolean, signal?: AbortSignal): Promise<SignedIn> {
+  async function selectWorkspace(selectionToken: string, tenantId: string, remember: boolean, signal?: AbortSignal, onAuthenticated?: () => void): Promise<SignedIn> {
     clearSession();
     const current = generation, started = Date.now();
     try {
@@ -258,13 +259,13 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
         body: JSON.stringify({ selectionToken, tenantId, remember }),
       }));
       if (body.tenantId !== tenantId) throw new ApiError('Invalid authentication response.', undefined, 'AUTH_RESPONSE_INVALID');
-      return await establishSession(body, remember, signal, current, started);
+      return await establishSession(body, remember, signal, current, started, onAuthenticated);
     } catch (error) {
       if (current === generation) clearSession();
       throw error;
     }
   }
-  async function restoreSession(signal?: AbortSignal): Promise<SignedIn> {
+  async function restoreSession(signal?: AbortSignal, onAuthenticated?: () => void): Promise<SignedIn> {
     clearSession();
     const current = generation, started = Date.now();
     try {
@@ -274,7 +275,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
       }));
       // The server preserves the original remember-me deadline; no browser
       // storage flag is needed to recover it after a page reload.
-      return await establishSession(body, true, signal, current, started);
+      return await establishSession(body, true, signal, current, started, onAuthenticated);
     } catch (error) {
       if (current === generation) clearSession();
       throw error;

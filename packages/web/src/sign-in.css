@@ -51,3 +51,16 @@
 @media (max-width: 400px) { .sign-in-card { padding: 28px; } .sign-in-main { padding-top: 24px; } .hosted-account span { min-width: 0; max-width: 100px; } }
 
 .enrollment-qr { display: block; max-width: 100%; height: auto; margin: 16px auto; }
+
+.workspace-loading .product-navigation { padding: 26px 20px; }
+.workspace-loading .product-navigation .skeleton-rows { gap: 22px; }
+.workspace-loading .product-navigation .skeleton-row { max-width: 108px; }
+.workspace-loading h1 { margin: 0 0 20px; font-size: 22px; }
+.workspace-loading-content { display: grid; gap: 20px; }
+.workspace-loading-banner { height: 128px; border-radius: 6px; }
+.workspace-loading-content .skeleton-row-head { width: 32%; margin-bottom: 6px; }
+.workspace-loading-content .skeleton-row { width: 76%; }
+.workspace-loading-content .skeleton-row:last-child { width: 58%; }
+.workspace-loading nav { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.workspace-loading nav button { padding: 6px 12px; background: #fff; color: #1b2740; border: 1px solid #c3cfe0; border-radius: 4px; }
+.workspace-loading nav button:hover { background: #eef3fd; }

@@ -26,9 +26,22 @@ test('startup stops after six attempts and honors a plain gateway Retry-After re
   for (const delay of [7000, 7000, 10000, 15000, 15000]) { t.mock.timers.tick(delay - 1); await settle(); const before = calls; t.mock.timers.tick(1); await settle(); assert.equal(calls, before + 1); }
   await failure; assert.equal(calls, 6);
 });
-test('startup rejects never-ready, oversized Retry-After, malformed success and unknown failures without replay', async t => {
+test('startup preserves the failure reason when Retry-After exhausts the wake budget', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 });
-  for (const response of [new Response('{"state":"ready","extra":true}'), new Response('broken'), new Response('{}', { status: 500 }), new Response('{"errorCode":"WORKSPACE_MAINTENANCE"}', { status: 503 }), new Response('', { status: 429, headers: { 'Retry-After': '120' } })]) {
+  for (const [status, errorCode] of [[429, 'WORKSPACE_START_RATE_LIMITED'], [503, 'WORKSPACE_STARTUP_TIMEOUT']]) {
+    let calls = 0;
+    const startup = createWorkspaceStartup(async () => {
+      calls++;
+      return new Response(status === 429 ? 'rate limited' : '{"errorCode":"WORKSPACE_STARTING"}', { status, headers: { 'Retry-After': '120' } });
+    }, browser());
+    await assert.rejects(startup.connect(), { errorCode });
+    t.mock.timers.tick(120000);
+    assert.equal(calls, 1);
+  }
+});
+test('startup rejects never-ready, malformed success and unknown failures without replay', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 });
+  for (const response of [new Response('{"state":"ready","extra":true}'), new Response('broken'), new Response('{}', { status: 500 }), new Response('{"errorCode":"WORKSPACE_MAINTENANCE"}', { status: 503 })]) {
     let calls = 0; const startup = createWorkspaceStartup(async () => { calls++; return response; }, browser());
     await assert.rejects(startup.connect()); assert.equal(calls, 1);
   }
@@ -53,4 +66,17 @@ test('hidden page aborts requests and retry waits; no resume request occurs', as
     if (hung) assert.equal(signal.aborted, true);
     view.document.visibilityState = 'visible'; view.document.dispatchEvent(new Event('visibilitychange')); t.mock.timers.tick(180000); await settle(); assert.equal(calls, 1);
   }
+});
+
+test('caller cancellation during backoff stops all requests until an explicit fresh wake', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 });
+  const controller = new AbortController(), calls = [];
+  const startup = createWorkspaceStartup(async (_url, options) => {
+    calls.push(options); return calls.length === 1 ? starting() : ready();
+  }, browser());
+  const stopped = assert.rejects(startup.connect(controller.signal), { errorCode: 'WORKSPACE_CONNECT_CANCELLED' });
+  await settle(); controller.abort(); await stopped;
+  t.mock.timers.tick(120000); await settle(); assert.equal(calls.length, 1);
+  await startup.connect(); assert.equal(calls.length, 2);
+  assert.ok(calls.every(call => call.credentials === 'omit' && call.body === '{}'));
 });
