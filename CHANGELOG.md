@@ -11,6 +11,10 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ## [Unreleased]
 
+### Changed
+
+- The getopensight.org homepage and QuickSight alternatives page now open with the same identity statement — what OpenSight is, where it lives, its Apache-2.0 terms, and which other products named OpenSight it is not — and the homepage's "Speaks QuickSight" section and the migration guide now carry one round-trip statement that says exactly what survives a bundle round-trip and that AWS QuickSight re-import of an edited bundle is untested and not claimed (#448).
+
 ### Added
 
 - The getopensight.org marketing site now carries a privacy-first PostHog pageview tag on every sitemap page (home, pricing, legal, alternatives, versus and docs pages): pageviews only, no autocapture, no person profiles, memory-only persistence and no session recording, with event properties filtered to the page URL and the referrer's origin. The /demo/ app shell is not tagged (#442).

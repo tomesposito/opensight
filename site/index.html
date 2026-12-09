@@ -116,6 +116,7 @@
         <p class="lede">Connect data, prepare datasets, build analyses and
         dashboards, and ask questions in natural language — self-hosted, with
         no AWS required.</p>
+        <p>OpenSight is the open-source business intelligence platform at getopensight.org. It is a self-hosted alternative to Amazon QuickSight: it reads and writes QuickSight analysis and dashboard definitions, runs on your own machine with no AWS account required, and is licensed Apache-2.0. The software is free. You pay only if you want it hosted and supported for you. OpenSight is not the FlySight geospatial suite, not the OpenSight robotics software for FIRST teams, not the OpenSight consultancy at opensight.co.uk, and not the opensight.dev tracking tool.</p>
         <div class="hero-ctas">
           <a class="btn btn-primary btn-lg" href="demo/">Try the live demo</a>
           <a class="btn btn-outline btn-lg" href="#request-access">Request hosted access</a>
@@ -186,13 +187,8 @@
       <div>
         <p class="eyebrow">Supporting proof point</p>
         <h2>Speaks QuickSight</h2>
-        <p class="section-sub" style="margin-left:0">OpenSight is built for
-        QuickSight capability parity and bidirectional asset compatibility:
-        import and export analysis bundles, and work with tenancy, identity,
-        and embedding API shapes that match what QuickSight teams already
-        know.</p>
+        <p class="section-sub" style="margin-left:0">OpenSight reads and writes QuickSight analysis and dashboard definitions. A bundle imported into OpenSight and exported again without edits comes back structurally identical: every visual, property, and layout survives. When you edit a bundle, OpenSight patches only what you changed and adds one extension, opensightRoundTrip, that keeps a copy of the original resource inside the bundle so nothing is lost. OpenSight does not claim that AWS QuickSight accepts an edited bundle back on re-import. That last step is untested, and we say so rather than imply it.</p>
         <ul class="checklist">
-          <li>Analysis bundle import / export round-trips</li>
           <li>Matching embed and identity API shapes</li>
           <li>Namespace-scoped assets with explicit sharing</li>
         </ul>

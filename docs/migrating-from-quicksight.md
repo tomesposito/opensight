@@ -8,6 +8,8 @@ In Author mode, choose Import .qs or bundle JSON, or drop the file on the import
 
 ## Step 2: What comes across
 
+OpenSight reads and writes QuickSight analysis and dashboard definitions. A bundle imported into OpenSight and exported again without edits comes back structurally identical: every visual, property, and layout survives. When you edit a bundle, OpenSight patches only what you changed and adds one extension, opensightRoundTrip, that keeps a copy of the original resource inside the bundle so nothing is lost. OpenSight does not claim that AWS QuickSight accepts an edited bundle back on re-import. That last step is untested, and we say so rather than imply it.
+
 Every sheet becomes a tab. Bar, line, pie, KPI, table and pivot visuals project into the editor with their dimension and measure columns in place, and the visual type selector works on imported visuals. Calculated fields and parameters show in the Data panel; compatible parameters and a narrow set of simple filters are live and editable.
 
 Export is File, Download .qs. An untouched import exports back with structural JSON equality: unknown properties, original casing inside opaque JSON, member order and layouts all survive. Editing patches only the part you changed.
