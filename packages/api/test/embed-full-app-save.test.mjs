@@ -33,7 +33,7 @@ test('full-app PostgreSQL guard keeps session tables on the operator connection 
     assert.equal(context.tenantId, f.tenant.tenantId);
     const restricted = c => ({ query: async (sql, values) => {
       assert.doesNotMatch(sql, /h[256]_/); if (/^(INSERT|UPDATE).*h1_resources/.test(sql)) writes++;
-      return c.query(sql, values);
+      return c.query(sql.replace(/ FOR SHARE$/, ''), values);
     } });
     if (held) { guards++; return work(restricted(held)); }
     return f.db.transaction(c => work(restricted(c)));
