@@ -71,6 +71,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 - On-demand workspaces now open directly to sign-in. Submitting the form wakes the workspace, and returning users with a session hint wake and restore automatically. A loading shell shows progress and offers recovery if the workspace cannot be reached (#444).
 
+- The MCP server's Model Context Protocol SDK is updated from 1.32.1 to 1.32.2, picking up explicit-undefined Transport optional properties and registration after connect() when the capability was declared (#418).
 - The MCP server's JSON Schema validator (@cfworker/json-schema, a development dependency of the MCP SDK tooling) is updated from 4.1.1 to 4.1.7, picking up embedded-schema anchor scoping and format-conformance fixes (#416).
 - The migration extractor's QuickSight SDK client is updated from 3.1169.0 to 3.1182.0, picking up the current QuickSight API endpoint definitions (#415).
 - Governed-metric discovery and the metric list now read only the records a page needs: dataset headers for the listing, and schema/calculations for the requested page alone, instead of loading and cloning the whole workspace catalog (analyses, dashboards, metric histories, other owners' sources) before slicing the page (#390).
