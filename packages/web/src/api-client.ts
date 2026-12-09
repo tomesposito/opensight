@@ -513,8 +513,15 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   async function runQuery(route: string, query: QueryRequest | undefined, signal?: AbortSignal, payload: unknown = query): Promise<QueryResponse> {
     const sessionGeneration = generation;
     const attemptQuery = async () => {
+      const body = controlBody(payload);
+      if (signal) {
+        // Let a visual that was replaced during this render cancel before its
+        // query consumes a server slot alongside a save or the next visual.
+        await Promise.resolve();
+        currentSession(sessionGeneration, signal);
+      }
       const response = await authenticatedFetch(`${base}${route}`, {
-        method: 'POST', signal, headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: controlBody(payload),
+        method: 'POST', signal, headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body,
       });
       let raw: unknown;
       try { raw = await response.json(); }
