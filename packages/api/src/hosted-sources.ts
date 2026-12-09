@@ -1,7 +1,7 @@
 import { PREP_JOIN_SAMPLE_LIMIT } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
 import { randomUUID } from 'node:crypto';
-import { hasCapability, isRole, parseUpload, readS3Upload, listS3Objects, type UploadColumn, type UploadRequest } from '@opensight/query-engine';
+import { parseUpload, readS3Upload, listS3Objects, type UploadColumn, type UploadRequest } from '@opensight/query-engine';
 import { TenantMetadata, type TenantContext } from './metadata.js';
 import { object, identifier, type MetadataResource } from './metadata-resources.js';
 import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets.js';
@@ -22,9 +22,8 @@ export class HostedSources {
     protected readonly artifacts?: SourceArtifactReader, private readonly s3: HostedS3Settings = hostedS3Settings()) {
     this.endpoints = structuredClone(endpoints);
   }
-  async capability(context: TenantContext, capability: 'build' | 'view' | 'ai'): Promise<void> {
-    const user = await this.metadata.get(context, { kind: 'user', id: context.userId });
-    if (capability === 'view' ? !isRole(user.body.role) : !hasCapability(user.body.role, capability)) sourceError('SOURCE_ACCESS_DENIED', 403);
+  capability(context: TenantContext, capability: 'build' | 'view' | 'ai') {
+    return this.metadata.sourceCapability(context, capability);
   }
   key(context: TenantContext, kind: 'source' | 'secret', id: string) { return { kind, id: identifier(id), ownerId: context.userId }; }
   endpoint(id: string, connectorId?: string): SourceEndpoint {

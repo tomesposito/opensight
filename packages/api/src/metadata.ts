@@ -6,7 +6,7 @@ import { AssetCatalog, assetKey, type MetricDiscoveryItem, type MetricDiscoveryP
 import { MetricCatalog, guardMetricView, metricDataset, metricDiscoveryError, metricRecord, metricView } from './metric-model.js';
 import { changeDashboard, changeDashboardGrants, describeDashboard, dashboardVersion, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
 import type { AssetGrant } from './organization.js';
-import { hasCapability, type MetricDataset, type MetricResolution, type PublishedMetric } from '@opensight/query-engine';
+import { hasCapability, isRole, type MetricDataset, type MetricResolution, type PublishedMetric, type SecurityContext } from '@opensight/query-engine';
 import { MetadataError, missing, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
 import { identifier, insertLinks, insertResource, object, resourceKey, resourceKinds, resourceLinks, type MetadataKind, type MetadataResource, type ResourceKey, type Scope } from './metadata-resources.js';
 import type { JsonObject } from './mapping.js';
@@ -17,6 +17,10 @@ import type { RetryCommit } from './retry-store.js';
 
 export interface TenantContext extends Scope { readonly userId: string; readonly authorizationRevision: number; readonly delegated?: boolean }
 export interface Revisions { authorization: number; policy: number; configuration: number }
+type SourceCapability = 'build' | 'view' | 'ai';
+function requireSourceCapability(user: JsonObject, capability: SourceCapability): void {
+  if (capability === 'view' ? !isRole(user.role) : !hasCapability(user.role, capability)) throw new MetadataError('SOURCE_ACCESS_DENIED', 403);
+}
 export type MetadataEdit = { key: ResourceKey; expectedVersion: number; body: JsonObject | null };
 export type MetadataWriteGuard = <T>(write: (validate: () => Promise<void>, connection?: SqlConnection, recheck?: () => Promise<void>) => Promise<T>) => Promise<T>;
 const predicates = 'tenant_id = ? AND namespace_id = ? AND kind = ? AND owner_id = ? AND resource_id = ?';
@@ -223,9 +227,32 @@ export class TenantMetadata {
     });
   }
   async revisions(context: TenantContext): Promise<Revisions> { return this.checked(context, async (_c, revisions) => revisions); }
-  async assertRevisions(context: TenantContext, expected: Revisions): Promise<void> {
+  async sourceCapability(context: TenantContext, capability: SourceCapability): Promise<Revisions> {
+    return this.checked(context, async (_c, revisions, user) => {
+      requireSourceCapability(user, capability);
+      return revisions;
+    });
+  }
+  /** Read the role, revisions and RLS principals under one tenant lock. Source
+   * lookup remains on the caller's owner- or embed-scoped adapter. */
+  async sourcePrincipals(context: TenantContext, capability: SourceCapability) {
+    return this.checked(context, async (c, revisions, user) => {
+      requireSourceCapability(user, capability);
+      const rows = await c.query(`SELECT kind, resource_id, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?
+        AND kind IN ('user','group') AND owner_id IN ('',?) ORDER BY resource_id, owner_id`, [...scopeValues(context), context.userId]);
+      const users: SecurityContext['users'] = [], groups: SecurityContext['groups'] = [];
+      for (const row of rows) {
+        const principal = { id: String(row.resource_id), namespaceId: context.namespaceId };
+        if (row.kind === 'user') users.push(principal);
+        else groups.push({ ...principal, userIds: (JSON.parse(String(row.body)) as JsonObject).userIds as string[] });
+      }
+      return { users, groups, revisions };
+    });
+  }
+  async assertRevisions(context: TenantContext, expected: Revisions, additional: readonly Revisions[] = []): Promise<void> {
     await this.checked(context, async (_c, current) => {
-      if (current.authorization !== expected.authorization || current.policy !== expected.policy || current.configuration !== expected.configuration) throw new MetadataError('METADATA_REVISED', 403);
+      const matches = (s: Revisions) => current.authorization === s.authorization && current.policy === s.policy && current.configuration === s.configuration;
+      if (!matches(expected) || !additional.every(matches)) throw new MetadataError('METADATA_REVISED', 403);
     });
   }
   async put(context: TenantContext, key: ResourceKey, body: JsonObject, expectedVersion = 0): Promise<void> {
