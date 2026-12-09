@@ -69,6 +69,20 @@ test('H2 live Postgres: private credentials, concurrent onboarding/MFA/switch, c
   const repository = new TenantMetadata(new PostgresMetadataDatabase(tenantPool, true), db);
   const context = await repository.authenticate(session.token, token => auth.verify(token));
   assert.equal((await repository.get(context, { kind: 'user', id: context.userId })).body.role, 'administrator');
+  await t.test('save and preview can verify a bearer concurrently while revocation stays exclusive (#446)', async t => {
+    const transact = db.transaction.bind(db);
+    t.mock.method(db, 'transaction', work => transact(async connection => {
+      const result = await work(connection);
+      // Before verification commits, probe from another connection. This
+      // fixture has one active key, tenant and session.
+      for (const table of ['h2_keys', 'h1_tenants', 'h2_sessions']) {
+        await adminPool.query(`SELECT 1 FROM ${table} FOR SHARE NOWAIT`);
+        await assert.rejects(adminPool.query(`SELECT 1 FROM ${table} FOR NO KEY UPDATE NOWAIT`), { code: '55P03' });
+      }
+      return result;
+    }));
+    assert.equal((await auth.verify(session.token)).userId, context.userId);
+  });
   const switches = await Promise.allSettled([auth, second].map(a => a.switchTenant(session.token, tenant.tenantId)));
   assert.equal(switches.filter(r => r.status === 'fulfilled').length, 1);
   assert.equal(switches.find(r => r.status === 'rejected').reason.code, 'AUTHENTICATION_FAILED');

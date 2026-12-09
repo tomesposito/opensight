@@ -90,8 +90,10 @@ export class HostedAuth {
     });
     return auth;
   }
-  private async key(c: SqlConnection): Promise<void> {
-    const key = (await c.query('UPDATE h2_keys SET active = active WHERE key_id = ? AND active = 1 RETURNING *', [this.config.keyId]))[0];
+  private async key(c: SqlConnection, shared = false): Promise<void> {
+    const sql = shared ? 'SELECT * FROM h2_keys WHERE key_id = ? AND active = 1 FOR SHARE'
+      : 'UPDATE h2_keys SET active = active WHERE key_id = ? AND active = 1 RETURNING *';
+    const key = (await c.query(sql, [this.config.keyId]))[0];
     if (!key || Number(key.active) !== 1 || !equal(String(key.fingerprint), digest(this.config.signingKey))) throw new MetadataError('AUTH_KEY_REVOKED', 401);
   }
   /** Reserve attempts before expensive crypto; durable buckets survive restarts and serialize nodes. */
@@ -133,9 +135,11 @@ export class HostedAuth {
     });
     if (!allowed) throw new MetadataError('AUTH_RATE_LIMITED', 429);
   }
-  private async membership(c: SqlConnection, subject: string, tenantId: string, invited = false): Promise<SqlRow> {
+  private async membership(c: SqlConnection, subject: string, tenantId: string, { invited, shared }: { invited?: boolean; shared?: boolean } = {}): Promise<SqlRow> {
     // Same lock order as H1 admission: tenant first. A committed suspension wins subsequent admission.
-    const lock = await c.query("UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING version", [tenantId]);
+    const sql = shared ? "SELECT version FROM h1_tenants WHERE tenant_id = ? AND state = 'active' FOR SHARE"
+      : "UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING version";
+    const lock = await c.query(sql, [tenantId]);
     if (!lock.length) denied();
     const row = (await c.query(`${membershipSelect} WHERE m.subject = ? AND m.tenant_id = ?`, [subject, tenantId]))[0];
     if (!row || row.state !== 'active' || row.status !== 'active' && !(invited && row.status === 'invited')) denied();
@@ -144,7 +148,7 @@ export class HostedAuth {
   private async invitation(c: SqlConnection, token: string): Promise<SqlRow> {
     const row = (await c.query('SELECT * FROM h2_invitations WHERE token_hash = ?', [digest(token)]))[0];
     if (!row || Number(row.expires_at) <= this.clock() || !equal(String(row.token_hash), digest(token))) denied();
-    await this.membership(c, String(row.subject), String(row.tenant_id), true);
+    await this.membership(c, String(row.subject), String(row.tenant_id), { invited: true });
     // The lookup above can precede a concurrent revocation's tenant lock. Read
     // again while holding that lock so enrollment/acceptance cannot use stale state.
     const current = (await c.query('SELECT * FROM h2_invitations WHERE token_hash = ?', [digest(token)]))[0];
@@ -228,7 +232,7 @@ export class HostedAuth {
       if (Number(current.accepted)) throw new MetadataError('INVITATION_USED', 409);
       if (Number(current.expires_at) === 0) throw new MetadataError('INVITATION_REVOKED', 409);
       if (Number(current.expires_at) <= this.clock()) throw new MetadataError('INVITATION_EXPIRED', 409);
-      const invited = await this.membership(c, String(source.subject), String(current.tenant_id), true);
+      const invited = await this.membership(c, String(source.subject), String(current.tenant_id), { invited: true });
       const changed = await c.query("UPDATE h2_memberships SET status = 'active', version = version + 1 WHERE subject = ? AND tenant_id = ? AND status = 'invited' RETURNING namespace_id", [String(source.subject), String(current.tenant_id)]);
       if (!changed.length) throw new MetadataError('INVITATION_USED', 409);
       await c.query('UPDATE h2_invitations SET accepted = 1 WHERE invitation_id = ?', [String(current.invitation_id)]);
@@ -381,17 +385,22 @@ export class HostedAuth {
     const row = (await c.query('SELECT family_id, session_id FROM h2_refresh_tokens WHERE session_id = ?', [sessionId]))[0];
     return row ? this.familyOf(row) : undefined;
   }
-  private async session(c: SqlConnection, token: string): Promise<{ session: SqlRow; membership: SqlRow }> {
+  private async session(c: SqlConnection, token: string, readOnly = false): Promise<{ session: SqlRow; membership: SqlRow }> {
     const parts = token.split('.');
     if (parts.length !== 4 || parts[0] !== 'h2' || parts[1] !== this.config.keyId || !/^[A-Za-z0-9_-]{43}$/.test(parts[2]!) || !equal(parts[3]!, this.signature(parts.slice(0, 3).join('.')))) denied();
-    await this.key(c);
+    // Concurrent previews and saves verify the same bearer. Shared locks
+    // fence key rotation, suspension and logout in the usual lock order.
+    const shared = readOnly && this.database.dialect === 'postgres';
+    await this.key(c, shared);
     const session = (await c.query('SELECT * FROM h2_sessions WHERE session_id = ?', [digest(parts[2]!)]))[0];
-    return this.admitSession(c, session);
+    return this.admitSession(c, session, shared);
   }
-  private async admitSession(c: SqlConnection, session: SqlRow | undefined): Promise<{ session: SqlRow; membership: SqlRow }> {
+  private async admitSession(c: SqlConnection, session: SqlRow | undefined, shared = false): Promise<{ session: SqlRow; membership: SqlRow }> {
     if (!session || Number(session.revoked) || Number(session.expires_at) <= this.clock() || session.issuer !== this.config.issuer || session.audience !== this.config.audience || session.origin !== this.config.origin || session.key_id !== this.config.keyId) denied();
-    const membership = await this.membership(c, String(session.subject), String(session.tenant_id));
-    const admitted = await c.query('UPDATE h2_sessions SET revoked = revoked WHERE session_id = ? AND revoked = 0 RETURNING session_id', [String(session.session_id)]);
+    const membership = await this.membership(c, String(session.subject), String(session.tenant_id), { shared });
+    const sql = shared ? 'SELECT session_id FROM h2_sessions WHERE session_id = ? AND revoked = 0 FOR SHARE'
+      : 'UPDATE h2_sessions SET revoked = revoked WHERE session_id = ? AND revoked = 0 RETURNING session_id';
+    const admitted = await c.query(sql, [String(session.session_id)]);
     if (!admitted.length) denied();
     // Configuration revisions fence content freshness independently of H2 credentials.
     // Keep the issue-time value stored, but ordinary content edits must not end sessions.
@@ -504,7 +513,7 @@ export class HostedAuth {
   }
   async verify(token: string): Promise<Identity> {
     return this.database.transaction(async c => {
-      const { session } = await this.session(c, token);
+      const { session } = await this.session(c, token, true);
       return { namespaceId: String(session.namespace_id), userId: String(session.user_id) };
     });
   }
@@ -516,7 +525,7 @@ export class HostedAuth {
       return { kind: 'author', id: access.id, expiresAt: access.expiresAt };
     }
     return this.database.transaction(async c => {
-      const { session } = await this.session(c, this.bearer(request));
+      const { session } = await this.session(c, this.bearer(request), true);
       return { kind: 'author', id: String(session.session_id), expiresAt: Number(session.expires_at) };
     });
   }
