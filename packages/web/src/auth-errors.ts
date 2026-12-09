@@ -1,5 +1,7 @@
 import { ApiError } from './api-client.js';
 
+import { StartupError } from './workspace-startup.js';
+
 export interface AuthNotice { message: string; code?: string; kind?: 'info' }
 const messages: Readonly<Record<string, string>> = {
   AUTHENTICATION_FAILED: 'Invalid email or password. Check your sign-in details and authenticator code. If you still cannot sign in, contact your administrator.',
@@ -21,6 +23,7 @@ const messages: Readonly<Record<string, string>> = {
   AUTH_REQUEST_SUPERSEDED: 'Sign-in was cancelled. Please try again.',
 };
 export function authNotice(error: unknown): AuthNotice {
+  if (error instanceof StartupError) return { code: error.errorCode, message: error.message };
   if (error instanceof ApiError) {
     const code = error.errorCode;
     return { message: code && messages[code] || (error.status === 401 || error.status === 403

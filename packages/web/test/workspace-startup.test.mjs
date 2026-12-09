@@ -54,3 +54,16 @@ test('hidden page aborts requests and retry waits; no resume request occurs', as
     view.document.visibilityState = 'visible'; view.document.dispatchEvent(new Event('visibilitychange')); t.mock.timers.tick(180000); await settle(); assert.equal(calls, 1);
   }
 });
+
+test('caller cancellation during backoff stops all requests until an explicit fresh wake', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 });
+  const controller = new AbortController(), calls = [];
+  const startup = createWorkspaceStartup(async (_url, options) => {
+    calls.push(options); return calls.length === 1 ? starting() : ready();
+  }, browser());
+  const stopped = assert.rejects(startup.connect(controller.signal), { errorCode: 'WORKSPACE_CONNECT_CANCELLED' });
+  await settle(); controller.abort(); await stopped;
+  t.mock.timers.tick(120000); await settle(); assert.equal(calls.length, 1);
+  await startup.connect(); assert.equal(calls.length, 2);
+  assert.ok(calls.every(call => call.credentials === 'omit' && call.body === '{}'));
+});

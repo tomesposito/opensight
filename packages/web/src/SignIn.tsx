@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { StartupError } from './workspace-startup.js';
 import { BrandMark } from './BrandMark.js';
 import { isWorkspaceSelection, type LoginInput, type LoginResult, type WorkspaceSelection } from './api-client.js';
 import { authNotice, type AuthNotice } from './auth-errors.js';
 
-export function SignIn({ onSignIn, onSelectWorkspace, notice, onRetry, onDemo, initialCredentials, onCredentialsConsumed }: {
+export function SignIn({ onSignIn, onSelectWorkspace, progress, notice, onRetry, onDemo, initialCredentials, onCredentialsConsumed }: {
   onSignIn(input: LoginInput, remember: boolean): Promise<LoginResult | void>;
   onSelectWorkspace(selectionToken: string, tenantId: string, remember: boolean): Promise<void>;
-  notice?: AuthNotice; onRetry(): void; onDemo(): void;
+  progress?: ReactNode; notice?: AuthNotice; onRetry?(): void; onDemo(): void;
   initialCredentials?: Pick<LoginInput, 'email' | 'password'>; onCredentialsConsumed?(): void;
 }) {
   const [step, setStep] = useState<'credentials' | 'totp' | 'picker'>('credentials');
@@ -37,7 +38,7 @@ export function SignIn({ onSignIn, onSelectWorkspace, notice, onRetry, onDemo, i
       if (result && isWorkspaceSelection(result)) { setPassword(''); setCode(''); setChallenge(result); setStep('picker'); }
       else { setPassword(''); setCode(''); }
     } catch (failure: unknown) {
-      if (active.current) { setCode(''); setError(authNotice(failure)); }
+      if (active.current) { if (!(failure instanceof StartupError)) setCode(''); setError(authNotice(failure)); }
     } finally { submitting.current = false; if (active.current) setBusy(false); }
   };
   const choose = async (tenantId: string) => {
@@ -49,9 +50,13 @@ export function SignIn({ onSignIn, onSelectWorkspace, notice, onRetry, onDemo, i
     } catch (failure: unknown) {
       // A failed or expired selection is not retried in place: the challenge
       // is single-use, so the user starts over with the error shown.
-      if (active.current) backWithError(failure);
+      if (active.current) {
+        if (failure instanceof StartupError) setError(authNotice(failure));
+        else backWithError(failure);
+      }
     } finally { submitting.current = false; if (active.current) setBusy(false); }
   };
+  if (progress) return progress;
   const message = error ?? (step === 'credentials' ? notice : undefined);
   const title = step === 'credentials' ? 'Sign in' : step === 'totp' ? 'Verify your identity' : 'Choose your workspace';
   return <div className="sign-in-page">
@@ -86,12 +91,12 @@ export function SignIn({ onSignIn, onSelectWorkspace, notice, onRetry, onDemo, i
             {freshCodeRequired && <p className="sign-in-help">Wait for a fresh code after the one used to confirm setup. Each code can be used only once.</p>}
             <label className="sign-in-field" htmlFor="signin-code">Authenticator code<input ref={codeField} id="signin-code" className="sign-in-code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} disabled={busy} onChange={event => setCode(event.target.value)} /></label>
           </>}
-          <button className="sign-in-primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : step === 'credentials' ? 'Continue' : 'Sign in'}</button>
+          <button className="sign-in-primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : step === 'credentials' ? 'Continue' : error?.code?.startsWith('WORKSPACE_') ? 'Retry sign-in' : 'Sign in'}</button>
           {step === 'totp' && <button className="sign-in-secondary" type="button" disabled={busy} onClick={back}>Back to sign in</button>}
         </form>}
         <p className="sign-in-assistance">Need an invitation, a password reset or help with a locked account? Contact your administrator.</p>
       </section>
-      <nav className="sign-in-links" aria-label="Sign-in help"><button type="button" disabled={busy} onClick={onRetry}>Retry connection</button><button type="button" disabled={busy} onClick={onDemo}>Explore sample data</button></nav>
+      <nav className="sign-in-links" aria-label="Sign-in help">{onRetry && <button type="button" disabled={busy} onClick={onRetry}>Retry connection</button>}<button type="button" disabled={busy} onClick={onDemo}>Explore sample data</button></nav>
     </main>
     <footer className="sign-in-footer">OpenSight · Open-source business intelligence</footer>
   </div>;

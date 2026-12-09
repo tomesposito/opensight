@@ -4,6 +4,7 @@ import { act, createElement, StrictMode } from 'react';
 import { create } from 'react-test-renderer';
 import { SessionGate, SESSION_TIMEOUT_MS } from '../build/test/SessionGate.js';
 import { SignIn } from '../build/test/SignIn.js';
+import { StartupError } from '../build/test/workspace-startup.js';
 import { FirstRun } from '../build/test/FirstRun.js';
 import { Application } from '../build/test/Application.js';
 import { AppNavigation } from '../build/test/AppNavigation.js';
@@ -19,7 +20,7 @@ const missing = () => { throw new ApiError('private details', 503, 'SECURITY_NOT
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 function Probe() { return createElement('output', { 'data-access': useAccess() }, 'Existing application'); }
 
-async function mount(t, element) {
+async function mount(t, element, cookie = '') {
   const oldWindow = globalThis.window, oldAct = globalThis.IS_REACT_ACT_ENVIRONMENT;
   const events = new EventTarget();
   const storage = new Map();
@@ -27,6 +28,7 @@ async function mount(t, element) {
     setTimeout: (...args) => setTimeout(...args), clearTimeout: id => clearTimeout(id),
     setInterval: (...args) => setInterval(...args), clearInterval: id => clearInterval(id),
     addEventListener: (...args) => events.addEventListener(...args), removeEventListener: (...args) => events.removeEventListener(...args),
+    document: Object.assign(new EventTarget(), { cookie, visibilityState: 'visible' }),
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
   };
@@ -194,24 +196,102 @@ test('local capability transport validates explicit mode and respects abort', as
   }
 });
 
-test('on-demand gate makes zero mount/idle/focus calls and reconnects only explicitly', async t => {
+const hint = 'other=1; opensight-session-hint=1; theme=light';
+const button = (ui, text) => ui.renderer.root.findAllByType('button').find(node => node.children.includes(text));
+const screen = ui => JSON.stringify(ui.renderer.toJSON());
+const signedIn = () => ({ session: registered, expiresAt: Date.now() + 900000 });
+
+for (const cookie of ['', 'other=opensight-session-hint=1; opensight-session-hint=10', 'old-opensight-session-hint=1']) {
+  test(`anonymous on-demand mount, focus, idle and sample navigation make zero API requests (${cookie || 'no cookie'})`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const calls = [];
+    const client = createApiClient('/', async url => { calls.push(url); return new Response(null, { status: 401 }); }, { onDemand: true });
+    const ui = await mount(t, createElement(StrictMode, null, gate(client)), cookie);
+    assert.ok(signin(ui)); assert.equal(button(ui, 'Connect'), undefined);
+    await ui.focus(); await act(async () => t.mock.timers.tick(180000));
+    await act(async () => button(ui, 'Explore sample data').props.onClick());
+    assert.equal(ui.renderer.root.findByType('output').props['data-access'].mode, 'demo');
+    await act(async () => button(ui, 'Return to setup').props.onClick());
+    assert.ok(signin(ui)); assert.deepEqual(calls, []);
+  });
+}
+
+test('sign-in and workspace selection each wake before their single-use exchange', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  let reads = 0, connects = 0, event;
-  const client = { onDemand: true, connect: async () => { connects++; }, getSession: async () => { reads++; return registered; }, subscribeAvailability: listener => { event = listener; return () => { event = undefined; }; } };
+  const calls = [], wake = deferred(), selectionWake = deferred(), session = deferred();
+  const challenge = { selectionRequired: true, email: 'member@example.test', selectionToken: 'x'.repeat(43),
+    selectionExpiresAt: Date.now() + 300000, workspaces: ['one', 'two'].map(tenantId => ({ tenantId, name: tenantId, slug: null })) };
+  const client = createApiClient('/', async url => {
+    calls.push(url);
+    if (url.endsWith('/startup')) { await (calls.length === 1 ? wake : selectionWake).promise; return Response.json({ state: 'ready' }); }
+    if (url.endsWith('/login')) return Response.json(challenge);
+    if (url.endsWith('/select')) return Response.json({ tenantId: 'one', token: 'synthetic', expiresAt: Date.now() + 900000 });
+    await session.promise; return Response.json({ ...registered, tenantId: 'one' });
+  }, { onDemand: true });
   const ui = await mount(t, gate(client));
-  const connect = () => ui.renderer.root.findAllByType('button').find(b => b.children.includes('Connect')).props.onClick();
-  assert.equal(reads, 0); await ui.focus(); await act(async () => t.mock.timers.tick(180000)); assert.equal(reads, 0);
-  await act(async () => connect()); assert.equal(connects, 1); assert.equal(reads, 1); assert.equal(ui.renderer.root.findAllByType(Probe).length, 1);
-  await ui.focus(); await act(async () => t.mock.timers.tick(180000)); assert.equal(reads, 1);
-  await act(async () => event({ kind: 'connection-required', errorCode: 'WORKSPACE_STARTING' })); assert.equal(ui.renderer.root.findAllByType(Probe).length, 0); assert.equal(connects, 1);
-  await act(async () => connect()); assert.equal(reads, 2); assert.equal(connects, 2);
-  await act(async () => event({ kind: 'authentication-required', errorCode: 'AUTHORIZATION_REVISED' })); assert.equal(ui.renderer.root.findAllByType(Probe).length, 0); assert.equal(signin(ui).props.onSignIn instanceof Function, true);
+  const submit = () => ui.renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+  await act(async () => submit());
+  assert.deepEqual(calls, []);
+  await act(async () => ui.renderer.root.findByProps({ id: 'signin-code' }).props.onChange({ target: { value: '123456' } }));
+  let pending;
+  await act(async () => { pending = submit(); });
+  assert.match(screen(ui), /Waking your workspace/);
+  assert.deepEqual(calls, ['/api/api/startup']);
+  // A cold wake can take longer than the separate 10s credential deadline.
+  await act(async () => t.mock.timers.tick(SESSION_TIMEOUT_MS + 1));
+  await act(async () => { wake.resolve(); await pending; });
+  assert.match(screen(ui), /Choose your workspace/);
+  await act(async () => ui.renderer.root.findByProps({ 'aria-label': 'Workspaces' }).findAllByType('button')[0].props.onClick());
+  assert.deepEqual(calls, ['/api/api/startup', '/api/auth/login', '/api/api/startup']);
+  await act(async () => selectionWake.resolve());
+  assert.match(screen(ui), /Connecting to your workspace/);
+  assert.equal(ui.renderer.root.findAllByType(Probe).length, 0);
+  await act(async () => session.resolve());
+  assert.equal(ui.renderer.root.findByType('output').props['data-access'].session.tenantId, 'one');
+  await ui.focus(); await act(async () => t.mock.timers.tick(180000));
+  assert.deepEqual(calls, ['/api/api/startup', '/api/auth/login', '/api/api/startup', '/api/auth/login/select', '/api/session']);
 });
-test('on-demand unmount cancels startup and late success cannot perform a session read', async t => {
-  let signal, reads = 0; const waiting = deferred();
-  const ui = await mount(t, gate({ onDemand: true, connect: value => { signal = value; return waiting.promise; }, getSession: async () => { reads++; return registered; } }));
-  await act(async () => ui.renderer.root.findAllByType('button').find(b => b.children.includes('Connect')).props.onClick());
-  await act(async () => ui.renderer.unmount()); assert.equal(signal.aborted, true); await act(async () => waiting.resolve()); assert.equal(reads, 0);
+
+test('sign-in wake failure shows the named error and retries only on submit', async t => {
+  let attempts = 0, logins = 0;
+  const ui = await mount(t, gate({ onDemand: true, async connect() { if (++attempts === 1) throw new StartupError('WORKSPACE_START_RATE_LIMITED'); },
+    async login() { logins++; return signedIn(); }, getSession() { assert.fail('redundant session check'); } }));
+  const submit = () => act(async () => ui.renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await submit();
+  await act(async () => ui.renderer.root.findByProps({ id: 'signin-code' }).props.onChange({ target: { value: '123456' } }));
+  await submit();
+  assert.match(screen(ui), /WORKSPACE_START_RATE_LIMITED/);
+  assert.equal(button(ui, 'Retry sign-in').props.disabled, false);
+  assert.equal(logins, 0);
+  await submit();
+  assert.equal(logins, 1); assert.equal(attempts, 2); assert.equal(ui.renderer.root.findAllByType(Probe).length, 1);
+});
+
+for (const action of ['Cancel', 'Explore sample data', 'unmount']) {
+  test(`${action} during sign-in wake prevents any late credential exchange`, async t => {
+    let signal, logins = 0; const wake = deferred();
+    const ui = await mount(t, gate({ onDemand: true, connect(s) { signal = s; return wake.promise; },
+      login() { logins++; return signedIn(); }, getSession() { assert.fail('anonymous session check'); } }));
+    let failed;
+    await act(async () => { failed = assert.rejects(signin(ui).props.onSignIn({}, false), { errorCode: 'WORKSPACE_CONNECT_CANCELLED' }); });
+    await act(async () => action === 'unmount' ? ui.renderer.unmount() : button(ui, action).props.onClick());
+    assert.equal(signal.aborted, true);
+    await act(async () => { wake.resolve(); await failed; }); assert.equal(logins, 0);
+    if (action === 'Explore sample data') assert.equal(ui.renderer.root.findByType('output').props['data-access'].mode, 'demo');
+  });
+}
+
+test('foreground outage hides the app until explicit reconnect and revocation returns to sign-in', async t => {
+  const calls = []; let notify;
+  const ui = await mount(t, gate({ onDemand: true, connect: async () => { calls.push('wake'); }, restoreSession: async () => signedIn(),
+    getSession: async () => { calls.push('session'); return registered; }, subscribeAvailability(fn) { notify = fn; return () => {}; } }), hint);
+  await act(async () => notify({ kind: 'connection-required', errorCode: 'WORKSPACE_STARTING' }));
+  assert.equal(ui.renderer.root.findAllByType(Probe).length, 0);
+  await ui.focus(); assert.deepEqual(calls, ['wake']);
+  await act(async () => button(ui, 'Retry connection').props.onClick());
+  assert.deepEqual(calls, ['wake', 'wake', 'session']); assert.equal(ui.renderer.root.findAllByType(Probe).length, 1);
+  await act(async () => notify({ kind: 'authentication-required', errorCode: 'AUTHORIZATION_REVISED' }));
+  assert.ok(signin(ui)); assert.match(screen(ui), /AUTHORIZATION_REVISED/);
 });
 
 for (const onDemand of [false, true]) test(`Issue #282: ${onDemand ? 'on-demand wake then' : 'direct'} restore completes before any access gate`, async t => {
@@ -220,7 +300,7 @@ for (const onDemand of [false, true]) test(`Issue #282: ${onDemand ? 'on-demand 
   const client = { onDemand, connect: async () => { calls.push('wake'); await wake.promise; },
     restoreSession: async () => { calls.push('restore'); return restore.promise; },
     getSession: async () => { calls.push('session'); return session; } };
-  const ui = await mount(t, gate(client));
+  const ui = await mount(t, createElement(StrictMode, null, gate(client)), onDemand ? hint : undefined);
   const noGate = () => {
     assert.equal(ui.renderer.root.findAllByType(SignIn).length, 0);
     assert.equal(ui.renderer.root.findAllByType(FirstRun).length, 0);
@@ -234,16 +314,16 @@ for (const onDemand of [false, true]) test(`Issue #282: ${onDemand ? 'on-demand 
   assert.deepEqual(calls, onDemand ? ['wake', 'restore'] : ['restore']);
 });
 
-test('Issue #282: missing cookie preserves Connect then sign-in; on-demand idle/focus does not restore again', async t => {
-  t.mock.timers.enable({apis:['setTimeout','setInterval']});
-  const calls=[];
-  const ui = await mount(t, gate({ onDemand:true, connect:async()=>{calls.push('wake');}, restoreSession:async()=>{calls.push('restore');throw new ApiError('Missing',401,'AUTHENTICATION_FAILED');},
-    getSession:async()=>{calls.push('session');throw new ApiError('Missing',401,'AUTHENTICATION_FAILED');} }));
-  assert.deepEqual(calls,['wake','restore']); assert.match(JSON.stringify(ui.renderer.toJSON()),/Connect to OpenSight/);
-  assert.equal(ui.renderer.root.findAllByType(SignIn).length,0);
-  await act(async()=>ui.renderer.root.findAllByType('button').find(b=>b.children.includes('Connect')).props.onClick());
-  assert.equal(ui.renderer.root.findAllByType(SignIn).length,1); assert.deepEqual(calls,['wake','restore','wake','session']);
-  await ui.focus(); await act(async()=>t.mock.timers.tick(180000)); assert.deepEqual(calls,['wake','restore','wake','session']);
+test('returning user can retry a failed wake, and an invalid restore falls back to sign-in once', async t => {
+  const calls = [];
+  const ui = await mount(t, gate({ onDemand: true, async connect() {
+    calls.push('wake'); if (calls.length === 1) throw new TypeError('private transport details');
+  }, async restoreSession() { calls.push('restore'); throw new ApiError('Invalid', 401, 'AUTHENTICATION_FAILED'); },
+    getSession() { assert.fail('no speculative session check'); } }), hint);
+  assert.match(screen(ui), /could not be reached/); assert.doesNotMatch(screen(ui), /private transport details/);
+  assert.deepEqual(calls, ['wake']);
+  await act(async () => button(ui, 'Retry connection').props.onClick());
+  assert.ok(signin(ui)); await ui.focus(); assert.deepEqual(calls, ['wake', 'wake', 'restore']);
 });
 
 test('Issue #282: direct restore failure retains existing sign-in and local-setup probes', async t => {
@@ -262,12 +342,12 @@ test('Issue #282: unmount or sample-data navigation cancels restore and ignores 
   assert.equal(ui.renderer.root.findByType('output').props['data-access'].mode,'demo'); assert.ok(clears>0);
 });
 
-test('Issue #282: restore timeout returns to Connect without allowing late success', async t => {
+test('Issue #282: restore timeout returns to sign-in without allowing late success', async t => {
   t.mock.timers.enable({apis:['setTimeout','setInterval']});
   let signal;
-  const ui=await mount(t,gate({onDemand:true,connect:async()=>{},restoreSession:s=>{signal=s;return new Promise((_,reject)=>s.addEventListener('abort',()=>reject(new Error('aborted'))));},getSession(){assert.fail('wait for Connect');}}));
+  const ui=await mount(t,gate({onDemand:true,connect:async()=>{},restoreSession:s=>{signal=s;return new Promise((_,reject)=>s.addEventListener('abort',()=>reject(new Error('aborted'))));},getSession(){assert.fail('no automatic replay');}}),hint);
   await act(async()=>t.mock.timers.tick(SESSION_TIMEOUT_MS));
-  assert.equal(signal.aborted,true); assert.match(JSON.stringify(ui.renderer.toJSON()),/Connect to OpenSight/);
+  assert.equal(signal.aborted,true); assert.ok(signin(ui)); assert.ok(ui.renderer.root.findByProps({ role: 'alert' }));
 });
 
 

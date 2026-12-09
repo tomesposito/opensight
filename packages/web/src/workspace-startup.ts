@@ -3,8 +3,8 @@ export class StartupError extends Error {
   constructor(readonly errorCode: string) {
     super(errorCode === 'WORKSPACE_MAINTENANCE' ? 'This workspace is being updated. Try connecting again later.'
       : errorCode === 'WORKSPACE_CONNECT_CANCELLED' ? 'Connection cancelled.'
-      : errorCode === 'WORKSPACE_STARTUP_TIMEOUT' || errorCode === 'WORKSPACE_START_RATE_LIMITED' ? 'The workspace is still starting or busy. Choose Connect to try again.'
-      : 'The workspace could not be reached. Choose Connect to try again.');
+      : errorCode === 'WORKSPACE_STARTUP_TIMEOUT' || errorCode === 'WORKSPACE_START_RATE_LIMITED' ? 'The workspace is still starting or busy. Please try again.'
+      : 'The workspace could not be reached. Please try again.');
     this.name = 'StartupError';
   }
 }
