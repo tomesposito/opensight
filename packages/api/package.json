@@ -60,6 +60,7 @@
     "@opensight/mcp-server": "1.0.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^26.6.3",
     "@types/pg": "^8.23.1",
     "fflate": "0.8.3",
