@@ -295,12 +295,14 @@ the configured hosted runtime and is unavailable in the static demo.
 ![Synthetic hosted upload showing its explicit expiry and queued ingestion](docs/images/durable-upload.png)
 
 Hosted app reloads silently restore a valid sign-in from an HttpOnly refresh
-cookie. The serverless profile wakes the workspace first; missing or expired
-cookies return to **Connect** and sign-in. See [session restore](docs/issue-282-session-restore.md).
+cookie. In the serverless profile, new visitors see the sign-in form and the
+workspace wakes when they submit it. Returning visitors with a session hint
+see the loading shell while the workspace wakes and restores their session.
+[Session restore details](docs/issue-282-session-restore.md)
 Idle embedded views hide their data after 45 seconds and offer **Connect** to
 check access and reload.
 
-![Synthetic serverless workspace waiting for an explicit connection](docs/images/workspace-connect.png)
+![Hosted workspace loading its session after sign-in](docs/images/workspace-connect.png)
 
 ![Synthetic embedded view with data hidden until reconnect](docs/images/embed-idle.png)
 

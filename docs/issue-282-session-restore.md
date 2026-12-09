@@ -24,7 +24,7 @@ neither credential is placed in localStorage, sessionStorage or a URL.
   bearer-only callers also revoke the linked refresh credential. Workspace
   switching issues a replacement cookie bound to the selected membership.
 
-The cookie is host-only, HttpOnly, SameSite=Lax and Secure on HTTPS. Loopback
+The refresh cookie is host-only, HttpOnly, SameSite=Lax and Secure on HTTPS. Loopback
 HTTP development omits Secure. `Path=/api` covers both direct `/api/auth/...`
 and the hosted proxy's `/api/api/auth/...` routes. It never contains the bearer,
 and refresh values never appear in JSON responses. Cookies ride only on the
@@ -59,12 +59,18 @@ No new environment variables or dependencies are needed.
 
 ## Page load
 
-The hosted client attempts restore once before Connect or sign-in. On-demand
-clients first run the existing credential-free startup POST and its bounded
-wake wait. An awake workspace proceeds directly to the app; a sleeping one
-shows the wait. Restore failure falls through to the existing gates. Local
-security probes and explicit sample exploration remain available, and the
-offline static demo makes no restore call. Embed sessions are unchanged.
+An on-demand client opens the sign-in form without making a request. Submitting
+credentials or choosing a workspace first runs the bounded, credential-free
+startup POST. The form can retry a failed wake or open the sample data.
+
+For returning users, the server pairs the refresh cookie with a host-only,
+JavaScript-readable `opensight-session-hint=1` at `Path=/`. Both cookies share
+the same expiry and SameSite/Secure attributes. The server sets, rotates and
+clears them together. The hint contains neither identity nor credentials.
+When the hint is present, the on-demand client wakes the workspace before
+attempting one rotating restore. The loading shell follows the wake, restore
+and first authenticated session read. Without the hint, including for sessions
+created before #444, the next sign-in establishes the cookie pair.
 
 Logout clears the page's bearer even if transport fails, while clearly reporting
 that server sign-out was not confirmed. Such a failure cannot claim to have
@@ -75,6 +81,12 @@ revoked the HttpOnly cookie. Reload remains subject to the server's real state.
 `npm test` includes HTTP, security, client and component coverage. The browser
 acceptance script `packages/web/scripts/capture-session-restore.mjs` exercises
 the real local auth server and browser cookies with synthetic accounts and a
-stubbed wake response; it blocks external network requests. It checks awake
-and sleeping reloads, rotation, no gate flash, logout and the post-logout
-Connect fallback. See [gap notes](issue-282-gap-notes.md) for final results.
+stubbed wake response. It checks zero API calls before sign-in and after a
+signed-out reload, the loading shell, awake and sleeping restores, cookie
+rotation and logout.
+
+For #444, the local browser run recorded zero page errors and zero external
+requests. The rebuilt static demo's region-weighted differences against the
+QuickSight screenshots at tolerance 16 were 41.2% for the classic editor,
+34.0% for the new-look editor and 45.3% for Ask O, matching the previous
+reference review. [Previous review](issue-412-gap-notes.md)
