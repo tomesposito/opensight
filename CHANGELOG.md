@@ -27,6 +27,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Muted text in the app and demo now meets the 4.5:1 contrast minimum: the slate used for captions, provenance, footer, sheet-tab counts, and empty-state text darkens from #6b7a90 to #5a6a7f, and the chart-kind label color darkens from #69808c to #54707f, clearing the serious axe color-contrast violation found in the demo (#451).
+
 - Embed shells for tenants with many allowed parent origins now load through the gateway with uncompressed responses: the exact origin list is sent only in the response's frame-ancestors header, and the shell itself carries a compact origin filter the frame checks the parent against, so a tenant configured with the maximum 64 parent origins stays within the response limit. A single parent origin is now limited to 128 characters when embedding is configured, so the maximum configuration is bounded instead of failing when the shell is served (#450).
 
 - Full-app embeds now load through the gateway when the browser requests uncompressed responses. The shell, stylesheet and JavaScript chunks each fit the response limit and are served under the session URL (#449).
