@@ -11,6 +11,10 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ## [Unreleased]
 
+### Security
+
+- cross-spawn is bumped from 7.1.0 to 7.1.2 in the lockfile, clearing GHSA-w3gc-668g-rf8f (command injection on Windows via batch-file argument handling), which the 7.1.0 bump in #445 did not clear because 7.1.0 is still inside that advisory's vulnerable range — this is what kept the CI audit job failing on every master merge (#453).
+
 ### Changed
 
 - The getopensight.org homepage and QuickSight alternatives page now open with the same identity statement — what OpenSight is, where it lives, its Apache-2.0 terms, and which other products named OpenSight it is not — and the homepage's "Speaks QuickSight" section and the migration guide now carry one round-trip statement that says exactly what survives a bundle round-trip and that AWS QuickSight re-import of an edited bundle is untested and not claimed (#448).
