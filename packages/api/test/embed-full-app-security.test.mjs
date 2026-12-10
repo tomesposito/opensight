@@ -99,16 +99,23 @@ test('#338 full-app queries and retries use the signed attributes for this sessi
 
 test('full-app shell loads the real app with nonce CSP and fits the gateway envelope using gzip', async t => {
   const f = await fixture(t), issued = await f.issue(request('/data'));
-  const response = await dispatchRuntimeRequest(f.server, { method: 'GET', path: new URL(issued.EmbedUrl).pathname,
-    headers: { host: new URL(f.hostedConfig.origin).host, 'accept-encoding': 'gzip, deflate, br' }, body: Buffer.alloc(0), peer: '127.0.0.1', requestTime: Date.now() }, new AbortController().signal);
+  const get = path => {
+    const input = event(path);
+    delete input.headers.authorization;
+    input.headers['accept-encoding'] = 'gzip, deflate, br';
+    return dispatchRuntimeRequest(f.server, adaptGatewayRequest(input, runtimeEnv()), new AbortController().signal);
+  };
+  const response = await get(new URL(issued.EmbedUrl).pathname);
   assert.equal(response.statusCode, 200); assert.equal(response.headers['content-encoding'], 'gzip');
   assert.ok(Buffer.byteLength(JSON.stringify(response)) < 2 * 1024 * 1024);
   const html = gunzipSync(Buffer.from(response.body, 'base64')).toString();
-  assert.match(html, /Save analysis/); assert.match(html, /fullApp/); assert.match(html, /"landingRoute":"\/data"/);
+  assert.match(html, /fullApp/); assert.match(html, /"landingRoute":"\/data"/);
+  const entry = /<script type="module"[^>]* src="([^"]+)"><\/script>/.exec(html)[1];
+  const script = await get(entry);
+  assert.equal(script.statusCode, 200); assert.equal(script.headers['content-encoding'], 'gzip');
+  assert.match(gunzipSync(Buffer.from(script.body, 'base64')).toString(), /import/);
   assert.match(response.headers['content-security-policy'], /frame-ancestors https:\/\/product.example/);
   assert.ok(!html.includes(new URL(issued.EmbedUrl).hash.slice(11))); assert.equal(response.cookies, undefined);
-  const input = event(new URL(issued.EmbedUrl).pathname, 'GET'); input.headers['accept-encoding'] = 'gzip, br';
-  assert.equal(adaptGatewayRequest(input, runtimeEnv()).headers['accept-encoding'], 'gzip, br');
 });
 
 test('hidden authoring leaves direct analysis writes subject to the member grant', async t => {
