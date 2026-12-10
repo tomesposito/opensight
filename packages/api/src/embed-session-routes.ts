@@ -8,6 +8,7 @@ import { readBody } from './query.js';
 import { object, identifier } from './metadata-resources.js';
 import { EmbedSessions, embedFailure, type EmbedSession } from './embed-sessions.js';
 import { EmbedContent } from './embed-content.js';
+import { fullAppAsset, fullAppTemplate } from './embed-app-renderer.js';
 import type { TenantContext } from './metadata.js';
 
 export type EmbedResult = (context: TenantContext, session: EmbedSession, body: unknown, recheck: () => Promise<void>) => Promise<{ status: number; body: unknown }>;
@@ -25,27 +26,40 @@ function acceptsGzip(header: string | undefined): boolean {
   }
   return (gzipQ ?? starQ ?? 0) > 0;
 }
+const gzipBody = promisify(gzip);
+async function sendRenderer(request: IncomingMessage, response: ServerResponse, body: string | Buffer, type: string, csp: string) {
+  const compressed = acceptsGzip(request.headers['accept-encoding']);
+  const bytes = compressed ? await gzipBody(body) : body;
+  response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+    Vary: 'Accept-Encoding', ...(compressed ? { 'Content-Encoding': 'gzip' } : {}), 'Content-Security-Policy': csp });
+  response.end(bytes);
+}
 export async function embedSessionRoute(request: IncomingMessage, response: ServerResponse, path: string, sessions: EmbedSessions, content: EmbedContent, publishResult?: EmbedResult, resultMaxBytes?: number, idleReconnect?: boolean): Promise<boolean> {
   const shell = /^\/embed\/sessions\/([A-Za-z0-9_-]{32})$/.exec(path);
   if (shell) {
     method(request, response, ['GET']);
     const payload = { ...await sessions.shell(shell[1]!), ...(resultMaxBytes === undefined ? {} : { resultMaxBytes }), ...(idleReconnect ? { idleReconnect: true } : {}) };
     let template: string;
-    try { template = await readFile(new URL(payload.fullApp ? '../../web/dist/opensight-embed-app.html' : '../../web/dist/opensight-embed-session.html', import.meta.url), 'utf8'); }
+    try { template = payload.fullApp
+      ? await fullAppTemplate(`${path}/assets/${sessions.rendererAssetScope(shell[1]!)}/`)
+      : await readFile(new URL('../../web/dist/opensight-embed-session.html', import.meta.url), 'utf8'); }
     catch { return embedFailure('EMBED_RENDERER_NOT_BUILT', 503); }
     const data = JSON.stringify(payload).replaceAll('<', '\\u003c').replaceAll('&', '\\u0026').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
     const nonce = randomBytes(24).toString('base64');
-    const html = template.replace('<!--OPENSIGHT_EMBED_DATA-->', () => `<script type="application/json" id="opensight-embed-data">${data}</script>`).replaceAll('<script', `<script nonce="${nonce}"`);
-    // #436: the shell no longer inlines the selected branding images (they
-    // are served separately under the session), so the uncompressed shell
-    // fits the gateway bound on its own. Gzip stays for clients that
-    // accept it; the decoded bytes and headers are unchanged.
-    const compressed = acceptsGzip(request.headers['accept-encoding']);
-    const document = compressed ? await promisify(gzip)(html) : html;
-    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-      Vary: 'Accept-Encoding', ...(compressed ? { 'Content-Encoding': 'gzip' } : {}),
-      'Content-Security-Policy': `default-src 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors ${payload.allowedDomains.join(' ')}` });
-    response.end(document); return true;
+    if (!payload.fullApp) template = template.replaceAll('<script', `<script nonce="${nonce}"`);
+    const html = template.replace('<!--OPENSIGHT_EMBED_DATA-->', () => `<script nonce="${nonce}" type="application/json" id="opensight-embed-data">${data}</script>`);
+    const sources = payload.fullApp ? `script-src 'self' 'nonce-${nonce}'; style-src 'self'` : `script-src 'nonce-${nonce}'; style-src 'unsafe-inline'`;
+    await sendRenderer(request, response, html, 'text/html; charset=utf-8',
+      `default-src 'none'; connect-src 'self'; ${sources}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors ${payload.allowedDomains.join(' ')}`);
+    return true;
+  }
+  const renderer = /^\/embed\/sessions\/([A-Za-z0-9_-]{32})\/assets\/([A-Za-z0-9_-]{43})\/([A-Za-z0-9_-]+\.(js|css))$/.exec(path);
+  if (renderer) {
+    method(request, response, ['GET']);
+    await sessions.authorizeRendererAsset(renderer[1]!, renderer[2]!);
+    const bytes = await fullAppAsset(renderer[3]!);
+    await sendRenderer(request, response, bytes, renderer[4] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', "default-src 'none'; sandbox");
+    return true;
   }
   const asset = /^\/embed\/sessions\/([A-Za-z0-9_-]{32})\/assets\/([A-Za-z0-9_-]{1,512})$/.exec(path);
   if (asset) {

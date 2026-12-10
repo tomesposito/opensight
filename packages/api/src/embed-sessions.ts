@@ -291,17 +291,29 @@ export class EmbedSessions {
         assets: Object.fromEntries(selected.flatMap(assetId => { const asset = this.policy.assets.get(assetId); return asset && asset.tenantId === grant.tenantId ? [[assetId, `/embed/sessions/${id}/assets/${assetId}`]] : []; })) };
     });
   }
-  /** The branding bytes behind a shell asset URL (#436). The session id is
-   * the capability, exactly as for the shell page itself: the fetch is live
-   * while the bootstrap is unexpired and unredeemed, or while the redeemed
-   * session is unexpired — the frame renders the logo and favicon after
-   * redemption too. Only the appearance-selected assets of the session's
-   * own tenant are served; anything else is a named 404. */
+  /** Both branding and renderer assets load before and after redemption. */
+  private async assetGrant(c: SqlConnection, id: string) {
+    const row = await this.load(c, id), grant = await this.check(c, row);
+    if (Number(row.redeemed)) {
+      if (Number(row.expires_at) <= this.clock()) embedFailure('EMBED_SESSION_EXPIRED', 401);
+    } else if (Number(row.bootstrap_expires_at) <= this.clock()) embedFailure('EMBED_BOOTSTRAP_EXPIRED', 401);
+    return grant;
+  }
+  /** Bind the whole relative module graph to this session, including when
+   * two live FullApp sessions use the same build and identical filenames. */
+  rendererAssetScope(id: string): string {
+    return createHmac('sha256', this.configured().secret).update(`OpenSight:embed:renderer:${id}`).digest('base64url');
+  }
+  async authorizeRendererAsset(id: string, scope: string): Promise<void> {
+    await this.database.transaction(async c => {
+      const grant = await this.assetGrant(c, id);
+      if (grant.experience.kind !== 'full-app' || !equal(scope, this.rendererAssetScope(id))) embedFailure('EMBED_ASSET_NOT_FOUND', 404);
+    });
+  }
+  /** Only the appearance-selected branding of the session's tenant is served. */
   async asset(id: string, assetId: string): Promise<Buffer> {
     return this.database.transaction(async c => {
-      const row = await this.load(c, id), grant = await this.check(c, row);
-      if (Number(row.redeemed)) { if (Number(row.expires_at) <= this.clock()) embedFailure('EMBED_SESSION_EXPIRED', 401); }
-      else if (Number(row.bootstrap_expires_at) <= this.clock()) embedFailure('EMBED_BOOTSTRAP_EXPIRED', 401);
+      const grant = await this.assetGrant(c, id);
       const config = (await this.configuration(c, grant)).config;
       const selected = [config.appearance.logoAssetId, config.appearance.faviconAssetId].filter(selectedId => selectedId !== null);
       const asset = selected.includes(assetId) ? this.policy.assets.get(assetId) : undefined;
