@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { prepareFixtures } from './prepare-fixtures.mjs';
@@ -7,10 +8,14 @@ import { prepareFixtures } from './prepare-fixtures.mjs';
 // Regenerate the pinned inputs even when ignored outputs from an earlier build exist.
 await writeFile(new URL('../src/fixtures.generated.json', import.meta.url), `${JSON.stringify(await prepareFixtures(), null, 2)}\n`);
 
-// Build two independent single-file entries: the hosted renderer (verified API data)
-// and the explicitly offline appearance fixture (synthetic states only).
+// Only the FullApp renderer needs external chunks to fit the gateway envelope.
 const root = fileURLToPath(new URL('../', import.meta.url));
+const dist = new URL('../dist/', import.meta.url);
+const assetDirectory = 'embed-app-assets';
+const maxAssetBytes = 1024 * 1024;
+await mkdir(dist, { recursive: true });
 for (const [entry, filename] of [['embed.html', 'opensight-embed.html'], ['embed-session.html', 'opensight-embed-session.html'], ['embed-preview.html', 'opensight-embed-preview.html'], ['embed-app.html', 'opensight-embed-app.html']]) {
+  const fullApp = entry === 'embed-app.html';
   const result = await build({
     root, configFile: false, base: './',
     // The fixed frame shares visual-card styles with the app. Its console uses
@@ -20,21 +25,39 @@ for (const [entry, filename] of [['embed.html', 'opensight-embed.html'], ['embed
     } } : undefined,
     build: {
       write: false, cssCodeSplit: false, modulePreload: false,
-      rolldownOptions: { input: new URL(`../${entry}`, import.meta.url).pathname, output: { codeSplitting: false, comments: { legal: true } } },
+      assetsDir: fullApp ? assetDirectory : 'assets',
+      rolldownOptions: { input: new URL(`../${entry}`, import.meta.url).pathname, output: {
+        codeSplitting: fullApp ? { groups: [{ name: 'chunk', maxSize: maxAssetBytes }] } : false,
+        strictExecutionOrder: fullApp, comments: { legal: true },
+      } },
     },
   });
   if (Array.isArray(result) || !('output' in result)) throw new Error('Expected a single demo bundle');
   const scripts = result.output.filter(item => item.type === 'chunk');
   const styles = result.output.filter(item => item.type === 'asset' && item.fileName.endsWith('.css'));
   const document = result.output.find(item => item.type === 'asset' && item.fileName === entry);
-  if (scripts.length !== 1 || styles.length !== 1 || !document || result.output.length !== 3) {
-    throw new Error('Embed renderer must contain exactly one script, one stylesheet and its HTML entry');
+  if (scripts.filter(s => s.isEntry).length !== 1 || (!fullApp && scripts.length !== 1)
+      || styles.length !== 1 || !document || result.output.length !== scripts.length + 2) {
+    throw new Error('Expected one entry script, one stylesheet and one HTML document; only FullApp may have additional chunks');
   }
-  const html = String(document.source)
-    .replace(/<script\b[^>]*src="[^"]+"[^>]*><\/script>/, () => `<script type="module">${scripts[0].code.replace(/<\/script/gi, '<\\/script')}</script>`)
-    .replace(/<link\b[^>]*rel="stylesheet"[^>]*>/, () => `<style>${String(styles[0].source).replace(/<\/style/gi, '<\\/style')}</style>`);
-  const output = new URL(`../dist/${filename}`, import.meta.url);
-  await mkdir(new URL('../dist/', import.meta.url), { recursive: true });
+  let html = String(document.source);
+  if (fullApp) {
+    const files = [...scripts, ...styles].map(item => {
+      const name = basename(item.fileName), bytes = item.type === 'chunk' ? item.code : item.source;
+      if (item.fileName !== `${assetDirectory}/${name}` || !/^[A-Za-z0-9_-]+\.(?:js|css)$/.test(name)) throw new Error(`Unexpected FullApp asset: ${item.fileName}`);
+      if (Buffer.byteLength(bytes) > maxAssetBytes) throw new Error(`FullApp asset ${name} is ${Buffer.byteLength(bytes)} bytes (limit ${maxAssetBytes})`);
+      return { name, bytes };
+    });
+    const directory = new URL(`${assetDirectory}/`, dist);
+    await mkdir(directory, { recursive: true });
+    for (const { name, bytes } of files) await writeFile(new URL(name, directory), bytes);
+    await writeFile(new URL('manifest.json', directory), JSON.stringify(files.map(f => f.name)) + '\n');
+  } else {
+    html = html
+      .replace(/<script\b[^>]*src="[^"]+"[^>]*><\/script>/, () => `<script type="module">${scripts[0].code.replace(/<\/script/gi, '<\\/script')}</script>`)
+      .replace(/<link\b[^>]*rel="stylesheet"[^>]*>/, () => `<style>${String(styles[0].source).replace(/<\/style/gi, '<\\/style')}</style>`);
+  }
+  const output = new URL(filename, dist);
   await writeFile(output, html);
   console.log(`Embed entry: ${fileURLToPath(output)} (${Buffer.byteLength(html)} bytes)`);
 }
