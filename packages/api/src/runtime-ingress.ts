@@ -40,19 +40,16 @@ export function ingressConfig(env: NodeJS.ProcessEnv): IngressConfig {
 export function publicPath(path: unknown): string {
   if (typeof path !== 'string' || path.length > 4096 || !/^\/[A-Za-z0-9_./-]*$/.test(path) || path.includes('//') || path.split('/').some(p => p === '.' || p === '..')) invalid();
   let internal: string;
-  // The shell page and its per-session branding assets (#436). Embed shells
-  // are never namespace-scoped, so this one test on the raw path decides
-  // both admission checks below (unscoped === path for these routes).
-  const es = /^\/embed\/sessions\/[A-Za-z0-9_-]+(\/assets\/[A-Za-z0-9_-]+)?$/.test(path);
+  // Embed routes have literal public paths and cannot be namespace-scoped.
+  if (/^\/embed\/sessions\/[A-Za-z0-9_-]+(?:\/assets\/(?:[A-Za-z0-9_-]{1,512}|[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]+\.(?:js|css)))?$/.test(path)
+    || /^\/api\/embed\/sessions\/[A-Za-z0-9_-]+\/(redeem|status|content|question|analysis|save|app\/[A-Za-z0-9_/-]+)$/.test(path)) return path;
   if (path === '/api/access-requests' || isMcpPublicPath(path)) internal = path;
   else if (path.startsWith('/api/api/')) internal = path.slice(4);
-  else if (/^\/api\/embed\/sessions\/[A-Za-z0-9_-]+\/(redeem|status|content|question|analysis|save|app\/[A-Za-z0-9_/-]+)$/.test(path) || es) internal = path;
   else throw new MetadataError('RESOURCE_NOT_FOUND', 404);
   if (path.startsWith('/api/api/embed/') || /^\/api\/namespaces\/[^/]+\/(startup|auth|embed)(?:\/|$)/.test(internal)) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
   if (/^\/api\/(?:host|api|healthz|readyz|metrics|migrate|migration|drain)(?:\/|$)/.test(internal)) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
   const unscoped = internal.replace(/^\/api\/namespaces\/[A-Za-z0-9_-]+\//, '/api/');
-  if (!es
-    && internal !== '/api/access-requests'
+  if (internal !== '/api/access-requests'
     && !isMcpPublicPath(internal)
     && !serverlessV1Methods(unscoped)
     && !/^\/api\/(?:o\/(?:status|generate|calculation|query|plan|revise)|admin\/ai(?:\/(?:key|test))?)$/.test(unscoped)
@@ -65,8 +62,7 @@ export function publicPath(path: unknown): string {
     && !/^\/api\/(?:uploads\/reservations(?:\/[A-Za-z0-9_-]+(?:\/complete)?)?|operations\/[A-Za-z0-9_-]+(?:\/result\/(?:0|[1-9]\d{0,5}))?)$/.test(unscoped)
     && !/^\/api\/datasets\/[A-Za-z0-9_-]+\/(?:prep(?:\/(?:preview|join-diagnostics))?|execution|refresh|rows|query|share|permissions|embed)$/.test(unscoped)
     && !/^\/api\/jobs\/[A-Za-z0-9_-]+(?:\/(?:runs|deliveries))?$/.test(unscoped)
-    && !/^\/api\/embedding\/(?:config|sessions(?:\/[A-Za-z0-9_-]+(?:\/renew)?)?|GenerateEmbedUrlForRegisteredUser|GenerateEmbedUrlForAnonymousUser)$/.test(unscoped)
-    && !/^\/api\/embed\/sessions\/[A-Za-z0-9_-]+\/(?:redeem|status|content|question|analysis|save|app\/[A-Za-z0-9_/-]+)$/.test(unscoped)) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
+    && !/^\/api\/embedding\/(?:config|sessions(?:\/[A-Za-z0-9_-]+(?:\/renew)?)?|GenerateEmbedUrlForRegisteredUser|GenerateEmbedUrlForAnonymousUser)$/.test(unscoped)) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
   return internal;
 }
 

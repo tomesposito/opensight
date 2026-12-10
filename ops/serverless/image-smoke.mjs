@@ -12,7 +12,9 @@ for (const flag of ['--no-experimental-detect-module', '--no-experimental-requir
 await assert.rejects(writeFile('/var/task/forbidden', 'synthetic'), { code: 'EROFS' });
 const fs = statfsSync('/tmp'); assert.ok(fs.blocks * fs.bsize <= 512 * 1024 * 1024);
 for (const file of ['aws-lambda', 'platform-probe', 'lambda', 'scheduler-lambda', 'migration-lambda']) await import(`./packages/api/dist/${file}.js`);
-for (const file of ['opensight-embed.html', 'opensight-embed-session.html', 'opensight-embed-preview.html']) await access(`./packages/web/dist/${file}`);
+for (const file of ['opensight-embed.html', 'opensight-embed-session.html', 'opensight-embed-preview.html', 'opensight-embed-app.html']) await access(`./packages/web/dist/${file}`);
+const rendererDirectory = './packages/web/dist/embed-app-assets/';
+for (const name of JSON.parse(await readFile(rendererDirectory + 'manifest.json', 'utf8'))) await access(rendererDirectory + name);
 for (const path of ['./.git', './fixtures', './packages/api/test', './packages/api/src', './node_modules/typescript']) await assert.rejects(access(path), { code: 'ENOENT' });
 assert.match(await readFile('./ops/serverless/rds-ca.pem', 'utf8'), /BEGIN CERTIFICATE/);
 const tenant = { running: 1, queued: 4, executionMs: 10000, queueMs: 30000, sourceRows: 100000, resultBytes: 1048576, workingBytes: 16777216, cacheBytes: 16777216, workerRssBytes: 536870912, workerHeapMb: 128, duckdbMemoryMb: 64, cellChars: 16384 };

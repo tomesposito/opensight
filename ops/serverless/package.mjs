@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 const [kind, target] = process.argv.slice(2);
 if (!['runtime', 'frontend'].includes(kind) || !target?.startsWith('/') || resolve(target) === process.cwd()) throw Error('PACKAGE_ARGUMENT_INVALID');
 await mkdir(target, { recursive: true });
-if (kind === 'frontend') await cp('packages/web/dist', target, { recursive: true });
+if (kind === 'frontend') await cp('packages/web/dist', target, { recursive: true,
+  filter: path => path !== 'packages/web/dist/embed-app-assets' && path !== 'packages/web/dist/opensight-embed-app.html' });
 else {
   for (const file of ['package.json', 'package-lock.json', 'LICENSE', 'node_modules']) await cp(file, join(target, file), { recursive: true, verbatimSymlinks: true });
   // Workspace shims that are not Node runtime packages (no dist to ship).
@@ -17,6 +18,15 @@ else {
       await cp('packages/web/build/server', join(target, 'packages/web/build/server'), { recursive: true });
       await mkdir(join(target, 'packages/web/dist'));
       for (const file of await readdir('packages/web/dist')) if (/^opensight-embed.*\.html$/.test(file)) await cp(join('packages/web/dist', file), join(target, 'packages/web/dist', file));
+      const assets = 'packages/web/dist/embed-app-assets';
+      const manifest = await readFile(join(assets, 'manifest.json'), 'utf8');
+      await mkdir(join(target, assets));
+      // Incremental web builds may have left older content-hashed chunks here.
+      for (const name of JSON.parse(manifest)) {
+        if (typeof name !== 'string' || !/^[A-Za-z0-9_-]+\.(?:js|css)$/.test(name)) throw Error('EMBED_ASSET_NAME_INVALID');
+        await cp(join(assets, name), join(target, assets, name));
+      }
+      await writeFile(join(target, assets, 'manifest.json'), manifest);
     } else await cp(join('packages', name, 'dist'), join(target, 'packages', name, 'dist'), { recursive: true });
   }
   await mkdir(join(target, 'ops/serverless'), { recursive: true });
