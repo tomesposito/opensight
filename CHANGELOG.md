@@ -23,7 +23,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
-- Embed shells for tenants with many allowed parent origins now load through the gateway with uncompressed responses: the exact origin list is sent only in the response's frame-ancestors header, and the shell itself carries a compact origin filter the frame checks the parent against, so a tenant configured with the maximum 64 parent origins stays within the response limit (#450).
+- Embed shells for tenants with many allowed parent origins now load through the gateway with uncompressed responses: the exact origin list is sent only in the response's frame-ancestors header, and the shell itself carries a compact origin filter the frame checks the parent against, so a tenant configured with the maximum 64 parent origins stays within the response limit. A single parent origin is now limited to 128 characters when embedding is configured, so the maximum configuration is bounded instead of failing when the shell is served (#450).
 
 - Full-app embeds now load through the gateway when the browser requests uncompressed responses. The shell, stylesheet and JavaScript chunks each fit the response limit and are served under the session URL (#449).
 

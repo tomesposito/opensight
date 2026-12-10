@@ -58,7 +58,9 @@ function decode(filter: string): Uint8Array | undefined {
       bits &= (1 << count) - 1;
     }
   }
-  return index === FILTER_BYTES ? bytes : undefined;
+  // The final character carries four padding bits; a canonical filter has
+  // them zero. Anything else is malformed and fails closed.
+  return index === FILTER_BYTES && bits === 0 ? bytes : undefined;
 }
 
 /** Build the fixed-size filter for a grant's exact parent origins. */

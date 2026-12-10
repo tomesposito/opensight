@@ -24,6 +24,11 @@ interface Claims extends Identity {
 }
 export function embedOrigin(raw: unknown): string {
   if (typeof raw !== 'string') invalid('$.origin', 'expected an origin');
+  // #450: an origin is at most 128 characters. Together with the 64-origin
+  // configuration cap, that bounds the CSP frame-ancestors list a shell can
+  // carry, so a maximum-configuration shell stays within the gateway wire
+  // bound instead of failing with RESPONSE_TOO_LARGE when it is served.
+  if (raw.length > 128) invalid('$.origin', 'expected an origin of at most 128 characters');
   let url: URL;
   try { url = new URL(raw); } catch { return invalid('$.origin', 'expected an origin'); }
   if (url.origin !== raw || url.username || url.password || (!/^[a-z0-9.-]+$/i.test(url.hostname) && !/^\[[a-f0-9:]+\]$/i.test(url.hostname)) || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) invalid('$.origin', 'expected an exact HTTPS origin (or loopback HTTP)');

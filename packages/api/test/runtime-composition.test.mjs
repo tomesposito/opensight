@@ -19,6 +19,8 @@ import { TenantMetadata } from '../dist/metadata.js';
 import { upload } from './source-helpers.mjs';
 import { EmbedSessions } from '../dist/embed-sessions.js';
 import { embedOriginFilter } from '@opensight/embedding-sdk/origins';
+import { resolveEmbedSurface } from '../dist/embed-surface.js';
+import { defaultEmbedConfig } from '../dist/embedding-config.js';
 
 test('SR1 HTTP and Lambda share hosted routing, with clean per-request teardown and no interval work', async t => {
   const f = await h8Fixture(t), queries = []; let opened = 0, closed = 0;
@@ -87,10 +89,13 @@ test('SR1 in-memory HTTP response retains embed CSP/nonces and no-store across s
 
 test('#450 fixed embed shell fits the gateway bound at the maximum parent-origin configuration (64 origins)', async t => {
   const f = await h8Fixture(t);
-  const origins = Array.from({ length: 64 }, (_, i) => `https://shell450-${i}.a-very-long-customer-subdomain-region.example-company.com`);
-  assert.ok(origins.every(o => o.length >= 75));
+  // Maximum configuration: 64 origins (the config cap) at the maximum origin
+  // length embedOrigin accepts (128 characters).
+  const origins = Array.from({ length: 64 }, (_, i) => { const host = `shell450-${i}.` + 'a'.repeat(128 - 8 - `shell450-${i}.`.length - '.example.com'.length) + '.example.com'; return `https://${host}`; });
+  assert.ok(origins.every(o => o.length === 128));
+  const surface = resolveEmbedSurface({ ...defaultEmbedConfig(), enabled: true }, { kind: 'dashboard', dashboardId: 'dashboard-one' }, 'admin', undefined);
   t.mock.method(EmbedSessions.prototype, 'shell', async () => ({ allowedDomains: origins, allowedDomainFilter: embedOriginFilter(origins),
-    sessionId: 'a'.repeat(32), surface: { menus: {}, actions: {}, chrome: {} }, appearance: { productName: 'OpenSight' }, assets: {} }));
+    sessionId: 'a'.repeat(32), surface, appearance: defaultEmbedConfig().appearance, assets: {} }));
   const server = await createHostedApiServer({ membershipDatabase: f.db, tenantDatabase: f.db, env: f.env, security: { authenticate: async () => undefined }, mailTransport: new StubMailTransport() });
   t.after(() => drainHostedServer(server));
   const request = { method: 'GET', path: `/embed/sessions/${'a'.repeat(32)}`, headers: { host: 'opensight.example' }, body: Buffer.alloc(0), peer: '192.0.2.1', requestTime: Date.now() };

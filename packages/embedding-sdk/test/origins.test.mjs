@@ -19,4 +19,10 @@ test('#450 origin filter: unlisted origins and malformed filters fail closed', (
   for (const malformed of [undefined, null, 42, '', 'not base64url!', filter.slice(1), `${filter}A`, filter.replace('A', '!')])
     assert.equal(embedOriginAllowed(malformed, origins64[0]), false, String(malformed));
   assert.equal(embedOriginAllowed(embedOriginFilter([]), origins64[0]), false);
+  // Non-canonical padding: the final character's low four bits are padding
+  // and must be zero — setting one rejects the filter even for a member.
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const last = alphabet.indexOf(filter.at(-1));
+  assert.equal(last & 15, 0, 'canonical filter has zero padding bits');
+  assert.equal(embedOriginAllowed(filter.slice(0, -1) + alphabet[last + 1], origins64[0]), false);
 });
