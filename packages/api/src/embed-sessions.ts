@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { EmbedSurface } from '@opensight/embedding-sdk/surface';
+import { embedOriginFilter } from '@opensight/embedding-sdk/origins';
 import { resolveEmbedSurface } from './embed-surface.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import { hasCapability } from '@opensight/query-engine';
@@ -286,7 +287,10 @@ export class EmbedSessions {
       // bound when gzip is unavailable. The shell carries per-session asset
       // URLs and the route below serves the bytes separately.
       const selected = [config.appearance.logoAssetId, config.appearance.faviconAssetId].filter(id => id !== null);
-      return { sessionId: id, surface: grant.surface, allowedDomains: grant.allowedDomains, appearance: config.appearance,
+      // #450: allowedDomains is returned for the route's CSP header only and
+      // is stripped before serialization — the payload carries the compact
+      // origin filter instead, so the exact list crosses the wire once.
+      return { sessionId: id, surface: grant.surface, allowedDomains: grant.allowedDomains, allowedDomainFilter: embedOriginFilter(grant.allowedDomains), appearance: config.appearance,
         ...(grant.experience.kind === 'full-app' ? { fullApp: { landingRoute: grant.experience.landingRoute } } : {}),
         assets: Object.fromEntries(selected.flatMap(assetId => { const asset = this.policy.assets.get(assetId); return asset && asset.tenantId === grant.tenantId ? [[assetId, `/embed/sessions/${id}/assets/${assetId}`]] : []; })) };
     });

@@ -18,6 +18,7 @@ import { HostedSources } from '../dist/hosted-sources.js';
 import { TenantMetadata } from '../dist/metadata.js';
 import { upload } from './source-helpers.mjs';
 import { EmbedSessions } from '../dist/embed-sessions.js';
+import { embedOriginFilter } from '@opensight/embedding-sdk/origins';
 
 test('SR1 HTTP and Lambda share hosted routing, with clean per-request teardown and no interval work', async t => {
   const f = await h8Fixture(t), queries = []; let opened = 0, closed = 0;
@@ -82,6 +83,24 @@ test('SR1 in-memory HTTP response retains embed CSP/nonces and no-store across s
   assert.notEqual(first.headers['content-security-policy'], second.headers['content-security-policy']);
   t.mock.method(EmbedSessions.prototype, 'shell', async () => ({ allowedDomains: ['https://parent.example'], padding: 'x'.repeat(applicationEnvelopeBytes) }));
   await assert.rejects(dispatchRuntimeRequest(server, request, new AbortController().signal), { code: 'RESPONSE_TOO_LARGE' });
+});
+
+test('#450 fixed embed shell fits the gateway bound at the maximum parent-origin configuration (64 origins)', async t => {
+  const f = await h8Fixture(t);
+  const origins = Array.from({ length: 64 }, (_, i) => `https://shell450-${i}.a-very-long-customer-subdomain-region.example-company.com`);
+  assert.ok(origins.every(o => o.length >= 75));
+  t.mock.method(EmbedSessions.prototype, 'shell', async () => ({ allowedDomains: origins, allowedDomainFilter: embedOriginFilter(origins),
+    sessionId: 'a'.repeat(32), surface: { menus: {}, actions: {}, chrome: {} }, appearance: { productName: 'OpenSight' }, assets: {} }));
+  const server = await createHostedApiServer({ membershipDatabase: f.db, tenantDatabase: f.db, env: f.env, security: { authenticate: async () => undefined }, mailTransport: new StubMailTransport() });
+  t.after(() => drainHostedServer(server));
+  const request = { method: 'GET', path: `/embed/sessions/${'a'.repeat(32)}`, headers: { host: 'opensight.example' }, body: Buffer.alloc(0), peer: '192.0.2.1', requestTime: Date.now() };
+  const result = await dispatchRuntimeRequest(server, request, new AbortController().signal);
+  assert.equal(result.statusCode, 200);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= applicationEnvelopeBytes, 'shell must fit the unchanged serialized envelope limit at 64 origins');
+  for (const origin of origins) assert.ok(result.headers['content-security-policy'].includes(origin), `CSP frame-ancestors must list ${origin} exactly`);
+  const html = Buffer.from(result.body, 'base64').toString();
+  assert.ok(!html.includes('shell450-'), 'the inline payload must not carry the parent-origin list a second time');
+  assert.ok(html.includes(embedOriginFilter(origins)), 'the inline payload carries the compact origin filter instead');
 });
 
 test('SR1 built-in Lambda auth receives canonical peer without starting timers or reactivating keys', async t => {
