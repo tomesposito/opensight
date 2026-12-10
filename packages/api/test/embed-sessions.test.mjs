@@ -5,6 +5,7 @@ import { deflateSync, gunzipSync } from 'node:zlib';
 import { sessionFixture, request, parentOrigin } from './embed-session-helpers.mjs';
 import { httpStack } from './embed-http-helpers.mjs';
 import { dispatchRuntimeRequest } from '../dist/runtime-http-bridge.js';
+import { embedOriginAllowed } from '@opensight/embedding-sdk/origins';
 
 function pngChunk(type, bytes) {
   const b = Buffer.alloc(bytes.length + 12); b.writeUInt32BE(bytes.length); b.write(type, 4); bytes.copy(b, 8);
@@ -42,6 +43,11 @@ test('#400/#436 shell references only the selected branding assets, served separ
   assert.equal(shell.assets.logo, `/embed/sessions/${issued.sessionId}/assets/logo`);
   assert.equal(shell.assets.favicon, `/embed/sessions/${issued.sessionId}/assets/favicon`);
   assert.ok(JSON.stringify(shell).length < 2 * 1024 * 1024, `shell is ${JSON.stringify(shell).length} chars`);
+  // #450: the shell carries the compact origin filter for the payload; the
+  // exact list is kept only for the route's CSP header (checked on the wire
+  // in runtime-composition.test.mjs).
+  assert.equal(embedOriginAllowed(shell.allowedDomainFilter, parentOrigin), true);
+  assert.equal(embedOriginAllowed(shell.allowedDomainFilter, 'https://evil.example'), false);
   // The asset route serves the exact validated PNG bytes for a selected
   // asset, and refuses anything not selected for this session's appearance.
   const logoBytes = Buffer.from(f.policy.assets.get('logo').dataUrl.split(',')[1], 'base64');

@@ -38,7 +38,10 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
   const shell = /^\/embed\/sessions\/([A-Za-z0-9_-]{32})$/.exec(path);
   if (shell) {
     method(request, response, ['GET']);
-    const payload = { ...await sessions.shell(shell[1]!), ...(resultMaxBytes === undefined ? {} : { resultMaxBytes }), ...(idleReconnect ? { idleReconnect: true } : {}) };
+    // #450: the exact origin list belongs only in the CSP frame-ancestors
+    // header below; the serialized payload carries the compact filter.
+    const { allowedDomains, ...shellPayload } = await sessions.shell(shell[1]!);
+    const payload = { ...shellPayload, ...(resultMaxBytes === undefined ? {} : { resultMaxBytes }), ...(idleReconnect ? { idleReconnect: true } : {}) };
     let template: string;
     try { template = payload.fullApp
       ? await fullAppTemplate(`${path}/assets/${sessions.rendererAssetScope(shell[1]!)}/`)
@@ -50,7 +53,7 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
     const html = template.replace('<!--OPENSIGHT_EMBED_DATA-->', () => `<script nonce="${nonce}" type="application/json" id="opensight-embed-data">${data}</script>`);
     const sources = payload.fullApp ? `script-src 'self' 'nonce-${nonce}'; style-src 'self'` : `script-src 'nonce-${nonce}'; style-src 'unsafe-inline'`;
     await sendRenderer(request, response, html, 'text/html; charset=utf-8',
-      `default-src 'none'; connect-src 'self'; ${sources}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors ${payload.allowedDomains.join(' ')}`);
+      `default-src 'none'; connect-src 'self'; ${sources}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors ${allowedDomains.join(' ')}`);
     return true;
   }
   const renderer = /^\/embed\/sessions\/([A-Za-z0-9_-]{32})\/assets\/([A-Za-z0-9_-]{43})\/([A-Za-z0-9_-]+\.(js|css))$/.exec(path);

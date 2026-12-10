@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { startEmbedTransport } from '../build/test/embed-transport.js';
+import { embedOriginFilter } from '@opensight/embedding-sdk/origins';
 const id = randomBytes(24).toString('base64url'), credential = randomBytes(32).toString('base64url'), bootstrap = randomBytes(32).toString('base64url'), parentOrigin = 'https://product.example';
 function browser() {
   const listeners = new Map(), docListeners = new Map(), timers = new Map(), intervals = new Map(), events = []; let next = 1;
@@ -28,6 +29,22 @@ test('H6 iframe rejects forged initialization and omits cookies; parent never re
   assert.equal(b.events[0].target, parentOrigin); assert.equal(b.events[0].data.event, 'ready');
   b.emit(valid); await settle(); assert.equal(calls.length, 3);
   transport.destroy(); assert.equal(b.listeners.size, 0); assert.equal(b.timers.size, 0); assert.equal(b.intervals.size, 0);
+});
+
+test('#450 filter-only shell binds the configured parent and rejects unlisted origins without a list', async () => {
+  const b = browser(), states = [], calls = [], expiresAt = Date.now() + 900000;
+  const shell = { sessionId: id, allowedDomainFilter: embedOriginFilter([parentOrigin, 'https://second.example']) };
+  const transport = startEmbedTransport(shell, bootstrap, s => states.push(s), async t => t.ready(), b.view,
+    async (url, options) => { calls.push({ url, options }); return new Response(JSON.stringify(url.endsWith('/redeem') ? { credential, expiresAt } : { expiresAt })); });
+  const valid = event(b);
+  b.emit({ ...valid, origin: 'https://evil.example' }); await settle(); assert.equal(calls.length, 0); assert.deepEqual(states, []);
+  b.emit(valid); await settle(); assert.deepEqual(states, ['ready']); assert.ok(calls.length > 0);
+  transport.destroy();
+  const b2 = browser(), calls2 = [];
+  const closed = startEmbedTransport({ sessionId: id }, bootstrap, () => {}, async t => t.ready(), b2.view,
+    async (url, options) => { calls2.push({ url, options }); return new Response(JSON.stringify({ credential, expiresAt })); });
+  b2.emit(event(b2)); await settle(); assert.equal(calls2.length, 0, 'a shell with neither list nor filter fails closed');
+  closed.destroy();
 });
 
 test('#335 frame submits reader state as an authenticated content POST without parent messages', async () => {

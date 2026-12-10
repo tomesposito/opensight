@@ -1,4 +1,5 @@
 import { allowsHostAction } from '@opensight/embedding-sdk/surface';
+import { embedOriginAllowed } from '@opensight/embedding-sdk/origins';
 import { isActionMessage, isCustomActions, isEmbedDataEvent, type EmbedCustomAction, type EmbedDataEvent, type EmbedHostAction } from '@opensight/embedding-sdk/events';
 import type { EmbedShell } from './embed-transport.js';
 
@@ -21,7 +22,14 @@ export function createEmbedChannel(shell: EmbedShell, view: Window, live: () => 
       for (const listener of listeners) listener(action);
     },
     initialize(event: MessageEvent<unknown>) {
-      if (binding || view.parent === view || event.source !== view.parent || event.origin === view.location.origin || !shell.allowedDomains.includes(event.origin)) return;
+      // #450: server-issued shells carry the compact origin filter, not the
+      // list — the exact list lives in the CSP frame-ancestors header, and
+      // redemption re-checks the parent origin server-side. The filter is a
+      // pre-filter with no false negatives; a shell carrying an exact list
+      // (older shells, unit fixtures) is checked exactly, and a shell with
+      // neither fails closed.
+      const originAllowed = shell.allowedDomains !== undefined ? shell.allowedDomains.includes(event.origin) : embedOriginAllowed(shell.allowedDomainFilter, event.origin);
+      if (binding || view.parent === view || event.source !== view.parent || event.origin === view.location.origin || !originAllowed) return;
       if (!event.data || typeof event.data !== 'object') return;
       const prototype: unknown = Object.getPrototypeOf(event.data);
       if (prototype !== null && prototype !== Object.prototype) return;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
 import { RENDERER_LICENSE_NOTICE } from '@opensight/embedding-sdk/renderer';
 import { organizationApi } from './organization-helpers.mjs';
+import { embedOrigin } from '../dist/embedding.js';
 const origin = 'https://api.example.com', parentOrigin = 'https://app.example.com';
 const endpoint = '/dashboards/sales-dashboard/embed-url';
 async function embeddedApi(t, options = {}) {
@@ -21,6 +22,12 @@ function retoken(url, update, secret) {
   result.searchParams.set('token', `${encoded}.${signature(encoded, secret)}`); return result;
 }
 async function load(api, url) { const parsed = new URL(url); return fetch(`${api.origin}${parsed.pathname}${parsed.search}`); }
+
+test('#450 an origin is at most 128 characters, bounding the maximum shell configuration', () => {
+  const atCap = `https://${'a'.repeat(128 - 8 - '.example.com'.length)}.example.com`;
+  assert.equal(atCap.length, 128); assert.equal(embedOrigin(atCap), atCap);
+  assert.throws(() => embedOrigin(`${atCap}x`));
+});
 
 test('embed URL uses independent HMAC-SHA256 verification, explicit principal/resource/origin scope and bounded expiry', async t => {
   const api = await embeddedApi(t);
