@@ -18,7 +18,15 @@ else {
       await cp('packages/web/build/server', join(target, 'packages/web/build/server'), { recursive: true });
       await mkdir(join(target, 'packages/web/dist'));
       for (const file of await readdir('packages/web/dist')) if (/^opensight-embed.*\.html$/.test(file)) await cp(join('packages/web/dist', file), join(target, 'packages/web/dist', file));
-      await cp('packages/web/dist/embed-app-assets', join(target, 'packages/web/dist/embed-app-assets'), { recursive: true });
+      const assets = 'packages/web/dist/embed-app-assets';
+      const manifest = await readFile(join(assets, 'manifest.json'), 'utf8');
+      await mkdir(join(target, assets));
+      // Incremental web builds may have left older content-hashed chunks here.
+      for (const name of JSON.parse(manifest)) {
+        if (typeof name !== 'string' || !/^[A-Za-z0-9_-]+\.(?:js|css)$/.test(name)) throw Error('EMBED_ASSET_NAME_INVALID');
+        await cp(join(assets, name), join(target, assets, name));
+      }
+      await writeFile(join(target, assets, 'manifest.json'), manifest);
     } else await cp(join('packages', name, 'dist'), join(target, 'packages', name, 'dist'), { recursive: true });
   }
   await mkdir(join(target, 'ops/serverless'), { recursive: true });

@@ -567,15 +567,18 @@ per-mount surface declaration. Anonymous sessions support dashboard and visual
 experiences. The fixed console emits its terminal `saved` event. Full-app saves
 keep the editor open in the same session.
 
-The separate full-app HTML bundle is served with the same nonce CSP and
-no-store protections. Runtime ingress forwards `Accept-Encoding`; gzip keeps
-the bundle within the gateway response envelope. This is an API-served frame,
-not a deployed static demo.
+The full-app shell loads its stylesheet and JavaScript modules from the same
+origin under `/embed/sessions/{id}/assets/`. Only the inline session data
+script receives a CSP nonce. The API serves each build asset while the
+bootstrap or redeemed session is live, with `Cache-Control: no-store`.
+Each response fits the gateway envelope with identity encoding. Clients that
+accept gzip receive compressed responses. Package `opensight-embed-app.html`
+and the complete `embed-app-assets/` directory from the web build together.
+A missing build file returns `EMBED_RENDERER_NOT_BUILT` (503).
 
 Root tests cover issuance/landing validation, single-redeem transport, real App
 editing and repeated saves, reader Ask O, stale writes, transaction-time
 revocation, tenant/config/policy changes, route and asset bypasses, forged or
-foreign credentials, RLS/CLS and compressed runtime delivery. Existing fixed
-experience tests remain unchanged.
+foreign credentials, RLS/CLS and both identity and gzip runtime delivery.
 See [issue #336 verification and visual review](issue-336-gap-notes.md) for the
 local browser harness, implementation choices and screenshot comparison.

@@ -23,6 +23,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Full-app embeds now load through the gateway when the browser requests uncompressed responses. The shell, stylesheet and JavaScript chunks each fit the response limit and are served under the session URL (#449).
+
 - Hosted analysis saves now confirm promptly while chart previews are loading. Concurrent previews and saves can verify the same session and read workspace metadata in parallel (#446).
 
 - A stored external-renderer choice whose license attestation no longer validates (a stale notice after renewal, or missing attribution) no longer selects the external renderer for app and embed viewers: the viewer projection now applies the same attestation validation as the admin read and falls back to ECharts until the setting is re-attested (#439).
