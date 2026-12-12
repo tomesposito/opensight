@@ -1,3 +1,4 @@
+import { inputGrants, prepInputs } from './dashboard-inputs.js';
 import { migrationRecord } from './migration-model.js';
 import { storedMaterialization } from './stored-tables.js';
 import { validateTemplateRecord } from './prep-template-model.js';
@@ -76,7 +77,7 @@ export function resourceLinks(key: ResourceKey, raw: JsonObject): ResourceKey[] 
     }
     case 'folder': object(body, ['name', 'grants', 'updatedAt']); label(body.name); grants(body.grants); break;
     case 'analysis': case 'dashboard': {
-      object(body, ['definition', 'folderId', 'grants', 'datasets', 'updatedAt', ...(key.kind === 'dashboard' ? ['published'] : ['hasHadVisual'])]);
+      object(body, ['definition', 'folderId', 'grants', 'datasets', 'updatedAt', ...(key.kind === 'dashboard' ? ['published', 'inputGrants'] : ['hasHadVisual'])]);
       const d = object(body.definition), definition = object(d.Definition);
       if (body.hasHadVisual !== undefined && typeof body.hasHadVisual !== 'boolean') invalidMetadata();
       if (d[key.kind === 'analysis' ? 'AnalysisId' : 'DashboardId'] !== key.id) invalidMetadata();
@@ -87,10 +88,17 @@ export function resourceLinks(key: ResourceKey, raw: JsonObject): ResourceKey[] 
         const decl = object(declarations[i]); label(decl.Identifier); label(decl.DataSetArn);
         const ref = reference(bindings[i]); if (ref.kind !== 'dataset' && ref.kind !== 'prepared-dataset') invalidMetadata(); links.push(ref);
       }
+      if (body.inputGrants !== undefined && !body.published) invalidMetadata();
       if (key.kind === 'dashboard' && body.published !== undefined) {
         validateDashboardRecord(body.published, key.id);
         const published = body.published as import('./dashboard-model.js').DashboardRecord;
         if (!Array.isArray(published.versions) || published.id !== key.id) invalidMetadata();
+        for (const grant of inputGrants(body.inputGrants)) {
+          const v = published.versions.find(v => v.version === grant.version);
+          if (!v) invalidMetadata();
+          add(grant.principal.type, grant.principal.id);
+          for (const input of grant.inputs) add('source', input.sourceId, v.bindingOwnerId);
+        }
         for (const v of published.versions) for (const binding of Object.values(v.datasetBindings)) {
           links.push(resourceKey({ ...binding, ...(binding.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) }));
         }
@@ -111,7 +119,7 @@ export function resourceLinks(key: ResourceKey, raw: JsonObject): ResourceKey[] 
       if (body.materialization !== undefined) storedMaterialization(body.materialization);
       if (body.storedReservationBytes !== undefined && (!Number.isSafeInteger(body.storedReservationBytes) || Number(body.storedReservationBytes) < 0)) invalidMetadata();
       const p = r.opensightPrep;
-      for (const input of [p.input, ...p.steps.flatMap(s => s.kind === 'append' ? [s.config.source] : s.kind === 'join' && !(typeof s.config.source !== 'string' && 'step' in s.config.source) ? [s.config.source] : [])]) {
+      for (const input of prepInputs(p)) {
         if (typeof input === 'string') add('source', input, key.ownerId);
         else if ('dataset' in input) add('prepared-dataset', input.dataset, key.ownerId);
       }

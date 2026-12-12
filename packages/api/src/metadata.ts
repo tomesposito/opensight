@@ -1,3 +1,4 @@
+import { inputGrants } from './dashboard-inputs.js';
 import { migrationRecord, type MigrationWrite } from './migration-model.js';
 import { projectDefinition } from '@opensight/bundle-parser';
 import { retainGeneration, RetainedGenerations } from './retained-generations.js';
@@ -396,6 +397,11 @@ export class TenantMetadata {
           const b = v.datasetBindings[d.identifier]!;
           return { ...b, ...(b.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) };
         }) };
+        if (old.inputGrants !== undefined) {
+          const retained = inputGrants(old.inputGrants).filter(g => next.versions.some(v => v.version === g.version));
+          if (retained.length) body.inputGrants = retained;
+          else delete body.inputGrants;
+        }
         if (change.kind === 'share') body.grants = changeDashboardGrants(old.grants as AssetGrant[] | undefined, change);
         if (!row) await insertResource(c, context, key, body);
         else {
@@ -403,6 +409,7 @@ export class TenantMetadata {
           await insertLinks(c, context, key, resourceLinks(key, body));
         }
       }
+      if (old.inputGrants !== undefined) await c.query('UPDATE h1_revisions SET configuration = configuration + 1 WHERE tenant_id = ? AND namespace_id = ?', scopeValues(context));
       await appendMetadataEvent(c, context, `dashboard.${change.kind}`);
       await receipt?.(next).persist?.(c);
       return next;
@@ -701,6 +708,13 @@ export class TenantMetadata {
         await c.query(`DELETE FROM h1_resources WHERE ${predicates}`, keyValues(context, r));
       }
       if (removed.some(r => r.kind === 'prepared-dataset') || changed.some(r => r.kind === 'metric' || r.kind === 'prep-template')) await c.query('UPDATE h1_revisions SET configuration = configuration + 1 WHERE tenant_id = ? AND namespace_id = ?', scopeValues(context));
+      // Fail in-flight reads, cached results and retries closed when input or
+      // surrounding asset access changes, including the last grant's removal.
+      const affected = [...changed, ...removed];
+      if (affected.some(r => r.kind === 'dashboard' && (r.body.inputGrants || old.get(assetKey(r))?.body.inputGrants)
+        || r.kind === 'folder' && before.some(d => d.kind === 'dashboard' && d.body.inputGrants && d.body.folderId === r.id))) {
+        await c.query('UPDATE h1_revisions SET configuration = configuration + 1 WHERE tenant_id = ? AND namespace_id = ?', scopeValues(context));
+      }
       if (changed.length || removed.length) await appendMetadataEvent(c, context, 'assets.changed');
       await receipt?.(result).persist?.(c);
       return result;

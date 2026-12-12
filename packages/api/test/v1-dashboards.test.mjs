@@ -424,3 +424,61 @@ test('v1 dashboards: hosted embed/report legacy paths cannot reinterpret a publi
   await assert.rejects(content.visuals(context, { anonymous: false, tags: {}, experience: { kind: 'dashboard', dashboardId: id } }, asset), e => e.code === 'EMBED_DATASET_UNSUPPORTED');
   await assert.rejects(jobs.authorize(context, { kind: 'report', dashboardId: id }), e => e.code === 'JOB_DATASET_UNSUPPORTED');
 });
+
+async function inputGrantFixture(t, { ai = false, controlled = false } = {}) {
+  const f = await hosted(t), reader = await readerMember(f), userId = reader.identity.userId;
+  if (ai) await put(f, 'user', userId, { name: 'Reader', role: 'reader_ai' });
+  await f.renew();
+  const sourceId = good(await f.request('/api/uploads', { method: 'POST', body: upload() }), 201).body.id;
+  await f.renew();
+  good(await f.request('/api/datasets/sales/prep', { method: 'PUT', body: { name: 'Sales', pipeline: { version: 1, input: sourceId, steps: [] }, expectedVersion: 0 } }));
+  await f.renew();
+  const analysis = input('analysis', true);
+  if (controlled) {
+    const d = controlledInput().definition;
+    analysis.definition.filterGroups = d.filterGroups;
+    analysis.definition.sheets[0].filterControls = d.sheets[0].filterControls;
+  }
+  good(await f.request(analyses, { method: 'POST', body: analysis }), 201);
+  const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}`, version = `${path}/versions/1`;
+  const grant = `${version}/input-grants/user/${userId}`, share = `${path}/shares/user/${userId}`;
+  const east = { sourceId, columns: ['region', 'amount'], predicate: { column: 'region', operator: 'eq', value: 'east' } };
+  return { ...f, id, reader, userId, sourceId, path, version, grant, share, east };
+}
+
+test('Issue 459 HTTP: private pre-share diagnostics, validated versioned promotion, revocation and safe write retries', async t => {
+  const f = await inputGrantFixture(t);
+  const before = good(await f.request(f.grant));
+  assert.deepEqual(before.body, { status: 'INPUT_NOT_GRANTED' });
+  assert.equal(before.headers.etag, '"1"');
+  const options = { method: 'PUT', body: { inputs: [f.east] }, headers: { ...at(1), 'Idempotency-Key': 'promote' } };
+  error(await f.request(f.grant, { ...options, headers: {} }), 428, 'V1_IF_MATCH_REQUIRED');
+  error(await f.request(f.grant, { ...options, headers: at(2) }), 412, 'ASSET_PRECONDITION_FAILED');
+  error(await f.request(`${f.version}/input-grants/user/unknown`, options), 400, 'ASSET_PRINCIPAL_NOT_FOUND');
+  for (const inputs of [[], [f.east, f.east], [{ ...f.east, columns: [] }], [{ ...f.east, predicate: undefined }]]) {
+    error(await f.request(f.grant, { method: 'PUT', body: { inputs }, headers: at(1) }), 400, 'DASHBOARD_INPUT_INVALID');
+  }
+  for (const change of [{ columns: ['absent'] }, { sourceId: 'another' }, { predicate: { ...f.east.predicate, value: 42 } }]) {
+    error(await f.request(f.grant, { method: 'PUT', body: { inputs: [{ ...f.east, ...change }] }, headers: at(1) }), 422, 'DASHBOARD_INPUT_NOT_GRANTABLE');
+  }
+  assert.deepEqual(good(await f.request(f.grant, options)).body, { status: 'GRANTED' });
+  assert.equal(good(await f.request(f.grant, options)).headers['idempotent-replayed'], 'true');
+  assert.deepEqual(good(await f.request(f.grant)).body, { status: 'GRANTED' });
+  const token = (await f.reader.login()).token;
+  error(await f.call(f.path, { token }), 404, 'RESOURCE_NOT_FOUND');
+  good(await f.request(f.share, { method: 'PUT', headers: at(2), body: { role: 'viewer' } }));
+  const viewer = (await f.reader.login()).token;
+  for (const method of ['GET', 'PUT', 'DELETE']) {
+    const result = await f.call(f.grant, { token: viewer, method, headers: at(3), ...(method === 'PUT' ? { body: options.body } : {}) });
+    error(result, 403, 'METADATA_WRITE_FORBIDDEN');
+    assert.doesNotMatch(JSON.stringify(result.body), /upload_|amount|private|region/);
+  }
+  assert.doesNotMatch(JSON.stringify(good(await f.call(f.path, { token: viewer })).body), /upload_|inputGrants|private|predicate/);
+  good(await f.request(`/api/v1/assets/dashboards/${f.id}/copy`, { method: 'POST', body: { newId: 'copy' } }), 201);
+  assert.deepEqual(good(await f.request(f.grant.replace(f.id, 'copy'))).body, { status: 'INPUT_NOT_GRANTED' });
+  good(await publish(f, 'analysis', f.id), 201);
+  assert.deepEqual(good(await f.request(f.grant.replace('versions/1', 'versions/2'))).body, { status: 'INPUT_NOT_GRANTED' });
+  assert.deepEqual(good(await f.request(f.grant, { method: 'DELETE', headers: at(4) })).body, { status: 'REVOKED' });
+  error(await f.request(f.grant, options), 409, 'IDEMPOTENCY_CONFLICT');
+  assert.deepEqual(good(await f.request(f.grant)).body, { status: 'INPUT_NOT_GRANTED' });
+});
