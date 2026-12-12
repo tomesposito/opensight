@@ -146,3 +146,67 @@ test('#460 nested join and append pin every branch and never substitute a curren
   denied(await f.query(id), 'DASHBOARD_REVISION_UNAVAILABLE');
   denied(await f.query(id, 1, key), 'DASHBOARD_REVISION_UNAVAILABLE');
 });
+
+async function metricFixture(t) {
+  const f = await fixture(t);
+  const dataset = { kind: 'prepared-dataset', id: 'orders', ownerId: f.owner.userId };
+  const definition = { name: 'Revenue', expression: '{amount}', defaultAggregation: 'SUM',
+    format: { style: 'number', decimalPlaces: 0 }, description: '', synonyms: [] };
+  const path = '/api/v1/metrics/revenue';
+  good(await f.request('/api/v1/metrics', post({ id: 'revenue', dataset, definition })), 201);
+  const publishMetric = async version => good(await f.request(`${path}/publish`, post({}, match(version))));
+  await publishMetric(1);
+  const edit = async () => good(await f.request(path, { method: 'PUT', headers: match(2),
+    body: { definition: { ...definition, name: 'Double revenue', expression: '{amount} * 2' } } }));
+  return { ...f, edit, publishMetric };
+}
+
+test('#460 metric drafts and republication preserve reviewed values, vocabulary, exports and questions until dashboard republish', async t => {
+  const f = await metricFixture(t);
+  await f.analysis('__metric_revenue');
+  const id = (await f.publish()).DashboardId, path = `${dashboards}/${id}`;
+  const floating = (await f.publish({ revisionMode: 'latest' })).DashboardId;
+  const key = { 'Idempotency-Key': 'reviewed-metric' };
+  assert.equal(await f.total(id), 60);
+  await f.edit();
+  assert.equal(await f.total(id), 60);
+  await f.publishMetric(3);
+  const v1 = good(await f.query(id, 1, key));
+  assert.deepEqual(v1.rows, [{ amount: 60 }]);
+  assert.equal(v1.metrics[0].version, 2);
+  assert.equal(good(await f.request(path)).Metrics[0].name, 'Revenue');
+  const query = { dimensions: [], measures: [{ fieldId: 'value', columnName: '__metric_revenue', aggregation: 'SUM' }], filters: [] };
+  for (const url of [`${path}/question`, '/api/o/query']) {
+    const result = good(await f.request(url, post({ query, ...(url === '/api/o/query' ? { dashboardId: id } : {}) })));
+    assert.deepEqual(result.rows, [{ value: 60 }]);
+  }
+  assert.match(good(await f.request(`${path}/exports`, post({ format: 'csv' }))), /,60/);
+  assert.equal(await f.total(floating), 120);
+  await f.publish({ dashboardId: id });
+  const v2 = good(await f.query(id, 2));
+  assert.deepEqual(v2.rows, [{ amount: 120 }]);
+  assert.equal(v2.metrics[0].version, 4);
+  assert.equal(await f.total(id), 60);
+  // The live draft now has unsafe fan-out. It must not invalidate the reviewed graph.
+  await f.save('orders', pipeline(f.source, [{ id: 'later', kind: 'join', config: {
+    source: f.source, joinType: 'inner', keys: [{ left: 'region', right: 'region' }], prefix: 'r_' } }]), 1);
+  assert.equal(await f.total(id), 60);
+  await f.stored('metric', 'revenue', body => { body.versions = body.versions.filter(v => v.version !== 2); });
+  denied(await f.query(id), 'DASHBOARD_REVISION_UNAVAILABLE');
+  denied(await f.query(id, 1, key), 'DASHBOARD_REVISION_UNAVAILABLE');
+  denied(await f.request(`${path}/versions/1`), 'DASHBOARD_REVISION_UNAVAILABLE');
+  assert.equal(await f.total(id, 2), 120);
+});
+
+test('#460 explicit historical metric and a calculated-field dependency keep their separate publications', async t => {
+  const f = await metricFixture(t);
+  await f.edit();
+  await f.publishMetric(3);
+  await f.analysis('__metric_revenue@v2', 'orders', [{ dataSetIdentifier: 'data', name: 'Current', expression: '{__metric_revenue}' }]);
+  const id = (await f.publish()).DashboardId;
+  assert.equal(await f.total(id), 60);
+  const { metrics } = (await f.stored('dashboard', id)).published.versions[0].revisions;
+  assert.deepEqual(metrics.map(m => [m.column, m.version]), [['__metric_revenue@v2', 2], ['__metric_revenue', 4]]);
+  await f.stored('dashboard', id, body => { body.published.versions[0].revisions.metrics.pop(); });
+  denied(await f.query(id), 'DASHBOARD_REVISION_UNAVAILABLE');
+});

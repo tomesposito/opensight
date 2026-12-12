@@ -1,6 +1,6 @@
 import { expressionFieldNames } from './ai-guard.js';
 import { visualBindings } from './visual-bindings.js';
-import { lookupMetrics, metricDefinition } from './metric-consumption.js';
+import { metricDefinition } from './metric-consumption.js';
 import { planPreparedVisual } from '@opensight/query-engine';
 import { MetadataError } from './metadata-db.js';
 import { HostedAnalyses } from './hosted-analyses.js';
@@ -56,7 +56,8 @@ export class HostedDashboards implements DashboardBackend {
   async metricVocabulary(v: DashboardVersion) {
     if (Object.values(v.datasetBindings).length !== 1) return [];
     const ref = Object.values(v.datasetBindings)[0]!;
-    const metrics = await this.metadata.metricVocabulary(this.context, { ...ref, ...(ref.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) });
+    const pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
+    const metrics = await this.metadata.metricVocabulary(this.context, { ...ref, ...(ref.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) }, pins);
     if (!metrics.length || ref.kind !== 'prepared-dataset' || v.bindingOwnerId === this.context.userId) return metrics;
     // Published metric expressions are also sent to Ask O and dashboard readers.
     // Scope discovery to the same schema as execution, even before promotion.
@@ -64,7 +65,7 @@ export class HostedDashboards implements DashboardBackend {
     if (!dashboardId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
     try {
       const columns = await this.routes.prep.dashboardSchema(this.context, v.bindingOwnerId, ref.id,
-        { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: ref.id }, v.revisions?.mode === 'pinned' ? v.revisions : undefined);
+        { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: ref.id }, pins);
       const allowed = new Set(columns.map(c => c.name));
       return metrics.filter(m => expressionFieldNames(m.expression).every(field => allowed.has(field)));
     } catch (error) {
@@ -96,10 +97,12 @@ export class HostedDashboards implements DashboardBackend {
     const binding = bindings[0]!, data = this.routes.data, context = this.context;
     const dataSetArn = v.definition.dataSetIdentifierDeclarations[0]!.dataSetArn;
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
-    definition = await metricDefinition(definition, Object.fromEntries(Object.entries(v.datasetBindings).map(([id, ref]) => [id, { ...ref, ...(ref.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) }])), lookupMetrics({ scope: context, transaction: (write, work) => this.metadata.assetTransaction(context, write, work), metricExecution: ref => this.metadata.metricExecution(context, ref) }), value => { metrics = value; });
+    const pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
+    const ref = { ...binding, ...(binding.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) };
+    definition = await metricDefinition(definition, { [Object.keys(v.datasetBindings)[0]!]: ref },
+      dataset => this.metadata.metricExecution(context, dataset, pins), value => { metrics = value; });
     const analysis = { ResourceType: 'Analysis', AnalysisId: 'published', Name: v.name, Definition: definition };
     if (binding.kind === 'prepared-dataset') {
-      const pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
       if (v.bindingOwnerId !== context.userId || pins) {
         // Accept only a version read from an authorized durable dashboard in this
         // backend/context; a foreign or fabricated version cannot grant recipe access.

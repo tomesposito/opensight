@@ -273,7 +273,7 @@ export class PrepRoutes {
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
     if (this.metricLookup) {
       const wire = definition as Record<string, unknown>;
-      definition = await metricDefinition(wire, Object.fromEntries(((wire.DataSetIdentifierDeclarations ?? []) as { Identifier: string }[]).map(d => [d.Identifier, { kind: 'prepared-dataset', id, ownerId: identity.userId }])), this.metricLookup(identity), value => { metrics = value; });
+      definition = await metricDefinition(wire, Object.fromEntries(((wire.DataSetIdentifierDeclarations ?? []) as { Identifier: string }[]).map(d => [d.Identifier, { kind: 'prepared-dataset', id, ownerId: identity.userId }])), this.metricLookup(identity), value => { metrics = value; }, pins);
     }
     const analysis = { ResourceType: 'Analysis', AnalysisId: 'published', Name: 'Published dashboard', Definition: definition };
     const run = (table: BlazeTable) => {

@@ -114,7 +114,7 @@ function inspect(catalog: AssetCatalog, v: DashboardVersion, datasetId: string, 
   const declaration = v.definition.dataSetIdentifierDeclarations[0] ?? unavailable();
   const definition = JSON.stringify(v.wireDefinition).includes('__metric_')
     ? resolveMetricDefinition(v.wireDefinition, new Map([[declaration.identifier,
-      new MetricCatalog(catalog).execution({ kind: 'prepared-dataset', id: datasetId, ownerId: v.bindingOwnerId })]]))
+      new MetricCatalog(catalog).execution({ kind: 'prepared-dataset', id: datasetId, ownerId: v.bindingOwnerId }, v.revisions?.mode === 'pinned' ? v.revisions : undefined)]]))
     : v.wireDefinition;
   const analysis = { ResourceType: 'Analysis', AnalysisId: 'published', Name: v.name, Definition: definition };
   for (const visual of embedVisuals(definition)) planPreparedVisual(plan.columns, analysis, visual.id, declaration.dataSetArn);

@@ -1,3 +1,4 @@
+import type { DashboardPins } from './dashboard-revisions.js';
 import { BlazeTable, blazeLimits } from './blaze.js';
 import { streamLocalSource, resolveSecurity, type PrepSource, type PrepMemoryTable } from '@opensight/query-engine';
 import { metricQuery, metricDefinition, type MetricLookup } from './metric-consumption.js';
@@ -179,9 +180,9 @@ export class SalesQuery {
   planDefinition(definition: unknown, visualId: string, window?: { columnName: string; start: string; end: string }) {
     return planVisual(this.secured(this.visualRequest(definition, visualId, window)));
   }
-  async executeVisual(definition: unknown, visualId: string, window?: { columnName: string; start: string; end: string }, identity?: Identity) {
+  async executeVisual(definition: unknown, visualId: string, window?: { columnName: string; start: string; end: string }, identity?: Identity, pins?: DashboardPins) {
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
-    if (this.metricLookup && isObject(definition)) definition = await metricDefinition(definition, Object.fromEntries(((definition.DataSetIdentifierDeclarations ?? []) as { Identifier: string }[]).map(d => [d.Identifier, { kind: 'dataset', id: 'sales' }])), this.metricLookup(identity), value => { metrics = value; });
+    if (this.metricLookup && isObject(definition)) definition = await metricDefinition(definition, Object.fromEntries(((definition.DataSetIdentifierDeclarations ?? []) as { Identifier: string }[]).map(d => [d.Identifier, { kind: 'dataset', id: 'sales' }])), this.metricLookup(identity), value => { metrics = value; }, pins);
     const result = await executeLocal(this.secured(this.visualRequest(definition, visualId, window), identity), { dataRoot: this.dataRoot });
     return { ...result, ...(metrics ? { metrics } : {}) };
   }

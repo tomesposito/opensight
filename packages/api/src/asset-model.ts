@@ -13,7 +13,7 @@ export interface AssetBackend {
   /** Read/check or change in one durable transaction, with current identity. */
   transaction<T>(write: boolean, work: (catalog: AssetCatalog) => T, receipt?: (result: T) => import('./retry-store.js').RetryCommit): Promise<T>;
   /** Optional targeted hosted read; local stores retain the catalog transaction. */
-  metricExecution?(ref: import('@opensight/query-engine').MetricDataset): Promise<import('@opensight/query-engine').MetricResolution>;
+  metricExecution?(ref: import('@opensight/query-engine').MetricDataset, pins?: import('./dashboard-revisions.js').DashboardPins): Promise<import('@opensight/query-engine').MetricResolution>;
   /** Optional targeted hosted discovery read (#390): one page of dataset
    * descriptors with only that page's schema/calculations resolved. Paging
    * is a callback so the store validates it only after authorization and

@@ -1,3 +1,4 @@
+import type { DashboardPins } from './dashboard-revisions.js';
 import { inputGrants, type DashboardUse } from './dashboard-inputs.js';
 import { migrationRecord, type MigrationWrite } from './migration-model.js';
 import { projectDefinition } from '@opensight/bundle-parser';
@@ -449,11 +450,11 @@ export class TenantMetadata {
     }, true);
   }
   /** Trusted metric consumers only; dataset/data admission remains the caller's responsibility. */
-  async metricExecution(context: TenantContext, ref: MetricDataset): Promise<MetricResolution> {
-    return this.readMetrics(context, ref, true, (catalog, dataset) => catalog.execution(dataset));
+  async metricExecution(context: TenantContext, ref: MetricDataset, pins?: DashboardPins): Promise<MetricResolution> {
+    return this.readMetrics(context, ref, !pins, (catalog, dataset) => catalog.execution(dataset, pins));
   }
-  async metricVocabulary(context: TenantContext, ref: MetricDataset): Promise<PublishedMetric[]> {
-    return this.readMetrics(context, ref, false, (catalog, dataset) => catalog.vocabulary(dataset));
+  async metricVocabulary(context: TenantContext, ref: MetricDataset, pins?: DashboardPins): Promise<PublishedMetric[]> {
+    return this.readMetrics(context, ref, false, (catalog, dataset) => catalog.vocabulary(dataset, pins));
   }
   /** List shared dataset descriptors, then authorize only the requested page
    * using namespace principals, policies and that page's physical sources. */
