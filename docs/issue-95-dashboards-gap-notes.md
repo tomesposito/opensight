@@ -112,3 +112,10 @@ additional test was skipped.
 The frozen-contract and slice descriptions now consistently distinguish
 published visual diagnostics from hard structure, binding and access errors.
 No implementation checkpoint was repeated and no product decision changed.
+
+## Revision pinning (#460)
+
+The rebuilt offline demo and its 1440 × 900 dashboard capture were both
+byte-identical to the pre-change baseline. The older dashboard reference
+shows the same totals with earlier navigation and typography. Revision mode
+appears in the publishing API. The static sample has no new controls.
