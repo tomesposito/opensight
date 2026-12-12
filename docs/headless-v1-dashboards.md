@@ -146,23 +146,25 @@ path as interactive queries; DuckDB and prepared/fixture execution share it.
 The definition converter recognizes the supported parameter/filter control
 variants so PascalCase descriptions preserve them correctly.
 
-A dashboard grant allows definition access. Data queries and exports separately
-resolve the **reader's own** data access. Under [D-85](idd/D-85-share-the-recipe.md)
-(#155), hosted readers execute the publisher's prepared recipe with their own
-source authorization. The recipe stays pinned to its publisher; a reader's
-same-ID prepared dataset never substitutes for it. Each leaf source ID resolves
-inside the reader's tenant, namespace and user scope, including nested recipes,
-joins, append inputs and branches outside the selected output. Source row and
-column policies apply before preparation and aggregation. Missing access or an
-unexecutable recipe fails with `DASHBOARD_DATASET_ACCESS_DENIED` (403).
+A dashboard grant allows definition access. Hosted readers also need access
+to every input of the publisher's recipe. By default, [D-85](idd/D-85-share-the-recipe.md)
+resolves source IDs under the reader's tenant, namespace and user. With
+[explicit input grants](issue-459-dashboard-input-grants.md) (#459), a published
+version instead uses the publisher's granted files with reader-specific row and
+column restrictions. Use the hosted input grant resource to check access before
+sharing. Each new version and dashboard copy starts without input grants.
+
+The recipe stays pinned to the publisher. The reader's own same-ID recipe
+cannot substitute for it. Admission checks nested datasets, joins, appends and
+branches outside the selected output. Source access and policies apply before
+preparation and aggregation. Missing access or an unexecutable recipe fails
+with `DASHBOARD_DATASET_ACCESS_DENIED` (403).
 
 Reader execution recomputes the entire recipe in bounded request-local memory,
-including root and nested Blaze recipes. It never reads or writes prepared
-artifacts, and never opens publisher sources or secrets. Revisions are checked
-through execution and before publication; revocation prevents stale/partial
-results and cached query/export replays. Ordinary authentication still requires
-a current session after policy changes. See [the implementation and security
-proof](issue-155-reader-prepared-access.md). Owner execution is unchanged.
+including root and nested BLAZE and STORED recipes. Revision and activity
+checks through publication prevent stale results and query or export replay
+after revocation. See the [original reader security proof](issue-155-reader-prepared-access.md).
+Owner execution is unchanged.
 Source and dataset policies still intersect for legacy hosted bindings.
 
 The existing local `POST /dashboards/{id}/embed-url` accepts optional `version`.
