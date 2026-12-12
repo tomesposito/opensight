@@ -253,6 +253,14 @@ test('v1 dashboards: synchronous CSV/PDF artifacts use frozen definitions and li
   const fresh = upload(); fresh.base64 = Buffer.from('region,amount,private\neast,100,a\n').toString('base64');
   const source = good(await f.request('/api/uploads', { method: 'POST', body: fresh }), 201); await f.renew();
   good(await f.request('/api/datasets/sales/prep', { method: 'PUT', body: { name: 'Live replacement', pipeline: { version: 1, input: source.body.id, steps: [] }, expectedVersion: 1 } })); await f.renew();
+  // Switching the recipe to a new source changes the definition. Refreshing
+  // the rows behind the reviewed source must still change a fresh export.
+  assert.equal(good(await f.request(path, { method: 'POST', body: { version: 1, format: 'csv' } })).body, first.body);
+  const context = await f.context(), reviewed = before.body.published.versions[0].revisions.recipes[0].pipeline.input;
+  const key = { kind: 'source', id: reviewed, ownerId: context.userId };
+  const replacementSource = await f.metadata.get(context, { ...key, id: source.body.id });
+  await f.metadata.put(context, key, replacementSource.body, (await f.metadata.get(context, key)).version);
+  await f.renew();
   assert.match(good(await f.request(path, { method: 'POST', body: { version: 1, format: 'csv' } })).body, /100/);
   assert.deepEqual(await f.metadata.get(await f.context(), { kind: 'dashboard', id }), before);
   error(await f.request(path, { method: 'POST', body: { format: 'png' } }), 422, 'DASHBOARD_EXPORT_FORMAT_INVALID');
