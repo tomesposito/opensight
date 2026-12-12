@@ -104,7 +104,7 @@ export class LocalDashboards implements DashboardBackend {
     const binding = bindings[0]!;
     if (binding.kind === 'prepared-dataset') {
       if (v.bindingOwnerId !== this.identity.userId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
-      return this.prep.dashboardVisual(this.identity, binding.id, definition, visualId, v.definition.dataSetIdentifierDeclarations[0]!.dataSetArn);
+      return this.prep.dashboardVisual(this.identity, binding.id, definition, visualId, v.definition.dataSetIdentifierDeclarations[0]!.dataSetArn, v.revisions?.mode === 'pinned' ? v.revisions : undefined);
     }
     if (binding.id !== 'sales' || !this.sales) throw new MetadataError('UNRESOLVED_BINDING', 422);
     const { plan, rows, metrics } = await this.sales.executeVisual(definition, visualId, undefined, this.organization ? this.identity : undefined);

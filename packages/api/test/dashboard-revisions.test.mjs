@@ -49,7 +49,7 @@ async function fixture(t) {
     }
     return body;
   });
-  return { ...f, request, source, owner, analysis, save, publish, query, total, stored };
+  return { ...f, renew: async () => { token = (await f.login()).token; }, request, source, owner, analysis, save, publish, query, total, stored };
 }
 
 test('#460 publication records only reviewed definitions, exposes the mode on every version read and preserves retries', async t => {
@@ -91,4 +91,58 @@ test('#460 legacy history stays unpinned on latest, specific, list and append re
   await f.publish({ dashboardId: id });
   assert.equal(good(await f.request(`${path}/versions/1`)).RevisionMode, 'legacy-unpinned');
   assert.deepEqual(good(await f.request(`${path}/versions`)).items.map(v => v.revisionMode), ['legacy-unpinned', 'pinned']);
+});
+
+test('#460 orders: reviewed v1 stays 60, explicit latest follows 60 → 40, republish pins 40 and rows remain live', async t => {
+  const f = await fixture(t);
+  await f.analysis();
+  const first = await f.publish(), id = first.DashboardId;
+  assert.equal(first.Version, 1);
+  assert.equal(await f.total(id), 60);
+  const floating = await f.publish({ revisionMode: 'latest' });
+  assert.equal(floating.RevisionMode, 'latest');
+  assert.equal(await f.total(floating.DashboardId), 60);
+  await f.save('orders', pipeline(f.source, [filter('east')]), 1);
+  assert.equal(await f.total(id), 60);
+  assert.equal(await f.total(floating.DashboardId), 40);
+  const next = await f.publish({ dashboardId: id });
+  assert.equal(next.Version, 2);
+  assert.equal(await f.total(id, 2), 40);
+  assert.equal(await f.total(id), 60);
+  assert.deepEqual((await f.stored('dashboard', id)).published.versions.map(v => v.revisions.recipes[0].version), [1, 2]);
+  // Change only the live file payload behind the existing source binding.
+  const replacement = good(await f.request('/api/uploads', post({ ...upload(),
+    base64: Buffer.from('region,amount,private\neast,70,a\nwest,20,b\n').toString('base64') })), 201);
+  await f.renew();
+  const updated = await f.stored('source', replacement.id);
+  await f.stored('source', f.source, source => Object.assign(source, updated));
+  assert.equal(await f.total(id), 90);
+  assert.equal(await f.total(id, 2), 70);
+});
+
+test('#460 nested join and append pin every branch and never substitute a current cached recipe for a missing revision', async t => {
+  const f = await fixture(t);
+  await f.save('lookup', pipeline(f.source, [{ id: 'distinct', kind: 'aggregate', config: {
+    groupBy: ['region'], measures: [{ column: 'amount', name: 'subtotal', aggregation: 'SUM' }] } }]));
+  await f.save('archived', pipeline(f.source));
+  await f.save('combined', { ...pipeline({ dataset: 'orders' }, [
+    { id: 'base', kind: 'select', config: { columns: ['region', 'amount', 'private'] } },
+    { id: 'matched', kind: 'join', config: { source: { dataset: 'lookup' }, joinType: 'inner', keys: [{ left: 'region', right: 'region' }], prefix: 'r_' } },
+    { id: 'other', from: 'base', kind: 'append', config: { source: f.source } },
+    { id: 'unused', kind: 'join', config: { source: { dataset: 'archived' }, joinType: 'left', keys: [{ left: 'region', right: 'region' }], prefix: 'a_' } },
+  ]), output: 'matched' });
+  await f.analysis('amount', 'combined');
+  const id = (await f.publish()).DashboardId;
+  await f.save('lookup', pipeline(f.source, [filter('west')]), 1);
+  await f.save('orders', pipeline(f.source, [filter('east')]), 1);
+  assert.equal(await f.total(id), 60);
+  const key = { 'Idempotency-Key': 'nested' };
+  assert.equal(await f.total(id, 1, key), 60);
+  await f.stored('dashboard', id, body => {
+    const pins = body.published.versions[0].revisions;
+    assert.deepEqual(pins.recipes.map(r => r.id).sort(), ['archived', 'combined', 'lookup', 'orders']);
+    pins.recipes = pins.recipes.filter(r => r.id !== 'lookup');
+  });
+  denied(await f.query(id), 'DASHBOARD_REVISION_UNAVAILABLE');
+  denied(await f.query(id, 1, key), 'DASHBOARD_REVISION_UNAVAILABLE');
 });

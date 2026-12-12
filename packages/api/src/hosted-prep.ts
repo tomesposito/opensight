@@ -1,4 +1,4 @@
-import { prepInputs as references, type RecipeRevision } from './dashboard-revisions.js';
+import { prepInputs as references, recipeRevision, type DashboardPins, type RecipeRevision } from './dashboard-revisions.js';
 import { inputStamp, type DashboardUse } from './dashboard-inputs.js';
 import { visualBindings } from './visual-bindings.js';
 import { compilePrepJoinSample, PrepJoinBudget, PREP_JOIN_SAMPLE_LIMIT, type PrepJoinDiagnostics } from '@opensight/query-engine';
@@ -38,7 +38,14 @@ export class HostedPrep {
     if (resource.resourceType !== 'dataset' || !resource.opensightPrep) sourceError('INVALID_PREP_PIPELINE');
     return { resource, materialization: r.body.materialization === undefined ? undefined : storedMaterialization(r.body.materialization), version: r.version, execution: r.body.execution === undefined ? directSettings : executionSettings(r.body.execution) };
   }
-  private async graph(context: TenantContext, id: string, pipeline: PrepPipeline, recipeOwner?: string, validate = true, use?: DashboardUse): Promise<Graph> {
+  // A pinned version owns its pipelines. Current authoring caches (including
+  // nested STORED generations) may have been built from different definitions.
+  private async recipe(context: TenantContext, id: string, recipeOwner?: string, pins?: DashboardPins) {
+    if (pins) return { ...recipeRevision(pins, id), execution: directSettings, materialization: undefined };
+    const stored = await this.stored(context, id, recipeOwner);
+    return { ...stored, pipeline: stored.resource.opensightPrep! };
+  }
+  private async graph(context: TenantContext, id: string, pipeline: PrepPipeline, recipeOwner?: string, validate = true, use?: DashboardUse, pins?: DashboardPins): Promise<Graph> {
     const reader = recipeOwner !== undefined;
     const revisions = await this.data.sources.capability(context, reader ? 'view' : 'build');
     const datasets: PrepDataset[] = [], leaves: Admission[] = [], done = new Set<string>(), active = new Set<string>(), modes = new Map<string, { version: number; execution: ExecutionSettings }>();
@@ -53,7 +60,7 @@ export class HostedPrep {
           if (!leaves.some(a => a.source.id === ref)) leaves.push(await this.data.admit(context, ref, reader ? 'query' : 'prep', undefined, use));
         } else {
           if (ref.dataset === id || active.has(ref.dataset)) sourceError('INVALID_PREP_PIPELINE');
-          const stored = await this.stored(context, ref.dataset, recipeOwner), child = stored.resource.opensightPrep!;
+          const stored = await this.recipe(context, ref.dataset, recipeOwner, pins), child = stored.pipeline;
           modes.set(ref.dataset, { version: stored.version, execution: stored.execution });
           if (!datasets.some(d => d.id === ref.dataset)) datasets.push({ id: ref.dataset, pipeline: child, ...(!reader && stored.execution.mode === 'STORED' && stored.materialization ? { materialized: { id: `stored_${datasets.length}`, table: `stored_${datasets.length}`, connectorId: 'file', columns: stored.materialization.columns, security: 'unrestricted' as const } } : {}) });
           await visit(ref.dataset, child, depth + 1);
@@ -344,10 +351,11 @@ export class HostedPrep {
   }
   /** Recompute all prepared stages in request-local memory, even across
    * BLAZE/STORED boundaries. Verify the complete grant before any payload I/O. */
-  private async readerGraph(context: TenantContext, recipeOwner: string, id: string, use?: DashboardUse) {
+  private async dashboardGraph(context: TenantContext, recipeOwner: string, id: string, use?: DashboardUse, pins?: DashboardPins) {
     const revisions = await this.data.sources.capability(context, 'view');
-    const stored = await this.stored(context, id, recipeOwner);
-    const graph = await this.graph(context, id, stored.resource.opensightPrep!, recipeOwner, true, use);
+    const readerOwner = recipeOwner === context.userId ? undefined : recipeOwner;
+    const stored = await this.recipe(context, id, readerOwner, pins);
+    const graph = await this.graph(context, id, stored.pipeline, readerOwner, true, use, pins);
     if (graph.leaves.some(a => a.promoted)) {
       const recipes: [string, number][] = [[id, stored.version]];
       for (const [child, mode] of graph.modes) recipes.push([child, mode.version]);
@@ -357,13 +365,13 @@ export class HostedPrep {
     await this.data.finish(context, graph.leaves, revisions);
     return graph;
   }
-  async readerDashboardSchema(context: TenantContext, recipeOwner: string, id: string, use?: DashboardUse) {
-    try { return this.plan(await this.readerGraph(context, recipeOwner, id, use), id).columns; }
-    catch (error) { return this.readerError(error); }
+  async dashboardSchema(context: TenantContext, recipeOwner: string, id: string, use?: DashboardUse, pins?: DashboardPins) {
+    try { return this.plan(await this.dashboardGraph(context, recipeOwner, id, use, pins), id).columns; }
+    catch (error) { if (recipeOwner === context.userId) throw error; return this.readerError(error); }
   }
-  async readerDashboardVisual(context: TenantContext, recipeOwner: string, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, use?: DashboardUse) {
+  async readerDashboardVisual(context: TenantContext, recipeOwner: string, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, use?: DashboardUse, pins?: DashboardPins) {
     try {
-      const graph = await this.readerGraph(context, recipeOwner, id, use);
+      const graph = await this.dashboardGraph(context, recipeOwner, id, use, pins);
       const plan = planPreparedVisual(this.plan(graph, id).columns, analysis, visualId, dataSetArn);
       return await this.data.work(context, false, graph.leaves, async () => {
         const scope = this.data.scope(context), table = new BlazeTable(this.data.limits(context));
@@ -374,7 +382,7 @@ export class HostedPrep {
         await this.data.finish(context, graph.leaves, graph.revisions);
         return { ...result, ...visualBindings(plan, includeContext) };
       }, graph.revisions);
-    } catch (error) { return this.readerError(error); }
+    } catch (error) { if (recipeOwner === context.userId) throw error; return this.readerError(error); }
   }
   private readerError(error: unknown): never {
     // Do not expose unavailable inputs, policy details or private column names

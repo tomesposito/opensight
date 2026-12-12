@@ -63,8 +63,8 @@ export class HostedDashboards implements DashboardBackend {
     const dashboardId = this.publishedVersions.get(v);
     if (!dashboardId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
     try {
-      const columns = await this.routes.prep.readerDashboardSchema(this.context, v.bindingOwnerId, ref.id,
-        { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: ref.id });
+      const columns = await this.routes.prep.dashboardSchema(this.context, v.bindingOwnerId, ref.id,
+        { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: ref.id }, v.revisions?.mode === 'pinned' ? v.revisions : undefined);
       const allowed = new Set(columns.map(c => c.name));
       return metrics.filter(m => expressionFieldNames(m.expression).every(field => allowed.has(field)));
     } catch (error) {
@@ -80,10 +80,14 @@ export class HostedDashboards implements DashboardBackend {
     const entries = Object.entries(v.datasetBindings);
     if (entries.length !== 1) throw new MetadataError('DASHBOARD_DATASET_UNSUPPORTED', 422);
     const [identifier, binding] = entries[0]!;
-    if (binding.kind === 'prepared-dataset') return { columns: v.bindingOwnerId === this.context.userId
-      ? (await this.routes.prep.describe(this.context, binding.id)).columns
-      : await this.routes.prep.readerDashboardSchema(this.context, v.bindingOwnerId, binding.id,
-        { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id }), deniedColumns: [] };
+    if (binding.kind === 'prepared-dataset') {
+      const reader = v.bindingOwnerId !== this.context.userId;
+      const pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
+      const use = reader ? { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id } : undefined;
+      const columns = reader || pins ? await this.routes.prep.dashboardSchema(this.context, v.bindingOwnerId, binding.id, use, pins)
+        : (await this.routes.prep.describe(this.context, binding.id)).columns;
+      return { columns, deniedColumns: [] };
+    }
     return (await this.analyses.resolve({ [identifier]: binding })).get(identifier)!;
   }
   async query(v: DashboardVersion, definition: JsonObject, visualId: string, includeContext = false) {
@@ -95,14 +99,15 @@ export class HostedDashboards implements DashboardBackend {
     definition = await metricDefinition(definition, Object.fromEntries(Object.entries(v.datasetBindings).map(([id, ref]) => [id, { ...ref, ...(ref.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) }])), lookupMetrics({ scope: context, transaction: (write, work) => this.metadata.assetTransaction(context, write, work), metricExecution: ref => this.metadata.metricExecution(context, ref) }), value => { metrics = value; });
     const analysis = { ResourceType: 'Analysis', AnalysisId: 'published', Name: v.name, Definition: definition };
     if (binding.kind === 'prepared-dataset') {
-      if (v.bindingOwnerId !== context.userId) {
+      const pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
+      if (v.bindingOwnerId !== context.userId || pins) {
         // Accept only a version read from an authorized durable dashboard in this
         // backend/context; a foreign or fabricated version cannot grant recipe access.
         const dashboardId = this.publishedVersions.get(v);
         if (!dashboardId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
         await this.authorize(dashboardId);
-        return { ...await this.routes.prep.readerDashboardVisual(context, v.bindingOwnerId, binding.id, analysis, visualId, dataSetArn, includeContext,
-          { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id }), ...(metrics ? { metrics } : {}) };
+        const use = v.bindingOwnerId === context.userId ? undefined : { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id };
+        return { ...await this.routes.prep.readerDashboardVisual(context, v.bindingOwnerId, binding.id, analysis, visualId, dataSetArn, includeContext, use, pins), ...(metrics ? { metrics } : {}) };
       }
       return { ...await this.routes.prep.dashboardVisual(context, binding.id, analysis, visualId, dataSetArn, includeContext), ...(metrics ? { metrics } : {}) };
     }

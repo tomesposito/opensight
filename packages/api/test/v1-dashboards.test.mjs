@@ -363,6 +363,10 @@ test('v1 dashboards local prepared: same-ID administrator data cannot substitute
   const id = good(await publish({ request }), 201).body.DashboardId;
   const query = `${dashboards}/${id}/versions/1/visuals/total/query`;
   assert.deepEqual(good(await request(query, { method: 'POST', body: {} })).body.rows, [{ value: 2 }]);
+  const recipe = good(await request('/api/datasets/owned-sales/prep')).body.resource.opensightPrep;
+  recipe.steps.push({ kind: 'filter', id: 'remove-east', config: { filters: [{ columnName: 'region', value: 'west' }] } });
+  good(await request('/api/datasets/owned-sales/prep', { method: 'PUT', body: { name: 'Edited', pipeline: recipe } }));
+  assert.deepEqual(good(await request(query, { method: 'POST', body: {} })).body.rows, [{ value: 2 }]);
   good(await request(`${dashboards}/${id}`, {}, 'admin'));
   error(await request(query, { method: 'POST', body: {} }, 'admin'), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
   error(await request(`/dashboards/${id}/visuals/total/query`, { method: 'POST', body: {} }, 'admin'), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
@@ -574,4 +578,35 @@ test('Issue 459 HTTP: narrowing an input blocks replay of wider results and conc
   error(await f.call(queryPath, query), 409, 'DASHBOARD_REPLAY_REVISED');
   error(await f.call(exportPath, csv), 409, 'DASHBOARD_REPLAY_REVISED');
   assert.deepEqual(good(await f.call(queryPath, { ...query, headers: {} })).body.rows, [{ value: 40 }]);
+});
+
+test('#460 pinned grants and Ask O use reviewed steps after the owner changes and refreshes BLAZE', async t => {
+  const f = await inputGrantFixture(t, { ai: true });
+  const token = (await f.reader.login()).token;
+  const query = { method: 'POST', token, body: {}, headers: { 'Idempotency-Key': 'pinned-cache' } };
+  const visual = `${f.version}/visuals/total/query`;
+  const west = { ...f.east, predicate: { ...f.east.predicate, value: 'west' } };
+  good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
+  good(await f.request(f.grant, { method: 'PUT', headers: at(2), body: { inputs: [west] } }));
+  assert.deepEqual(good(await f.call(visual, query)).body.rows, [{ value: 20 }]);
+  const steps = [{ id: 'east', kind: 'filter', config: { filters: [{ columnName: 'region', value: 'east' }] } },
+    { id: 'amount-only', kind: 'select', config: { columns: ['amount'] } }];
+  good(await f.request('/api/datasets/sales/prep', { method: 'PUT', body: { name: 'Sales',
+    pipeline: { version: 1, input: f.sourceId, steps }, expectedVersion: 1 } }));
+  good(await f.request('/api/datasets/sales/execution', { method: 'PUT', body: { mode: 'BLAZE', intervalMinutes: null, expectedVersion: 2 } }));
+  good(await f.request('/api/datasets/sales/refresh', { method: 'POST', body: {} }));
+  assert.equal(good(await f.request(f.grant)).body.status, 'GRANTED');
+  assert.deepEqual(good(await f.request(visual, { method: 'POST', body: {} })).body.rows, [{ value: 60 }]);
+  error(await f.call(visual, query), 409, 'DASHBOARD_REPLAY_REVISED');
+  assert.deepEqual(good(await f.call(visual, { ...query, headers: {} })).body.rows, [{ value: 20 }]);
+  for (const path of [`${f.path}/question`, '/api/o/query']) {
+    const body = { ...(path === '/api/o/query' ? { dashboardId: f.id } : {}), query: { dimensions: [{ fieldId: 'group', columnName: 'region' }],
+      measures: [{ fieldId: 'sum', columnName: 'amount', aggregation: 'SUM' }], filters: [] } };
+    assert.deepEqual(good(await f.call(path, { token, method: 'POST', body })).body.rows, [{ group: 'west', sum: 20 }]);
+  }
+  const csv = { ...query, body: { format: 'csv', version: 1 } }, path = `${f.path}/exports`;
+  assert.match(good(await f.call(path, csv)).body, /amount,20/);
+  good(await f.request(f.grant, { method: 'DELETE', headers: at(3) }));
+  error(await f.call(path, csv), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+  error(await f.call(visual, query), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
 });

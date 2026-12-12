@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parseBundleResource } from '@opensight/bundle-parser';
-import { prepInputs } from './dashboard-revisions.js';
+import { prepInputs, recipeRevision } from './dashboard-revisions.js';
 import { compilePrep, planPreparedVisual, resolveMetricDefinition, resolveSecurity, type PrepDataset, type PrepSource } from '@opensight/query-engine';
 import type { AssetCatalog } from './asset-model.js';
 import { dashboardVersion, type DashboardRecord, type DashboardVersion } from './dashboard-model.js';
@@ -76,15 +76,20 @@ function inspect(catalog: AssetCatalog, v: DashboardVersion, datasetId: string, 
   const recipients = !grant ? [] : grant.principal.type === 'user' ? [grant.principal.id]
     : groups.find(g => g.id === grant.principal.id)?.userIds ?? unavailable();
   const recipes = new Map<string, number>(), leaves = new Map<string, number>(), datasets: PrepDataset[] = [], sources: PrepSource[] = [];
+  function currentRecipe(id: string) {
+    const recipe = catalog.find('prepared-dataset', id, v.bindingOwnerId) ?? unavailable();
+    const resource = parseBundleResource(recipe.body.resource);
+    if (resource.resourceType !== 'dataset' || !resource.opensightPrep) unavailable();
+    return { version: recipe.version, pipeline: resource.opensightPrep };
+  }
   let steps = 0;
   function visit(id: string, depth: number) {
     if (recipes.has(id)) return;
-    const recipe = catalog.find('prepared-dataset', id, v.bindingOwnerId) ?? unavailable();
-    const resource = parseBundleResource(recipe.body.resource);
-    if (resource.resourceType !== 'dataset' || !resource.opensightPrep || depth > 16 || (steps += resource.opensightPrep.steps.length) > 500) unavailable();
-    recipes.set(id, recipe.version);
-    datasets.push({ id, pipeline: resource.opensightPrep });
-    for (const ref of prepInputs(resource.opensightPrep)) {
+    const { version, pipeline } = v.revisions?.mode === 'pinned' ? recipeRevision(v.revisions, id) : currentRecipe(id);
+    if (depth > 16 || (steps += pipeline.steps.length) > 500) unavailable();
+    recipes.set(id, version);
+    datasets.push({ id, pipeline });
+    for (const ref of prepInputs(pipeline)) {
       if (typeof ref !== 'string') { visit(ref.dataset, depth + 1); continue; }
       if (leaves.has(ref)) continue;
       const row = catalog.find('source', ref, v.bindingOwnerId) ?? unavailable(), source = sourceBody(row.body), b = source.binding;
