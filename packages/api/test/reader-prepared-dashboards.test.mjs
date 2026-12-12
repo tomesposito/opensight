@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sourceFixture, upload, policy } from './source-helpers.mjs';
+import { sourceFixture, upload, policy, registration } from './source-helpers.mjs';
 import { HostedData } from '../dist/hosted-data.js';
 import { HostedDataRoutes } from '../dist/hosted-data-routes.js';
 import { HostedDashboards } from '../dist/hosted-dashboards.js';
@@ -246,7 +246,7 @@ test('Issue 459: tenant, recipe, published version, STORED cache and fixed deliv
   await assert.rejects(f.query(), denied);
 });
 
-test('Issue 459: promotion cannot authorize an unused append branch or expose denied columns through preparation', async t => {
+test('Issue 459: hidden joins and append branches cannot bypass preflight or recover a denied column', async t => {
   const pipeline = { ...simple('orders'), steps: [
     { id: 'keep', kind: 'select', config: { columns: ['region', 'amount'] } },
     { id: 'hidden', kind: 'join', config: { source: 'regions', joinType: 'left', keys: [{ left: 'region', right: 'region' }], prefix: 'r_' } },
@@ -259,7 +259,8 @@ test('Issue 459: promotion cannot authorize an unused append branch or expose de
   await f.sources.bind(await f.login(), 'orders', { expectedVersion: source.version, policy: { ...policy, protectedColumns: ['amount'], columnGrants: [] } });
   f.sources.dashboardPayload = () => assert.fail('Denied column must fail before loading the upload');
   await assert.rejects(f.query(), denied);
-  await promote(f, [orders, regions]);
+  assert.deepEqual(await promote(f, [], 'GET'), { status: 'INPUT_NOT_GRANTABLE' });
+  await assert.rejects(promote(f, [orders, regions]), { code: 'DASHBOARD_INPUT_NOT_GRANTABLE' });
   await assert.rejects(f.query(), denied);
 });
 
@@ -285,5 +286,38 @@ test('Issue 459: object-backed file checks reader identity, projected schema and
   await assert.rejects(f.query(), denied);
   await promote(f, [orders]);
   f.advance(Date.parse(binding.expiresAt) - f.clock());
+  await assert.rejects(f.query(), denied);
+});
+
+test('Issue 459: author owner may promote, another co-owner may not, revocation never substitutes same-ID personal data', async t => {
+  const f = await fixture(t, { pipeline: simple('orders') });
+  // Both members have a source named orders. D-85 initially admits the reader's copy.
+  assert.deepEqual((await f.query()).rows, [{ value: 110 }]);
+  const asset = await f.metadata.get(await f.login(), { kind: 'dashboard', id: 'daily' });
+  await f.metadata.put(await f.login(), { kind: 'dashboard', id: 'daily' }, { ...asset.body, grants: ['admin', 'other'].map(id => ({ principal: { type: 'user', id }, role: 'co-owner' })) }, 1);
+  await f.metadata.put(await f.login(), { kind: 'user', id: 'other' }, { name: 'Co-owner', role: 'author' }, 2);
+  await f.metadata.put(await f.login(), { kind: 'user', id: 'admin' }, { name: 'Owner', role: 'author' }, 1);
+  await assert.rejects(promote(f, [orders], 'PUT', 'other'), { code: 'METADATA_WRITE_FORBIDDEN' });
+  await promote(f, [orders]);
+  assert.deepEqual((await f.query()).rows, [{ value: 1000 }]);
+  await promote(f, [], 'DELETE');
+  f.sources.payload = f.sources.dashboardPayload = () => assert.fail('Revoked access must not fall back to another source');
+  await assert.rejects(f.query(), denied);
+});
+
+test('Issue 459: source policy and overlapping grants intersect and live database credentials cannot be promoted', async t => {
+  const f = await fixture(t, { pipeline: simple('orders') });
+  const principal = { type: 'user', id: 'other' }, group = { type: 'group', id: 'team' };
+  await f.metadata.put(await f.login(), { kind: 'group', id: group.id }, { name: 'Team', userIds: ['other'] });
+  await f.sources.bind(await f.login(), 'orders', { expectedVersion: 1, policy: { rowLevel: true,
+    rowRules: [{ id: 'valid', principals: [group], predicate: { column: 'amount', operator: 'lt', value: 5000 } }] } });
+  await promote(f, [{ ...orders, predicate: null }], 'PUT', 'admin', principal);
+  assert.deepEqual((await f.query()).rows, [{ value: 3000 }]);
+  await promote(f, [orders], 'PUT', 'admin', group);
+  assert.deepEqual((await f.query()).rows, [{ value: 1000 }]);
+  await f.sources.create(await f.login(), 'live', registration());
+  await f.routes.prep.save(await f.login(), 'sales', { name: 'Live', pipeline: simple('live'), expectedVersion: 1 });
+  assert.deepEqual(await promote(f, [], 'GET'), { status: 'INPUT_NOT_GRANTABLE' });
+  await assert.rejects(promote(f, [{ ...orders, sourceId: 'live' }]), { code: 'DASHBOARD_INPUT_NOT_GRANTABLE' });
   await assert.rejects(f.query(), denied);
 });

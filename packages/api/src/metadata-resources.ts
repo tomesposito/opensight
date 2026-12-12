@@ -93,11 +93,13 @@ export function resourceLinks(key: ResourceKey, raw: JsonObject): ResourceKey[] 
         validateDashboardRecord(body.published, key.id);
         const published = body.published as import('./dashboard-model.js').DashboardRecord;
         if (!Array.isArray(published.versions) || published.id !== key.id) invalidMetadata();
-        for (const grant of inputGrants(body.inputGrants)) {
-          const v = published.versions.find(v => v.version === grant.version);
+        for (const [version, grants] of inputGrants(body.inputGrants)) {
+          const v = published.versions.find(v => v.version === version);
           if (!v) invalidMetadata();
-          add(grant.principal.type, grant.principal.id);
-          for (const input of grant.inputs) add('source', input.sourceId, v.bindingOwnerId);
+          for (const grant of grants) {
+            add(grant.principal.type, grant.principal.id);
+            for (const input of grant.inputs) add('source', input.sourceId, v.bindingOwnerId);
+          }
         }
         for (const v of published.versions) for (const binding of Object.values(v.datasetBindings)) {
           links.push(resourceKey({ ...binding, ...(binding.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) }));

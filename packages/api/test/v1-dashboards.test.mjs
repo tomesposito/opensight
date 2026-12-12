@@ -458,7 +458,7 @@ test('Issue 459 HTTP: private pre-share diagnostics, validated versioned promoti
   for (const inputs of [[], [f.east, f.east], [{ ...f.east, columns: [] }], [{ ...f.east, predicate: undefined }]]) {
     error(await f.request(f.grant, { method: 'PUT', body: { inputs }, headers: at(1) }), 400, 'DASHBOARD_INPUT_INVALID');
   }
-  for (const change of [{ columns: ['absent'] }, { sourceId: 'another' }, { predicate: { ...f.east.predicate, value: 42 } }]) {
+  for (const change of [{ columns: ['region'] }, { columns: ['absent'] }, { sourceId: 'another' }, { predicate: { ...f.east.predicate, value: 42 } }]) {
     error(await f.request(f.grant, { method: 'PUT', body: { inputs: [{ ...f.east, ...change }] }, headers: at(1) }), 422, 'DASHBOARD_INPUT_NOT_GRANTABLE');
   }
   assert.deepEqual(good(await f.request(f.grant, options)).body, { status: 'GRANTED' });
@@ -535,4 +535,31 @@ test('Issue 459 HTTP: group grants restrict Ask O and dashboard questions, inclu
   await put(f, 'group', 'east', { name: 'East', userIds: [] });
   token = (await f.reader.login()).token;
   for (const path of paths) error(await ask(path, 'region'), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+});
+
+test('Issue 459 HTTP: narrowing an input blocks replay of wider results and conceals metric expressions on denied fields', async t => {
+  const f = await inputGrantFixture(t);
+  const dataset = { kind: 'prepared-dataset', id: 'sales', ownerId: f.identity.userId };
+  for (const name of ['amount', 'private']) {
+    const definition = { name: `Count ${name}`, expression: `count({${name}})`, defaultAggregation: 'COUNT', format: { style: 'number', decimalPlaces: 0 }, description: '', synonyms: [] };
+    good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: name, dataset, definition } }), 201);
+    good(await f.request(`/api/v1/metrics/${name}/publish`, { method: 'POST', body: {}, headers: at(1) }));
+  }
+  good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
+  const token = (await f.reader.login()).token;
+  const describe = async () => good(await f.call(f.path, { token })).body;
+  assert.equal((await describe()).Metrics, undefined);
+  good(await f.request(f.grant, { method: 'PUT', headers: at(2), body: { inputs: [{ ...f.east, predicate: null }] } }));
+  const dashboard = await describe();
+  assert.deepEqual(dashboard.Metrics.map(m => m.id), ['amount']);
+  assert.doesNotMatch(JSON.stringify(dashboard), /private/);
+  const queryPath = `${f.version}/visuals/total/query`, exportPath = `${f.path}/exports`;
+  const query = { method: 'POST', body: {}, token, headers: { 'Idempotency-Key': 'wide-read' } };
+  const csv = { ...query, body: { format: 'csv' } };
+  assert.deepEqual(good(await f.call(queryPath, query)).body.rows, [{ value: 60 }]);
+  assert.match(good(await f.call(exportPath, csv)).body, /amount,60/);
+  good(await f.request(f.grant, { method: 'PUT', headers: at(3), body: { inputs: [f.east] } }));
+  error(await f.call(queryPath, query), 409, 'DASHBOARD_REPLAY_REVISED');
+  error(await f.call(exportPath, csv), 409, 'DASHBOARD_REPLAY_REVISED');
+  assert.deepEqual(good(await f.call(queryPath, { ...query, headers: {} })).body.rows, [{ value: 40 }]);
 });
