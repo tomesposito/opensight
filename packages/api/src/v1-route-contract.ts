@@ -22,7 +22,6 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
   if (new RegExp(`^/api/v1/metrics/${id}{1,512}$`).test(path)) return ['GET', 'PUT'];
   if (new RegExp(`^/api/v1/metrics/${id}{1,512}/publish$`).test(path)) return ['POST'];
   if (new RegExp(`^/api/v1/(?:metrics/${id}{1,512}/(?:versions|export)|datasets/${id}{1,512}/metrics)$`).test(path)) return ['GET'];
-  if (new RegExp(`^/api/v1/dashboards/${id}{1,512}/question$`).test(path)) return ['POST'];
   if (new RegExp(`^/api/v1/dashboards/${id}{1,512}/versions/[1-9][0-9]*/input-grants/(?:user|group)/${id}{1,512}$`).test(path)) return ['GET', 'PUT', 'DELETE'];
   if (path === '/api/v1/analyses') return ['GET', 'POST'];
   if (new RegExp(`^/api/v1/analyses/${id}{1,512}$`).test(path)) return ['GET', 'PUT', 'DELETE'];
@@ -34,6 +33,6 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
   if (new RegExp(`^/api/v1/(?:analyses|dashboards)/${id}{1,512}/shares/(?:user|group)/${id}{1,512}$`).test(path)) return ['GET', 'PUT', 'DELETE'];
   if (path === '/api/v1/dashboards' || new RegExp(`^/api/v1/dashboards/${id}{1,512}/versions$`).test(path)) return ['GET'];
   if (new RegExp(`^/api/v1/dashboards/${id}{1,512}(?:/versions/[1-9][0-9]*)?$`).test(path)) return ['GET', 'DELETE'];
-  if (new RegExp(`^/api/v1/dashboards/${id}{1,512}/(?:exports|versions/[1-9][0-9]*/visuals/${id}{1,512}/query)$`).test(path)) return ['POST'];
+  if (new RegExp(`^/api/v1/dashboards/${id}{1,512}/(?:question|exports|versions/[1-9][0-9]*/visuals/${id}{1,512}/query)$`).test(path)) return ['POST'];
   return undefined;
 }
