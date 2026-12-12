@@ -72,7 +72,10 @@ reject prepared bindings with `EMBED_DATASET_UNSUPPORTED` and
 The HTTP regression in `packages/api/test/v1-dashboards.test.mjs` passed using
 one upload with east 10, west 20 and east 30. The owner saw 60, the east-only
 reader saw 40, and the west filter returned zero rows. Private field probes
-failed. Revocation denied both fresh reads and saved query and export retries.
+failed. The CSV and the HTML sent to the PDF protocol fixture both contained
+the reader's 40. Revocation denied fresh reads and saved query, CSV and PDF
+retries. A grant change during the final access check stopped export bytes
+on both initial execution and replay.
 The tests in `reader-prepared-dashboards.test.mjs` also passed for nested joins,
 aggregation, owner cache isolation, tenant collisions and revocation during
 artifact reads. The proof covers the hosted execution paths above.

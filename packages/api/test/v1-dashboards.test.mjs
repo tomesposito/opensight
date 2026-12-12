@@ -212,7 +212,7 @@ test('v1 dashboards: typed declared controls change live queries, injection and 
   assert.deepEqual((await f.request(`${dashboards}/${id}/versions/1`)).body, before);
 });
 
-test('v1 dashboards: synchronous CSV/PDF artifacts use frozen definitions and live data, never stored renders', async t => {
+async function pdfFixture(t) {
   // Portable protocol fixture; a real Chromium smoke render is also recorded in the slice notes.
   const rendererRoot = await mkdtemp(join(tmpdir(), 'opensight-pdf-protocol-'));
   t.after(() => rm(rendererRoot, { recursive: true, force: true }));
@@ -225,6 +225,7 @@ input.on('data', bytes => {
   buffer += bytes.toString(); let end;
   while ((end = buffer.indexOf('\\0')) >= 0) {
     const m = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
+    if (m.method === 'Page.setDocumentContent') fs.writeFileSync(__dirname + '/report.html', m.params.html);
     const result = m.method === 'Target.createTarget' ? { targetId: 'target' } : m.method === 'Target.attachToTarget' ? { sessionId: 'session' }
       : m.method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'frame' } } }
       : m.method === 'Page.printToPDF' ? { data: Buffer.from('%PDF-1.4\\nprotocol fixture\\n%%EOF').toString('base64') } : {};
@@ -232,6 +233,11 @@ input.on('data', bytes => {
   }
 });
 `, { mode: 0o700 });
+  return { renderer, report: () => readFile(join(rendererRoot, 'report.html'), 'utf8') };
+}
+
+test('v1 dashboards: synchronous CSV/PDF artifacts use frozen definitions and live data, never stored renders', async t => {
+  const { renderer } = await pdfFixture(t);
   const f = await hosted(t, { OPENSIGHT_PDF_CHROMIUM: process.env.OPENSIGHT_TEST_PDF_CHROMIUM ?? renderer }, true);
   good(await f.request(analyses, { method: 'POST', body: input('analysis', true) }), 201);
   const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}/exports`;
@@ -425,8 +431,8 @@ test('v1 dashboards: hosted embed/report legacy paths cannot reinterpret a publi
   await assert.rejects(jobs.authorize(context, { kind: 'report', dashboardId: id }), e => e.code === 'JOB_DATASET_UNSUPPORTED');
 });
 
-async function inputGrantFixture(t, { ai = false, controlled = false } = {}) {
-  const f = await hosted(t), reader = await readerMember(f), userId = reader.identity.userId;
+async function inputGrantFixture(t, { ai = false, controlled = false, env = {} } = {}) {
+  const f = await hosted(t, env), reader = await readerMember(f), userId = reader.identity.userId;
   if (ai) await put(f, 'user', userId, { name: 'Reader', role: 'reader_ai' });
   await f.renew();
   const sourceId = good(await f.request('/api/uploads', { method: 'POST', body: upload() }), 201).body.id;
@@ -484,9 +490,11 @@ test('Issue 459 HTTP: private pre-share diagnostics, validated versioned promoti
 });
 
 test('Issue 459 HQ-4: one upload, owner 60, east-only reader 40, empty west, private columns denied, revoked query and export retries', async t => {
-  const f = await inputGrantFixture(t, { controlled: true }), queryPath = `${f.version}/visuals/total/query`;
+  const { renderer, report } = await pdfFixture(t);
+  const f = await inputGrantFixture(t, { controlled: true, env: { OPENSIGHT_PDF_CHROMIUM: renderer } }), queryPath = `${f.version}/visuals/total/query`;
   const query = { method: 'POST', body: {}, headers: { 'Idempotency-Key': 'regional-query' } };
   const artifact = { method: 'POST', body: { format: 'csv' }, headers: { 'Idempotency-Key': 'regional-export' } };
+  const pdf = { method: 'POST', body: { format: 'pdf' }, headers: { 'Idempotency-Key': 'regional-pdf' } };
   const token = (await f.reader.login()).token, asReader = (path, options) => f.call(path, { ...options, token });
   good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
   good(await asReader(f.path));
@@ -506,8 +514,12 @@ test('Issue 459 HQ-4: one upload, owner 60, east-only reader 40, empty west, pri
   const csv = good(await asReader(`${f.path}/exports`, artifact));
   assert.equal(csv.body, 'sheetId,visualId,row,column,value\r\nsheet,total,1,amount,40\r\n');
   assert.equal(good(await asReader(`${f.path}/exports`, artifact)).headers['idempotent-replayed'], 'true');
+  assert.match(good(await asReader(`${f.path}/exports`, pdf)).body, /^%PDF-/);
+  const html = await report();
+  assert.match(html, />40<\/td>/);
+  assert.doesNotMatch(html, /private|upload_|>60<\/td>/);
   good(await f.request(f.grant, { method: 'DELETE', headers: at(3) }));
-  for (const [path, options] of [[queryPath, query], [queryPath, { method: 'POST', body: {} }], [`${f.path}/exports`, artifact]]) {
+  for (const [path, options] of [[queryPath, query], [queryPath, { method: 'POST', body: {} }], [`${f.path}/exports`, artifact], [`${f.path}/exports`, pdf]]) {
     error(await asReader(path, options), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
   }
 });

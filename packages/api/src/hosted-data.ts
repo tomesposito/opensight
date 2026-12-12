@@ -125,7 +125,7 @@ export class HostedData {
     if (use && (path !== 'query' || dataset)) sourceError('SOURCE_ACCESS_DENIED', 403);
     const shared = use && await this.sources.metadata.dashboardInput(context, use, id);
     const source = shared ? { ...sourceBody(shared.source.body), id, version: shared.source.version } : await this.sources.get(context, id);
-    this.sources.active(source, context);
+    if (shared) this.sources.active(source, context);
     const b = source.binding;
     const endpoint = b.endpointId ? this.sources.endpoint(b.endpointId) : undefined;
     const tenantPredicate: RowPredicate | undefined = endpoint?.tenantColumn ? { column: endpoint.tenantColumn, operator: 'eq', value: context.tenantId } : undefined;
