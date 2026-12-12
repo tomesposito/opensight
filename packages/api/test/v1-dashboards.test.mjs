@@ -610,3 +610,51 @@ test('#460 pinned grants and Ask O use reviewed steps after the owner changes an
   error(await f.call(path, csv), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
   error(await f.call(visual, query), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
 });
+
+test('#460 old local definition links and v1 reads agree after restart without rewriting history', async t => {
+  const f = await local(t);
+  good(await f.request(analyses, { method: 'POST', body: input() }), 201);
+  const id = good(await publish(f), 201).body.DashboardId;
+  const file = join(f.root, '.opensight-analyses.json'), state = JSON.parse(await readFile(file, 'utf8'));
+  const { body } = state.assets.find(a => a.kind === 'dashboard' && a.id === id);
+  delete body.definition.RevisionMode;
+  delete body.published.versions[0].revisions;
+  delete state.dashboards[id].versions[0].revisions;
+  const before = JSON.stringify(state);
+  await writeFile(file, before);
+  await f.restart();
+  for (const url of [`/dashboards/${id}/definition`, `${dashboards}/${id}`, `${dashboards}/${id}/versions/1`]) {
+    assert.equal(good(await f.request(url)).body.RevisionMode, 'legacy-unpinned');
+  }
+  assert.equal(await readFile(file, 'utf8'), before);
+});
+
+test('#460 grant preflight and reader vocabulary use the reviewed metric even when its replacement needs private columns', async t => {
+  const f = await inputGrantFixture(t, { ai: true });
+  const dataset = { kind: 'prepared-dataset', id: 'sales', ownerId: f.identity.userId };
+  const definition = { name: 'Net', expression: '{amount}', defaultAggregation: 'SUM',
+    format: { style: 'number', decimalPlaces: 0 }, description: '', synonyms: [] };
+  const metric = '/api/v1/metrics/net';
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'net', dataset, definition } }), 201);
+  good(await f.request(`${metric}/publish`, { method: 'POST', body: {}, headers: at(1) }));
+  const source = input('metric-report', true);
+  source.definition.sheets[0].visuals = [visual('__metric_net')];
+  good(await f.request(analyses, { method: 'POST', body: source }), 201);
+  const id = good(await publish(f, 'metric-report'), 201).body.DashboardId, path = `${dashboards}/${id}`;
+  good(await f.request(metric, { method: 'PUT', headers: at(2), body: { definition: { ...definition, expression: 'count({private})' } } }));
+  good(await f.request(`${metric}/publish`, { method: 'POST', body: {}, headers: at(3) }));
+  good(await f.request(`${path}/versions/1/input-grants/user/${f.userId}`, { method: 'PUT', headers: at(1), body: { inputs: [f.east] } }));
+  good(await f.request(`${path}/shares/user/${f.userId}`, { method: 'PUT', headers: at(2), body: { role: 'viewer' } }));
+  const token = (await f.reader.login()).token;
+  const description = good(await f.call(path, { token })).body;
+  assert.deepEqual(description.Metrics, [{ ...definition, id: 'net', version: 2 }]);
+  assert.doesNotMatch(JSON.stringify(description), /private|upload_/);
+  const result = good(await f.call(`${path}/versions/1/visuals/total/query`, { token, method: 'POST', body: {} })).body;
+  assert.deepEqual(result.rows, [{ value: 40 }]);
+  assert.equal(result.metrics[0].version, 2);
+  const ask = columnName => f.call(`${path}/question`, { token, method: 'POST', body: {
+    query: { dimensions: [], measures: [{ fieldId: 'sum', columnName, aggregation: 'SUM' }], filters: [] },
+  } });
+  assert.deepEqual(good(await ask('__metric_net')).body.rows, [{ sum: 40 }]);
+  error(await ask('__metric_net@v4'), 422, 'METRIC_VERSION_NOT_PUBLISHED');
+});

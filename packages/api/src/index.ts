@@ -10,6 +10,7 @@ import { LocalAssets } from './local-assets.js';
 import type { Identity } from './security.js';
 import { MetadataError } from './metadata-db.js';
 import type { HostedUsage } from './hosted-usage.js';
+import { describeDashboard } from './dashboard-model.js';
 import { LocalDashboards } from './local-dashboards.js';
 import { V1Routes } from './v1-routes.js';
 import { LocalAnalyses } from './local-analyses.js';
@@ -393,8 +394,13 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
         return;
       }
       try {
+        // A pre-pinning store can still have an old denormalized envelope.
+        // Only versioned releases use the adapter. Imported files stay intact.
+        const published = kind === 'dashboard' && (identity && organization
+          ? organization.asset(organization.security.store.read(), identity.namespaceId, kind, id)?.dashboard
+          : scopedStore?.dashboards().find(d => d.id === id));
         if (kind === 'dashboard') analytics.track({ tenantId: namespaceId, namespaceId }, { name: 'dashboard_viewed' });
-        send(response, 200, { ...body, RequestId: requestId });
+        send(response, 200, { ...(published ? describeDashboard(published) : body), RequestId: requestId });
       } catch {
         error(500, 'InternalFailureException', 'Unable to serialize definition');
       }
