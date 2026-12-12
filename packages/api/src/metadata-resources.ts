@@ -1,4 +1,5 @@
-import { inputGrants, prepInputs } from './dashboard-inputs.js';
+import { prepInputs } from './dashboard-revisions.js';
+import { inputGrants } from './dashboard-inputs.js';
 import { migrationRecord } from './migration-model.js';
 import { storedMaterialization } from './stored-tables.js';
 import { validateTemplateRecord } from './prep-template-model.js';

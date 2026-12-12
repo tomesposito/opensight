@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parseBundleResource } from '@opensight/bundle-parser';
-import type { PrepInput, PrepPipeline } from '@opensight/bundle-parser/prep';
+import { prepInputs } from './dashboard-revisions.js';
 import { compilePrep, planPreparedVisual, resolveMetricDefinition, resolveSecurity, type PrepDataset, type PrepSource } from '@opensight/query-engine';
 import type { AssetCatalog } from './asset-model.js';
 import { dashboardVersion, type DashboardRecord, type DashboardVersion } from './dashboard-model.js';
@@ -15,9 +15,6 @@ type Principal = AssetGrant['principal'];
 interface Input { sourceId: string; columns: string[]; predicate: unknown }
 export interface InputGrant { principal: Principal; stamp: string; inputs: Input[] }
 export interface DashboardUse { dashboardId: string; version: number; ownerId: string; datasetId: string }
-
-/** Include unused branches and cross-dataset joins, but not intra-pipeline step references. */
-export const prepInputs = (p: PrepPipeline): PrepInput[] => [p.input, ...p.steps.flatMap(s => s.kind === 'append' ? [s.config.source] : s.kind === 'join' && !(typeof s.config.source !== 'string' && 'step' in s.config.source) ? [s.config.source as PrepInput] : [])];
 
 function invalid(): never { throw new MetadataError('DASHBOARD_INPUT_INVALID', 400); }
 function unavailable(): never { throw new MetadataError('DASHBOARD_INPUT_NOT_GRANTABLE', 422); }

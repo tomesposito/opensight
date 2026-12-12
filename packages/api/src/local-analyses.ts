@@ -1,3 +1,4 @@
+import type { RecipeRevision } from './dashboard-revisions.js';
 import { LocalAssets } from './local-assets.js';
 import { MetricCatalog } from './metric-model.js';
 import { convertDefinition, projectDefinition, analysisFail, type AnalysisSchema } from '@opensight/web/analysis';
@@ -70,10 +71,10 @@ export class LocalAnalyses implements AnalysisBackend {
     }));
     return { id, name: String(wire.Name ?? id), definition, datasetBindings: datasetBindings(bindings, definition), version: asset?.analysisVersion ?? 1, hasHadVisual: asset?.hasHadVisual };
   }
-  async resolve(bindings: DatasetBindings): Promise<Map<string, AnalysisSchema>> {
+  async resolve(bindings: DatasetBindings, recipes?: Map<string, RecipeRevision>): Promise<Map<string, AnalysisSchema>> {
     await this.authorize(); const result = new Map<string, AnalysisSchema>();
     for (const [name, binding] of Object.entries(bindings)) {
-      if (binding.kind === 'prepared-dataset') result.set(name, { columns: await this.prep.analysisSchema(this.identity, binding.id) });
+      if (binding.kind === 'prepared-dataset') result.set(name, { columns: await this.prep.analysisSchema(this.identity, binding.id, recipes) });
       else {
         if (binding.id !== 'sales' || !this.sales) analysisFail('UNRESOLVED_BINDING', `$.datasetBindings[${JSON.stringify(name)}]`, 'Legacy dataset is unresolved');
         const schema = this.sales.securitySchema();

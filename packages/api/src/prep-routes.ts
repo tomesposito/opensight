@@ -1,3 +1,4 @@
+import type { RecipeRevision } from './dashboard-revisions.js';
 import { compilePrepJoinSample, diagnosePrepJoinPostgres, PrepJoinBudget, PREP_JOIN_SAMPLE_LIMIT } from '@opensight/query-engine';
 import { tableDownload, tableDownloadFormat, sendTableDownload } from './table-download.js';
 import { LocalTableDownloads } from './local-table-download.js';
@@ -379,8 +380,16 @@ export class PrepRoutes {
     }, use);
   }
   /** Schema-only admission under the existing owner-private prep resolver. */
-  async analysisSchema(identity: Identity, id: string) {
+  async analysisSchema(identity: Identity, id: string, recipes?: Map<string, RecipeRevision>) {
     const entry = this.find(identity, id);
+    if (recipes) {
+      const pending = new Set([id]);
+      for (const key of pending) {
+        const current = this.find(identity, key), pipeline = current.resource.opensightPrep!;
+        recipes.set(key, { id: key, version: current.version ?? 1, pipeline });
+        for (const ref of this.references(pipeline)) if (typeof ref !== 'string') pending.add(ref.dataset);
+      }
+    }
     if (entry.execution?.mode === 'STORED') {
       if (!entry.materialization) throw new BlazeError('STORED_NOT_PUBLISHED', 'Publish this dataset before reading its stored schema');
       return entry.materialization.columns;

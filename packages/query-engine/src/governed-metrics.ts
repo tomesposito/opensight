@@ -98,13 +98,15 @@ export function resolveMetricQuery(query: InteractiveQuery, resolution: MetricRe
   return { ...query, measures: query.measures.map(m => ({ ...m, aggregation: selected.find(s => s.columnName === m.columnName)?.metric.defaultAggregation ?? m.aggregation })),
     calculatedFields: [...query.calculatedFields ?? [], ...selected.map(({ columnName, metric }) => ({ name: columnName, expression: metricExpression(metric) }))] };
 }
-/** Wire definitions keep stable references; resolved expressions never overwrite saved assets. */
-export function resolveMetricDefinition(raw: Record<string, unknown>, datasets: ReadonlyMap<string, MetricResolution>, resolved?: ResolvedMetrics): Record<string, unknown> {
-  const definition = structuredClone(raw);
-  const calculations = (definition.CalculatedFields ?? []) as { Name: string; Expression: string; DataSetIdentifier: string }[];
-  if (calculations.some(c => parseMetricReference(c.Name) !== undefined)) fail('METRIC_OVERRIDE_FORBIDDEN', '$.CalculatedFields', 'Metric expressions come from the governed asset store.');
+/** One traversal for publication and execution, including filters and expression dependencies. */
+export function definitionMetricColumns(definition: Record<string, unknown>): Map<string, string[]> {
+  const calculations = (definition.CalculatedFields ?? []) as { Expression: string; DataSetIdentifier: string }[];
   const names = new Map<string, string[]>();
-  const add = (dataset: string, column: string) => names.set(dataset, [...names.get(dataset) ?? [], column]);
+  const add = (dataset: string, column: string) => {
+    if (!column.startsWith(METRIC_PREFIX)) return;
+    const columns = names.get(dataset);
+    if (columns) columns.push(column); else names.set(dataset, [column]);
+  };
   const walk = (value: unknown): void => {
     if (!value || typeof value !== 'object') return;
     const obj = value as Record<string, unknown>;
@@ -113,6 +115,14 @@ export function resolveMetricDefinition(raw: Record<string, unknown>, datasets: 
   };
   walk(definition.Sheets); walk(definition.FilterGroups);
   for (const c of calculations) for (const name of dependencies(c.Expression)) add(c.DataSetIdentifier, name);
+  return names;
+}
+/** Wire definitions keep stable references; resolved expressions never overwrite saved assets. */
+export function resolveMetricDefinition(raw: Record<string, unknown>, datasets: ReadonlyMap<string, MetricResolution>, resolved?: ResolvedMetrics): Record<string, unknown> {
+  const definition = structuredClone(raw);
+  const calculations = (definition.CalculatedFields ?? []) as { Name: string; Expression: string; DataSetIdentifier: string }[];
+  if (calculations.some(c => parseMetricReference(c.Name) !== undefined)) fail('METRIC_OVERRIDE_FORBIDDEN', '$.CalculatedFields', 'Metric expressions come from the governed asset store.');
+  const names = definitionMetricColumns(definition);
   const selected = [...names].flatMap(([dataset, columns]) => selectMetrics(columns, datasets.get(dataset) ?? { metrics: [] }).map(s => ({ ...s, dataset })));
   const injected = selected.map(({ columnName, metric, dataset }) => ({ Name: columnName, Expression: metricExpression(metric), DataSetIdentifier: dataset }));
   if (injected.length) definition.CalculatedFields = [...calculations, ...injected];

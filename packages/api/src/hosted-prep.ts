@@ -1,4 +1,5 @@
-import { prepInputs as references, inputStamp, type DashboardUse } from './dashboard-inputs.js';
+import { prepInputs as references, type RecipeRevision } from './dashboard-revisions.js';
+import { inputStamp, type DashboardUse } from './dashboard-inputs.js';
 import { visualBindings } from './visual-bindings.js';
 import { compilePrepJoinSample, PrepJoinBudget, PREP_JOIN_SAMPLE_LIMIT, type PrepJoinDiagnostics } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
@@ -178,10 +179,14 @@ export class HostedPrep {
    * settings without running any data. `inputs` are the direct PrepInputs
    * (source ids as strings, nested datasets as `{ dataset }`); callers walk
    * them transitively with their own cycle guard. */
-  async describe(context: TenantContext, id: string) {
+  async describe(context: TenantContext, id: string, recipes?: Map<string, RecipeRevision>) {
     const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!, undefined, stored.execution.mode !== 'STORED');
     await this.data.finish(context, graph.leaves, graph.revisions);
     const pipeline = stored.resource.opensightPrep!;
+    if (recipes) {
+      recipes.set(id, { id, version: stored.version, pipeline });
+      for (const child of graph.datasets) recipes.set(child.id, { id: child.id, version: graph.modes.get(child.id)!.version, pipeline: child.pipeline });
+    }
     return { resource: stored.resource, version: stored.version, execution: stored.execution,
       columns: (stored.execution.mode === 'STORED' && stored.materialization ? stored.materialization.columns : this.plan(graph, id).columns).map(c => ({ name: c.name, type: c.type })),
       steps: pipeline.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name ?? null, from: s.from ?? null })),

@@ -1,3 +1,4 @@
+import { revisionMode, validateRevisions, type DashboardRevisions } from './dashboard-revisions.js';
 import type { AnalysisBackend, AnalysisRecord, DatasetBindings } from './analysis-model.js';
 import type { JsonObject } from './mapping.js';
 import type { AssetGrant } from './organization.js';
@@ -7,6 +8,7 @@ import { projectDefinition, type AnalysisDiagnostic } from '@opensight/web/analy
 
 /** Only definitions and server-owned binding identities are durable. */
 export interface DashboardVersion {
+  revisions?: DashboardRevisions;
   version: number; publishedAt: string; publishedBy: string;
   name: string; definition: AnalysisRecord['definition']; wireDefinition: JsonObject; datasetBindings: DatasetBindings;
   bindingOwnerId: string; sourceAnalysisId: string; errors: AnalysisDiagnostic[];
@@ -16,7 +18,7 @@ export interface DashboardRecord {
   latest: number; versions: DashboardVersion[];
 }
 export type DashboardChange =
-  | { kind: 'publish'; source: AnalysisRecord; dashboardId: string; create: boolean; publishedAt: string; cap?: number; errors: AnalysisDiagnostic[] }
+  | { kind: 'publish'; source: AnalysisRecord; revisions: DashboardRevisions; dashboardId: string; create: boolean; publishedAt: string; cap?: number; errors: AnalysisDiagnostic[] }
   | { kind: 'delete'; expected: number }
   | { kind: 'prune'; version: number; expected: number }
   | { kind: 'share'; principal: AssetGrant['principal']; role?: AssetGrant['role'] };
@@ -46,11 +48,12 @@ export interface DashboardQuery {
 export function dashboardVersion(record: DashboardRecord, version = record.latest): DashboardVersion {
   const found = record.versions.find(v => v.version === version);
   if (!found) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
+  validateRevisions(found);
   return found;
 }
 export function describeDashboard(record: DashboardRecord, version = record.latest): JsonObject {
   const v = dashboardVersion(record, version);
-  return { DashboardId: record.id, Name: v.name, Definition: structuredClone(v.wireDefinition), Errors: structuredClone(v.errors ?? []), Version: v.version, PublishedAt: v.publishedAt, SourceAnalysisId: v.sourceAnalysisId };
+  return { DashboardId: record.id, Name: v.name, RevisionMode: revisionMode(v), Definition: structuredClone(v.wireDefinition), Errors: structuredClone(v.errors ?? []), Version: v.version, PublishedAt: v.publishedAt, SourceAnalysisId: v.sourceAnalysisId };
 }
 export function changeDashboard(prior: DashboardRecord | undefined, change: DashboardChange, userId: string): DashboardRecord | null {
   if (change.kind === 'publish') {
@@ -60,7 +63,7 @@ export function changeDashboard(prior: DashboardRecord | undefined, change: Dash
     const result: DashboardRecord = structuredClone(prior ?? { id: change.dashboardId, sourceAnalysisId: change.source.id, sourceActive: true, latest: 0, versions: [] });
     if (!Number.isSafeInteger(result.latest + 1)) throw new MetadataError('DASHBOARD_VERSION_EXHAUSTED', 409);
     result.latest++;
-    result.versions.push({ version: result.latest, name: change.source.name, definition: structuredClone(change.source.definition), wireDefinition: projectDefinition(change.source.definition), datasetBindings: structuredClone(change.source.datasetBindings), bindingOwnerId: userId, sourceAnalysisId: change.source.id, publishedAt: change.publishedAt, publishedBy: userId, errors: structuredClone(change.errors) });
+    result.versions.push({ version: result.latest, revisions: structuredClone(change.revisions), name: change.source.name, definition: structuredClone(change.source.definition), wireDefinition: projectDefinition(change.source.definition), datasetBindings: structuredClone(change.source.datasetBindings), bindingOwnerId: userId, sourceAnalysisId: change.source.id, publishedAt: change.publishedAt, publishedBy: userId, errors: structuredClone(change.errors) });
     if (change.cap) result.versions = result.versions.slice(-change.cap);
     return result;
   }
@@ -92,6 +95,7 @@ export function validateDashboardRecord(raw: unknown, id: string): asserts raw i
       const binding = Object.hasOwn(v.datasetBindings, name) ? v.datasetBindings[name] : undefined;
       if (!binding || !['dataset', 'prepared-dataset'].includes(binding.kind) || !validId(binding.id)) throw new Error('Invalid dashboard binding');
     }
+    validateRevisions(v);
     last = v.version;
   }
   if (last !== r.latest) throw new Error('Missing latest dashboard version');
