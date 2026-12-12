@@ -67,7 +67,8 @@ export class HostedDashboards implements DashboardBackend {
     const [identifier, binding] = entries[0]!;
     if (binding.kind === 'prepared-dataset') return { columns: v.bindingOwnerId === this.context.userId
       ? (await this.routes.prep.describe(this.context, binding.id)).columns
-      : await this.routes.prep.readerDashboardSchema(this.context, v.bindingOwnerId, binding.id), deniedColumns: [] };
+      : await this.routes.prep.readerDashboardSchema(this.context, v.bindingOwnerId, binding.id,
+        { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id }), deniedColumns: [] };
     return (await this.analyses.resolve({ [identifier]: binding })).get(identifier)!;
   }
   async query(v: DashboardVersion, definition: JsonObject, visualId: string, includeContext = false) {
@@ -85,7 +86,8 @@ export class HostedDashboards implements DashboardBackend {
         const dashboardId = this.publishedVersions.get(v);
         if (!dashboardId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
         await this.authorize(dashboardId);
-        return { ...await this.routes.prep.readerDashboardVisual(context, v.bindingOwnerId, binding.id, analysis, visualId, dataSetArn, includeContext), ...(metrics ? { metrics } : {}) };
+        return { ...await this.routes.prep.readerDashboardVisual(context, v.bindingOwnerId, binding.id, analysis, visualId, dataSetArn, includeContext,
+          { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id }), ...(metrics ? { metrics } : {}) };
       }
       return { ...await this.routes.prep.dashboardVisual(context, binding.id, analysis, visualId, dataSetArn, includeContext), ...(metrics ? { metrics } : {}) };
     }

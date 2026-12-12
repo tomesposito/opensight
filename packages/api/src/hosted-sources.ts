@@ -1,8 +1,9 @@
+import type { DashboardUse } from './dashboard-inputs.js';
 import { PREP_JOIN_SAMPLE_LIMIT } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
 import { randomUUID } from 'node:crypto';
 import { parseUpload, readS3Upload, listS3Objects, type UploadColumn, type UploadRequest } from '@opensight/query-engine';
-import { TenantMetadata, type TenantContext } from './metadata.js';
+import { TenantMetadata, type TenantContext, type Revisions } from './metadata.js';
 import { object, identifier, type MetadataResource } from './metadata-resources.js';
 import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets.js';
 import { sourceBody, isQueryConnectorId, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
@@ -54,6 +55,27 @@ export class HostedSources {
   }
   async payload(context: TenantContext, source: HostedSource): Promise<unknown> {
     return this.readPayload(context, source);
+  }
+  /** Use the real owner's encrypted key or artifact identity, always inside
+   * the reader's request, budgets and revision checks. File inputs only. */
+  async dashboardPayload(context: TenantContext, source: HostedSource, use: DashboardUse, revisions: Revisions) {
+    const current = await this.metadata.dashboardInput(context, use, source.id, revisions) ?? sourceError('SOURCE_ACCESS_DENIED', 403);
+    const verify = async () => {
+      await this.metadata.assertRevisions(context, revisions);
+      const actual = sourceBody(current.source.body);
+      if (current.source.version !== source.version || actual.binding.objectId !== source.binding.objectId
+        || actual.secretId !== source.secretId) sourceError('METADATA_REVISED', 403);
+      this.active(source, context);
+    };
+    await verify();
+    if (source.binding.version === 4) {
+      if (!this.artifacts) sourceError('SOURCE_ARTIFACT_READER_REQUIRED', 503);
+      const result = await this.artifacts(context, current.source, verify);
+      await verify(); return result;
+    }
+    const secret = current.secret ?? sourceError('SOURCE_SECRET_REQUIRED', 403);
+    try { return JSON.parse(decryptMetadataSecret(String(secret.body.ciphertext), this.encryptionKey, context, secret)) as unknown; }
+    catch { return sourceError('SOURCE_SECRET_UNAVAILABLE', 503); }
   }
   async boundedSample(context: TenantContext, source: HostedSource): Promise<unknown> {
     const revisions = await this.metadata.revisions(context);

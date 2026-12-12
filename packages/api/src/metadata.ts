@@ -1,4 +1,4 @@
-import { inputGrants } from './dashboard-inputs.js';
+import { inputGrants, type DashboardUse } from './dashboard-inputs.js';
 import { migrationRecord, type MigrationWrite } from './migration-model.js';
 import { projectDefinition } from '@opensight/bundle-parser';
 import { retainGeneration, RetainedGenerations } from './retained-generations.js';
@@ -198,6 +198,38 @@ export class TenantMetadata {
       const key = resourceKey({ kind: 'prepared-dataset', ownerId, id });
       const rows = await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
       return rows[0] ? resource(rows[0]) : missing();
+    });
+  }
+  /** Only an explicit grant on this durable version can resolve a publisher's
+   * upload. Re-run the asset and principal checks before opening a payload. */
+  async dashboardInput(context: TenantContext, use: DashboardUse, id: string, payload?: Revisions) {
+    return this.checked(context, async (c, revisions, user) => {
+      if (payload && JSON.stringify(revisions) !== JSON.stringify(payload)) throw new MetadataError('METADATA_REVISED', 403);
+      requireSourceCapability(user, 'view');
+      const read = async (key: ResourceKey) => {
+        const row = (await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, resourceKey(key))))[0];
+        return row ? resource(row) : missing();
+      };
+      const dashboard = await read({ kind: 'dashboard', id: use.dashboardId });
+      if (!dashboard.body.published) missing();
+      const version = dashboardVersion(dashboard.body.published as DashboardRecord, use.version);
+      const bindings = Object.values(version.datasetBindings);
+      if (version.bindingOwnerId !== use.ownerId || bindings.length !== 1 || bindings[0]!.kind !== 'prepared-dataset' || bindings[0]!.id !== use.datasetId) missing();
+      const grants = inputGrants(dashboard.body.inputGrants).filter(g => g.version === use.version);
+      if (!grants.length && !payload) return undefined; // D-85: only the reader's own source can match.
+      const groups = (await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'group'", scopeValues(context))).map(resource);
+      const catalog = new AssetCatalog(context, [{ kind: 'user', id: context.userId, version: 1, body: user }, ...groups]);
+      if (dashboard.body.folderId != null) catalog.resources.push(await read({ kind: 'folder', id: identifier(dashboard.body.folderId) }));
+      catalog.require(dashboard);
+      // No administrator bypass for the upload, even when asset access is implicit.
+      const matches = grants.filter(g => g.principal.type === 'user' ? g.principal.id === context.userId
+        : groups.some(group => group.id === g.principal.id && Array.isArray(group.body.userIds) && group.body.userIds.includes(context.userId)));
+      if (!matches.length || matches.some(g => !g.inputs.some(i => i.sourceId === id))) missing();
+      const source = await read({ kind: 'source', ownerId: version.bindingOwnerId, id });
+      const body = sourceBody(source.body);
+      if (body.binding.connectorId !== 'file') missing();
+      const secret = payload && body.secretId ? await read({ kind: 'secret', ownerId: version.bindingOwnerId, id: body.secretId }) : undefined;
+      return { source, grants: matches, secret };
     });
   }
   /** Trusted embedded asset reader: follows only durable dataset links in this tenant.

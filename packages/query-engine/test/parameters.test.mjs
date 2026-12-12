@@ -121,3 +121,11 @@ test('digest half-open period filters share DuckDB, Postgres SQL and fixture bou
     assert.deepEqual(evaluatePlan(plan, onlyBoundary), [{ total: 7 }]);
   }
 });
+
+test('Issue 459: empty filtered groups are distinct from visible rows with a null measure', () => {
+  const plan = planVisual(interactiveRequest(query(), metadata));
+  const hidden = [{ region: 'East', revenue: 30 }];
+  assert.deepEqual(evaluatePlan(plan, hidden), [{ Adjusted: null }]);
+  assert.deepEqual(evaluatePlan(plan, hidden, true), []);
+  assert.deepEqual(evaluatePlan(plan, [...hidden, { region: 'West', revenue: null }], true), [{ Adjusted: null }]);
+});

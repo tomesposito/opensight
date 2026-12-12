@@ -18,7 +18,7 @@ export type WorkerTask =
   | { kind: 'parquet-read'; path: string; columns: PrepColumn[]; rowCount: number; decodedBytes: number; cachedInputs: CachedInput[] }
   /** tableDownload admits the complete encoding/IPC envelope before wire rows. */
   | { kind: 'xlsx'; table: WireTable; maxBytes: number }
-  | { kind: 'visual'; table: WireTable; analysis: unknown; visualId: string; dataSetArn: string; period?: { columnName: string; start: string; end: string } }
+  | { kind: 'visual'; table: WireTable; analysis: unknown; visualId: string; dataSetArn: string; omitEmptyFilteredGroup?: boolean; period?: { columnName: string; start: string; end: string } }
   | { kind: 'query'; table: WireTable; query: InteractiveQuery };
 export interface WorkerRequest { task: WorkerTask; limits: BlazeLimits; memoryMb: number; resultBytes: number; deadline: number; rssBytes: number }
 export interface TableResult { columns: PrepColumn[]; rows: PrepScalar[][] }

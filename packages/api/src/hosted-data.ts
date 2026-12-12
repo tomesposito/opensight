@@ -1,3 +1,5 @@
+import { inputPolicy, type DashboardUse } from './dashboard-inputs.js';
+import { intersectSecurity } from './digest-admission.js';
 import { datasetSecurity, type DatasetSecurity } from './embed-content.js';
 import { claimedAppSession } from './embed-sessions.js';
 import { artifactScalar } from '@opensight/query-engine';
@@ -12,7 +14,7 @@ import { containedWork, wireTable, type TableResult, type QueryResult } from './
 import { resolveSecurity, planSourceRead, planPreparedQuery, streamSourcePostgres, streamSourceMySql, streamSourceRedshift,
   type SecurityContext, type RowPredicate, type SourceRead, type PrepSource, type PrepMemoryTable, type InteractiveQuery } from '@opensight/query-engine';
 import { HostedSources, type HostedSource, type UploadParser } from './hosted-sources.js';
-import { boundColumns, isQueryConnectorId, sourceCredentials, sourceError } from './source-schema.js';
+import { sourceBody, boundColumns, isQueryConnectorId, sourceCredentials, sourceError } from './source-schema.js';
 import { type TenantContext, type Revisions } from './metadata.js';
 import { object } from './metadata-resources.js';
 import { BlazeTable } from './blaze.js';
@@ -22,6 +24,7 @@ import type { ManifestDefinition } from './manifests.js';
 
 export type DataPath = 'discovery' | 'query' | 'preview' | 'output' | 'ai' | 'prep';
 export interface Admission {
+  promoted?: { use: DashboardUse; stamp: string };
   source: HostedSource; security: SecurityContext; physical: PrepSource;
   tenantPredicate?: RowPredicate; deniedColumns: string[]; revisions: Revisions;
 }
@@ -115,22 +118,37 @@ export class HostedData {
     if (isQueryConnectorId(result.connectorId)) this.analytics.track(context, { name: 'data_source_connected', props: { sourceType: result.connectorId } });
     return result;
   }
-  async admit(context: TenantContext, id: string, path: DataPath, dataset?: DatasetSecurity): Promise<Admission> {
+  async admit(context: TenantContext, id: string, path: DataPath, dataset?: DatasetSecurity, use?: DashboardUse): Promise<Admission> {
     const { users, groups, revisions } = await this.sources.metadata.sourcePrincipals(context, path === 'ai' ? 'ai' : path === 'prep' ? 'build' : 'view');
     const session = claimedAppSession(context);
     if (session && !dataset) sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-    const source = await this.sources.get(context, id), b = source.binding;
+    if (use && (path !== 'query' || dataset)) sourceError('SOURCE_ACCESS_DENIED', 403);
+    const shared = use && await this.sources.metadata.dashboardInput(context, use, id);
+    const source = shared ? { ...sourceBody(shared.source.body), id, version: shared.source.version } : await this.sources.get(context, id);
+    this.sources.active(source, context);
+    const b = source.binding;
     const endpoint = b.endpointId ? this.sources.endpoint(b.endpointId) : undefined;
     const tenantPredicate: RowPredicate | undefined = endpoint?.tenantColumn ? { column: endpoint.tenantColumn, operator: 'eq', value: context.tenantId } : undefined;
-    const protectedData = source.policy.rowLevel || !!source.policy.protectedColumns?.length || !!tenantPredicate;
+    const protectedData = !!shared || source.policy.rowLevel || !!source.policy.protectedColumns?.length || !!tenantPredicate;
     if (path === 'prep' && protectedData) sourceError('PREP_SECURITY_REJECTED', 403);
     let security: SecurityContext = { namespaceId: context.namespaceId, userId: context.userId, users, groups,
       policy: { ...source.policy, namespaceId: context.namespaceId, dataSetArn: `urn:opensight:source:${source.id}` } };
     const columns = boundColumns(b.columns);
     if (dataset) security = datasetSecurity(security, columns, { ...dataset, grant: session ?? dataset.grant });
+    if (shared) {
+      // Intersect both the physical policy and every applicable user/group
+      // grant. Never combine one grant's wider columns with another's rows.
+      const arn = security.policy.dataSetArn;
+      const policies = shared.grants.map(g => {
+        if (g.stamp !== shared.grants[0]!.stamp) sourceError('SOURCE_ACCESS_DENIED', 403);
+        return resolveSecurity({ ...security, policy: { ...inputPolicy(g, id, source), namespaceId: context.namespaceId, dataSetArn: arn } }, columns, arn);
+      });
+      security = intersectSecurity(security, [resolveSecurity(security, columns, arn), ...policies], 'dashboard-input');
+    }
     const resolved = resolveSecurity(security, columns, security.policy.dataSetArn);
     const physical: PrepSource = { id, connectorId: b.connectorId === 's3' ? 'file' : b.connectorId, columns: b.columns, table: b.table ?? 'source_rows', ...(b.schema ? { schema: b.schema } : {}), security: protectedData ? 'protected' : 'unrestricted' };
-    const admission = { source, security, physical, ...(tenantPredicate ? { tenantPredicate } : {}), deniedColumns: resolved.deniedColumns, revisions };
+    const admission: Admission = { source, security, physical,
+      ...(shared && use ? { promoted: { use, stamp: shared.grants[0]!.stamp } } : {}), ...(tenantPredicate ? { tenantPredicate } : {}), deniedColumns: resolved.deniedColumns, revisions };
     // Validate the immutable predicate even on schema/discovery paths.
     this.plan(context, this.read(admission));
     await this.finish(context, [admission]);
@@ -196,7 +214,8 @@ export class HostedData {
         policy: { namespaceId: context.namespaceId, dataSetArn: a.security.policy.dataSetArn, rowLevel: false, rowRules: [] } }, ...(a.tenantPredicate ? { tenantPredicate: a.tenantPredicate } : {}) };
       await this.streamer(a)(raw, await this.connection(context, a), this.limits(context), this.sink(context, table, true), this.scope(context));
     } else {
-      const payload = object(await this.sources.payload(context, a.source), ['rows']);
+      const payload = object(a.promoted ? await this.sources.dashboardPayload(context, a.source, a.promoted.use, a.revisions)
+        : await this.sources.payload(context, a.source), ['rows']);
       if (!Array.isArray(payload.rows) || payload.rows.length !== a.source.binding.rowCount) sourceError('SOURCE_PAYLOAD_INVALID', 503);
       await this.finish(context, [a]);
       const sink = this.sink(context, table, true); sink.start(a.source.binding.columns);
@@ -252,6 +271,7 @@ export class HostedData {
   }
   async table(context: TenantContext, a: Admission, columns: readonly string[], mode: 'DIRECT_QUERY' | 'BLAZE' = 'DIRECT_QUERY'): Promise<BlazeTable> {
     const scope = this.scope(context);
+    if (a.promoted && mode !== 'DIRECT_QUERY') sourceError('SOURCE_ACCESS_DENIED', 403);
     const read = this.read(a, [...columns]);
     this.plan(context, read); // CLS and schema before secret or cache access.
     await this.finish(context, [a]);

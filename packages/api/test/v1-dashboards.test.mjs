@@ -482,3 +482,57 @@ test('Issue 459 HTTP: private pre-share diagnostics, validated versioned promoti
   error(await f.request(f.grant, options), 409, 'IDEMPOTENCY_CONFLICT');
   assert.deepEqual(good(await f.request(f.grant)).body, { status: 'INPUT_NOT_GRANTED' });
 });
+
+test('Issue 459 HQ-4: one upload, owner 60, east-only reader 40, empty west, private columns denied, revoked query and export retries', async t => {
+  const f = await inputGrantFixture(t, { controlled: true }), queryPath = `${f.version}/visuals/total/query`;
+  const query = { method: 'POST', body: {}, headers: { 'Idempotency-Key': 'regional-query' } };
+  const artifact = { method: 'POST', body: { format: 'csv' }, headers: { 'Idempotency-Key': 'regional-export' } };
+  const token = (await f.reader.login()).token, asReader = (path, options) => f.call(path, { ...options, token });
+  good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
+  good(await asReader(f.path));
+  error(await asReader(queryPath, query), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+  good(await f.request(f.grant, { method: 'PUT', headers: at(2), body: { inputs: [f.east] } }));
+  assert.deepEqual(good(await f.request(queryPath, query)).body.rows, [{ value: 60 }]);
+  const east = good(await asReader(queryPath, query));
+  assert.deepEqual(east.body.rows, [{ value: 40 }]);
+  assert.doesNotMatch(JSON.stringify(east.body), /private|upload_|predicate/);
+  assert.equal(good(await asReader(queryPath, query)).headers['idempotent-replayed'], 'true');
+  const west = good(await asReader(queryPath, { method: 'POST', body: { controlValues: { 'region-control': ['west'] } } }));
+  assert.deepEqual(west.body.rows, []);
+  assert.deepEqual(good(await asReader('/api/sources')).body, []);
+  error(await asReader(`/api/sources/${f.sourceId}`), 404, 'RESOURCE_NOT_FOUND');
+  error(await asReader(`/api/sources/${f.sourceId}/output`, { method: 'POST', body: {} }), 404, 'RESOURCE_NOT_FOUND');
+  error(await asReader('/api/datasets/sales/download', { method: 'POST', body: { format: 'csv' } }), 404, 'RESOURCE_NOT_FOUND');
+  const csv = good(await asReader(`${f.path}/exports`, artifact));
+  assert.equal(csv.body, 'sheetId,visualId,row,column,value\r\nsheet,total,1,amount,40\r\n');
+  assert.equal(good(await asReader(`${f.path}/exports`, artifact)).headers['idempotent-replayed'], 'true');
+  good(await f.request(f.grant, { method: 'DELETE', headers: at(3) }));
+  for (const [path, options] of [[queryPath, query], [queryPath, { method: 'POST', body: {} }], [`${f.path}/exports`, artifact]]) {
+    error(await asReader(path, options), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+  }
+});
+
+test('Issue 459 HTTP: group grants restrict Ask O and dashboard questions, including private field probes and membership loss', async t => {
+  const f = await inputGrantFixture(t, { ai: true });
+  await put(f, 'group', 'east', { name: 'East', userIds: [f.userId] }); await f.renew();
+  const grant = `${f.version}/input-grants/group/east`;
+  good(await f.request(grant, { method: 'PUT', headers: at(1), body: { inputs: [f.east] } }));
+  good(await f.request(f.share, { method: 'PUT', headers: at(2), body: { role: 'viewer' } }));
+  let token = (await f.reader.login()).token;
+  const ask = (path, columnName) => f.call(path, { method: 'POST', token, body: {
+    ...(path === '/api/o/query' ? { dashboardId: f.id } : {}),
+    query: { dimensions: [{ fieldId: 'group', columnName }], measures: [{ fieldId: 'total', columnName: 'amount', aggregation: 'SUM' }], filters: [] },
+  } });
+  const paths = ['/api/o/query', `${f.path}/question`];
+  for (const path of paths) {
+    assert.deepEqual(good(await ask(path, 'region')).body.rows, [{ group: 'east', total: 40 }]);
+    for (const probe of ['private', 'not_a_column']) {
+      const denied = await ask(path, probe);
+      error(denied, 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+      assert.doesNotMatch(JSON.stringify(denied.body), /private|not_a_column|upload_/);
+    }
+  }
+  await put(f, 'group', 'east', { name: 'East', userIds: [] });
+  token = (await f.reader.login()).token;
+  for (const path of paths) error(await ask(path, 'region'), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+});

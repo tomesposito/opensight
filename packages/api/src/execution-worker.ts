@@ -45,7 +45,7 @@ process.once('message', (request: WorkerRequest) => {
       result = await withPrepMemory(task.tables.map(table), c => diagnosePrepJoinDuckDb(c, task.pipeline, task.sources, task.step,
         { datasets: task.datasets, datasetId: task.id }, budget), { memoryMb });
     } else if (task.kind === 'query') { const t = table(task.table); result = queryPrepared(t.source.columns, t.rowCount, t.value, task.query); }
-    else if (task.kind === 'visual') { const t = table(task.table); result = queryPreparedVisual(t.source.columns, t.rowCount, t.value, task.analysis, task.visualId, task.dataSetArn, task.period); }
+    else if (task.kind === 'visual') { const t = table(task.table); result = queryPreparedVisual(t.source.columns, t.rowCount, t.value, task.analysis, task.visualId, task.dataSetArn, task.period, task.omitEmptyFilteredGroup); }
     else {
       if (task.kind === 'source') await streamSourceMemory(task.read, table(task.table), limits, output, { memoryMb });
       else await withPrepMemory(task.tables.map(table), c => streamPrepDuckDb(c, task.pipeline, task.sources,
