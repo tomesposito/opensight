@@ -27,3 +27,35 @@ test('D-86 dashboard query and replay use authorized output publication; changed
   assert.deepEqual(replay.body, { resultId: 'authorized-chunks' }); assert.equal(publications, 2); assert.equal(queries, 2);
   allowed = false; await assert.rejects(call, /ACCESS_REVOKED/); assert.equal(publications, 2);
 });
+
+test('Issue 459: grant revision during final dashboard authorization stops fresh and retried export bytes', async () => {
+  const wireDefinition = { Sheets: [{ SheetId: 'sheet', Visuals: [{ KPIVisual: { VisualId: 'total', ChartConfiguration: {
+    FieldWells: { Values: [{ NumericalMeasureField: { FieldId: 'value', Column: { DataSetIdentifier: 'sales', ColumnName: 'amount' },
+      AggregationFunction: { SimpleNumericalAggregation: 'SUM' } } }] },
+  } } }] }] };
+  const record = { id: 'daily', latest: 1, versions: [{ version: 1, name: 'Daily', wireDefinition }] };
+  let revision = 1, ran = false, sent = 0, revoke = false;
+  const backend = {
+    get: async () => record,
+    authorize: async () => { if (ran && revoke) revision++; }, // definition access survives
+    analyses: {
+      scope: { tenantId: 'tenant', namespaceId: 'workspace', userId: 'reader' },
+      stamp: async () => revision,
+      check: async stamp => { if (stamp !== revision) throw Error('METADATA_REVISED'); },
+    },
+    query: async () => { ran = true; return { rows: [{ value: 40 }], bindings: { value: 'value' } }; },
+  };
+  const routes = new DashboardRoutes({}, {});
+  const call = async key => {
+    ran = false;
+    const request = Readable.from([Buffer.from('{"format":"csv"}')]);
+    request.method = 'POST'; request.headers = { 'content-type': 'application/json', 'idempotency-key': key };
+    const response = { setHeader() {}, writeHead() {}, end(bytes) { sent++; assert.match(bytes.toString(), /amount,40/); } };
+    await routes.route(request, response, '/api/v1/dashboards/daily/exports', backend);
+  };
+  await call('original');
+  revoke = true;
+  await assert.rejects(call('original'), /METADATA_REVISED/);
+  await assert.rejects(call('fresh'), /METADATA_REVISED/);
+  assert.equal(sent, 1);
+});

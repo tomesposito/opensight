@@ -1,3 +1,4 @@
+import { prepInputs as references, inputStamp, type DashboardUse } from './dashboard-inputs.js';
 import { visualBindings } from './visual-bindings.js';
 import { compilePrepJoinSample, PrepJoinBudget, PREP_JOIN_SAMPLE_LIMIT, type PrepJoinDiagnostics } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
@@ -21,9 +22,8 @@ import { materializationReason } from './blaze-policy.js';
 import { validateQuery } from './query.js';
 import type { JobStore } from './job-store.js';
 
-const references = (p: PrepPipeline): PrepInput[] => [p.input, ...p.steps.flatMap(s => s.kind === 'append' ? [s.config.source] : s.kind === 'join' && !(typeof s.config.source !== 'string' && 'step' in s.config.source) ? [s.config.source as PrepInput] : [])];
 interface Graph { pipeline: PrepPipeline; datasets: PrepDataset[]; leaves: Admission[]; revisions: Revisions; reason: string | null; modes: Map<string, { version: number; execution: ExecutionSettings }>; reader: boolean }
-/** Owner-only authoring; published dashboards may execute recipes with reader-owned sources.
+/** Owner-only authoring. Published recipes require reader-owned or explicitly granted inputs.
  * The complete graph is checked even when reading an owner's cached output. */
 export class HostedPrep {
   downloadsEnabled = true;
@@ -37,7 +37,7 @@ export class HostedPrep {
     if (resource.resourceType !== 'dataset' || !resource.opensightPrep) sourceError('INVALID_PREP_PIPELINE');
     return { resource, materialization: r.body.materialization === undefined ? undefined : storedMaterialization(r.body.materialization), version: r.version, execution: r.body.execution === undefined ? directSettings : executionSettings(r.body.execution) };
   }
-  private async graph(context: TenantContext, id: string, pipeline: PrepPipeline, recipeOwner?: string, validate = true): Promise<Graph> {
+  private async graph(context: TenantContext, id: string, pipeline: PrepPipeline, recipeOwner?: string, validate = true, use?: DashboardUse): Promise<Graph> {
     const reader = recipeOwner !== undefined;
     const revisions = await this.data.sources.capability(context, reader ? 'view' : 'build');
     const datasets: PrepDataset[] = [], leaves: Admission[] = [], done = new Set<string>(), active = new Set<string>(), modes = new Map<string, { version: number; execution: ExecutionSettings }>();
@@ -49,7 +49,7 @@ export class HostedPrep {
       active.add(key);
       for (const ref of references(p)) {
         if (typeof ref === 'string') {
-          if (!leaves.some(a => a.source.id === ref)) leaves.push(await this.data.admit(context, ref, reader ? 'query' : 'prep'));
+          if (!leaves.some(a => a.source.id === ref)) leaves.push(await this.data.admit(context, ref, reader ? 'query' : 'prep', undefined, use));
         } else {
           if (ref.dataset === id || active.has(ref.dataset)) sourceError('INVALID_PREP_PIPELINE');
           const stored = await this.stored(context, ref.dataset, recipeOwner), child = stored.resource.opensightPrep!;
@@ -337,34 +337,47 @@ export class HostedPrep {
     const result = await this.execute(context, id, 'rows', {}, { analysis, visualId, dataSetArn }) as QueryResult;
     return { ...result, ...visualBindings(plan, includeContext) };
   }
-  /** D-85: only the authorized published-dashboard backend supplies recipeOwner.
-   * Recompute even BLAZE/nested BLAZE recipes in request-local memory. No prepared
-   * artifact read or write, and no publisher identity is used for leaf admission. */
-  async readerDashboardSchema(context: TenantContext, recipeOwner: string, id: string) {
-    const stored = await this.stored(context, id, recipeOwner), graph = await this.graph(context, id, stored.resource.opensightPrep!, recipeOwner);
-    await this.data.finish(context, graph.leaves, graph.revisions);
-    return this.plan(graph, id).columns;
+  /** Recompute all prepared stages in request-local memory, even across
+   * BLAZE/STORED boundaries. Verify the complete grant before any payload I/O. */
+  private async readerGraph(context: TenantContext, recipeOwner: string, id: string, use?: DashboardUse) {
+    const revisions = await this.data.sources.capability(context, 'view');
+    const stored = await this.stored(context, id, recipeOwner);
+    const graph = await this.graph(context, id, stored.resource.opensightPrep!, recipeOwner, true, use);
+    if (graph.leaves.some(a => a.promoted)) {
+      const recipes: [string, number][] = [[id, stored.version]];
+      for (const [child, mode] of graph.modes) recipes.push([child, mode.version]);
+      const stamp = inputStamp(recipes, graph.leaves.map(a => [a.source.id, a.source.version]));
+      if (use?.ownerId !== recipeOwner || use.datasetId !== id || graph.leaves.some(a => a.promoted?.stamp !== stamp)) sourceError('SOURCE_ACCESS_DENIED', 403);
+    }
+    await this.data.finish(context, graph.leaves, revisions);
+    return graph;
   }
-  async readerDashboardVisual(context: TenantContext, recipeOwner: string, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false) {
+  async readerDashboardSchema(context: TenantContext, recipeOwner: string, id: string, use?: DashboardUse) {
+    try { return this.plan(await this.readerGraph(context, recipeOwner, id, use), id).columns; }
+    catch (error) { return this.readerError(error); }
+  }
+  async readerDashboardVisual(context: TenantContext, recipeOwner: string, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, use?: DashboardUse) {
     try {
-      const stored = await this.stored(context, id, recipeOwner), graph = await this.graph(context, id, stored.resource.opensightPrep!, recipeOwner);
+      const graph = await this.readerGraph(context, recipeOwner, id, use);
       const plan = planPreparedVisual(this.plan(graph, id).columns, analysis, visualId, dataSetArn);
       return await this.data.work(context, false, graph.leaves, async () => {
         const scope = this.data.scope(context), table = new BlazeTable(this.data.limits(context));
         await this.load(context, id, graph, table);
         const result = await containedWork<QueryResult>(scope, { kind: 'visual', table: await wireTable(scope, table,
-          { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'unrestricted' }), analysis, visualId, dataSetArn }, this.data.limits(context));
+          { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'unrestricted' }), analysis, visualId, dataSetArn,
+          omitEmptyFilteredGroup: graph.leaves.some(a => a.promoted) }, this.data.limits(context));
         await this.data.finish(context, graph.leaves, graph.revisions);
         return { ...result, ...visualBindings(plan, includeContext) };
       }, graph.revisions);
-    } catch (error) {
-      // Preserve operational/visual errors; conceal unavailable or unexecutable
-      // recipe inputs behind the existing dashboard denial, without partial rows.
-      if (error instanceof ValidationError || error instanceof Error && 'code' in error && /^(RESOURCE_NOT_FOUND|AUTHORIZATION_REVISED|METADATA_REVISED|UNKNOWN_PRINCIPAL|TENANT_CONTEXT_REQUIRED|TENANT_UNAVAILABLE|ROW_ACCESS_DENIED|COLUMN_ACCESS_DENIED|INVALID_PREP_PIPELINE|UNSUPPORTED_PREP_STEP|PREP_.*|SOURCE_.*|UPLOAD_EXPIRED)$/.test(String(error.code))) {
-        throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
-      }
-      throw error;
+    } catch (error) { return this.readerError(error); }
+  }
+  private readerError(error: unknown): never {
+    // Do not expose unavailable inputs, policy details or private column names
+    // through visual, export or question diagnostics.
+    if (error instanceof ValidationError || error instanceof Error && 'code' in error && /^(RESOURCE_NOT_FOUND|AUTHORIZATION_REVISED|METADATA_REVISED|UNKNOWN_PRINCIPAL|TENANT_CONTEXT_REQUIRED|TENANT_UNAVAILABLE|ROW_ACCESS_DENIED|COLUMN_ACCESS_DENIED|INVALID_SECURITY_POLICY|UNRESOLVED_BINDING|DASHBOARD_INPUT_.*|INVALID_PREP_PIPELINE|UNSUPPORTED_PREP_STEP|PREP_.*|SOURCE_.*|UPLOAD_EXPIRED)$/.test(String(error.code))) {
+      throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
     }
+    throw error;
   }
   async download(context: TenantContext, id: string, input: unknown, transmit: (download: TableDownload) => Promise<void>): Promise<void> {
     const raw = object(input, ['format']), format = tableDownloadFormat(raw.format);

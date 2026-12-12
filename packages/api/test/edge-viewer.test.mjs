@@ -35,7 +35,7 @@ test('SR4a generated edge boundary is current, within CloudFront size limit and 
 test('D-86 folded edge grammar matches shared routes without per-request regex construction', () => {
   assert.ok(!source.includes('new RegExp'));
   for (const id of ['a', 'a-b_c', 'x'.repeat(128), 'x'.repeat(129), 'x'.repeat(512), 'x'.repeat(513), '', '%2f', '.', 'a/b']) {
-    for (const suffix of ['', '/lineage', '/refresh-status', '/query', '/refresh', '/publish', '/calculated-fields', '/filter-groups', '/filter-groups/f', '/sheets/s/layouts', '/sheets/s/visuals', '/sheets/s/visuals/v', '/shares/user/u', '/versions', '/versions/1', '/versions/0', '/versions/1/visuals/v/query', '/exports', '/export', '/metrics', '/question', '/unknown']) {
+    for (const suffix of ['', '/lineage', '/refresh-status', '/query', '/refresh', '/publish', '/calculated-fields', '/filter-groups', '/filter-groups/f', '/sheets/s/layouts', '/sheets/s/visuals', '/sheets/s/visuals/v', '/shares/user/u', '/versions', '/versions/1', '/versions/0', '/versions/1/visuals/v/query', '/versions/1/input-grants/user/u', '/versions/7/input-grants/group/g', '/versions/0/input-grants/user/u', '/versions/1/input-grants/role/r', '/exports', '/export', '/metrics', '/question', '/unknown']) {
       for (const kind of ['analyses', 'dashboards', 'datasets', 'metrics', 'prep-templates', 'metric-subscriptions', 'metric-unsubscribe', 'bundle-imports', 'workspace', 'ai']) {
         const path = `/api/v1/${kind}/${id}${suffix}`;
         assert.equal(JSON.stringify(context.serverlessV1Methods(path)), JSON.stringify(serverlessV1Methods(path)), path);

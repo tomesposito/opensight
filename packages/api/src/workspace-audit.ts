@@ -8,6 +8,7 @@ import { v1AuditOperations } from './v1-audit-operations.js';
 // and path subjects. These do not create additional MCP/CLI operations.
 const additionalPaths = [
   '/metrics/promote-calc', '/metric-datasets', '/metrics/{id}/publish', '/metrics/{id}/export',
+  '/dashboards/{id}/versions/{version}/input-grants/{principalType}/{principalId}',
   '/datasets/{id}/metrics', '/dashboards/{id}/question', '/prep-templates', '/prep-templates/{id}',
   ...['publish', 'versions', 'export', 'datasets'].map(action => `/prep-templates/{id}/${action}`),
   '/metrics/{id}/subscriptions', '/metric-subscriptions/{id}', '/metric-subscriptions/{id}/preview',

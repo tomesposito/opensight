@@ -1,3 +1,4 @@
+import { expressionFieldNames } from './ai-guard.js';
 import { visualBindings } from './visual-bindings.js';
 import { lookupMetrics, metricDefinition } from './metric-consumption.js';
 import { planPreparedVisual } from '@opensight/query-engine';
@@ -55,7 +56,21 @@ export class HostedDashboards implements DashboardBackend {
   async metricVocabulary(v: DashboardVersion) {
     if (Object.values(v.datasetBindings).length !== 1) return [];
     const ref = Object.values(v.datasetBindings)[0]!;
-    return this.metadata.metricVocabulary(this.context, { ...ref, ...(ref.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) });
+    const metrics = await this.metadata.metricVocabulary(this.context, { ...ref, ...(ref.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) });
+    if (!metrics.length || ref.kind !== 'prepared-dataset' || v.bindingOwnerId === this.context.userId) return metrics;
+    // Published metric expressions are also sent to Ask O and dashboard readers.
+    // Scope discovery to the same schema as execution, even before promotion.
+    const dashboardId = this.publishedVersions.get(v);
+    if (!dashboardId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
+    try {
+      const columns = await this.routes.prep.readerDashboardSchema(this.context, v.bindingOwnerId, ref.id,
+        { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: ref.id });
+      const allowed = new Set(columns.map(c => c.name));
+      return metrics.filter(m => expressionFieldNames(m.expression).every(field => allowed.has(field)));
+    } catch (error) {
+      if (error instanceof MetadataError && error.code === 'DASHBOARD_DATASET_ACCESS_DENIED') return [];
+      throw error;
+    }
   }
   /** Schema admission follows the same frozen binding and reader identity as query(). */
   async questionSchema(v: DashboardVersion) {
@@ -67,7 +82,8 @@ export class HostedDashboards implements DashboardBackend {
     const [identifier, binding] = entries[0]!;
     if (binding.kind === 'prepared-dataset') return { columns: v.bindingOwnerId === this.context.userId
       ? (await this.routes.prep.describe(this.context, binding.id)).columns
-      : await this.routes.prep.readerDashboardSchema(this.context, v.bindingOwnerId, binding.id), deniedColumns: [] };
+      : await this.routes.prep.readerDashboardSchema(this.context, v.bindingOwnerId, binding.id,
+        { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id }), deniedColumns: [] };
     return (await this.analyses.resolve({ [identifier]: binding })).get(identifier)!;
   }
   async query(v: DashboardVersion, definition: JsonObject, visualId: string, includeContext = false) {
@@ -85,7 +101,8 @@ export class HostedDashboards implements DashboardBackend {
         const dashboardId = this.publishedVersions.get(v);
         if (!dashboardId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
         await this.authorize(dashboardId);
-        return { ...await this.routes.prep.readerDashboardVisual(context, v.bindingOwnerId, binding.id, analysis, visualId, dataSetArn, includeContext), ...(metrics ? { metrics } : {}) };
+        return { ...await this.routes.prep.readerDashboardVisual(context, v.bindingOwnerId, binding.id, analysis, visualId, dataSetArn, includeContext,
+          { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id }), ...(metrics ? { metrics } : {}) };
       }
       return { ...await this.routes.prep.dashboardVisual(context, binding.id, analysis, visualId, dataSetArn, includeContext), ...(metrics ? { metrics } : {}) };
     }

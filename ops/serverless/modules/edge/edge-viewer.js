@@ -33,11 +33,11 @@ return['POST'];if(/^\/api\/v1\/(?:metrics\/[\w-]{1,512}\/(?:versions|export)|dat
 return['GET'];return;case "metric-datasets":
 if($f === '/api/v1/metric-datasets')
 return['GET'];return;case "dashboards":
-if(/^\/api\/v1\/dashboards\/[\w-]{1,512}\/question$/.test($f))
-return['POST'];if(/^\/api\/v1\/(?:analyses|dashboards)\/[\w-]{1,512}\/shares\/(?:user|group)\/[\w-]{1,512}$/.test($f))
+if(/^\/api\/v1\/dashboards\/[\w-]{1,512}\/versions\/[1-9][0-9]*\/input-grants\/(?:user|group)\/[\w-]{1,512}$/.test($f))
+return['GET', 'PUT', 'DELETE'];if(/^\/api\/v1\/(?:analyses|dashboards)\/[\w-]{1,512}\/shares\/(?:user|group)\/[\w-]{1,512}$/.test($f))
 return['GET', 'PUT', 'DELETE'];if($f === '/api/v1/dashboards' || /^\/api\/v1\/dashboards\/[\w-]{1,512}\/versions$/.test($f))
 return['GET'];if(/^\/api\/v1\/dashboards\/[\w-]{1,512}(?:\/versions\/[1-9][0-9]*)?$/.test($f))
-return['GET', 'DELETE'];if(/^\/api\/v1\/dashboards\/[\w-]{1,512}\/(?:exports|versions\/[1-9][0-9]*\/visuals\/[\w-]{1,512}\/query)$/.test($f))
+return['GET', 'DELETE'];if(/^\/api\/v1\/dashboards\/[\w-]{1,512}\/(?:question|exports|versions\/[1-9][0-9]*\/visuals\/[\w-]{1,512}\/query)$/.test($f))
 return['POST'];return;case "analyses":
 if($f === '/api/v1/analyses')
 return['GET', 'POST'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}$/.test($f))

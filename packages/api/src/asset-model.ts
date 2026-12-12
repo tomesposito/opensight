@@ -105,6 +105,7 @@ export class AssetCatalog {
     copy.body.folderId = folderId; copy.body.grants = [{ principal: { type: 'user', id: this.scope.userId }, role: 'co-owner' }];
     if (copy.kind === 'analysis') copy.body.hasHadVisual = wireHasVisuals(copy.body.definition);
     copy.body.updatedAt = new Date().toISOString();
+    delete copy.body.inputGrants; // Promotion never transfers to a copy.
     if (copy.body.published) {
       const published = copy.body.published as DashboardRecord, latest = structuredClone(dashboardVersion(published));
       // A copied publication has its own history and no mutable link to the original analysis.

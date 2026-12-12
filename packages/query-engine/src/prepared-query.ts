@@ -33,14 +33,14 @@ export function planPreparedVisual(columns: readonly PrepColumn[], analysis: unk
         { columnName: period.columnName, parameterName: 'OSPeriodStart', operator: 'GREATER_THAN_OR_EQUAL_TO' as const },
         { columnName: period.columnName, parameterName: 'OSPeriodEnd', operator: 'LESS_THAN_OR_EQUAL_TO' as const }] } : {}) });
 }
-export function queryPreparedVisual(columns: readonly PrepColumn[], rowCount: number, value: (row: number, column: number) => PrepScalar, analysis: unknown, visualId: string, dataSetArn: string, period?: VisualPeriod) {
-  return evaluatePrepared(columns, rowCount, value, planPreparedVisual(columns, analysis, visualId, dataSetArn, undefined, period));
+export function queryPreparedVisual(columns: readonly PrepColumn[], rowCount: number, value: (row: number, column: number) => PrepScalar, analysis: unknown, visualId: string, dataSetArn: string, period?: VisualPeriod, omitEmptyFilteredGroup = false) {
+  return evaluatePrepared(columns, rowCount, value, planPreparedVisual(columns, analysis, visualId, dataSetArn, undefined, period), omitEmptyFilteredGroup);
 }
 
 export function queryPrepared(columns: readonly PrepColumn[], rowCount: number, value: (row: number, column: number) => PrepScalar, body: InteractiveQuery) {
   return evaluatePrepared(columns, rowCount, value, planPreparedQuery(columns, body));
 }
-function evaluatePrepared(columns: readonly PrepColumn[], rowCount: number, value: (row: number, column: number) => PrepScalar, plan: QueryPlan) {
+function evaluatePrepared(columns: readonly PrepColumn[], rowCount: number, value: (row: number, column: number) => PrepScalar, plan: QueryPlan, omitEmptyFilteredGroup = false) {
   const supported = columns.filter(c => c.type !== 'BOOLEAN'), indexes = supported.map(c => columns.indexOf(c));
   const rows: ResultRow[] = Array.from({ length: rowCount }, (_, r) => Object.fromEntries(supported.map((c, i) => {
     const cell = value(r, indexes[i]!);
@@ -48,5 +48,5 @@ function evaluatePrepared(columns: readonly PrepColumn[], rowCount: number, valu
     if (c.type === 'INTEGER' && typeof cell === 'string') fail('EXECUTION_ERROR', `$.columns.${c.name}`, 'Integer exceeds the exact numeric range of the shared evaluator');
     return [c.name, cell as string | number | null];
   })));
-  return { columns: [...plan.dimensions.map(d => ({ name: d.outputName, type: 'string' as const })), ...plan.measures.map(m => ({ name: m.outputName, type: 'number' as const }))], rows: evaluatePlan(plan, rows) };
+  return { columns: [...plan.dimensions.map(d => ({ name: d.outputName, type: 'string' as const })), ...plan.measures.map(m => ({ name: m.outputName, type: 'number' as const }))], rows: evaluatePlan(plan, rows, omitEmptyFilteredGroup && plan.filters.length > 0) };
 }

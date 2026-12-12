@@ -180,7 +180,7 @@ export class V1Routes {
           const commit = () => this.routes.data.sources.metadata.assetTransaction(context, write, work, receipt);
           return write && deletion && this.routes.data.storedFiles.durable
             ? this.routes.prep.deleteStored(context, deletion[1]!, commit) : commit();
-        } }); return true;
+        } }, embedded === undefined ? this.routes.data.sources.clock : undefined); return true;
       }
       if (/^\/api\/v1\/dashboards(?:\/|$)/.test(path) || /^\/api\/v1\/analyses\/[^/]+\/publish$/.test(path)) {
         await dashboards.route(request, response, path, new HostedDashboards(this.routes, context, recheck), embedded); return true;

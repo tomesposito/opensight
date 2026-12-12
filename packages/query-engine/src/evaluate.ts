@@ -21,12 +21,12 @@ export function expressionChildren(e: RowExpression): readonly RowExpression[] {
 }
 interface Group { dimensions: ResultValue[]; context: ResultRow; rows: ResultRow[] }
 /** Shared stage evaluator used by fixtures and by both SQL engines for multirow calculations. */
-export function evaluatePlan(plan: QueryPlan, input: readonly ResultRow[]): ResultRow[] {
+export function evaluatePlan(plan: QueryPlan, input: readonly ResultRow[], omitEmptyGroup = false): ResultRow[] {
   if (plan.securityProtected) fail('SECURITY_REJECTED', '$.security', 'protected rows require SQL execution');
-  return evaluateSqlPlan(plan, input);
+  return evaluateSqlPlan(plan, input, omitEmptyGroup);
 }
 /** Internal executor entry: input has already passed the SQL security predicate. */
-export function evaluateSqlPlan(plan: QueryPlan, input: readonly ResultRow[]): ResultRow[] {
+export function evaluateSqlPlan(plan: QueryPlan, input: readonly ResultRow[], omitEmptyGroup = false): ResultRow[] {
   const calculations = new Map(plan.calculations.map(c => [c.name, c.expression]));
   // #429: normalize by the effective projected types, not the physical
   // schema. SQL projects source columns minus the denied ones, and a row
@@ -72,7 +72,9 @@ export function evaluateSqlPlan(plan: QueryPlan, input: readonly ResultRow[]): R
   filterLevel(['row', 'pre_filter']);
   stage('pre_agg'); filterLevel(['pre_agg']);
   const groups = new Map<string, Group>();
-  if (!plan.dimensions.length) groups.set('[]', { dimensions: [], context: {}, rows: [] });
+  // Filtered dashboards can request no synthetic grand total when there
+  // are zero contributing rows. A real group of nulls remains a real group.
+  if (!plan.dimensions.length && (!omitEmptyGroup || rows.length)) groups.set('[]', { dimensions: [], context: {}, rows: [] });
   for (const row of rows) {
     const context = { ...row };
     const dimensions = plan.dimensions.map(d => {

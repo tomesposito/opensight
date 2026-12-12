@@ -212,7 +212,7 @@ test('v1 dashboards: typed declared controls change live queries, injection and 
   assert.deepEqual((await f.request(`${dashboards}/${id}/versions/1`)).body, before);
 });
 
-test('v1 dashboards: synchronous CSV/PDF artifacts use frozen definitions and live data, never stored renders', async t => {
+async function pdfFixture(t) {
   // Portable protocol fixture; a real Chromium smoke render is also recorded in the slice notes.
   const rendererRoot = await mkdtemp(join(tmpdir(), 'opensight-pdf-protocol-'));
   t.after(() => rm(rendererRoot, { recursive: true, force: true }));
@@ -225,6 +225,7 @@ input.on('data', bytes => {
   buffer += bytes.toString(); let end;
   while ((end = buffer.indexOf('\\0')) >= 0) {
     const m = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
+    if (m.method === 'Page.setDocumentContent') fs.writeFileSync(__dirname + '/report.html', m.params.html);
     const result = m.method === 'Target.createTarget' ? { targetId: 'target' } : m.method === 'Target.attachToTarget' ? { sessionId: 'session' }
       : m.method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'frame' } } }
       : m.method === 'Page.printToPDF' ? { data: Buffer.from('%PDF-1.4\\nprotocol fixture\\n%%EOF').toString('base64') } : {};
@@ -232,6 +233,11 @@ input.on('data', bytes => {
   }
 });
 `, { mode: 0o700 });
+  return { renderer, report: () => readFile(join(rendererRoot, 'report.html'), 'utf8') };
+}
+
+test('v1 dashboards: synchronous CSV/PDF artifacts use frozen definitions and live data, never stored renders', async t => {
+  const { renderer } = await pdfFixture(t);
   const f = await hosted(t, { OPENSIGHT_PDF_CHROMIUM: process.env.OPENSIGHT_TEST_PDF_CHROMIUM ?? renderer }, true);
   good(await f.request(analyses, { method: 'POST', body: input('analysis', true) }), 201);
   const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}/exports`;
@@ -423,4 +429,149 @@ test('v1 dashboards: hosted embed/report legacy paths cannot reinterpret a publi
   const content = new EmbedContent(data), jobs = new JobRenderer(data, content);
   await assert.rejects(content.visuals(context, { anonymous: false, tags: {}, experience: { kind: 'dashboard', dashboardId: id } }, asset), e => e.code === 'EMBED_DATASET_UNSUPPORTED');
   await assert.rejects(jobs.authorize(context, { kind: 'report', dashboardId: id }), e => e.code === 'JOB_DATASET_UNSUPPORTED');
+});
+
+async function inputGrantFixture(t, { ai = false, controlled = false, env = {} } = {}) {
+  const f = await hosted(t, env), reader = await readerMember(f), userId = reader.identity.userId;
+  if (ai) await put(f, 'user', userId, { name: 'Reader', role: 'reader_ai' });
+  await f.renew();
+  const sourceId = good(await f.request('/api/uploads', { method: 'POST', body: upload() }), 201).body.id;
+  await f.renew();
+  good(await f.request('/api/datasets/sales/prep', { method: 'PUT', body: { name: 'Sales', pipeline: { version: 1, input: sourceId, steps: [] }, expectedVersion: 0 } }));
+  await f.renew();
+  const analysis = input('analysis', true);
+  if (controlled) {
+    const d = controlledInput().definition;
+    analysis.definition.filterGroups = d.filterGroups;
+    analysis.definition.sheets[0].filterControls = d.sheets[0].filterControls;
+  }
+  good(await f.request(analyses, { method: 'POST', body: analysis }), 201);
+  const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}`, version = `${path}/versions/1`;
+  const grant = `${version}/input-grants/user/${userId}`, share = `${path}/shares/user/${userId}`;
+  const east = { sourceId, columns: ['region', 'amount'], predicate: { column: 'region', operator: 'eq', value: 'east' } };
+  return { ...f, id, reader, userId, sourceId, path, version, grant, share, east };
+}
+
+test('Issue 459 HTTP: private pre-share diagnostics, validated versioned promotion, revocation and safe write retries', async t => {
+  const f = await inputGrantFixture(t);
+  const before = good(await f.request(f.grant));
+  assert.deepEqual(before.body, { status: 'INPUT_NOT_GRANTED' });
+  assert.equal(before.headers.etag, '"1"');
+  const options = { method: 'PUT', body: { inputs: [f.east] }, headers: { ...at(1), 'Idempotency-Key': 'promote' } };
+  error(await f.request(f.grant, { ...options, headers: {} }), 428, 'V1_IF_MATCH_REQUIRED');
+  error(await f.request(f.grant, { ...options, headers: at(2) }), 412, 'ASSET_PRECONDITION_FAILED');
+  error(await f.request(`${f.version}/input-grants/user/unknown`, options), 400, 'ASSET_PRINCIPAL_NOT_FOUND');
+  for (const inputs of [[], [f.east, f.east], [{ ...f.east, columns: [] }], [{ ...f.east, predicate: undefined }]]) {
+    error(await f.request(f.grant, { method: 'PUT', body: { inputs }, headers: at(1) }), 400, 'DASHBOARD_INPUT_INVALID');
+  }
+  for (const change of [{ columns: ['region'] }, { columns: ['absent'] }, { sourceId: 'another' }, { predicate: { ...f.east.predicate, value: 42 } }]) {
+    error(await f.request(f.grant, { method: 'PUT', body: { inputs: [{ ...f.east, ...change }] }, headers: at(1) }), 422, 'DASHBOARD_INPUT_NOT_GRANTABLE');
+  }
+  assert.deepEqual(good(await f.request(f.grant, options)).body, { status: 'GRANTED' });
+  assert.equal(good(await f.request(f.grant, options)).headers['idempotent-replayed'], 'true');
+  assert.deepEqual(good(await f.request(f.grant)).body, { status: 'GRANTED' });
+  const token = (await f.reader.login()).token;
+  error(await f.call(f.path, { token }), 404, 'RESOURCE_NOT_FOUND');
+  good(await f.request(f.share, { method: 'PUT', headers: at(2), body: { role: 'viewer' } }));
+  const viewer = (await f.reader.login()).token;
+  for (const method of ['GET', 'PUT', 'DELETE']) {
+    const result = await f.call(f.grant, { token: viewer, method, headers: at(3), ...(method === 'PUT' ? { body: options.body } : {}) });
+    error(result, 403, 'METADATA_WRITE_FORBIDDEN');
+    assert.doesNotMatch(JSON.stringify(result.body), /upload_|amount|private|region/);
+  }
+  assert.doesNotMatch(JSON.stringify(good(await f.call(f.path, { token: viewer })).body), /upload_|inputGrants|private|predicate/);
+  good(await f.request(`/api/v1/assets/dashboards/${f.id}/copy`, { method: 'POST', body: { newId: 'copy' } }), 201);
+  assert.deepEqual(good(await f.request(f.grant.replace(f.id, 'copy'))).body, { status: 'INPUT_NOT_GRANTED' });
+  good(await publish(f, 'analysis', f.id), 201);
+  assert.deepEqual(good(await f.request(f.grant.replace('versions/1', 'versions/2'))).body, { status: 'INPUT_NOT_GRANTED' });
+  assert.deepEqual(good(await f.request(f.grant, { method: 'DELETE', headers: at(4) })).body, { status: 'REVOKED' });
+  error(await f.request(f.grant, options), 409, 'IDEMPOTENCY_CONFLICT');
+  assert.deepEqual(good(await f.request(f.grant)).body, { status: 'INPUT_NOT_GRANTED' });
+});
+
+test('Issue 459 HQ-4: one upload, owner 60, east-only reader 40, empty west, private columns denied, revoked query and export retries', async t => {
+  const { renderer, report } = await pdfFixture(t);
+  const f = await inputGrantFixture(t, { controlled: true, env: { OPENSIGHT_PDF_CHROMIUM: renderer } }), queryPath = `${f.version}/visuals/total/query`;
+  const query = { method: 'POST', body: {}, headers: { 'Idempotency-Key': 'regional-query' } };
+  const artifact = { method: 'POST', body: { format: 'csv' }, headers: { 'Idempotency-Key': 'regional-export' } };
+  const pdf = { method: 'POST', body: { format: 'pdf' }, headers: { 'Idempotency-Key': 'regional-pdf' } };
+  const token = (await f.reader.login()).token, asReader = (path, options) => f.call(path, { ...options, token });
+  good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
+  good(await asReader(f.path));
+  error(await asReader(queryPath, query), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+  good(await f.request(f.grant, { method: 'PUT', headers: at(2), body: { inputs: [f.east] } }));
+  assert.deepEqual(good(await f.request(queryPath, query)).body.rows, [{ value: 60 }]);
+  const east = good(await asReader(queryPath, query));
+  assert.deepEqual(east.body.rows, [{ value: 40 }]);
+  assert.doesNotMatch(JSON.stringify(east.body), /private|upload_|predicate/);
+  assert.equal(good(await asReader(queryPath, query)).headers['idempotent-replayed'], 'true');
+  const west = good(await asReader(queryPath, { method: 'POST', body: { controlValues: { 'region-control': ['west'] } } }));
+  assert.deepEqual(west.body.rows, []);
+  assert.deepEqual(good(await asReader('/api/sources')).body, []);
+  error(await asReader(`/api/sources/${f.sourceId}`), 404, 'RESOURCE_NOT_FOUND');
+  error(await asReader(`/api/sources/${f.sourceId}/output`, { method: 'POST', body: {} }), 404, 'RESOURCE_NOT_FOUND');
+  error(await asReader('/api/datasets/sales/download', { method: 'POST', body: { format: 'csv' } }), 404, 'RESOURCE_NOT_FOUND');
+  const csv = good(await asReader(`${f.path}/exports`, artifact));
+  assert.equal(csv.body, 'sheetId,visualId,row,column,value\r\nsheet,total,1,amount,40\r\n');
+  assert.equal(good(await asReader(`${f.path}/exports`, artifact)).headers['idempotent-replayed'], 'true');
+  assert.match(good(await asReader(`${f.path}/exports`, pdf)).body, /^%PDF-/);
+  const html = await report();
+  assert.match(html, />40<\/td>/);
+  assert.doesNotMatch(html, /private|upload_|>60<\/td>/);
+  good(await f.request(f.grant, { method: 'DELETE', headers: at(3) }));
+  for (const [path, options] of [[queryPath, query], [queryPath, { method: 'POST', body: {} }], [`${f.path}/exports`, artifact], [`${f.path}/exports`, pdf]]) {
+    error(await asReader(path, options), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+  }
+});
+
+test('Issue 459 HTTP: group grants restrict Ask O and dashboard questions, including private field probes and membership loss', async t => {
+  const f = await inputGrantFixture(t, { ai: true });
+  await put(f, 'group', 'east', { name: 'East', userIds: [f.userId] }); await f.renew();
+  const grant = `${f.version}/input-grants/group/east`;
+  good(await f.request(grant, { method: 'PUT', headers: at(1), body: { inputs: [f.east] } }));
+  good(await f.request(f.share, { method: 'PUT', headers: at(2), body: { role: 'viewer' } }));
+  let token = (await f.reader.login()).token;
+  const ask = (path, columnName) => f.call(path, { method: 'POST', token, body: {
+    ...(path === '/api/o/query' ? { dashboardId: f.id } : {}),
+    query: { dimensions: [{ fieldId: 'group', columnName }], measures: [{ fieldId: 'total', columnName: 'amount', aggregation: 'SUM' }], filters: [] },
+  } });
+  const paths = ['/api/o/query', `${f.path}/question`];
+  for (const path of paths) {
+    assert.deepEqual(good(await ask(path, 'region')).body.rows, [{ group: 'east', total: 40 }]);
+    for (const probe of ['private', 'not_a_column']) {
+      const denied = await ask(path, probe);
+      error(denied, 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+      assert.doesNotMatch(JSON.stringify(denied.body), /private|not_a_column|upload_/);
+    }
+  }
+  await put(f, 'group', 'east', { name: 'East', userIds: [] });
+  token = (await f.reader.login()).token;
+  for (const path of paths) error(await ask(path, 'region'), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+});
+
+test('Issue 459 HTTP: narrowing an input blocks replay of wider results and conceals metric expressions on denied fields', async t => {
+  const f = await inputGrantFixture(t);
+  const dataset = { kind: 'prepared-dataset', id: 'sales', ownerId: f.identity.userId };
+  for (const name of ['amount', 'private']) {
+    const definition = { name: `Count ${name}`, expression: `count({${name}})`, defaultAggregation: 'COUNT', format: { style: 'number', decimalPlaces: 0 }, description: '', synonyms: [] };
+    good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: name, dataset, definition } }), 201);
+    good(await f.request(`/api/v1/metrics/${name}/publish`, { method: 'POST', body: {}, headers: at(1) }));
+  }
+  good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
+  const token = (await f.reader.login()).token;
+  const describe = async () => good(await f.call(f.path, { token })).body;
+  assert.equal((await describe()).Metrics, undefined);
+  good(await f.request(f.grant, { method: 'PUT', headers: at(2), body: { inputs: [{ ...f.east, predicate: null }] } }));
+  const dashboard = await describe();
+  assert.deepEqual(dashboard.Metrics.map(m => m.id), ['amount']);
+  assert.doesNotMatch(JSON.stringify(dashboard), /private/);
+  const queryPath = `${f.version}/visuals/total/query`, exportPath = `${f.path}/exports`;
+  const query = { method: 'POST', body: {}, token, headers: { 'Idempotency-Key': 'wide-read' } };
+  const csv = { ...query, body: { format: 'csv' } };
+  assert.deepEqual(good(await f.call(queryPath, query)).body.rows, [{ value: 60 }]);
+  assert.match(good(await f.call(exportPath, csv)).body, /amount,60/);
+  good(await f.request(f.grant, { method: 'PUT', headers: at(3), body: { inputs: [f.east] } }));
+  error(await f.call(queryPath, query), 409, 'DASHBOARD_REPLAY_REVISED');
+  error(await f.call(exportPath, csv), 409, 'DASHBOARD_REPLAY_REVISED');
+  assert.deepEqual(good(await f.call(queryPath, { ...query, headers: {} })).body.rows, [{ value: 40 }]);
 });

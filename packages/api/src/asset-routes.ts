@@ -1,3 +1,4 @@
+import { dashboardInputAccess } from './dashboard-inputs.js';
 import { disabledAnalytics } from './analytics.js';
 import { wireHasVisuals } from './analysis-model.js';
 import { createHash } from 'node:crypto';
@@ -17,6 +18,7 @@ function canonical(v: unknown): string {
   if (v && typeof v === 'object') return `{${Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, c]) => `${JSON.stringify(k)}:${canonical(c)}`).join(',')}}`;
   return JSON.stringify(v) ?? 'null';
 }
+const inputGrantPath = /^\/api\/v1\/(dashboards)\/([A-Za-z0-9_-]{1,512})\/versions\/([1-9]\d*)\/input-grants\/(user|group)\/([A-Za-z0-9_-]{1,512})$/;
 const shareWire = (g: AssetGrant) => ({ Principal: { Type: g.principal.type, Id: g.principal.id }, Role: g.role });
 const folderWire = (r: MetadataResource) => ({ Id: r.id, Name: r.body.name, Version: r.version });
 export class AssetRoutes {
@@ -24,7 +26,7 @@ export class AssetRoutes {
   constructor(private readonly protocol: AnalysisProtocol, private readonly analytics = disabledAnalytics,
     private readonly receipts: RetryAdapter = new RetryStore({ periodicPrune: false })) {}
   matches(path: string, verb?: string) {
-    return /^\/api\/v1\/(assets|folders)(?:\/|$)/.test(path)
+    return inputGrantPath.test(path) || /^\/api\/v1\/(assets|folders)(?:\/|$)/.test(path)
       || /^\/api\/v1\/(analyses|dashboards)\/[^/]+\/shares\//.test(path)
       || verb === 'DELETE' && /^\/api\/v1\/(analyses|dashboards|datasets)\/[^/]+$/.test(path);
   }
@@ -33,19 +35,23 @@ export class AssetRoutes {
     return { items, nextCursor: offset + items.length < all.length ? Buffer.from(JSON.stringify({ offset: offset + items.length })).toString('base64') : null };
   }
   private send(response: ServerResponse, r: Reply) { if (r.version !== undefined) response.setHeader('ETag', `"${r.version}"`); send(response, r.status, r.body); }
-  async route(request: IncomingMessage, response: ServerResponse, path: string, backend: AssetBackend) {
+  async route(request: IncomingMessage, response: ServerResponse, path: string, backend: AssetBackend, inputClock?: () => number) {
+    const input = inputGrantPath.exec(path);
+    if (input && !inputClock) assetFail('HOSTED_API_REQUIRED', 503);
+    const inputAccess = (catalog: AssetCatalog, verb: string, body: unknown) => dashboardInputAccess(catalog, input![2]!, Number(input![3]),
+      { type: input![4] as 'user' | 'group', id: input![5]! }, inputClock!(), verb, body);
     const list = /^\/api\/v1\/assets(?:\/(analyses|dashboards|datasets|search))?$/.exec(path);
     const transfer = /^\/api\/v1\/assets\/([^/]+)\/([A-Za-z0-9_-]{1,512})\/(move|copy)$/.exec(path);
     const share = /^\/api\/v1\/(analyses|dashboards)\/([A-Za-z0-9_-]{1,512})\/shares\/(user|group)\/([A-Za-z0-9_-]{1,512})$/.exec(path);
     const folder = /^\/api\/v1\/folders(?:\/([A-Za-z0-9_-]{1,512})(?:\/(permissions|assets))?)?$/.exec(path);
     const deletion = /^\/api\/v1\/(analyses|dashboards|datasets)\/([A-Za-z0-9_-]{1,512})$/.exec(path);
-    if (!list && !transfer && !share && !folder && !deletion) assetFail('RESOURCE_NOT_FOUND', 404);
-    const verb = method(request, response, list ? [list[1] === 'search' ? 'POST' : 'GET'] : transfer ? ['POST'] : share ? ['GET', 'PUT', 'DELETE'] : folder ? !folder[1] || folder[2] === 'assets' ? ['GET'] : folder[2] ? ['GET', 'PUT'] : ['GET', 'PUT', 'DELETE'] : ['DELETE']);
+    if (!input && !list && !transfer && !share && !folder && !deletion) assetFail('RESOURCE_NOT_FOUND', 404);
+    const verb = method(request, response, list ? [list[1] === 'search' ? 'POST' : 'GET'] : transfer ? ['POST'] : share || input ? ['GET', 'PUT', 'DELETE'] : folder ? !folder[1] || folder[2] === 'assets' ? ['GET'] : folder[2] ? ['GET', 'PUT'] : ['GET', 'PUT', 'DELETE'] : ['DELETE']);
     const read = list || verb === 'GET';
     const body = verb === 'GET' || verb === 'DELETE' ? {} : object(await readBody(request));
     if (verb === 'DELETE' && (request.headers['transfer-encoding'] || request.headers['content-length'] && request.headers['content-length'] !== '0')) assetFail('ASSET_INVALID_INPUT');
     let expected: number | undefined;
-    if (deletion || verb === 'PUT' && (share || folder)) expected = this.protocol.ifMatch(request);
+    if (deletion || input && !read || verb === 'PUT' && (share || folder)) expected = this.protocol.ifMatch(request);
     if (list) {
       object(body, list[1] === 'search' ? ['query', 'kinds', 'scope'] : []);
       if (list[1] === 'search') {
@@ -74,6 +80,10 @@ export class AssetRoutes {
           const old = receipt.access, current = c.find(old.kind, old.id, old.ownerId);
           if (receipt.removed && current) assetFail('IDEMPOTENCY_CONFLICT', 409);
           c.require(receipt.removed ? old : current ?? assetFail('RESOURCE_NOT_FOUND', 404), transfer?.[3] !== 'copy');
+          if (input) {
+            const currentAccess = inputAccess(c, 'GET', {});
+            if (current?.version !== receipt.reply.version || verb === 'PUT' && currentAccess.status !== 'GRANTED') assetFail('IDEMPOTENCY_CONFLICT', 409);
+          }
           if (transfer) c.destination(destination);
           if (receipt.fingerprint !== fingerprint) assetFail('IDEMPOTENCY_CONFLICT', 409);
         });
@@ -96,9 +106,10 @@ export class AssetRoutes {
           return { status: 200, body: this.page(request, all.map(summary)) };
         }
         if (folder && !folder[1]) return { status: 200, body: this.page(request, c.resources.filter(r => r.kind === 'folder' && c.allowed(r)).sort((a,b) => a.id.localeCompare(b.id)).map(folderWire)) };
-        const r = folder ? c.folder(folder[1]!, verb !== 'GET' || folder[2] === 'permissions') : c.asset(assetKind((transfer ?? share ?? deletion)![1]!), (transfer ?? share ?? deletion)![2]!, !!share || !!deletion || transfer?.[3] === 'move');
+        const r = folder ? c.folder(folder[1]!, verb !== 'GET' || folder[2] === 'permissions') : c.asset(assetKind((input ?? transfer ?? share ?? deletion)![1]!), (input ?? transfer ?? share ?? deletion)![2]!, !!input || !!share || !!deletion || transfer?.[3] === 'move');
         access = structuredClone(r);
         if (expected !== undefined) c.match(r, expected);
+        if (input) return { status: 200, body: inputAccess(c, verb, body), version: r.version };
         if (folder) {
           if (folder[2] === 'assets') return { status: 200, body: this.page(request, c.list().filter(a => a.body.folderId === r.id).map(summary)) };
           if (verb === 'DELETE') { c.remove(r); removed = true; return { status: 200, body: { Id: r.id, Removed: true } }; }

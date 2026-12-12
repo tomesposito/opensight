@@ -1,3 +1,4 @@
+import { inputGrants, type DashboardUse } from './dashboard-inputs.js';
 import { migrationRecord, type MigrationWrite } from './migration-model.js';
 import { projectDefinition } from '@opensight/bundle-parser';
 import { retainGeneration, RetainedGenerations } from './retained-generations.js';
@@ -199,6 +200,39 @@ export class TenantMetadata {
       return rows[0] ? resource(rows[0]) : missing();
     });
   }
+  /** Only an explicit grant on this durable version can resolve a publisher's
+   * upload. Re-run the asset and principal checks before opening a payload. */
+  async dashboardInput(context: TenantContext, use: DashboardUse, id: string, payload?: Revisions) {
+    return this.checked(context, async (c, revisions, user) => {
+      if (payload && JSON.stringify(revisions) !== JSON.stringify(payload)) throw new MetadataError('METADATA_REVISED', 403);
+      requireSourceCapability(user, 'view');
+      const read = async (key: ResourceKey) => {
+        const row = (await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, resourceKey(key))))[0];
+        return row ? resource(row) : missing();
+      };
+      const dashboard = await read({ kind: 'dashboard', id: use.dashboardId });
+      if (!dashboard.body.published) missing();
+      const version = dashboardVersion(dashboard.body.published as DashboardRecord, use.version);
+      const bindings = Object.values(version.datasetBindings);
+      if (version.bindingOwnerId !== use.ownerId || bindings.length !== 1 || bindings[0]!.kind !== 'prepared-dataset' || bindings[0]!.id !== use.datasetId) missing();
+      const grants = inputGrants(dashboard.body.inputGrants).get(use.version);
+      if (!grants && !payload) return undefined; // D-85: only the reader's own source can match.
+      const groups = (await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'group'", scopeValues(context))).map(resource);
+      const catalog = new AssetCatalog(context, [{ kind: 'user', id: context.userId, version: 1, body: user }, ...groups]);
+      if (dashboard.body.folderId != null) catalog.resources.push(await read({ kind: 'folder', id: identifier(dashboard.body.folderId) }));
+      catalog.require(dashboard);
+      // No administrator bypass for the upload, even when asset access is implicit.
+      if (!grants?.length) missing();
+      const matches = grants.filter(g => g.principal.type === 'user' ? g.principal.id === context.userId
+        : groups.some(group => group.id === g.principal.id && Array.isArray(group.body.userIds) && group.body.userIds.includes(context.userId)));
+      if (!matches.length || matches.some(g => !g.inputs.some(i => i.sourceId === id))) missing();
+      const source = await read({ kind: 'source', ownerId: version.bindingOwnerId, id });
+      const body = sourceBody(source.body);
+      if (body.binding.connectorId !== 'file') missing();
+      const secret = payload && body.secretId ? await read({ kind: 'secret', ownerId: version.bindingOwnerId, id: body.secretId }) : undefined;
+      return { source, grants: matches, secret };
+    });
+  }
   /** Trusted embedded asset reader: follows only durable dataset links in this tenant.
    * There is no HTTP route for this method, and no prepared-dataset traversal. */
   async embedDatasetSource(context: TenantContext, datasetId: string): Promise<{ source: MetadataResource; secret?: MetadataResource }> {
@@ -396,6 +430,11 @@ export class TenantMetadata {
           const b = v.datasetBindings[d.identifier]!;
           return { ...b, ...(b.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) };
         }) };
+        if (old.inputGrants !== undefined) {
+          const retained = [...inputGrants(old.inputGrants)].filter(([version]) => next.versions.some(v => v.version === version));
+          if (retained.length) body.inputGrants = Object.fromEntries(retained);
+          else delete body.inputGrants;
+        }
         if (change.kind === 'share') body.grants = changeDashboardGrants(old.grants as AssetGrant[] | undefined, change);
         if (!row) await insertResource(c, context, key, body);
         else {
@@ -403,6 +442,7 @@ export class TenantMetadata {
           await insertLinks(c, context, key, resourceLinks(key, body));
         }
       }
+      if (old.inputGrants !== undefined) await c.query('UPDATE h1_revisions SET configuration = configuration + 1 WHERE tenant_id = ? AND namespace_id = ?', scopeValues(context));
       await appendMetadataEvent(c, context, `dashboard.${change.kind}`);
       await receipt?.(next).persist?.(c);
       return next;
@@ -701,6 +741,13 @@ export class TenantMetadata {
         await c.query(`DELETE FROM h1_resources WHERE ${predicates}`, keyValues(context, r));
       }
       if (removed.some(r => r.kind === 'prepared-dataset') || changed.some(r => r.kind === 'metric' || r.kind === 'prep-template')) await c.query('UPDATE h1_revisions SET configuration = configuration + 1 WHERE tenant_id = ? AND namespace_id = ?', scopeValues(context));
+      // Fail in-flight reads, cached results and retries closed when input or
+      // surrounding asset access changes, including the last grant's removal.
+      const affected = [...changed, ...removed];
+      if (affected.some(r => r.kind === 'dashboard' && (r.body.inputGrants || old.get(assetKey(r))?.body.inputGrants)
+        || r.kind === 'folder' && before.some(d => d.kind === 'dashboard' && d.body.inputGrants && d.body.folderId === r.id))) {
+        await c.query('UPDATE h1_revisions SET configuration = configuration + 1 WHERE tenant_id = ? AND namespace_id = ?', scopeValues(context));
+      }
       if (changed.length || removed.length) await appendMetadataEvent(c, context, 'assets.changed');
       await receipt?.(result).persist?.(c);
       return result;

@@ -76,7 +76,7 @@ export class DashboardRoutes {
       // name, synonyms and expression into the response (#381): the same
       // stop applies to them before anything is published to the caller.
       if (result.metrics) guardMetricDefinitions(result.metrics);
-      const check = async () => { await backend.analyses.check(stamp); await backend.authorizeQuestion!(question[1]!); };
+      const check = async () => { await backend.authorizeQuestion!(question[1]!); await backend.analyses.check(stamp); };
       await check();
       if (this.protocol.publishData) await this.protocol.publishData(request, response, 200, result, check); else send(response, 200, result);
       return;
@@ -106,7 +106,7 @@ export class DashboardRoutes {
           etag = pinned ?? await backend.revision(pathId);
         }
       }
-      await backend.analyses.check(stamp); await backend.authorize(pathId, principalId ? 'admin' : 'read');
+      await backend.authorize(pathId, principalId ? 'admin' : 'read'); await backend.analyses.check(stamp);
       if (pathId && !principalId && (!versions || pinned)) this.analytics.track(backend.analyses.scope, { name: 'dashboard_viewed' });
       this.send(response, { status: 200, body, version: etag }); return;
     }
@@ -146,7 +146,7 @@ export class DashboardRoutes {
           else await dashboardExport(backend, record, v.version, String(body.format), this.env, true);
         }
         if (seen.dataVersion && canonical(seen.dataStamp) !== canonical(stamp)) fail('DASHBOARD_REPLAY_REVISED', 409);
-        await backend.analyses.check(stamp); await authorize(seen.id, seen.removed, seen.access);
+        await authorize(seen.id, seen.removed, seen.access); await backend.analyses.check(stamp);
         const { bytes, ...reply } = seen.reply;
         response.setHeader('Idempotent-Replayed', 'true');
         if (seen.dataVersion && bytes === undefined && this.protocol.publishData) {
@@ -215,7 +215,12 @@ export class DashboardRoutes {
       if (dataVersion && !reply!.bytes && this.protocol.publishData) {
         if (reply!.version !== undefined) response.setHeader('ETag', `"${reply!.version}"`);
         await this.protocol.publishData(request, response, reply!.status, reply!.body, () => backend.analyses.check(stamp));
-      } else this.send(response, reply!);
+      } else {
+        // Access to the definition can survive an input revocation during
+        // receipt commit or the last dashboard lookup. Check before sending bytes.
+        if (dataVersion) await backend.analyses.check(stamp);
+        this.send(response, reply!);
+      }
       } finally { await reservation?.release(); }
     });
     if (key === undefined) await execute(); else await this.serial(`retry:${key}`, execute);
