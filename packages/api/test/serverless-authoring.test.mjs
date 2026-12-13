@@ -14,7 +14,7 @@ import { serverlessV1Methods } from '../dist/v1-route-contract.js';
 import { hostedConfig } from '../dist/hosted-config.js';
 import { HostedAuth } from '../dist/hosted-auth.js';
 import { digest } from '../dist/auth-crypto.js';
-import { mcpScopes } from '@opensight/mcp-server/http';
+import { handleMcpHttp, mcpScopes } from '@opensight/mcp-server/http';
 import { runtimeEnv } from './runtime-helpers.mjs';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -90,11 +90,31 @@ test('#376 invocation MCP discovers supported tools and queries the same prepare
   };
   const names = (await rpc('tools/list')).tools.map(tool => tool.name);
   for (const name of ['list_datasets', 'run_dataset_query', 'describe_dashboard_version', 'get_dashboard_share']) assert.ok(names.includes(name), name);
-  for (const name of ['list_sources', 'list_folders', 'describe_source']) assert.ok(!names.includes(name), name);
+  // #462: folder, source and asset-catalog tools are hosted too — the durable
+  // route serves the full generated set, not the old 43-tool authoring slice.
+  for (const name of ['list_sources', 'list_folders', 'describe_source', 'search_assets', 'copy_asset']) assert.ok(names.includes(name), name);
+  // Drift guard (#462): the hosted listing must equal the generated tool set —
+  // the same handler run with full scopes and no route-eligibility filter.
+  const generatedResponse = await handleMcpHttp(new Request('https://opensight.example/api/mcp', { method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) }), {
+    baseUrl: 'https://opensight.example/api/v1', scopes: [...mcpScopes],
+    credentials: { accessToken: async () => 'unused', invalidate() {}, containsSecret: () => false },
+    fetch: async () => { throw new Error('tools/list must not dispatch'); } });
+  const generatedNames = (await generatedResponse.json()).result.tools.map(tool => tool.name);
+  assert.equal(generatedNames.length, 60);
+  assert.deepEqual([...names].sort(), [...generatedNames].sort());
   const result = await rpc('tools/call', { name: 'run_dataset_query', arguments: { id: 'sales', query } });
   assert.deepEqual(result.structuredContent.rows, direct.body.rows);
-  const denied = await rpc('tools/call', { name: 'list_sources', arguments: {} });
-  assert.equal(denied.isError, true); assert.equal(denied.structuredContent.errorCode, 'MCP_SCOPE_REQUIRED');
+  // The newly hosted tools execute through the durable route, not just list:
+  // list_sources sees the fixture upload, list_folders and list_assets answer.
+  const sources = await rpc('tools/call', { name: 'list_sources', arguments: {} });
+  assert.notEqual(sources.isError, true, JSON.stringify(sources));
+  assert.ok(sources.structuredContent.items.some(s => s.id === f.uploaded[0].id), JSON.stringify(sources.structuredContent));
+  for (const name of ['list_folders', 'list_assets']) {
+    const listed = await rpc('tools/call', { name, arguments: {} });
+    assert.notEqual(listed.isError, true, JSON.stringify(listed)); assert.ok(Array.isArray(listed.structuredContent.items), name);
+  }
 });
 test('#430 invocation dataset PUT rolls back when its receipt cannot persist, then retries under the same key', async t => {
   const f = await fixture(t, { OPENSIGHT_SERVERLESS_DATA: 'durable' });
@@ -200,7 +220,26 @@ test('D-86 route and method grammar stays closed outside the tested authoring sl
       else assert.throws(() => adaptGatewayRequest(event('/api' + path, method), runtimeEnv()));
     }
   }
-  for (const path of ['/api/v1/datasets/a/unknown', '/api/v1/datasets/' + 'x'.repeat(129), '/api/v1/sources', '/api/v1/assets', '/api/v1/folders', '/api/v1/analyses/a/unknown', '/api/v1/dashboards/a/versions/0', '/api/v1/host/tenants']) {
+  // #462: sources, folders and asset-catalog routes are inside the durable
+  // slice with exactly the methods their handlers accept; unknown subpaths
+  // and over-long identifiers stay closed.
+  const catalog = {
+    '/api/v1/sources': ['GET'], '/api/v1/sources/a': ['GET', 'DELETE'],
+    '/api/v1/folders': ['GET'], '/api/v1/folders/a': ['GET', 'PUT', 'DELETE'],
+    '/api/v1/folders/a/assets': ['GET'], '/api/v1/folders/a/permissions': ['GET', 'PUT'],
+    '/api/v1/assets': ['GET'], '/api/v1/assets/analyses': ['GET'], '/api/v1/assets/dashboards': ['GET'],
+    '/api/v1/assets/datasets': ['GET'], '/api/v1/assets/search': ['POST'], '/api/v1/assets/analyses/a/move': ['POST'],
+    '/api/v1/assets/dashboards/a/copy': ['POST'],
+  };
+  for (const [path, methods] of Object.entries(catalog)) assert.deepEqual(serverlessV1Methods(path), methods, path);
+  for (const path of Object.keys(catalog)) {
+    assert.equal(serverlessDataPath(path), true, path);
+    for (const method of ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']) {
+      if (serverlessV1Methods(path).includes(method)) assert.equal(adaptGatewayRequest(event('/api' + path, method), runtimeEnv()).path, path);
+      else assert.throws(() => adaptGatewayRequest(event('/api' + path, method), runtimeEnv()));
+    }
+  }
+  for (const path of ['/api/v1/datasets/a/unknown', '/api/v1/datasets/' + 'x'.repeat(129), '/api/v1/sources/a/unknown', '/api/v1/assets/unknown', '/api/v1/folders/a/unknown', '/api/v1/analyses/a/unknown', '/api/v1/dashboards/a/versions/0', '/api/v1/host/tenants']) {
     assert.equal(serverlessDataPath(path), false); assert.throws(() => adaptGatewayRequest(event('/api' + path), runtimeEnv()));
   }
   for (const [path, allowed] of [['/api/invitations', ['GET', 'POST']], ['/api/invitations/id', ['DELETE']]]) for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
@@ -209,6 +248,27 @@ test('D-86 route and method grammar stays closed outside the tested authoring sl
   }
 });
 
+
+test('#462 invocation composition serves the asset catalog, transfer and source routes', async t => {
+  const f = await fixture(t);
+  const saved = await f.call('/api/v1/analyses', 'POST', draft('draft'), { 'idempotency-key': 'save' });
+  assert.equal(saved.status, 201, JSON.stringify(saved.body));
+  const catalog = await f.call('/api/v1/assets'); assert.equal(catalog.status, 200, JSON.stringify(catalog.body));
+  assert.ok(catalog.body.items.some(a => a.id === 'draft'), JSON.stringify(catalog.body));
+  const summaries = await f.call('/api/v1/assets/analyses'); assert.equal(summaries.status, 200);
+  assert.ok(summaries.body.items.some(a => a.id === 'draft'));
+  const search = await f.call('/api/v1/assets/search', 'POST', { query: 'Draft' });
+  assert.equal(search.status, 200, JSON.stringify(search.body)); assert.ok(search.body.items.some(a => a.id === 'draft'));
+  const copied = await f.call('/api/v1/assets/analyses/draft/copy', 'POST', { newId: 'copy', name: 'Copy' }, { 'idempotency-key': 'copy' });
+  assert.equal(copied.status, 201, JSON.stringify(copied.body)); assert.equal(copied.body.Id, 'copy');
+  const moved = await f.call('/api/v1/assets/analyses/copy/move', 'POST', { folderId: null }, { 'idempotency-key': 'move' });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body)); assert.equal(moved.body.FolderId, null);
+  const folders = await f.call('/api/v1/folders'); assert.equal(folders.status, 200, JSON.stringify(folders.body));
+  assert.ok(Array.isArray(folders.body.items));
+  const sources = await f.call('/api/v1/sources'); assert.equal(sources.status, 200, JSON.stringify(sources.body));
+  assert.ok(sources.body.items.some(s => s.id === f.uploaded[0].id), JSON.stringify(sources.body));
+  const described = await f.call(`/api/v1/sources/${f.uploaded[0].id}`); assert.equal(described.status, 200, JSON.stringify(described.body));
+});
 
 test('#190 edge and serverless composition forward AI routes and commit managed credits', async t => {
   const f = await fixture(t, { NODE_ENV: 'test', OPENSIGHT_AI_MANAGED: 'stub', OPENSIGHT_AI_TEST_STUB: '1',

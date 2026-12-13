@@ -100,6 +100,7 @@ export async function edgeSource() {
     }
     throw Error('EDGE_SOURCE_CHANGED');
   }
+  const ordered = [];
   for (const statement of foldedFunction.body.statements) {
     if (ts.isReturnStatement(statement) && statement.expression?.getText(foldedFile) === 'undefined') continue;
     if (!ts.isIfStatement(statement) || statement.elseStatement) throw Error('EDGE_SOURCE_CHANGED');
@@ -126,13 +127,30 @@ export async function edgeSource() {
     };
     inspect(statement.expression);
     if (!families.size) throw Error('EDGE_SOURCE_CHANGED');
+    const text = statement.getText(foldedFile);
+    ordered.push({ text, families });
     for (const family of families) {
       if (!buckets.has(family)) buckets.set(family, []);
-      buckets.get(family).push(statement.getText(foldedFile));
+      buckets.get(family).push(text);
     }
+  }
+  // Statements spanning several families would otherwise be duplicated into
+  // every bucket they touch. Hoist them above the switch instead (one copy).
+  // This is semantics-preserving only while each multi-family statement is
+  // path-disjoint from the family statements of its families — true today
+  // (exact paths, and the shares pattern whose suffix no family statement
+  // matches) and guarded by the edge-viewer tests, which run the generated
+  // handler against the shared grammar. The 10 KB CloudFront code budget
+  // (#462) no longer fits the duplicated form.
+  const hoisted = ordered.filter(({ families }) => families.size > 1);
+  for (const { text, families } of hoisted) for (const family of families) {
+    const bucket = buckets.get(family);
+    bucket.splice(bucket.indexOf(text), 1);
+    if (!bucket.length) buckets.delete(family);
   }
   grammar = `function serverlessV1Methods(path) {
     if (path.indexOf('/api/v1/') !== 0) return undefined;
+    ${hoisted.map(({ text }) => text).join('\n')}
     switch (path.slice(8).split('/')[0]) {
       ${[...buckets].map(([family, statements]) => `case ${JSON.stringify(family)}: ${statements.join('\n')} return;`).join('\n')}
     }
