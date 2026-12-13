@@ -232,6 +232,17 @@ test('D-86 route and method grammar stays closed outside the tested authoring sl
     '/api/v1/assets/dashboards/a/copy': ['POST'],
   };
   for (const [path, methods] of Object.entries(catalog)) assert.deepEqual(serverlessV1Methods(path), methods, path);
+  // Suffix words are valid identifiers: an id equal to a suffix word keeps the
+  // item methods (the merged contract patterns decide by segment count).
+  for (const [path, methods] of Object.entries({
+    '/api/v1/sources/sources': ['GET', 'DELETE'],
+    '/api/v1/folders/assets': ['GET', 'PUT', 'DELETE'], '/api/v1/folders/permissions': ['GET', 'PUT', 'DELETE'],
+    '/api/v1/metrics/publish': ['GET', 'PUT'], '/api/v1/metrics/subscriptions': ['GET', 'PUT'],
+    '/api/v1/datasets/query': ['GET', 'PUT', 'DELETE'], '/api/v1/analyses/publish': ['GET', 'PUT', 'DELETE'],
+    '/api/v1/dashboards/versions': ['GET', 'DELETE'], '/api/v1/dashboards/question': ['GET', 'DELETE'],
+    '/api/v1/metric-subscriptions/preview': ['DELETE'], '/api/v1/prep-templates/publish': ['GET', 'PUT'],
+    '/api/v1/analyses/a/sheets/s/visuals/visuals': ['PUT', 'DELETE'], '/api/v1/analyses/a/filter-groups/filter-groups': ['PUT', 'DELETE'],
+  })) assert.deepEqual(serverlessV1Methods(path), methods, path);
   for (const path of Object.keys(catalog)) {
     assert.equal(serverlessDataPath(path), true, path);
     for (const method of ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']) {
@@ -268,6 +279,42 @@ test('#462 invocation composition serves the asset catalog, transfer and source 
   const sources = await f.call('/api/v1/sources'); assert.equal(sources.status, 200, JSON.stringify(sources.body));
   assert.ok(sources.body.items.some(s => s.id === f.uploaded[0].id), JSON.stringify(sources.body));
   const described = await f.call(`/api/v1/sources/${f.uploaded[0].id}`); assert.equal(described.status, 200, JSON.stringify(described.body));
+});
+
+test('#462 source retirement rolls back when its receipt cannot persist, then retries under the same key', async t => {
+  const f = await fixture(t, { OPENSIGHT_SERVERLESS_DATA: 'durable' });
+  // Durable data mode verifies the production builtin auth (same seeding as #376).
+  const config = hostedConfig(f.env), { tenantId, namespaceId, userId } = f.contexts[0];
+  await HostedAuth.create(f.db, config);
+  const token = 'mcp_a_' + randomBytes(32).toString('base64url'), scopes = mcpScopes.join(' ');
+  const binding = { tenantId, namespaceId, userId, subject: namespaceId, membershipVersion: 1,
+    origin: config.origin, issuer: config.issuer, audience: config.audience, keyId: config.keyId };
+  const now = Date.now(), expires = now + 3600000;
+  await f.db.transaction(async c => {
+    await c.query("INSERT INTO h2_mcp_clients VALUES ('client','Connector','[]',?,?)", [scopes, now]);
+    await c.query("INSERT INTO h2_mcp_grants VALUES ('grant',?,?,'client',?,?,?,?,0)", [tenantId, namespaceId, JSON.stringify(binding), scopes, now, expires]);
+    await c.query("INSERT INTO h2_mcp_tokens VALUES (?,?,'grant','access','{}',?,0)", [digest(token), tenantId, expires]);
+  });
+  const auth = { authorization: `Bearer ${token}` };
+  const id = f.uploaded[0].id, path = `/api/v1/sources/${id}`;
+  const listed = await f.call('/api/v1/sources', 'GET', undefined, auth);
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  const version = listed.body.items.find(s => s.id === id)?.version; assert.equal(version, 1);
+  const used = await f.db.transaction(async c =>
+    (await c.query("SELECT bytes FROM sr_v1_capacity WHERE tenant_id = 'tenant-one'"))[0]?.bytes);
+  f.env.OPENSIGHT_RETRY_CACHE_MAX_BYTES = String(Number(used ?? 0) + 1);
+  const retire = () => f.call(path, 'DELETE', undefined, { ...auth, 'if-match': '"1"', 'idempotency-key': 'retire' });
+  const failed = await retire(); assert.equal(failed.status, 429, JSON.stringify(failed.body));
+  assert.equal(failed.body.errorCode, 'IDEMPOTENCY_CAPACITY_EXCEEDED');
+  // Pre-#462 the retirement committed first and only the receipt failed,
+  // leaving the source retired under a request the caller was told failed.
+  const after = await f.call(path, 'GET', undefined, auth);
+  assert.equal(after.status, 200, JSON.stringify(after.body));
+  delete f.env.OPENSIGHT_RETRY_CACHE_MAX_BYTES;
+  const retried = await retire(); assert.equal(retried.status, 200, JSON.stringify(retried.body));
+  assert.equal(retried.body.retired, true); assert.equal(retried.headers['idempotent-replayed'], undefined);
+  const replay = await retire(); assert.equal(replay.headers['idempotent-replayed'], 'true');
+  assert.deepEqual(replay.body, retried.body);
 });
 
 test('#190 edge and serverless composition forward AI routes and commit managed credits', async t => {

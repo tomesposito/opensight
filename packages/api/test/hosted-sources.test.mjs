@@ -48,6 +48,18 @@ test('H3 upload expiry is explicit and survives restart; retirement removes encr
   await f.sources.retire(a, u.id, 1); await assert.rejects(f.sources.get(a, u.id), { code: 'SOURCE_RETIRED' });
   assert.deepEqual(await f.metadata.list(a, 'secret'), []);
 });
+test('#462 source retirement checks the caller revisions inside its own transaction', async t => {
+  const f = await sourceFixture(t), a = await f.login();
+  const u = await f.sources.upload(a, upload(undefined, new Date(Date.now() + 60000).toISOString()));
+  const stale = await f.metadata.revisions(a);
+  await f.sources.create(a, 'other', registration());
+  // The revisions moved after the caller's snapshot: retirement must refuse
+  // atomically, not assert-then-write across two transactions.
+  await assert.rejects(f.sources.retire(a, u.id, 1, stale), { code: 'METADATA_REVISED' });
+  assert.equal((await f.sources.get(a, u.id)).id, u.id);
+  await f.sources.retire(a, u.id, 1, await f.metadata.revisions(a));
+  await assert.rejects(f.sources.get(a, u.id), { code: 'SOURCE_RETIRED' });
+});
 test('H3 policy rebinding is durable, revisioned and refuses unresolved schema', async t => {
   const f = await sourceFixture(t), a = await f.login(); await f.sources.create(a, 'bound', registration());
   const rev = await f.metadata.revisions(a);

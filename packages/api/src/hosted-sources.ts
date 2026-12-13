@@ -9,6 +9,7 @@ import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets
 import { sourceBody, isQueryConnectorId, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
 import { hostedS3Settings, permittedS3Config, type HostedS3Settings, type S3GrantScope } from './source-s3-config.js';
 import type { JsonObject } from './mapping.js';
+import type { RetryCommit } from './retry-store.js';
 
 export interface HostedSource extends SourceBody { id: string; version: number }
 export type SourceArtifactReader = ((context: TenantContext, source: MetadataResource, verify: () => Promise<void>) => Promise<unknown>) & {
@@ -200,7 +201,7 @@ export class HostedSources {
       { key: this.key(context, 'source', id), body: json({ binding: source.binding, policy: source.policy, secretId: source.secretId }), expectedVersion: r.expectedVersion as number },
     ]);
   }
-  async retire(context: TenantContext, id: string, expectedVersion: number): Promise<void> {
+  async retire(context: TenantContext, id: string, expectedVersion: number, expectedRevisions?: Revisions, receipt?: RetryCommit): Promise<void> {
     await this.capability(context, 'build');
     const source = await this.stored(context, id), edits = [{ key: this.key(context, 'source', id), expectedVersion,
       body: json({ binding: { ...source.binding, state: 'retired' }, policy: source.policy }) }];
@@ -210,6 +211,10 @@ export class HostedSources {
       try { sample = await this.metadata.get(context, this.key(context, 'secret', source.secretId + '_sample')); }
       catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'RESOURCE_NOT_FOUND')) throw error; }
     }
-    await this.metadata.batch(context, [...edits, ...(sample ? [{ key: this.key(context, 'secret', sample.id), expectedVersion: sample.version, body: null }] : []), ...(secret ? [{ key: this.key(context, 'secret', secret.id), expectedVersion: secret.version, body: null }] : [])]);
+    // The caller's checked revisions and idempotency receipt ride the same
+    // batch transaction (#462, following the #430 pattern): a concurrent
+    // change or a receipt-capacity failure aborts the retirement instead of
+    // committing a destructive write whose caller is told it failed.
+    await this.metadata.batch(context, [...edits, ...(sample ? [{ key: this.key(context, 'secret', sample.id), expectedVersion: sample.version, body: null }] : []), ...(secret ? [{ key: this.key(context, 'secret', secret.id), expectedVersion: secret.version, body: null }] : [])], expectedRevisions, receipt);
   }
 }
