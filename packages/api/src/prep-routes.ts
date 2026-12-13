@@ -395,6 +395,10 @@ export class PrepRoutes {
         recipes.set(key, { id: key, version: current.version ?? 1, pipeline });
         for (const ref of this.references(pipeline)) if (typeof ref !== 'string') pending.add(ref.dataset);
       }
+      // Validate the captured pipelines directly, including nested cached inputs.
+      const pipeline = recipes.get(id)!.pipeline, datasets = [...recipes.values()];
+      const context = await this.context(identity, pipeline.input, datasets);
+      return compilePrep(pipeline, context.sources, { datasets, datasetId: id, dialect: context.dialect }).columns;
     }
     if (entry.execution?.mode === 'STORED') {
       if (!entry.materialization) throw new BlazeError('STORED_NOT_PUBLISHED', 'Publish this dataset before reading its stored schema');

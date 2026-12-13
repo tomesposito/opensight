@@ -381,6 +381,40 @@ test('v1 dashboards local prepared: same-ID administrator data cannot substitute
   error(await request(`${dashboards}/${id}/exports`, { method: 'POST', body: { format: 'csv' } }, 'admin'), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
 });
 
+for (const plane of ['hosted', 'local']) test(`#460 ${plane} publication validates the reviewed graph even when STORED columns are stale`, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'opensight-460-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const f = plane === 'hosted' ? await hosted(t, { OPENSIGHT_STORED_TABLES_PATH: dir })
+    : await local(t, { security: securityOptions(dir), prepStorePath: join(dir, 'prep.json') });
+  if (plane === 'local') {
+    const request = f.request;
+    f.request = (path, opts = {}) => request(path, { ...opts, headers: { ...opts.headers, Authorization: 'Bearer author' } });
+  }
+  const file = upload();
+  const source = good(await f.request('/api/uploads', { method: 'POST',
+    body: plane === 'hosted' ? file : { config: file.config, base64: file.base64 } }), 201).body.id;
+  await f.renew?.();
+  const save = async (id, input, steps = [], version = 0) => good(await f.request(`/api/datasets/${id}/prep`, {
+    method: 'PUT', body: { name: id, pipeline: { version: 1, input, steps }, ...(plane === 'hosted' ? { expectedVersion: version } : {}) },
+  }), plane === 'local' && version === 0 ? 201 : 200);
+  await save('orders', source);
+  good(await f.request('/api/datasets/orders/execution', { method: 'PUT',
+    body: { mode: 'STORED', intervalMinutes: null, ...(plane === 'hosted' ? { expectedVersion: 1 } : {}) } }));
+  good(await f.request('/api/datasets/orders/publish', { method: 'POST', body: {} }));
+  await save('combined', { dataset: 'orders' });
+  for (const id of ['orders', 'combined']) {
+    const analysis = input(id, true);
+    analysis.datasetBindings.sales.id = id;
+    good(await f.request(analyses, { method: 'POST', body: analysis }), 201);
+  }
+  const first = good(await publish(f, 'combined'), 201).body.DashboardId;
+  await save('orders', source, [{ id: 'drop', kind: 'select', config: { columns: ['region'] } }], 2);
+  // The prior materialization still contains amount, but neither reviewed pipeline does.
+  for (const id of ['orders', 'combined']) error(await publish(f, id), 422, 'UNRESOLVED_BINDING');
+  const rows = good(await f.request(`${dashboards}/${first}/versions/1/visuals/total/query`, { method: 'POST', body: {} })).body.rows;
+  assert.deepEqual(rows, [{ value: 60 }]);
+});
+
 test('v1 dashboards: tenant boundaries apply to versions, shares, queries, exports and publication retries', async t => {
   const f = await hosted(t); good(await f.request(analyses, { method: 'POST', body: input() }), 201);
   const id = good(await publish(f, 'analysis', undefined, { 'Idempotency-Key': 'tenant-publish' }), 201).body.DashboardId;

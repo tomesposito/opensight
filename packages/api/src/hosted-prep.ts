@@ -187,15 +187,22 @@ export class HostedPrep {
    * (source ids as strings, nested datasets as `{ dataset }`); callers walk
    * them transitively with their own cycle guard. */
   async describe(context: TenantContext, id: string, recipes?: Map<string, RecipeRevision>) {
-    const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!, undefined, stored.execution.mode !== 'STORED');
+    const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!, undefined, false);
     await this.data.finish(context, graph.leaves, graph.revisions);
     const pipeline = stored.resource.opensightPrep!;
     if (recipes) {
+      // Pinned execution recomputes from source. A previous STORED generation
+      // can still advertise columns dropped by the pipeline being reviewed.
       recipes.set(id, { id, version: stored.version, pipeline });
-      for (const child of graph.datasets) recipes.set(child.id, { id: child.id, version: graph.modes.get(child.id)!.version, pipeline: child.pipeline });
+      for (const child of graph.datasets) {
+        recipes.set(child.id, { id: child.id, version: graph.modes.get(child.id)!.version, pipeline: child.pipeline });
+        delete child.materialized;
+      }
     }
+    const schema = !recipes && stored.execution.mode === 'STORED' && stored.materialization
+      ? stored.materialization : this.plan(graph, id);
     return { resource: stored.resource, version: stored.version, execution: stored.execution,
-      columns: (stored.execution.mode === 'STORED' && stored.materialization ? stored.materialization.columns : this.plan(graph, id).columns).map(c => ({ name: c.name, type: c.type })),
+      columns: schema.columns.map(c => ({ name: c.name, type: c.type })),
       steps: pipeline.steps.map(s => ({ id: s.id, kind: s.kind, name: s.name ?? null, from: s.from ?? null })),
       inputs: references(pipeline).map(r => typeof r === 'string' ? { kind: 'source' as const, id: r } : { kind: 'dataset' as const, id: r.dataset }) };
   }
