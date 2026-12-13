@@ -12,9 +12,11 @@ import json
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import get_args, get_type_hints
 from urllib.parse import urlsplit
 
 from opensight_headless import HttpResponse, OpenSightApiError, OpenSightClient
+from opensight_headless import types
 
 
 def _json_ok(body, headers=None):
@@ -476,6 +478,20 @@ class AnalysesTest(unittest.TestCase):
 
 
 class DashboardOperationsTest(unittest.TestCase):
+    def test_legacy_revision_mode_is_read_only(self):
+        for shape, key in [
+            (types.PublishAnalysisResult, "RevisionMode"),
+            (types.DashboardDescribe, "RevisionMode"),
+            (types.DashboardSummary, "revisionMode"),
+            (types.DashboardVersionSummary, "revisionMode"),
+        ]:
+            self.assertCountEqual(
+                get_args(get_type_hints(shape)[key]), ["pinned", "latest", "legacy-unpinned"]
+            )
+        self.assertCountEqual(
+            get_args(get_type_hints(types.PublishAnalysisBody)["revisionMode"]), ["pinned", "latest"]
+        )
+
     def test_maps_verbs_etags_and_headers(self):
         calls = []
 
@@ -496,10 +512,11 @@ class DashboardOperationsTest(unittest.TestCase):
         principal = {"type": "group", "id": "team"}
         self.assertEqual(
             client.publish_analysis(
-                "a", {"dashboardId": "d"}, idempotency_key="retry"
+                "a", {"dashboardId": "d", "revisionMode": "latest"}, idempotency_key="retry"
             ).etag,
             '"3"',
         )
+        self.assertEqual(json.loads(calls[0]["body"]), {"dashboardId": "d", "revisionMode": "latest"})
         client.list_dashboards(limit=2, cursor="page")
         client.get_dashboard("d")
         client.list_dashboard_versions("d", limit=1)

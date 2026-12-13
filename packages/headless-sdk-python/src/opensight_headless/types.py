@@ -261,14 +261,18 @@ class AnalysisFilterGroup(TypedDict):
 
 # ---- Published dashboards ----
 
+DashboardRevisionMode = Literal["pinned", "latest", "legacy-unpinned"]
+
 
 class PublishAnalysisBody(TypedDict, total=False):
     dashboardId: str
+    revisionMode: Literal["pinned", "latest"]
 
 
 class PublishAnalysisResult(TypedDict):
     DashboardId: str
     Version: int
+    RevisionMode: DashboardRevisionMode
     PublishedAt: str
     Errors: list[AnalysisDiagnostic]
 
@@ -278,12 +282,14 @@ class DashboardSummary(TypedDict):
     id: str
     name: str
     version: int
+    revisionMode: DashboardRevisionMode
     publishedAt: str
     sourceAnalysisId: str
 
 
 class DashboardVersionSummary(TypedDict):
     version: int
+    revisionMode: DashboardRevisionMode
     publishedAt: str
     publishedBy: str
 
@@ -294,6 +300,7 @@ class DashboardDescribe(TypedDict):
     Definition: dict[str, Any]
     Errors: list[AnalysisDiagnostic]
     Version: int
+    RevisionMode: DashboardRevisionMode
     PublishedAt: str
     SourceAnalysisId: str
 
