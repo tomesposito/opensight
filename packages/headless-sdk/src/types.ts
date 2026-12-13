@@ -219,11 +219,12 @@ export type AnalysisCalculatedFields = NonNullable<BundleDefinition['calculatedF
 export interface AnalysisFilterGroup extends Record<string, unknown> { filterGroupId: string; filters: unknown[] }
 
 // ---- Published dashboards ----
-export interface PublishAnalysisBody { dashboardId?: string }
-export interface PublishAnalysisResult { DashboardId: string; Version: number; PublishedAt: string; Errors: AnalysisDiagnostic[] }
-export interface DashboardSummary { kind: 'dashboard'; id: string; name: string; version: number; publishedAt: string; sourceAnalysisId: string }
-export interface DashboardVersionSummary { version: number; publishedAt: string; publishedBy: string }
-export interface DashboardDescribe { DashboardId: string; Name: string; Definition: Record<string, unknown>; Errors: AnalysisDiagnostic[]; Version: number; PublishedAt: string; SourceAnalysisId: string }
+export type DashboardRevisionMode = 'pinned' | 'latest' | 'legacy-unpinned';
+export interface PublishAnalysisBody { dashboardId?: string; revisionMode?: 'pinned' | 'latest' }
+export interface PublishAnalysisResult { DashboardId: string; RevisionMode: DashboardRevisionMode; Version: number; PublishedAt: string; Errors: AnalysisDiagnostic[] }
+export interface DashboardSummary { kind: 'dashboard'; revisionMode: DashboardRevisionMode; id: string; name: string; version: number; publishedAt: string; sourceAnalysisId: string }
+export interface DashboardVersionSummary { version: number; revisionMode: DashboardRevisionMode; publishedAt: string; publishedBy: string }
+export interface DashboardDescribe { DashboardId: string; RevisionMode: DashboardRevisionMode; Name: string; Definition: Record<string, unknown>; Errors: AnalysisDiagnostic[]; Version: number; PublishedAt: string; SourceAnalysisId: string }
 export type DashboardShare = AssetShare;
 export interface DashboardQueryBody { controlValues?: Record<string, Array<string | number>> }
 export interface DashboardExportBody { version?: number; format: 'csv' | 'pdf' }

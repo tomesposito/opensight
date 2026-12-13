@@ -322,7 +322,8 @@ describe('dashboard operations', () => {
     const calls = [];
     const client = new OpenSightClient({ baseUrl: 'https://h/api', getToken: 'token', fetch: async (url, init) => { calls.push({ url, ...init }); return new Response(JSON.stringify({ ok: true }), { headers: { ETag: '"3"' } }); } });
     const mutation = { idempotencyKey: 'retry', ifMatch: '"3"' }, principal = { type: 'group', id: 'team' };
-    assert.equal((await client.publishAnalysis('a', { dashboardId: 'd' }, mutation)).etag, '"3"');
+    assert.equal((await client.publishAnalysis('a', { dashboardId: 'd', revisionMode: 'latest' }, mutation)).etag, '"3"');
+    assert.deepEqual(JSON.parse(calls[0].body), { dashboardId: 'd', revisionMode: 'latest' });
     await client.listDashboards({ limit: 2, cursor: 'page' }); await client.getDashboard('d'); await client.listDashboardVersions('d', { limit: 1 }); await client.getDashboardVersion('d', 2);
     await client.deleteDashboard('d', mutation); await client.deleteDashboardVersion('d', 2, mutation);
     await client.getDashboardShare('d', principal); await client.setDashboardShare('d', principal, { role: 'viewer' }, mutation); await client.deleteDashboardShare('d', principal, mutation);

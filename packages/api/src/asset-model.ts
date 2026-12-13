@@ -3,7 +3,7 @@ import { hasCapability, type Role } from '@opensight/query-engine';
 import { MetadataError } from './metadata-db.js';
 import { object, identifier, type MetadataResource, type ResourceKey } from './metadata-resources.js';
 import { grantAllows } from './embed-content.js';
-import { dashboardVersion, type DashboardRecord } from './dashboard-model.js';
+import { copyDashboard, describeDashboard, type DashboardRecord } from './dashboard-model.js';
 import type { AssetGrant } from './organization.js';
 
 export type AssetKind = 'analyses' | 'dashboards' | 'datasets';
@@ -13,7 +13,7 @@ export interface AssetBackend {
   /** Read/check or change in one durable transaction, with current identity. */
   transaction<T>(write: boolean, work: (catalog: AssetCatalog) => T, receipt?: (result: T) => import('./retry-store.js').RetryCommit): Promise<T>;
   /** Optional targeted hosted read; local stores retain the catalog transaction. */
-  metricExecution?(ref: import('@opensight/query-engine').MetricDataset): Promise<import('@opensight/query-engine').MetricResolution>;
+  metricExecution?(ref: import('@opensight/query-engine').MetricDataset, pins?: import('./dashboard-revisions.js').DashboardPins): Promise<import('@opensight/query-engine').MetricResolution>;
   /** Optional targeted hosted discovery read (#390): one page of dataset
    * descriptors with only that page's schema/calculations resolved. Paging
    * is a callback so the store validates it only after authorization and
@@ -107,11 +107,9 @@ export class AssetCatalog {
     copy.body.updatedAt = new Date().toISOString();
     delete copy.body.inputGrants; // Promotion never transfers to a copy.
     if (copy.body.published) {
-      const published = copy.body.published as DashboardRecord, latest = structuredClone(dashboardVersion(published));
-      // A copied publication has its own history and no mutable link to the original analysis.
-      latest.version = 1; latest.name = name ?? latest.name;
-      copy.body.published = { ...published, id, sourceActive: false, latest: 1, versions: [latest] };
-      object(copy.body.definition).Definition = structuredClone(latest.wireDefinition);
+      const published = copyDashboard(copy.body.published as DashboardRecord, id, name);
+      copy.body.published = published;
+      copy.body.definition = describeDashboard(published);
     }
     this.resources.push(copy); return copy;
   }

@@ -1,5 +1,6 @@
+import { missingRevision, type DashboardPins } from './dashboard-revisions.js';
 import { validatePrepPipeline, type PrepPipeline } from '@opensight/bundle-parser/prep';
-import { parseExpression, compilePrep, hasCapability, METRIC_PREFIX, resolveSecurity, type BoundColumn, type MetricDefinition, type MetricDataset, type PrepSource, type PublishedMetric, type UploadColumn } from '@opensight/query-engine';
+import { parseMetricReference, parseExpression, compilePrep, hasCapability, METRIC_PREFIX, resolveSecurity, type BoundColumn, type MetricDefinition, type MetricDataset, type PrepSource, type PublishedMetric, type UploadColumn } from '@opensight/query-engine';
 import { containsPII, expressionFieldNames, FIELD_NAME_PII_MESSAGE, hasFieldNamePII } from './ai-guard.js';
 import { AssetCatalog, assetFail, assetKey, type MetricDiscoveryDescriptor } from './asset-model.js';
 import { MetadataError } from './metadata-db.js';
@@ -278,12 +279,33 @@ export class MetricCatalog {
     b.versions.push({ version, state: action === 'publish' ? 'published' : 'draft', definition: structuredClone(definition), actor, at });
     b.audit.push({ action, version, actor, at }); if (action === 'publish') b.publishedVersion = version;
   }
-  vocabulary(ref: MetricDataset): PublishedMetric[] {
+  /** A dashboard can also answer ad-hoc questions about other published metrics.
+   * Only reviewed IDs replace their current publication in that vocabulary.
+   * Explicit @vN and ordinary references can coexist in a single definition. */
+  private publications(ref: MetricDataset, pins?: DashboardPins) {
+    const metrics = this.published(ref), versions = this.published(ref, true);
+    if (!pins?.metrics.length) return { metrics, versions };
+    const selected = new Map<string, PublishedMetric>();
+    const reviewed = new Set<PublishedMetric>();
+    for (const pin of pins.metrics) {
+      const reference = parseMetricReference(pin.column) ?? missingRevision();
+      const metric = versions.find(v => v.id === reference.id && v.version === pin.version) ?? missingRevision();
+      reviewed.add(metric);
+      const previous = selected.get(metric.id);
+      if (!previous || reference.version === undefined || previous.version < metric.version) selected.set(metric.id, metric);
+    }
+    return {
+      metrics: metrics.map(m => selected.get(m.id) ?? m),
+      versions: versions.filter(m => !selected.has(m.id) || reviewed.has(m)),
+    };
+  }
+  vocabulary(ref: MetricDataset, pins?: DashboardPins): PublishedMetric[] {
     this.assets.user();
+    if (pins?.metrics.length) return this.publications(ref, pins).metrics;
     if (!this.assets.resources.some(r => r.kind === 'metric' && assetKey(metricRecord(r).dataset) === assetKey(ref))) return [];
     return this.published(ref);
   }
-  execution(ref: MetricDataset) {
+  execution(ref: MetricDataset, pins?: DashboardPins) {
     const seen = new Set<string>();
     const unsafe = (ref: MetricDataset): boolean => {
       const key = assetKey(ref); if (seen.has(key)) assetFail('METRIC_DATASET_CYCLE', 422); seen.add(key);
@@ -295,7 +317,11 @@ export class MetricCatalog {
       const result = refs.some(r => r && typeof r === 'object' && 'dataset' in r && unsafe({ ...ref, id: String(r.dataset) }));
       seen.delete(key); return result;
     };
-    return { metrics: this.published(ref), versions: this.published(ref, true), unsafeJoin: unsafe(ref) };
+    // All dashboard execution paths currently admit exactly one binding.
+    // A later join added to its draft cannot change the reviewed fan-out check.
+    const unsafeJoin = pins && ref.kind === 'prepared-dataset'
+      ? pins.recipes.some(r => r.pipeline.steps.some(s => s.kind === 'join')) : unsafe(ref);
+    return { ...this.publications(ref, pins), unsafeJoin };
   }
   published(ref: MetricDataset, includeHistorical = false): PublishedMetric[] {
     return this.list(ref).flatMap(r => {

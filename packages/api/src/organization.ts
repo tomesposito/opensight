@@ -1,4 +1,4 @@
-import { validateDashboardRecord } from './dashboard-model.js';
+import { copyDashboard, describeDashboard, validateDashboardRecord } from './dashboard-model.js';
 import { hasCapability } from '@opensight/query-engine';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AutomationStore } from './automation-store.js';
@@ -157,9 +157,14 @@ export class OrganizationService {
         if (copy) {
           const source = this.asset(state, identity.namespaceId, kind, assetId);
           if (source?.grants !== undefined) asset.grants = structuredClone(source.grants);
-          // A local copy has its own ID; source ARN/version metadata cannot identify it.
-          const { Arn, AnalysisId, DashboardId, Version, ...definition } = structuredClone(original);
-          asset.definition = { ...definition, [kind === 'analysis' ? 'AnalysisId' : 'DashboardId']: newId, ...(name === undefined ? {} : { Name: name }) };
+          if (source?.dashboard) {
+            asset.dashboard = copyDashboard(source.dashboard, newId, name);
+            asset.definition = describeDashboard(asset.dashboard);
+          } else {
+            // Imported files and analyses have no publication history to copy.
+            const { Arn, AnalysisId, DashboardId, Version, ...definition } = structuredClone(original);
+            asset.definition = { ...definition, [kind === 'analysis' ? 'AnalysisId' : 'DashboardId']: newId, ...(name === undefined ? {} : { Name: name }) };
+          }
         }
         validateOrganization(state);
         return { kind, id: newId, folderId };

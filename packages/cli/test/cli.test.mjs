@@ -83,6 +83,20 @@ test('handwritten table lists and descriptions include useful fields and paginat
   assert.equal(mutation.calls.length + mutation.exchanges.length, 0, 'unsupported format must never execute a mutation');
 });
 
+test('#460 dashboard tables show the revision mode on latest and historical reads', async () => {
+  for (const [args, body, mode] of [
+    [['list'], { items: [{ id: 'd', version: 2, revisionMode: 'latest' }] }, 'latest'],
+    [['list-versions', 'd'], { items: [{ version: 1, revisionMode: 'legacy-unpinned' }] }, 'legacy-unpinned'],
+    [['describe', 'd'], { DashboardId: 'd', Version: 2, RevisionMode: 'pinned' }, 'pinned'],
+    [['describe-version', 'd', '--version', '1'], { DashboardId: 'd', Version: 1, RevisionMode: 'legacy-unpinned' }, 'legacy-unpinned'],
+  ]) {
+    const output = await execute(['dashboard', ...args, '--format', 'table'], { fetch: async () => json(body) });
+    assert.equal(output.code, 0, output.stderr);
+    assert.match(output.stdout, /Revision mode/);
+    assert.ok(output.stdout.includes(mode), output.stdout);
+  }
+});
+
 test('API errors retain errorCode, details, status and Retry-After on stderr in every format', async () => {
   for (const format of ['json', 'yaml', 'table']) {
     const output = await execute(['dataset', 'list', '--format', format], { fetch: async () => json({ errorCode: 'RATE_LIMIT_EXCEEDED', message: 'Retry later', detail: { limit: 2 } }, 429, { 'Retry-After': '7' }) });

@@ -42,10 +42,10 @@ and pinned-version ETags identify the frozen publication. Share reads use Pascal
 
 | Method and path | operationId | Shipped behavior |
 | --- | --- | --- |
-| `POST /analyses/{id}/publish` | `publish_analysis` | `{ dashboardId? }`; omit to mint an independent dashboard, supply to append to its active matching source; 201 `{ DashboardId, Version, PublishedAt, Errors }` and quoted-integer ETag |
+| `POST /analyses/{id}/publish` | `publish_analysis` | Accepts `{ dashboardId?, revisionMode? }`. Omit `dashboardId` to create a dashboard or supply it to append to its active matching source. Returns 201 `{ DashboardId, Version, RevisionMode, PublishedAt, Errors }` and a quoted-integer ETag |
 | `GET /dashboards` | `list_dashboards` | Access-filtered latest-version summaries, sorted by dashboard ID |
 | `GET /dashboards/{id}` | `describe_dashboard` | Latest PascalCase envelope with `Version`, `PublishedAt`, `SourceAnalysisId`, and current asset-revision ETag |
-| `GET /dashboards/{id}/versions` | `list_dashboard_versions` | Retained `{ version, publishedAt, publishedBy }` entries in ascending version order |
+| `GET /dashboards/{id}/versions` | `list_dashboard_versions` | Retained `{ version, revisionMode, publishedAt, publishedBy }` entries in ascending version order |
 | `GET /dashboards/{id}/versions/{version}` | `describe_dashboard_version` | Exact frozen definition and version ETag |
 | `DELETE /dashboards/{id}` | `delete_dashboard` | Removes dashboard and every version; requires latest `If-Match` |
 | `DELETE /dashboards/{id}/versions/{version}` | `delete_dashboard_version` | Removes a non-latest version; requires latest `If-Match` |
@@ -81,6 +81,26 @@ Unresolved/denied datasets and invalid calculations preserve their existing
 named admission errors; publication attaches located `Errors` diagnostics to
 the version (drafts publish with diagnostics per D-49) and creates no
 dashboard/version when the definition cannot be validated.
+
+## Recipe and metric revisions (#460)
+
+Each publish defaults to `pinned`. The version retains the reviewed prepared
+pipelines, including nested datasets, joins and unused branches, and the
+publication numbers of governed metrics referenced by the definition. Rows
+stay live. Publish again to adopt edits. A missing pipeline or metric revision
+fails with `DASHBOARD_REVISION_UNAVAILABLE` (409).
+
+To track current recipes and metric publications for one version, send
+`{"revisionMode":"latest"}` to `POST /api/v1/analyses/{id}/publish`.
+Explicit metric references such as `__metric_net@v2` still select that version.
+Publish and describe responses show `RevisionMode`. Dashboard and version
+lists show `revisionMode`. Older releases without revision records read as
+`legacy-unpinned` and keep resolving current definitions. That label is
+read-only.
+
+Queries, Ask O and exports use the same revisions and recheck current input
+access. Pinned prepared queries recompute from authorized sources for owners
+and readers, so newer BLAZE or STORED outputs cannot replace reviewed steps.
 
 ## Storage, concurrency and authorization
 
@@ -164,7 +184,6 @@ Reader execution recomputes the entire recipe in bounded request-local memory,
 including root and nested BLAZE and STORED recipes. Revision and activity
 checks through publication prevent stale results and query or export replay
 after revocation. See the [original reader security proof](issue-155-reader-prepared-access.md).
-Owner execution is unchanged.
 Source and dataset policies still intersect for legacy hosted bindings.
 
 The existing local `POST /dashboards/{id}/embed-url` accepts optional `version`.

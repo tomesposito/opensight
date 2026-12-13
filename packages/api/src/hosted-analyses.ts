@@ -1,3 +1,4 @@
+import type { RecipeRevision } from './dashboard-revisions.js';
 import { convertDefinition, projectDefinition, analysisFail, type AnalysisSchema } from '@opensight/web/analysis';
 import { EmbedContent } from './embed-content.js';
 import { MetadataError } from './metadata-db.js';
@@ -40,13 +41,13 @@ export class HostedAnalyses implements AnalysisBackend {
     }));
     return { id, name: String(wire.Name ?? id), definition, datasetBindings, version: asset.version, hasHadVisual: asset.body.hasHadVisual === true };
   }
-  async resolve(bindings: DatasetBindings): Promise<Map<string, AnalysisSchema>> {
+  async resolve(bindings: DatasetBindings, recipes?: Map<string, RecipeRevision>): Promise<Map<string, AnalysisSchema>> {
     const schemas = new Map<string, AnalysisSchema>();
     for (const [identifier, ref] of Object.entries(bindings)) {
       const path = `$.datasetBindings[${JSON.stringify(identifier)}]`;
       try {
         if (ref.kind === 'prepared-dataset') {
-          const dataset = await this.routes.prep.describe(this.scope, ref.id); schemas.set(identifier, { columns: dataset.columns });
+          const dataset = await this.routes.prep.describe(this.scope, ref.id, recipes); schemas.set(identifier, { columns: dataset.columns });
         } else {
           const dataset = await this.metadata.get(this.scope, { kind: 'dataset', id: ref.id });
           if (!Array.isArray(dataset.body.sources) || dataset.body.sources.length !== 1) analysisFail('UNRESOLVED_BINDING', path, 'Legacy dataset requires one resolved source');

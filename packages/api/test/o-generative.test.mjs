@@ -4,12 +4,48 @@ import { randomBytes } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Analytics } from '../dist/analytics.js';
+import { convertDefinition } from '@opensight/web/analysis';
+import { assetDefinition } from './embed-content-helpers.mjs';
 import { dashboardRoot } from './automation-helpers.mjs';
 import { organizationApi, registry } from './organization-helpers.mjs';
 import { columnProbeApis, assertSameColumnFailure } from './cls-oracle-helpers.mjs';
 const route = '/api/o/generate';
 const response = text => Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: typeof text === 'string' ? text : JSON.stringify(text) }] }] });
 const options = fetcher => ({ bootstrap: { provider: 'openai', model: 'test-model', key: randomBytes(20).toString('hex') }, fetcher });
+test('#460 local Ask O grounds and executes the reviewed metric for a published dashboard', async t => {
+  const dataRoot = await dashboardRoot(t), prompts = [];
+  const { api } = await organizationApi(t, { dataRoot, security: { storePath: join(dataRoot, 'security.json') },
+    ai: options(async (_url, init) => {
+      prompts.push(JSON.parse(JSON.parse(init.body).input).fields);
+      return response({ question: 'sum turnover' });
+    }) });
+  const request = async (path, body, version, method = 'POST') => {
+    const r = await api(path, method, body, 'default-admin', version ? { 'If-Match': `"${version}"` } : {});
+    assert.ok([200, 201].includes(r.status), JSON.stringify(r.body));
+    return r.body;
+  };
+  const dataset = { kind: 'dataset', id: 'sales' }, metric = '/api/v1/metrics/net';
+  const net = { name: 'Turnover', expression: '{revenue}', defaultAggregation: 'SUM',
+    format: { style: 'number', decimalPlaces: 0 }, synonyms: [], description: '' };
+  await request('/api/v1/metrics', { id: 'net', dataset, definition: net });
+  await request(`${metric}/publish`, {}, 1);
+  const definition = convertDefinition(assetDefinition('analysis', 'review', '__metric_net').Definition);
+  const sample = JSON.parse(await readFile(join(dataRoot, 'analysis.json'), 'utf8'));
+  definition.dataSetIdentifierDeclarations[0].dataSetArn = sample.Definition.DataSetIdentifierDeclarations[0].DataSetArn;
+  await request('/api/v1/analyses', { analysisId: 'review', name: 'Review', definition, datasetBindings: { data: dataset } });
+  const { DashboardId: dashboardId } = await request('/api/v1/analyses/review/publish', {});
+  await request(`/api/assets/dashboard/${dashboardId}/copy`, { newId: 'review-copy', folderId: null });
+  await request(metric, { definition: { ...net, name: 'Double', expression: '{revenue} * 2' } }, 2, 'PUT');
+  await request(`${metric}/publish`, {}, 3);
+  const query = { dimensions: [], measures: [{ fieldId: 'value', columnName: '__metric_net', aggregation: 'SUM' }], filters: [] };
+  assert.deepEqual((await request('/api/o/query', { dashboardId, query })).rows, [{ value: 900 }]);
+  assert.deepEqual((await request('/api/o/query', { dashboardId: 'review-copy', query })).rows, [{ value: 900 }]);
+  assert.deepEqual((await request('/api/o/query', { query })).rows, [{ value: 1800 }]);
+  const answer = await request(route, { dashboardId, question: 'sum turnover' });
+  assert.equal(prompts[0].find(f => f.name === 'Turnover').metric.version, 2);
+  assert.deepEqual(answer.interpretations[0].grounding.metricsUsed, [{ id: 'net', name: 'Turnover', version: 2 }]);
+});
+
 for (const endpoint of [route, '/api/o/calculation', '/api/o/plan', '/api/o/revise']) test(`#180 ${endpoint} conceals denied-column existence before provider calls`, async t => {
   let calls = 0;
   const { denied, missing } = await columnProbeApis(t, 'profit', {

@@ -46,9 +46,11 @@ For example, an input grant for an east-only audience uses this PUT body.
 
 The server resolves the durable version, publisher, recipe and source IDs within
 the authenticated tenant and namespace. Copies and new versions receive no input
-grants. A recipe or source version change requires a new grant. Versions never
-promoted retain the [reader-owned source path](issue-155-reader-prepared-access.md).
-The owner keeps the existing authoring and cache paths.
+grants. A source version change requires a new grant. Grant checks use the
+[version’s recipe and metric revisions](headless-v1-dashboards.md#recipe-and-metric-revisions-460).
+Editing a recipe invalidates grants on versions tracking it, while pinned
+versions keep their reviewed recipes. Versions never promoted retain the
+[reader-owned source path](issue-155-reader-prepared-access.md).
 
 At execution the reader's current user and group grants intersect with the
 source policy. All row restrictions and column projections apply before any

@@ -206,7 +206,7 @@ test('metric routes: hosted author and reader sessions survive draft creation, u
   await assertFreshness();
 });
 
-test('metrics: analysis and frozen dashboard follow latest publication; drafts and request overrides never execute', async t => {
+test('metrics: explicitly floating dashboard follows latest publication; drafts and request overrides never execute', async t => {
   const f = await metricLocal(t, false), dataset = { kind: 'dataset', id: 'sales' };
   const query = { dimensions: [], measures: [{ fieldId: 'value', columnName: '__metric_net', aggregation: 'SUM' }], filters: [] };
   const create = { method: 'POST', body: { id: 'net', dataset, definition: { ...def, expression: '{revenue}', defaultAggregation: 'AVG' } } };
@@ -217,12 +217,22 @@ test('metrics: analysis and frozen dashboard follow latest publication; drafts a
   error(await f.request('/api/datasets/sales/query', { method: 'POST', body: { ...query, calculatedFields: [{ name: '__metric_net', expression: '1' }] } }), 422, 'METRIC_OVERRIDE_FORBIDDEN');
   const definition = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'arn:aws:quicksight:us-east-1:123456789012:dataset/renderable-sales' }], calculatedFields: [], sheets: [{ sheetId: 'sheet', name: 'Sheet', visuals: [{ kpiVisual: { visualId: 'kpi', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'value', column: { dataSetIdentifier: 'data', columnName: '__metric_net' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } }] }] };
   good(await f.request('/api/v1/analyses', { method: 'POST', body: { analysisId: 'governed', name: 'Governed', definition, datasetBindings: { data: dataset } } }), 201);
-  const published = good(await f.request('/api/v1/analyses/governed/publish', { method: 'POST', body: {} }), 201);
+  const pinned = good(await f.request('/api/v1/analyses/governed/publish', { method: 'POST', body: {} }), 201);
+  const published = good(await f.request('/api/v1/analyses/governed/publish', { method: 'POST', body: { revisionMode: 'latest' } }), 201);
   const path = `/api/v1/dashboards/${published.DashboardId}/versions/1/visuals/kpi/query`;
   assert.equal(good(await f.request(path, { method: 'POST', body: {} })).rows[0].value, 900 / 7);
   good(await f.request('/api/v1/metrics/net', { method: 'PUT', body: { definition: { ...def, name: 'Renamed revenue', expression: '{revenue} * 2' } }, headers: at(2) }));
   assert.equal(good(await f.request(path, { method: 'POST', body: {} })).rows[0].value, 900 / 7);
   good(await f.request('/api/v1/metrics/net/publish', { method: 'POST', body: {}, headers: at(3) }));
+  const old = `/api/v1/dashboards/${pinned.DashboardId}`;
+  assert.equal(good(await f.request(`${old}/versions/1/visuals/kpi/query`, { method: 'POST', body: {} })).rows[0].value, 900 / 7);
+  assert.equal(good(await f.request(`${old}/question`, { method: 'POST', body: { query } })).rows[0].value, 900 / 7);
+  assert.equal(good(await f.request(old)).Metrics[0].version, 2);
+  const subscription = '/api/users/reader/subscriptions/review';
+  good(await f.request(subscription, { method: 'PUT', body: { dashboardId: pinned.DashboardId, recipients: ['reader@example.test'],
+    enabled: false, schedule: { kind: 'interval', minutes: 60, timeZone: 'UTC' } } }));
+  assert.equal(good(await f.request(`${subscription}/runs`, { method: 'POST' })).state, 'sent');
+  assert.match(f.mail.messages[0].html, />128\.57/);
   assert.equal(good(await f.request(path, { method: 'POST', body: {} })).rows[0].value, 1800);
   assert.equal(good(await f.request(`/api/v1/dashboards/${published.DashboardId}/question`, { method: 'POST', body: { query } })).rows[0].value, 1800);
   assert.equal(good(await f.request(`/api/v1/dashboards/${published.DashboardId}`)).Metrics[0].name, 'Renamed revenue');

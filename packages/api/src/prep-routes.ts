@@ -1,3 +1,4 @@
+import { recipeRevision, type DashboardPins, type RecipeRevision } from './dashboard-revisions.js';
 import { compilePrepJoinSample, diagnosePrepJoinPostgres, PrepJoinBudget, PREP_JOIN_SAMPLE_LIMIT } from '@opensight/query-engine';
 import { tableDownload, tableDownloadFormat, sendTableDownload } from './table-download.js';
 import { LocalTableDownloads } from './local-table-download.js';
@@ -157,14 +158,19 @@ export class PrepRoutes {
     };
     visit(id, 0);
   }
-  private async resolve(identity: Identity, pipeline: PrepPipeline, id: string, budget?: PrepJoinBudget) {
-    this.graph(identity, id, pipeline);
-    const datasets = this.datasets(identity), tables: PrepMemoryTable[] = [], cachedInputs = new Map<string, CachedInput>(), visited = new Set<string>();
+  private async resolve(identity: Identity, pipeline: PrepPipeline, id: string, budget?: PrepJoinBudget, pins?: DashboardPins) {
+    if (!pins) this.graph(identity, id, pipeline);
+    const datasets: PrepDataset[] = pins ? pins.recipes.map(({ id, pipeline }) => ({ id, pipeline })) : this.datasets(identity);
+    const tables: PrepMemoryTable[] = [], cachedInputs = new Map<string, CachedInput>(), visited = new Set<string>();
     const visit = async (ref: PrepInput): Promise<void> => {
       if (typeof ref === 'string' || visited.has(ref.dataset)) return;
       visited.add(ref.dataset);
       const d = datasets.find(d => d.id === ref.dataset);
       if (!d) prepFail('PREP_SOURCE_NOT_FOUND', '$.input', 'Prepared dataset is unavailable');
+      if (pins) {
+        for (const input of this.references(d.pipeline)) await visit(input);
+        return;
+      }
       const key = this.key(identity, d.id);
       const stored = this.find(identity, d.id);
       if (stored.execution?.mode === 'STORED' || this.blaze.status(key).mode === 'BLAZE') {
@@ -190,9 +196,9 @@ export class PrepRoutes {
     for (const table of (budget ? [] : this.inputTableTables?.(identity)) ?? []) if (referenced.has(table.source.id) && !tables.some(t => t.source.id === table.source.id)) tables.push(table);
     return { ...await this.context(identity, pipeline.input, datasets), datasets, tables, cachedInputs: [...cachedInputs.values()] };
   }
-  private async materialize(identity: Identity, id: string, table: BlazeTable): Promise<void> {
-    const pipeline = this.find(identity, id).resource.opensightPrep!;
-    const context = await this.resolve(identity, pipeline, id);
+  private async materialize(identity: Identity, id: string, table: BlazeTable, pins?: DashboardPins): Promise<void> {
+    const pipeline = pins ? recipeRevision(pins, id).pipeline : this.find(identity, id).resource.opensightPrep!;
+    const context = await this.resolve(identity, pipeline, id, undefined, pins);
     const options = { datasets: context.datasets, datasetId: id };
     const limits = this.blaze.limits;
     if (context.binding) await streamPrepPostgres(pipeline, context.sources, context.binding.config, options, limits, table);
@@ -262,18 +268,19 @@ export class PrepRoutes {
     }
   }
 
-  async dashboardVisual(identity: Identity, id: string, definition: unknown, visualId: string, dataSetArn: string) {
-    await this.analysisSchema(identity, id);
+  async dashboardVisual(identity: Identity, id: string, definition: unknown, visualId: string, dataSetArn: string, pins?: DashboardPins) {
+    if (!pins) await this.analysisSchema(identity, id);
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
     if (this.metricLookup) {
       const wire = definition as Record<string, unknown>;
-      definition = await metricDefinition(wire, Object.fromEntries(((wire.DataSetIdentifierDeclarations ?? []) as { Identifier: string }[]).map(d => [d.Identifier, { kind: 'prepared-dataset', id, ownerId: identity.userId }])), this.metricLookup(identity), value => { metrics = value; });
+      definition = await metricDefinition(wire, Object.fromEntries(((wire.DataSetIdentifierDeclarations ?? []) as { Identifier: string }[]).map(d => [d.Identifier, { kind: 'prepared-dataset', id, ownerId: identity.userId }])), this.metricLookup(identity), value => { metrics = value; }, pins);
     }
     const analysis = { ResourceType: 'Analysis', AnalysisId: 'published', Name: 'Published dashboard', Definition: definition };
     const run = (table: BlazeTable) => {
       const plan = planPreparedVisual(table.columns, analysis, visualId, dataSetArn);
       return { ...(metrics ? { metrics } : {}), ...queryPreparedVisual(table.columns, table.rowCount, table.value, analysis, visualId, dataSetArn), bindings: Object.fromEntries([...plan.dimensions, ...plan.measures].map(f => [f.fieldId, f.outputName])) };
     };
+    if (pins) return this.blaze.transient(table => this.materialize(identity, id, table, pins), run);
     const entry = this.find(identity, id);
     if (entry.execution?.mode === 'STORED') return run(await this.files.read(this.key(identity, id), entry.materialization, this.blaze.limits));
     if (this.blaze.status(this.key(identity, id)).mode === 'BLAZE') return run(this.blaze.read(this.key(identity, id)).table);
@@ -379,8 +386,20 @@ export class PrepRoutes {
     }, use);
   }
   /** Schema-only admission under the existing owner-private prep resolver. */
-  async analysisSchema(identity: Identity, id: string) {
+  async analysisSchema(identity: Identity, id: string, recipes?: Map<string, RecipeRevision>) {
     const entry = this.find(identity, id);
+    if (recipes) {
+      const pending = new Set([id]);
+      for (const key of pending) {
+        const current = this.find(identity, key), pipeline = current.resource.opensightPrep!;
+        recipes.set(key, { id: key, version: current.version ?? 1, pipeline });
+        for (const ref of this.references(pipeline)) if (typeof ref !== 'string') pending.add(ref.dataset);
+      }
+      // Validate the captured pipelines directly, including nested cached inputs.
+      const pipeline = recipes.get(id)!.pipeline, datasets = [...recipes.values()];
+      const context = await this.context(identity, pipeline.input, datasets);
+      return compilePrep(pipeline, context.sources, { datasets, datasetId: id, dialect: context.dialect }).columns;
+    }
     if (entry.execution?.mode === 'STORED') {
       if (!entry.materialization) throw new BlazeError('STORED_NOT_PUBLISHED', 'Publish this dataset before reading its stored schema');
       return entry.materialization.columns;

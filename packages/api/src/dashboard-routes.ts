@@ -1,3 +1,4 @@
+import { pinDefinitions, revisionMode, type DashboardRevisions, type RecipeRevision } from './dashboard-revisions.js';
 import { dashboardQuestion } from './metric-consumption.js';
 import { guardMetricDefinitions } from './metric-model.js';
 import { validateQuery } from './query.js';
@@ -91,14 +92,14 @@ export class DashboardRoutes {
       await backend.authorize(pathId, principalId ? 'admin' : 'read'); const stamp = await backend.analyses.stamp();
       let body: unknown, etag: number | undefined;
       if (!pathId) body = this.page(request, (await backend.list()).sort((a, b) => a.id.localeCompare(b.id)).map(d => {
-        const v = dashboardVersion(d); return { kind: 'dashboard', id: d.id, name: v.name, version: v.version, publishedAt: v.publishedAt, sourceAnalysisId: v.sourceAnalysisId };
+        const v = dashboardVersion(d); return { kind: 'dashboard', id: d.id, name: v.name, version: v.version, revisionMode: revisionMode(v), publishedAt: v.publishedAt, sourceAnalysisId: v.sourceAnalysisId };
       }));
       else {
         const record = await backend.get(pathId);
         if (principalId) {
           body = (await backend.grants(pathId))?.find(g => g.principal.type === principalType && g.principal.id === principalId);
           if (!body) fail('RESOURCE_NOT_FOUND', 404);
-        } else if (versions && !pinned) body = this.page(request, record.versions.map(v => ({ version: v.version, publishedAt: v.publishedAt, publishedBy: v.publishedBy })));
+        } else if (versions && !pinned) body = this.page(request, record.versions.map(v => ({ version: v.version, revisionMode: revisionMode(v), publishedAt: v.publishedAt, publishedBy: v.publishedBy })));
         else {
           const metrics = await backend.metricVocabulary?.(dashboardVersion(record, pinned));
           if (metrics) guardMetricDefinitions(metrics);
@@ -113,7 +114,10 @@ export class DashboardRoutes {
     const raw: unknown = verb === 'DELETE' ? undefined : await readBody(request);
     if (verb === 'DELETE' && (request.headers['transfer-encoding'] || request.headers['content-length'] && request.headers['content-length'] !== '0')) fail('DASHBOARD_INVALID_INPUT');
     const body = verb === 'DELETE' ? {} : analysisObject(raw, '$');
-    if (publish) keys(body, ['dashboardId']);
+    if (publish) {
+      keys(body, ['dashboardId', 'revisionMode']);
+      if (body.revisionMode !== undefined && body.revisionMode !== 'pinned' && body.revisionMode !== 'latest') fail('DASHBOARD_INVALID_INPUT');
+    }
     if (exports) { keys(body, ['version', 'format']); if (body.format !== 'csv' && body.format !== 'pdf') fail('DASHBOARD_EXPORT_FORMAT_INVALID'); }
     if (principalId) { keys(body, ['role']); if (verb === 'PUT' && body.role !== 'viewer' && body.role !== 'co-owner') fail('DASHBOARD_INVALID_INPUT'); }
     const id = pathId ?? (body.dashboardId === undefined ? randomUUID() : analysisId(body.dashboardId, '$.dashboardId'));
@@ -148,6 +152,8 @@ export class DashboardRoutes {
         if (seen.dataVersion && canonical(seen.dataStamp) !== canonical(stamp)) fail('DASHBOARD_REPLAY_REVISED', 409);
         await authorize(seen.id, seen.removed, seen.access); await backend.analyses.check(stamp);
         const { bytes, ...reply } = seen.reply;
+        // Receipts from before pinning also describe a legacy publication.
+        if (publish) reply.body = { RevisionMode: 'legacy-unpinned', ...analysisObject(reply.body, '$') };
         response.setHeader('Idempotent-Replayed', 'true');
         if (seen.dataVersion && bytes === undefined && this.protocol.publishData) {
           if (reply.version !== undefined) response.setHeader('ETag', `"${reply.version}"`);
@@ -167,21 +173,24 @@ export class DashboardRoutes {
       };
       if (publish) {
         const source = await backend.analyses.get(publish[1]!);
-        let diagnostics: AnalysisDiagnostic[];
+        let diagnostics: AnalysisDiagnostic[], revisions: DashboardRevisions;
         try {
           // D-49: drafts publish with their diagnostics attached; only unvalidatable definitions fail.
-          diagnostics = validateAnalysisDefinition(source.definition, await backend.analyses.resolve(source.datasetBindings)).Errors;
+          const recipes = body.revisionMode === 'latest' ? undefined : new Map<string, RecipeRevision>();
+          const schemas = await backend.analyses.resolve(source.datasetBindings, recipes);
+          diagnostics = validateAnalysisDefinition(source.definition, schemas).Errors;
+          revisions = recipes ? pinDefinitions(source, schemas, recipes) : { mode: 'latest' };
         } catch (e) {
           if (e instanceof Error && !('diagnostics' in e) && 'code' in e) Object.assign(e, { diagnostics: [{ errorCode: e.code, message: e.message, path: 'path' in e ? e.path : '$.datasetBindings' }] });
           throw e;
         }
         if (body.dashboardId !== undefined) record = await backend.get(id);
-        change = { kind: 'publish', dashboardId: id, create: body.dashboardId === undefined, source, publishedAt: new Date().toISOString(), cap: this.cap, errors: diagnostics };
+        change = { kind: 'publish', dashboardId: id, create: body.dashboardId === undefined, source, revisions, publishedAt: new Date().toISOString(), cap: this.cap, errors: diagnostics };
         // Workspace-first is measured before this publish commits (#179).
         const workspaceDashboards = backend.workspaceDashboardCount ? await backend.workspaceDashboardCount() : (await backend.list()).length;
         await backend.analyses.check(stamp);
         const publishReply = (next: DashboardRecord) => {
-          const v = dashboardVersion(next); reply = { status: 201, body: { DashboardId: id, Version: v.version, PublishedAt: v.publishedAt, Errors: diagnostics }, version: v.version };
+          const v = dashboardVersion(next); reply = { status: 201, body: { DashboardId: id, Version: v.version, RevisionMode: revisionMode(v), PublishedAt: v.publishedAt, Errors: diagnostics }, version: v.version };
           return prepare();
         };
         record = (await backend.change(id, change, stamp, next => publishReply(next!)))!;

@@ -7,7 +7,7 @@ export type {
   MetricView, MetricVersion, MetricDefinition, MetricFormat, PublishedMetric,
   ApiErrorBody,
   AssetKind, TransferAssetKind, AssetSummary, AssetSearch, AssetMove, AssetCopy, AssetTransfer, AssetPrincipal, AssetRole, AssetShare, AssetGrantWrite, FolderDescribe, FolderPermissions,
-  PublishAnalysisBody, PublishAnalysisResult, DashboardSummary, DashboardVersionSummary, DashboardDescribe, DashboardShare, DashboardQueryBody, DashboardExportBody, DashboardExportArtifact, DashboardRemoved,
+  PublishAnalysisBody, PublishAnalysisResult, DashboardRevisionMode, DashboardSummary, DashboardVersionSummary, DashboardDescribe, DashboardShare, DashboardQueryBody, DashboardExportBody, DashboardExportArtifact, DashboardRemoved,
   AnalysisCalculatedFields, AnalysisDescribe, AnalysisDiagnostic, AnalysisFilterGroup,
   AnalysisLayouts, AnalysisSummary, BundleDefinition, BundleSheet, BundleVisual,
   CreateAnalysisBody, DatasetBinding, DatasetBindings, DeleteAnalysisResult,

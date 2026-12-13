@@ -253,6 +253,14 @@ test('v1 dashboards: synchronous CSV/PDF artifacts use frozen definitions and li
   const fresh = upload(); fresh.base64 = Buffer.from('region,amount,private\neast,100,a\n').toString('base64');
   const source = good(await f.request('/api/uploads', { method: 'POST', body: fresh }), 201); await f.renew();
   good(await f.request('/api/datasets/sales/prep', { method: 'PUT', body: { name: 'Live replacement', pipeline: { version: 1, input: source.body.id, steps: [] }, expectedVersion: 1 } })); await f.renew();
+  // Switching the recipe to a new source changes the definition. Refreshing
+  // the rows behind the reviewed source must still change a fresh export.
+  assert.equal(good(await f.request(path, { method: 'POST', body: { version: 1, format: 'csv' } })).body, first.body);
+  const context = await f.context(), reviewed = before.body.published.versions[0].revisions.recipes[0].pipeline.input;
+  const key = { kind: 'source', id: reviewed, ownerId: context.userId };
+  const replacementSource = await f.metadata.get(context, { ...key, id: source.body.id });
+  await f.metadata.put(context, key, replacementSource.body, (await f.metadata.get(context, key)).version);
+  await f.renew();
   assert.match(good(await f.request(path, { method: 'POST', body: { version: 1, format: 'csv' } })).body, /100/);
   assert.deepEqual(await f.metadata.get(await f.context(), { kind: 'dashboard', id }), before);
   error(await f.request(path, { method: 'POST', body: { format: 'png' } }), 422, 'DASHBOARD_EXPORT_FORMAT_INVALID');
@@ -363,10 +371,48 @@ test('v1 dashboards local prepared: same-ID administrator data cannot substitute
   const id = good(await publish({ request }), 201).body.DashboardId;
   const query = `${dashboards}/${id}/versions/1/visuals/total/query`;
   assert.deepEqual(good(await request(query, { method: 'POST', body: {} })).body.rows, [{ value: 2 }]);
+  const recipe = good(await request('/api/datasets/owned-sales/prep')).body.resource.opensightPrep;
+  recipe.steps.push({ kind: 'filter', id: 'remove-east', config: { filters: [{ columnName: 'region', value: 'west' }] } });
+  good(await request('/api/datasets/owned-sales/prep', { method: 'PUT', body: { name: 'Edited', pipeline: recipe } }));
+  assert.deepEqual(good(await request(query, { method: 'POST', body: {} })).body.rows, [{ value: 2 }]);
   good(await request(`${dashboards}/${id}`, {}, 'admin'));
   error(await request(query, { method: 'POST', body: {} }, 'admin'), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
   error(await request(`/dashboards/${id}/visuals/total/query`, { method: 'POST', body: {} }, 'admin'), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
   error(await request(`${dashboards}/${id}/exports`, { method: 'POST', body: { format: 'csv' } }, 'admin'), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+});
+
+for (const plane of ['hosted', 'local']) test(`#460 ${plane} publication validates the reviewed graph even when STORED columns are stale`, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'opensight-460-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const f = plane === 'hosted' ? await hosted(t, { OPENSIGHT_STORED_TABLES_PATH: dir })
+    : await local(t, { security: securityOptions(dir), prepStorePath: join(dir, 'prep.json') });
+  if (plane === 'local') {
+    const request = f.request;
+    f.request = (path, opts = {}) => request(path, { ...opts, headers: { ...opts.headers, Authorization: 'Bearer author' } });
+  }
+  const file = upload();
+  const source = good(await f.request('/api/uploads', { method: 'POST',
+    body: plane === 'hosted' ? file : { config: file.config, base64: file.base64 } }), 201).body.id;
+  await f.renew?.();
+  const save = async (id, input, steps = [], version = 0) => good(await f.request(`/api/datasets/${id}/prep`, {
+    method: 'PUT', body: { name: id, pipeline: { version: 1, input, steps }, ...(plane === 'hosted' ? { expectedVersion: version } : {}) },
+  }), plane === 'local' && version === 0 ? 201 : 200);
+  await save('orders', source);
+  good(await f.request('/api/datasets/orders/execution', { method: 'PUT',
+    body: { mode: 'STORED', intervalMinutes: null, ...(plane === 'hosted' ? { expectedVersion: 1 } : {}) } }));
+  good(await f.request('/api/datasets/orders/publish', { method: 'POST', body: {} }));
+  await save('combined', { dataset: 'orders' });
+  for (const id of ['orders', 'combined']) {
+    const analysis = input(id, true);
+    analysis.datasetBindings.sales.id = id;
+    good(await f.request(analyses, { method: 'POST', body: analysis }), 201);
+  }
+  const first = good(await publish(f, 'combined'), 201).body.DashboardId;
+  await save('orders', source, [{ id: 'drop', kind: 'select', config: { columns: ['region'] } }], 2);
+  // The prior materialization still contains amount, but neither reviewed pipeline does.
+  for (const id of ['orders', 'combined']) error(await publish(f, id), 422, 'UNRESOLVED_BINDING');
+  const rows = good(await f.request(`${dashboards}/${first}/versions/1/visuals/total/query`, { method: 'POST', body: {} })).body.rows;
+  assert.deepEqual(rows, [{ value: 60 }]);
 });
 
 test('v1 dashboards: tenant boundaries apply to versions, shares, queries, exports and publication retries', async t => {
@@ -574,4 +620,83 @@ test('Issue 459 HTTP: narrowing an input blocks replay of wider results and conc
   error(await f.call(queryPath, query), 409, 'DASHBOARD_REPLAY_REVISED');
   error(await f.call(exportPath, csv), 409, 'DASHBOARD_REPLAY_REVISED');
   assert.deepEqual(good(await f.call(queryPath, { ...query, headers: {} })).body.rows, [{ value: 40 }]);
+});
+
+test('#460 pinned grants and Ask O use reviewed steps after the owner changes and refreshes BLAZE', async t => {
+  const f = await inputGrantFixture(t, { ai: true });
+  const token = (await f.reader.login()).token;
+  const query = { method: 'POST', token, body: {}, headers: { 'Idempotency-Key': 'pinned-cache' } };
+  const visual = `${f.version}/visuals/total/query`;
+  const west = { ...f.east, predicate: { ...f.east.predicate, value: 'west' } };
+  good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
+  good(await f.request(f.grant, { method: 'PUT', headers: at(2), body: { inputs: [west] } }));
+  assert.deepEqual(good(await f.call(visual, query)).body.rows, [{ value: 20 }]);
+  const steps = [{ id: 'east', kind: 'filter', config: { filters: [{ columnName: 'region', value: 'east' }] } },
+    { id: 'amount-only', kind: 'select', config: { columns: ['amount'] } }];
+  good(await f.request('/api/datasets/sales/prep', { method: 'PUT', body: { name: 'Sales',
+    pipeline: { version: 1, input: f.sourceId, steps }, expectedVersion: 1 } }));
+  good(await f.request('/api/datasets/sales/execution', { method: 'PUT', body: { mode: 'BLAZE', intervalMinutes: null, expectedVersion: 2 } }));
+  good(await f.request('/api/datasets/sales/refresh', { method: 'POST', body: {} }));
+  assert.equal(good(await f.request(f.grant)).body.status, 'GRANTED');
+  assert.deepEqual(good(await f.request(visual, { method: 'POST', body: {} })).body.rows, [{ value: 60 }]);
+  error(await f.call(visual, query), 409, 'DASHBOARD_REPLAY_REVISED');
+  assert.deepEqual(good(await f.call(visual, { ...query, headers: {} })).body.rows, [{ value: 20 }]);
+  for (const path of [`${f.path}/question`, '/api/o/query']) {
+    const body = { ...(path === '/api/o/query' ? { dashboardId: f.id } : {}), query: { dimensions: [{ fieldId: 'group', columnName: 'region' }],
+      measures: [{ fieldId: 'sum', columnName: 'amount', aggregation: 'SUM' }], filters: [] } };
+    assert.deepEqual(good(await f.call(path, { token, method: 'POST', body })).body.rows, [{ group: 'west', sum: 20 }]);
+  }
+  const csv = { ...query, body: { format: 'csv', version: 1 } }, path = `${f.path}/exports`;
+  assert.match(good(await f.call(path, csv)).body, /amount,20/);
+  good(await f.request(f.grant, { method: 'DELETE', headers: at(3) }));
+  error(await f.call(path, csv), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+  error(await f.call(visual, query), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+});
+
+test('#460 old local definition links and v1 reads agree after restart without rewriting history', async t => {
+  const f = await local(t);
+  good(await f.request(analyses, { method: 'POST', body: input() }), 201);
+  const id = good(await publish(f), 201).body.DashboardId;
+  const file = join(f.root, '.opensight-analyses.json'), state = JSON.parse(await readFile(file, 'utf8'));
+  const { body } = state.assets.find(a => a.kind === 'dashboard' && a.id === id);
+  delete body.definition.RevisionMode;
+  delete body.published.versions[0].revisions;
+  delete state.dashboards[id].versions[0].revisions;
+  const before = JSON.stringify(state);
+  await writeFile(file, before);
+  await f.restart();
+  for (const url of [`/dashboards/${id}/definition`, `${dashboards}/${id}`, `${dashboards}/${id}/versions/1`]) {
+    assert.equal(good(await f.request(url)).body.RevisionMode, 'legacy-unpinned');
+  }
+  assert.equal(await readFile(file, 'utf8'), before);
+});
+
+test('#460 grant preflight and reader vocabulary use the reviewed metric even when its replacement needs private columns', async t => {
+  const f = await inputGrantFixture(t, { ai: true });
+  const dataset = { kind: 'prepared-dataset', id: 'sales', ownerId: f.identity.userId };
+  const definition = { name: 'Net', expression: '{amount}', defaultAggregation: 'SUM',
+    format: { style: 'number', decimalPlaces: 0 }, description: '', synonyms: [] };
+  const metric = '/api/v1/metrics/net';
+  good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'net', dataset, definition } }), 201);
+  good(await f.request(`${metric}/publish`, { method: 'POST', body: {}, headers: at(1) }));
+  const source = input('metric-report', true);
+  source.definition.sheets[0].visuals = [visual('__metric_net')];
+  good(await f.request(analyses, { method: 'POST', body: source }), 201);
+  const id = good(await publish(f, 'metric-report'), 201).body.DashboardId, path = `${dashboards}/${id}`;
+  good(await f.request(metric, { method: 'PUT', headers: at(2), body: { definition: { ...definition, expression: 'count({private})' } } }));
+  good(await f.request(`${metric}/publish`, { method: 'POST', body: {}, headers: at(3) }));
+  good(await f.request(`${path}/versions/1/input-grants/user/${f.userId}`, { method: 'PUT', headers: at(1), body: { inputs: [f.east] } }));
+  good(await f.request(`${path}/shares/user/${f.userId}`, { method: 'PUT', headers: at(2), body: { role: 'viewer' } }));
+  const token = (await f.reader.login()).token;
+  const description = good(await f.call(path, { token })).body;
+  assert.deepEqual(description.Metrics, [{ ...definition, id: 'net', version: 2 }]);
+  assert.doesNotMatch(JSON.stringify(description), /private|upload_/);
+  const result = good(await f.call(`${path}/versions/1/visuals/total/query`, { token, method: 'POST', body: {} })).body;
+  assert.deepEqual(result.rows, [{ value: 40 }]);
+  assert.equal(result.metrics[0].version, 2);
+  const ask = columnName => f.call(`${path}/question`, { token, method: 'POST', body: {
+    query: { dimensions: [], measures: [{ fieldId: 'sum', columnName, aggregation: 'SUM' }], filters: [] },
+  } });
+  assert.deepEqual(good(await ask('__metric_net')).body.rows, [{ sum: 40 }]);
+  error(await ask('__metric_net@v4'), 422, 'METRIC_VERSION_NOT_PUBLISHED');
 });

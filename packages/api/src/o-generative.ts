@@ -91,11 +91,11 @@ async function localAnswer(request: IncomingMessage, response: ServerResponse, p
   security: SecurityService, organization: OrganizationService, ai: AISettings, sales: SalesQuery | undefined, analytics = disabledAnalytics,
   recheck: () => Promise<void> = async () => {}) {
   const calculation = path === '/api/o/calculation';
-  requireOScope(body, identity, security, organization, sales);
+  const pins = requireOScope(body, identity, security, organization, sales);
   const source: GenerativeSchemaSource = {
     securitySchema: async () => { const m = sales!.securitySchema(); return { columns: m.columns, deniedColumns: resolveSecurity(security.context(identity), m.columns, m.localData.dataSetArn).deniedColumns, datasetId: 'sales' }; },
-    metricLookup: async () => sales!.metricLookup ? (await sales!.metricLookup(identity)({ kind: 'dataset', id: 'sales' })).metrics : [],
-    execute: query => sales!.execute(query, identity),
+    metricLookup: async () => sales!.metricLookup ? (await sales!.metricLookup(identity)({ kind: 'dataset', id: 'sales' }, pins)).metrics : [],
+    execute: query => sales!.execute(query, identity, pins),
   };
   const answer = path === '/api/o/plan' ? planAnswer : path === '/api/o/revise' ? reviseAnswer : (body: Record<string, unknown>, ...args: Parameters<typeof planAnswer> extends [unknown, ...infer Rest] ? Rest : never) => generateAnswer(body, calculation, ...args);
   const result = await answer(body, source, async input => ({ text: await ai.complete(identity.namespaceId, input), commit: async () => {} }), async () => {

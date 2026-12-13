@@ -96,18 +96,19 @@ export class LocalDashboards implements DashboardBackend {
     if (Object.values(v.datasetBindings).length !== 1) return [];
     const ref = Object.values(v.datasetBindings)[0]!;
     const assets = new LocalAssets(this.store, this.prep, this.identity, this.recheck, this.organization, this.root, this.durableSecurity, this.sales);
-    return assets.transaction(false, a => new MetricCatalog(a).vocabulary({ ...ref, ...(ref.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) }));
+    const pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
+    return assets.transaction(false, a => new MetricCatalog(a).vocabulary({ ...ref, ...(ref.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) }, pins));
   }
   async query(v: DashboardVersion, definition: JsonObject, visualId: string) {
     const bindings = Object.values(v.datasetBindings);
     if (bindings.length !== 1) throw new MetadataError('DASHBOARD_DATASET_UNSUPPORTED', 422);
-    const binding = bindings[0]!;
+    const binding = bindings[0]!, pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
     if (binding.kind === 'prepared-dataset') {
       if (v.bindingOwnerId !== this.identity.userId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
-      return this.prep.dashboardVisual(this.identity, binding.id, definition, visualId, v.definition.dataSetIdentifierDeclarations[0]!.dataSetArn);
+      return this.prep.dashboardVisual(this.identity, binding.id, definition, visualId, v.definition.dataSetIdentifierDeclarations[0]!.dataSetArn, pins);
     }
     if (binding.id !== 'sales' || !this.sales) throw new MetadataError('UNRESOLVED_BINDING', 422);
-    const { plan, rows, metrics } = await this.sales.executeVisual(definition, visualId, undefined, this.organization ? this.identity : undefined);
+    const { plan, rows, metrics } = await this.sales.executeVisual(definition, visualId, undefined, this.organization ? this.identity : undefined, pins);
     return { columns: [...plan.dimensions.map(f => ({ name: f.outputName, type: 'string' as const })), ...plan.measures.map(f => ({ name: f.outputName, type: 'number' as const }))], rows, ...(metrics ? { metrics } : {}),
       bindings: Object.fromEntries([...plan.dimensions, ...plan.measures].map(f => [f.fieldId, f.outputName])) };
   }

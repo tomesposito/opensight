@@ -4,6 +4,7 @@ import { resolveMetricDefinition } from '@opensight/query-engine';
 import { AssetCatalog, assetKey } from '../dist/asset-model.js';
 import { lookupMetrics, metricDefinition, metricQuery } from '../dist/metric-consumption.js';
 import { DashboardSnapshots } from '../dist/reports.js';
+import { DashboardMetrics } from '../dist/alerts.js';
 import { dashboardExport } from '../dist/dashboard-export.js';
 
 const scope = { tenantId: 'tenant', namespaceId: 'workspace', userId: 'author' };
@@ -18,13 +19,43 @@ test('reports and dashboard exports forward resolved metrics for grouped totals 
   } } } }] }] };
   const result = { rows: [{ period: 'A', value: 10 }, { period: 'B', value: 30 }], bindings: { period: 'period', value: 'value' },
     metrics: [{ ...metric, expression: 'sum({amount})' }], plan: { dimensions: [{ fieldId: 'period', outputName: 'period' }], measures: [{ fieldId: 'value', outputName: 'value' }] } };
-  const snapshots = new DashboardSnapshots({ get: () => ({ Definition: definition }) }, { executeVisual: async () => result });
+  const snapshots = new DashboardSnapshots({ get: () => ({ Definition: definition }), dashboards: () => [] }, { executeVisual: async () => result });
   assert.equal((await snapshots.capture('dashboard')).visuals[0].option.graphic[0].style.text, '40');
   const backend = { query: async () => result }, record = { id: 'dashboard', versions: [{ version: 1, name: 'Test', wireDefinition: definition }] };
   assert.match((await dashboardExport(backend, record, 1, 'csv', {})).bytes.toString(), /sheet,total/);
   result.metrics = [{ ...metric, expression: 'sum({profit}) / sum({amount})' }];
   await assert.rejects(snapshots.capture('dashboard'), /NONADDITIVE_MEASURE_COMBINATION/);
   await assert.rejects(dashboardExport(backend, record, 1, 'csv', {}), /NONADDITIVE_MEASURE_COMBINATION/);
+});
+
+test('#460 local alert evaluations retain one reviewed publication across both comparison periods', async () => {
+  const revisions = { mode: 'pinned', recipes: [], metrics: [{ identifier: 'sales', column: '__metric_total', version: 2 }] };
+  const version = { version: 1, datasetBindings: { sales: dataset }, wireDefinition: wire('sales'), revisions };
+  const provider = new DashboardMetrics({
+    get: () => ({ Definition: version.wireDefinition }),
+    dashboards: () => [{ id: 'dashboard', latest: 1, versions: [version] }],
+  }, {
+    executeVisual: async (definition, id, window, identity, pins) => {
+      assert.deepEqual(pins, revisions);
+      return { plan: { measures: [{ fieldId: 'total', outputName: 'value' }] }, rows: [{ value: window ? 20 : 60 }] };
+    },
+  });
+  const rule = { datasetId: 'sales', dashboardId: 'dashboard', visualId: 'value', fieldId: 'total', dimensions: {} };
+  assert.deepEqual(await provider.measure({ ...rule, condition: { kind: 'above' } }, new Date()), { current: 60 });
+  const condition = { kind: 'percent-change', period: { unit: 'month', columnName: 'date' } };
+  assert.deepEqual(await provider.measure({ ...rule, condition }, new Date()), { current: 20, previous: 20 });
+});
+
+test('#460 local subscriptions and alerts cannot substitute fixture sales for a published prepared binding', async () => {
+  const version = { version: 1, datasetBindings: { sales: { kind: 'prepared-dataset', id: 'sales' } } };
+  const definitions = {
+    get: () => ({ Definition: { Sheets: [] } }),
+    dashboards: () => [{ id: 'dashboard', latest: 1, versions: [version] }],
+  };
+  const sales = { executeVisual: () => assert.fail('must reject before sales execution') };
+  await assert.rejects(new DashboardSnapshots(definitions, sales).capture('dashboard'), /JOB_DATASET_UNSUPPORTED/);
+  const rule = { datasetId: 'sales', dashboardId: 'dashboard' };
+  await assert.rejects(new DashboardMetrics(definitions, sales).measure(rule, new Date()), /JOB_DATASET_UNSUPPORTED/);
 });
 
 test('metric definition dedupes targeted lookups per full dataset key and preserves each binding result', async () => {

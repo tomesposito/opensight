@@ -1,3 +1,4 @@
+import type { RecipeRevision } from './dashboard-revisions.js';
 import type { BundleDefinition } from '@opensight/bundle-parser';
 import { analysisFail, analysisId, analysisObject, checkAnalysisInput, type AnalysisSchema } from '@opensight/web/analysis';
 import type { JsonObject } from './mapping.js';
@@ -16,7 +17,7 @@ export interface AnalysisBackend {
   accessSnapshot(id: string): Promise<unknown>;
   authorizeRemoved(snapshot: unknown): Promise<void>;
   get(id: string): Promise<AnalysisRecord>;
-  resolve(bindings: DatasetBindings): Promise<Map<string, AnalysisSchema>>;
+  resolve(bindings: DatasetBindings, recipes?: Map<string, RecipeRevision>): Promise<Map<string, AnalysisSchema>>;
   /** Capture admission revisions, then compare them inside the storage transaction. */
   stamp(): Promise<unknown>;
   check(stamp: unknown): Promise<void>;

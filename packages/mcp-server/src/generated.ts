@@ -2498,6 +2498,15 @@ export const operations: Operation[] = [
               "dashboardId": {
                 "type": "string",
                 "pattern": "^[A-Za-z0-9_-]{1,512}$"
+              },
+              "revisionMode": {
+                "type": "string",
+                "enum": [
+                  "pinned",
+                  "latest"
+                ],
+                "default": "pinned",
+                "description": "Track the latest recipes and published metrics only when explicitly requested."
               }
             }
           }

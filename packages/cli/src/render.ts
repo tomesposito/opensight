@@ -9,8 +9,8 @@ const listColumns: Record<string, Column[]> = {
   list_datasets: [['ID', 'id'], ['Name', 'name'], ['Version', 'version'], ['Execution', 'execution']],
   list_sources: [['ID', 'id'], ['Connector', 'connectorId'], ['Available', 'available'], ['Error', 'errorCode']],
   list_analyses: [['ID', 'id'], ['Name', 'name']],
-  list_dashboards: [['ID', 'id'], ['Name', 'name'], ['Version', 'version'], ['Published', 'publishedAt']],
-  list_dashboard_versions: [['Version', 'version'], ['Published', 'publishedAt'], ['Publisher', 'publishedBy']],
+  list_dashboards: [['ID', 'id'], ['Name', 'name'], ['Version', 'version'], ['Revision mode', 'revisionMode'], ['Published', 'publishedAt']],
+  list_dashboard_versions: [['Version', 'version'], ['Revision mode', 'revisionMode'], ['Published', 'publishedAt'], ['Publisher', 'publishedBy']],
   list_assets: assets, list_analyses_summary: assets, list_dashboards_summary: assets, list_datasets_summary: assets,
   list_folders: [['ID', 'Id'], ['Name', 'Name'], ['Version', 'Version']],
   list_folder_assets: assets,
@@ -21,7 +21,7 @@ const describeFields: Record<string, Column[]> = {
   describe_dataset_lineage: [['Dataset', 'dataset'], ['Steps', 'steps'], ['Sources', 'sources'], ['Datasets', 'datasets'], ['Refresh', 'refresh']],
   describe_source: [['ID', 'id'], ['Version', 'version'], ['Connector', 'connectorId'], ['Columns', 'columns']],
   describe_analysis: [['ID', 'AnalysisId'], ['Name', 'Name'], ['Version', 'Version'], ['Definition', 'Definition'], ['Dataset bindings', 'DatasetBindings'], ['Errors', 'Errors']],
-  describe_dashboard: [['ID', 'DashboardId'], ['Name', 'Name'], ['Version', 'Version'], ['Published', 'PublishedAt'], ['Source analysis', 'SourceAnalysisId'], ['Definition', 'Definition'], ['Errors', 'Errors']],
+  describe_dashboard: [['ID', 'DashboardId'], ['Name', 'Name'], ['Version', 'Version'], ['Revision mode', 'RevisionMode'], ['Published', 'PublishedAt'], ['Source analysis', 'SourceAnalysisId'], ['Definition', 'Definition'], ['Errors', 'Errors']],
   describe_folder: [['ID', 'Id'], ['Name', 'Name'], ['Version', 'Version']],
 };
 describeFields.describe_dashboard_version = describeFields.describe_dashboard!;
