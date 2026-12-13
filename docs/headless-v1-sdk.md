@@ -29,6 +29,10 @@ SDK carries.
   rejects query strings); results carry `nextCursor` (`null` at the end).
 - `Idempotency-Key` on every mutation and query POST.
 - `If-Match` (quoted integer version) required on deletes.
+- Publishing requires the reviewed analysis ETag. Pass it as
+  `client.publishAnalysis(id, {}, { ifMatch: etag })` in TypeScript or
+  `client.publish_analysis(id, if_match=etag)` in Python. A later save
+  causes `409 ANALYSIS_REVISION_CONFLICT`. See [dashboard retries](headless-v1-dashboards.md#reviewed-analysis-revision-461).
 - Every non-2xx response throws `OpenSightApiError` with the named
   `errorCode`, the HTTP `status`, and `retryAfter` (from the `Retry-After`
   header) on 429 `RATE_LIMIT_EXCEEDED`.
