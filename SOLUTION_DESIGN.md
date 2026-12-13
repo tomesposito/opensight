@@ -1212,6 +1212,11 @@ and methods through the common viewer/gateway grammar and invocation gate.
 Preserve trusted ingress, namespace checks, tenant authorization, revision
 checks, durable analytical admission and invocation cancellation. The remaining
 v1 dataset/source/folder/asset-management endpoints remain closed in Lambda.
+**Superseded in part (#462, 2026-12-13):** the v1 folder, source and
+asset-catalog endpoints are admitted through the same grammar and gate, so
+the hosted MCP surface serves the full generated tool set; their handlers run
+on the durable metadata/asset backends, and source retirement checks its
+revisions and idempotency receipt inside the retirement transaction.
 
 Invitation creation must prearm the existing durable dispatch recovery before
 committing the invitation and an identifier-only `invitation-deliver` event in
