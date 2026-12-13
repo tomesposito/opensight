@@ -512,10 +512,11 @@ class DashboardOperationsTest(unittest.TestCase):
         principal = {"type": "group", "id": "team"}
         self.assertEqual(
             client.publish_analysis(
-                "a", {"dashboardId": "d", "revisionMode": "latest"}, idempotency_key="retry"
+                "a", {"dashboardId": "d", "revisionMode": "latest"}, if_match='"7"', idempotency_key="retry"
             ).etag,
             '"3"',
         )
+        self.assertEqual(calls[0]["headers"]["If-Match"], '"7"')
         self.assertEqual(json.loads(calls[0]["body"]), {"dashboardId": "d", "revisionMode": "latest"})
         client.list_dashboards(limit=2, cursor="page")
         client.get_dashboard("d")

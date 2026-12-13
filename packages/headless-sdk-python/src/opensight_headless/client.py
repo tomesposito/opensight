@@ -388,11 +388,13 @@ class OpenSightClient:
         id: str,
         body: Mapping[str, Any] | None = None,
         idempotency_key: str | None = None,
+        *,
+        if_match: str,
     ) -> VersionedResult:
         return self._versioned_json(
             "POST",
             f"{_analysis_path(id)}/publish",
-            _mutation_headers(idempotency_key),
+            _analysis_headers(if_match, idempotency_key),
             {} if body is None else body,
         )
 

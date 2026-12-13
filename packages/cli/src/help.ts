@@ -33,7 +33,7 @@ export const descriptions: Record<string, string> = {
   update_filter_group: 'Replace the specified analysis filter group.',
   remove_filter_group: 'Remove the specified analysis filter group.',
   set_calculated_fields: 'Replace the calculated fields collection. Supply --body with a JSON array; [] removes fields.',
-  publish_analysis: 'Publish an analysis as an immutable dashboard version. The positional id identifies the source analysis.',
+  publish_analysis: 'Publish an analysis as an immutable dashboard version. Supply the source analysis id and its reviewed ETag in --ifMatch.',
   list_dashboards: 'List the latest published versions of accessible dashboards.',
   describe_dashboard: 'Read the latest published dashboard definition and version.',
   list_dashboard_versions: 'List the retained published versions of a dashboard.',

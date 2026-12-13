@@ -246,8 +246,10 @@ export class OpenSightClient {
 
   // ---- published dashboards ----
 
-  publishAnalysis(id: string, body: PublishAnalysisBody = {}, opts: Pick<RequestOptions, 'idempotencyKey'> = {}): Promise<VersionedResult<PublishAnalysisResult>> {
-    return this.versionedRequest('POST', `${analysisPath(id)}/publish`, { body, headers: mutationHeaders(opts) });
+  /** Use the reviewed analysis ETag as ifMatch, including when appending to a dashboard. */
+  publishAnalysis(id: string, body: PublishAnalysisBody = {}, opts: AnalysisMutationOptions): Promise<VersionedResult<PublishAnalysisResult>> {
+    if (!opts?.ifMatch) throw new TypeError('Publishing requires the reviewed analysis ETag in ifMatch');
+    return this.versionedRequest('POST', `${analysisPath(id)}/publish`, { body, headers: analysisHeaders(opts) });
   }
   listDashboards(opts: Pick<RequestOptions, 'limit' | 'cursor'> = {}): Promise<Page<DashboardSummary>> {
     return this.request('GET', '/v1/dashboards', { headers: pageHeaders(opts) });
