@@ -249,15 +249,30 @@ test('word cloud extras follow their own row through sorting and the 80-word cap
   assert.equal(plain.option.tooltip.formatter({ data: datum, name: datum.name, value: datum.value }), 'word74\nregion: word74\nrevenue: 82\n｛Profit|raw｝: 1,074');
 });
 
-test('author preview computes extras through the query engine instead of pinned oracles', () => {
-  const preview = buildAuthorPreview(withExtra(bar()));
-  assert.ok(preview.rows && preview.rows.length > 1);
-  assert.ok(preview.rows.every(r => typeof r.profit === 'number' && typeof r.revenue === 'number'));
-  const compiled = compileVisual(preview);
-  assert.ok(compiled.option.tooltip.formatter({ dataIndex: 0 }).includes('Avg of Avg profit'));
-  // Without extras the pinned oracle path is unchanged.
-  const plain = buildAuthorPreview(bar());
-  assert.deepEqual(plain.rows, [{ region: 'East', revenue: 500 }]);
+test('adding or removing a tooltip measure preserves author preview groups and revenue (#463)', () => {
+  for (const kind of ['bar', 'pie', 'line']) {
+    const visual = detailed(selected(add(kind)));
+    const plain = buildAuthorPreview(visual);
+    const extra = withExtra(visual);
+    const preview = buildAuthorPreview(extra);
+    assert.deepEqual(preview.rows.map(({ profit, ...row }) => row), plain.rows, kind);
+    assert.deepEqual(buildAuthorPreview({ ...extra, tooltipExtraFields: [] }).rows, plain.rows, kind);
+    if (kind === 'bar') {
+      assert.deepEqual(plain.rows, [{ region: 'East', revenue: 500 }, { region: 'West', revenue: 400 }]);
+      assert.deepEqual(preview.rows.map(row => row.profit), [16.25, 35]);
+      assert.ok(compileVisual(preview).option.tooltip.formatter({ dataIndex: 0 }).includes('Avg of Avg profit'));
+    }
+  }
+});
+
+test('a tooltip measure cannot enable an otherwise unavailable author preview', () => {
+  const filtered = { ...bar(), filters: [{ columnName: 'region', values: ['West'] }] };
+  const profitOnly = { ...bar(), measures: ['profit'] };
+  for (const visual of [filtered, profitOnly]) {
+    const field = visual.measures[0] === 'profit' ? 'revenue' : 'profit';
+    assert.equal(buildAuthorPreview(visual).rows, null);
+    assert.equal(buildAuthorPreview(detailed({ ...visual, tooltipExtraFields: [{ field, aggregation: 'AVG' }] })).rows, null);
+  }
 });
 
 test('Add field panel: staged save, disabled save, cancel, remove', () => {
