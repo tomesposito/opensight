@@ -67,7 +67,7 @@ test('#347 authenticated browser routes skip unrelated route families without we
   }
 });
 test('edge rejects unsupported paths before reading a large header map', () => {
-  const e = frame(); e.request.uri = '/api/api/v1/sources';
+  const e = frame(); e.request.uri = '/api/api/v1/sources/a/unknown';
   Object.defineProperty(e.request.headers, 'authorization', { enumerable: true, get() { throw Error('Unsupported route scanned headers'); } });
   // Call the validator directly so a header read cannot be hidden by handler's
   // uniform denial response; the path error must win before accessing headers.

@@ -68,5 +68,5 @@ test('Built for agents block sits between Speaks QuickSight and Apache-2.0, with
   const oss = flat.indexOf('<h2>Apache-2.0. Really open.</h2>');
   assert.ok(compat >= 0 && agents > compat && oss > agents,
     'agents block is after compatibility and before the open-source band');
-  assert.ok(flat.includes('OpenSight ships an MCP server with 58 tools, plus an API, an SDK, and a CLI — all under the same permissions and governance as the app itself. Connect your own AI and it can build dashboards, run analyses, and check numbers inside the rules you set, with every action on the record. No raw warehouse SQL and no hoping it got the metric right.'));
+  assert.ok(flat.includes('OpenSight ships an MCP server with 60 tools, plus an API, an SDK, and a CLI — all under the same permissions and governance as the app itself. Connect your own AI and it can build dashboards, run analyses, and check numbers inside the rules you set, with every action on the record. No raw warehouse SQL and no hoping it got the metric right.'));
 });

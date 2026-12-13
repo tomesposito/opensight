@@ -503,15 +503,17 @@ export class V1Routes {
         await publish(200, schema); return;
       }
       const expectedVersion = this.ifMatch(request);
-      await this.idempotent(request, response, context, path, expectedVersion, async () => {
+      await this.idempotent(request, response, context, path, expectedVersion, async receipt => {
         const revisions = await this.routes.data.sources.metadata.revisions(context);
         const blocking = await this.datasetsReferencingSource(context, id);
         if (blocking.length) v1Fail('SOURCE_DELETE_BLOCKED_BY_DATASET', 409,
           `Source is referenced by ${blocking.length} prepared dataset(s): ${blocking.join(', ')}`);
-        await this.routes.data.sources.metadata.assertRevisions(context, revisions);
-        await this.routes.data.sources.retire(context, id, expectedVersion);
-        await this.routes.data.sources.metadata.revisions(context);
-        return { status: 200, body: { id, retired: true, version: expectedVersion + 1 } };
+        const body = { id, retired: true, version: expectedVersion + 1 };
+        // The checked revisions and the claimed receipt persist inside the
+        // retirement transaction (#462): no separate assert-then-write window,
+        // and no committed retirement whose receipt failed to record.
+        await this.routes.data.sources.retire(context, id, expectedVersion, revisions, receipt(200, body));
+        return { status: 200, body };
       });
       return;
     }

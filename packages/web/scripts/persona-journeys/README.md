@@ -182,7 +182,7 @@ The human reads the exact draft through their member API session and confirms
 no published dashboard references it. The final `browser-health` step is the
 shared harness check; J10 launches no browser and captures no screenshots.
 
-J10 discovers 58 MCP tools including `ask_question` and `list_workspace_action_history`. Its dedicated member-owned
+J10 discovers 60 MCP tools including `ask_question` and `list_workspace_action_history`. Its dedicated member-owned
 `ai-sales` fixture has columns `region,revenue`: east 17 + 31 = 48 and west 23.
 The first managed stub ask returns the existing interpretation answer, then a
 separate MCP dataset query verifies those totals. The stub reports 12 tokens;
