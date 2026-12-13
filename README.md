@@ -453,7 +453,7 @@ delivery and dedupe keys. See [tenant automation](docs/tenant-automation.md).
 ### Headless v1, SDKs, MCP and CLI
 
 The headless REST API has TypeScript and Python SDKs, an `opensight` CLI,
-and an MCP server with 58 generated tools. The CLI uses resource commands
+and an MCP server with 60 generated tools. The CLI uses resource commands
 such as `opensight dataset list` and defaults to JSON output.
 
 Hosted MCP connects at `/api/mcp` using dynamic public-client OAuth, PKCE
