@@ -2466,6 +2466,11 @@ export const operations: Operation[] = [
         "location": "path"
       },
       {
+        "input": "ifMatch",
+        "name": "If-Match",
+        "location": "header"
+      },
+      {
         "input": "idempotencyKey",
         "name": "Idempotency-Key",
         "location": "header"
@@ -2475,7 +2480,7 @@ export const operations: Operation[] = [
     "emptyBody": false,
     "tool": {
       "name": "publish_analysis",
-      "description": "POST /api/v1/analyses/{id}/publish — Publish analysis. Requires build capability and co-owner source access. Drafts publish with their validation diagnostics attached to the version (D-49); only unvalidatable definitions fail. Omit dashboardId to mint a dashboard; supplying it appends only to the same active source link. Hard validation failures return Errors and publish nothing.",
+      "description": "POST /api/v1/analyses/{id}/publish — Publish analysis. Requires build capability and co-owner source access. Send the reviewed analysis ETag in If-Match. If the analysis changes before publication, the server returns 409 ANALYSIS_REVISION_CONFLICT and publishes nothing. Retry a successful request with the same Idempotency-Key, If-Match and body to receive the original result. Drafts publish with their validation diagnostics attached (D-49). Hard validation failures return Errors and publish nothing. Omit dashboardId to create a dashboard or supply it to append to the same active source link.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2484,6 +2489,11 @@ export const operations: Operation[] = [
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,512}$",
             "description": ""
+          },
+          "ifMatch": {
+            "type": "string",
+            "pattern": "^\"(0|[1-9][0-9]*)\"$",
+            "description": "HTTP If-Match header. Quoted integer version, e.g. \"3\" (optimistic concurrency)"
           },
           "idempotencyKey": {
             "type": "string",
@@ -2513,6 +2523,7 @@ export const operations: Operation[] = [
         },
         "required": [
           "id",
+          "ifMatch",
           "body"
         ]
       }

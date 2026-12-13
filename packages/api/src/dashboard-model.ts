@@ -18,10 +18,21 @@ export interface DashboardRecord {
   latest: number; versions: DashboardVersion[];
 }
 export type DashboardChange =
-  | { kind: 'publish'; source: AnalysisRecord; revisions: DashboardRevisions; dashboardId: string; create: boolean; publishedAt: string; cap?: number; errors: AnalysisDiagnostic[] }
+  | { kind: 'publish'; source: AnalysisRecord; expectedSourceVersion: number; revisions: DashboardRevisions; dashboardId: string; create: boolean; publishedAt: string; cap?: number; errors: AnalysisDiagnostic[] }
   | { kind: 'delete'; expected: number }
   | { kind: 'prune'; version: number; expected: number }
   | { kind: 'share'; principal: AssetGrant['principal']; role?: AssetGrant['role'] };
+
+export function analysisRevisionConflict(): never {
+  throw new MetadataError('ANALYSIS_REVISION_CONFLICT', 409, 'The analysis has changed. Review the current revision before publishing.');
+}
+
+/** Check both the fetched definition and the stored revision inside the write transaction. */
+export function checkPublishSource(change: Extract<DashboardChange, { kind: 'publish' }>, storedVersion: number): void {
+  const expected = change.expectedSourceVersion ?? change.source.version;
+  if (storedVersion !== expected || change.source.version !== expected) analysisRevisionConflict();
+}
+
 export interface DashboardBackend {
   readonly analyses: AnalysisBackend;
   authorize(id?: string, mode?: 'read' | 'write' | 'admin'): Promise<void>;

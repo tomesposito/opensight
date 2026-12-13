@@ -97,7 +97,7 @@ async function fixtures(stack) {
   }));
   good(await member.request('/api/datasets/refresh-sales/execution', 'PUT', { mode: 'BLAZE', intervalMinutes: null, expectedVersion: 1 }));
   good(await member.request('/api/v1/analyses', 'POST', analysis('weekly-baseline', 'weekly-sales')), 201);
-  const baseline = good(await member.request('/api/v1/analyses/weekly-baseline/publish', 'POST', {}), 201);
+  const baseline = good(await member.request('/api/v1/analyses/weekly-baseline/publish', 'POST', {}, { 'If-Match': '"1"' }), 201);
 
   // Two publications have different math; a newer draft must never execute.
   // Both returned values and reported versions distinguish all three definitions.
@@ -125,7 +125,7 @@ async function fixtures(stack) {
   for (const world of ['denied', 'missing']) {
     const id = `cls-${world}`;
     good(await member.request('/api/v1/analyses', 'POST', analysis(id, id, 'dataset', [kpi('allowed', 'amount'), kpi('probe', 'secret_amount')])), 201);
-    const dashboard = good(await member.request(`/api/v1/analyses/${id}/publish`, 'POST', {}), 201);
+    const dashboard = good(await member.request(`/api/v1/analyses/${id}/publish`, 'POST', {}, { 'If-Match': '"1"' }), 201);
     probes[world] = { id: dashboard.DashboardId, version: dashboard.Version, sourceId: world === 'denied' ? fullSources.denied : missing.id };
   }
   await f.sources.bind(await member.context(), fullSources.denied, { expectedVersion: 1,

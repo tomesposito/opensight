@@ -26,7 +26,7 @@ test('full-app published queries preserve source and dataset RLS intersection an
   const f = await fixture(t);
   await f.metadata.put(await f.context(), { kind: 'policy', id: 'dataset-policy' }, { datasetId: 'dataset', dataSetArn: 'urn:opensight:dataset', rowLevel: true,
     rowRules: [{ id: 'east', principals: [{ type: 'user', id: f.identity.userId }], predicate: { column: 'region', operator: 'eq', value: 'east' } }], protectedColumns: ['private'], columnGrants: [] });
-  const published = await f.call('/api/v1/analyses/analysis/publish', 'POST', {}, `Bearer ${(await f.login()).token}`);
+  const published = await f.call('/api/v1/analyses/analysis/publish', 'POST', {}, `Bearer ${(await f.login()).token}`, { 'if-match': '"1"' });
   assert.equal(published.status, 201, JSON.stringify(published.body));
   const id = published.body.DashboardId, active = await f.open(`/dashboards/${id}`);
   const rows = await active.app(`/api/v1/dashboards/${id}/versions/1/visuals/total/query`, 'POST', { controlValues: {} });
@@ -61,7 +61,7 @@ test('full-app Ask O configured landing rechecks configuration without any provi
 test('#338 full-app queries and retries use the signed attributes for this session', async t => {
   const f = await fixture(t); await prepared(f);
   const api = `Bearer ${(await f.login()).token}`;
-  const published = await f.call('/api/v1/analyses/analysis/publish', 'POST', {}, api);
+  const published = await f.call('/api/v1/analyses/analysis/publish', 'POST', {}, api, { 'if-match': '"1"' });
   assert.equal(published.status, 201);
   const path = `/api/v1/dashboards/${published.body.DashboardId}/versions/1/visuals/total/query`;
   const headers = { 'idempotency-key': 'same-request' };

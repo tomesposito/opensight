@@ -42,7 +42,7 @@ and pinned-version ETags identify the frozen publication. Share reads use Pascal
 
 | Method and path | operationId | Shipped behavior |
 | --- | --- | --- |
-| `POST /analyses/{id}/publish` | `publish_analysis` | Accepts `{ dashboardId?, revisionMode? }`. Omit `dashboardId` to create a dashboard or supply it to append to its active matching source. Returns 201 `{ DashboardId, Version, RevisionMode, PublishedAt, Errors }` and a quoted-integer ETag |
+| `POST /analyses/{id}/publish` | `publish_analysis` | Requires the reviewed analysis ETag in `If-Match`. Accepts `{ dashboardId?, revisionMode? }`. Omit `dashboardId` to create a dashboard or supply it to append to its active matching source. Returns 201 `{ DashboardId, Version, RevisionMode, PublishedAt, Errors }` and a quoted-integer ETag |
 | `GET /dashboards` | `list_dashboards` | Access-filtered latest-version summaries, sorted by dashboard ID |
 | `GET /dashboards/{id}` | `describe_dashboard` | Latest PascalCase envelope with `Version`, `PublishedAt`, `SourceAnalysisId`, and current asset-revision ETag |
 | `GET /dashboards/{id}/versions` | `list_dashboard_versions` | Retained `{ version, revisionMode, publishedAt, publishedBy }` entries in ascending version order |
@@ -66,6 +66,7 @@ rejects query strings. The complete schemas are in
 
 | Failure | Status / errorCode |
 | --- | --- |
+| Missing, malformed or stale analysis revision at publish | 428 `V1_IF_MATCH_REQUIRED`, 400 `V1_IF_MATCH_INVALID`, 409 `ANALYSIS_REVISION_CONFLICT` |
 | Source mismatch or severed republish link | 409 `DASHBOARD_SOURCE_MISMATCH` |
 | Unvalidatable definition at publish | Validation's named error, with `Errors` |
 | Missing, malformed or stale asset delete precondition | 428 `V1_IF_MATCH_REQUIRED`, 400 `V1_IF_MATCH_INVALID`, 412 `ASSET_PRECONDITION_FAILED` |
@@ -74,13 +75,22 @@ rejects query strings. The complete schemas are in
 | Undeclared control, ad-hoc filter, SQL or authority envelope | 422 `DASHBOARD_UNDECLARED_CONTROL` |
 | Invalid typed control value | 422 `DASHBOARD_CONTROL_VALUE_INVALID` |
 | Prepared recipe input unavailable to reader, or another owner's legacy source | 403 `DASHBOARD_DATASET_ACCESS_DENIED` |
-| Different payload under an existing retry key | 409 `IDEMPOTENCY_CONFLICT` |
+| Different payload or analysis revision under an existing retry key | 409 `IDEMPOTENCY_CONFLICT` |
 | Tenant rate exceeded | 429 `RATE_LIMIT_EXCEEDED`, with `Retry-After` |
 
 Unresolved/denied datasets and invalid calculations preserve their existing
 named admission errors; publication attaches located `Errors` diagnostics to
 the version (drafts publish with diagnostics per D-49) and creates no
 dashboard/version when the definition cannot be validated.
+
+## Reviewed analysis revision (#461)
+
+Use the ETag from the analysis you reviewed or just saved, for example
+`If-Match: "3"`. Both revision modes require this header. If another save
+commits first, review the updated analysis before publishing again.
+To retry a successful publish after a lost response, keep the same header,
+body and idempotency key. The server rechecks access and returns the original
+receipt even if the analysis has since changed.
 
 ## Recipe and metric revisions (#460)
 

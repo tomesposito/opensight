@@ -119,3 +119,12 @@ The rebuilt offline demo and its 1440 × 900 dashboard capture were both
 byte-identical to the pre-change baseline. The older dashboard reference
 shows the same totals with earlier navigation and typography. Revision mode
 appears in the publishing API. The static sample has no new controls.
+
+## Reviewed analysis revision (#461)
+
+The rebuilt offline demo matched the pre-change captures byte for byte
+on the 1440 × 900 dashboard, both editor viewports and Home Q. Chromium
+recorded no page errors or external requests. At tolerance 16 the pixel
+differences against the existing references were unchanged in this run
+at 41.22% for the classic editor, 33.97% for the new-look editor and
+45.30% for Q. The publish precondition is exercised by the hosted tests.

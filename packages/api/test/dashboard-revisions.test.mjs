@@ -35,7 +35,7 @@ async function fixture(t) {
     good(await request('/api/v1/analyses', post({ analysisId: 'review', name: 'Orders',
       definition: { ...definition, calculatedFields }, datasetBindings: { data: { kind: 'prepared-dataset', id } } })), 201);
   };
-  const publish = async (body, headers) => good(await request(publishPath, post(body, headers)), 201);
+  const publish = async (body, headers) => good(await request(publishPath, post(body, { ...match(1), ...headers })), 201);
   const query = (id, version = 1, headers, reader = token) => request(`${dashboards}/${id}/versions/${version}/visuals/total/query`, { ...post({}, headers), token: reader });
   const total = async (...args) => good(await query(...args)).rows[0].amount;
   // Simulate a pre-upgrade record or damaged history below the metadata write validator.
@@ -59,9 +59,9 @@ test('#460 publication records only reviewed definitions, exposes the mode on ev
   const key = { 'Idempotency-Key': 'review' }, first = await f.publish({}, key), id = first.DashboardId;
   assert.equal(first.RevisionMode, 'pinned');
   assert.deepEqual(await f.publish({}, key), first);
-  denied(await f.request(publishPath, post({ revisionMode: 'latest' }, key)), 'IDEMPOTENCY_CONFLICT');
+  denied(await f.request(publishPath, post({ revisionMode: 'latest' }, { ...match(1), ...key })), 'IDEMPOTENCY_CONFLICT');
   for (const body of [{ revisionMode: 'legacy-unpinned' }, { revisionMode: null }, { revisions: { mode: 'latest' } }]) {
-    denied(await f.request(publishPath, post(body)), 'DASHBOARD_INVALID_INPUT', 422);
+    denied(await f.request(publishPath, post(body, match(1))), 'DASHBOARD_INVALID_INPUT', 422);
   }
   const v = (await f.stored('dashboard', id)).published.versions[0];
   assert.deepEqual(v.revisions, { mode: 'pinned', recipes: [{ id: 'orders', version: 1, pipeline: pipeline(f.source) }], metrics: [] });

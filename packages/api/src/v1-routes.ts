@@ -105,7 +105,7 @@ export class V1Routes {
     this.templates = new PrepTemplateRoutes({ paging: r => this.paging(r), ifMatch: r => this.ifMatch(r) });
     this.metrics = new MetricRoutes({ paging: r => this.paging(r), ifMatch: r => this.ifMatch(r) });
     this.assets = new AssetRoutes({ paging: r => this.paging(r), ifMatch: r => this.ifMatch(r) }, options.analytics ?? disabledAnalytics);
-    this.dashboards = new DashboardRoutes({ paging: r => this.paging(r) }, env, options.analytics ?? disabledAnalytics);
+    this.dashboards = new DashboardRoutes({ paging: r => this.paging(r), ifMatch: r => this.ifMatch(r) }, env, options.analytics ?? disabledAnalytics);
     // Lambda invocations start no timers (SR1): their store prunes on access.
     this.retries = new RetryStore({ env, periodicPrune: !options.invocation });
     this.analyses = new AnalysisRoutes({ paging: r => this.paging(r), ifMatch: r => this.ifMatch(r) }, this.retries, options.analytics ?? disabledAnalytics);

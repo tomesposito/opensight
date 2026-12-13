@@ -4,6 +4,8 @@ import { authFixture } from './hosted-helpers.mjs';
 import { serving } from './v1-helpers.mjs';
 import { upload } from './source-helpers.mjs';
 import { TenantMetadata } from '../dist/metadata.js';
+import { HostedDashboards } from '../dist/hosted-dashboards.js';
+import { LocalDashboards } from '../dist/local-dashboards.js';
 import { createApiServer } from '../dist/index.js';
 import { request as httpRequest } from 'node:http';
 import { mkdtemp, rm, cp, readFile, writeFile } from 'node:fs/promises';
@@ -45,8 +47,82 @@ async function local(t, options = {}) {
   return { root, directory, request, restart: async () => { await close(); await start(); } };
 }
 async function publish(f, source = 'analysis', dashboardId, headers) {
-  return f.request(`${analyses}/${source}/publish`, { method: 'POST', body: dashboardId ? { dashboardId } : {}, headers });
+  return f.request(`${analyses}/${source}/publish`, { method: 'POST', body: dashboardId ? { dashboardId } : {}, headers: { ...at(1), ...headers } });
 }
+
+test('#461 publish selects the reviewed analysis revision and binds it to the retry key', async t => {
+  const f = await hosted(t), path = `${analyses}/analysis`;
+  const { analysisId, ...draft } = input();
+  const created = good(await f.request(analyses, { method: 'POST', body: { analysisId, ...draft, name: 'Reviewed' } }), 201);
+  const save = (name, etag) => f.request(path, { method: 'PUT', body: { ...draft, name }, headers: { 'If-Match': etag } });
+  const edited = good(await save('Later edit', created.headers.etag));
+  const send = headers => f.request(`${path}/publish`, { method: 'POST', body: {}, headers: { 'Idempotency-Key': 'review', ...headers } });
+  error(await send(), 428, 'V1_IF_MATCH_REQUIRED');
+  error(await send({ 'If-Match': '1' }), 400, 'V1_IF_MATCH_INVALID');
+  const stale = await send(at(1));
+  error(stale, 409, 'ANALYSIS_REVISION_CONFLICT');
+  assert.match(stale.body.message, /review the current revision/i);
+  assert.deepEqual(good(await f.request(dashboards)).body.items, []);
+
+  const reviewed = { 'If-Match': edited.headers.etag };
+  const published = good(await send(reviewed), 201);
+  assert.equal(published.body.Version, 1);
+  const dashboard = `${dashboards}/${published.body.DashboardId}`;
+  assert.equal(good(await f.request(`${dashboard}/versions/1`)).body.Name, 'Later edit');
+  good(await save('Another change', edited.headers.etag));
+  const retry = good(await send(reviewed), 201);
+  assert.equal(retry.headers['idempotent-replayed'], 'true');
+  assert.deepEqual(retry.body, published.body);
+  error(await send(at(3)), 409, 'IDEMPOTENCY_CONFLICT');
+  error(await send(), 428, 'V1_IF_MATCH_REQUIRED');
+  error(await send({ 'If-Match': '*' }), 400, 'V1_IF_MATCH_INVALID');
+  error(await publish(f, analysisId, published.body.DashboardId, at(2)), 409, 'ANALYSIS_REVISION_CONFLICT');
+  assert.equal(good(await f.request(`${dashboard}/versions`)).body.items.length, 1);
+  assert.equal(good(await f.request(dashboards)).body.items.length, 1);
+});
+
+async function authenticatedLocal(t) {
+  const f = await local(t, directory => ({ security: securityOptions(directory) }));
+  return { request: (path, opts = {}) => f.request(path, { ...opts, headers: { ...opts.headers, Authorization: 'Bearer author' } }) };
+}
+
+for (const [plane, fixture, backend] of [
+  ['hosted', hosted, HostedDashboards],
+  ['local', local, LocalDashboards],
+  ['authenticated local', authenticatedLocal, LocalDashboards],
+]) test(`#461 ${plane} rejects publication when a save lands between read and commit`, async t => {
+  const f = await fixture(t), { analysisId, ...draft } = input();
+  good(await f.request(analyses, { method: 'POST', body: { analysisId, ...draft, name: 'Reviewed' } }), 201);
+  // Interleave a real PUT after route validation, then run the original storage transaction.
+  const change = backend.prototype.change;
+  const interleave = t.mock.method(backend.prototype, 'change', async function (id, publication, ...args) {
+    assert.equal(publication.source.name, 'Reviewed');
+    assert.equal(publication.expectedSourceVersion, 1);
+    const saved = good(await f.request(`${analyses}/${analysisId}`, { method: 'PUT', headers: at(1), body: { ...draft, name: 'Later edit' } }));
+    assert.equal(saved.headers.etag, '"2"');
+    return change.call(this, id, publication, ...args);
+  }, { times: 1 });
+  const key = { 'Idempotency-Key': 'race' };
+  error(await publish(f, analysisId, undefined, key), 409, 'ANALYSIS_REVISION_CONFLICT');
+  assert.equal(interleave.mock.callCount(), 1);
+  assert.deepEqual(good(await f.request(dashboards)).body.items, []);
+  const retry = good(await publish(f, analysisId, undefined, { ...key, ...at(2) }), 201);
+  assert.equal(retry.headers['idempotent-replayed'], undefined);
+  assert.equal(good(await f.request(`${dashboards}/${retry.body.DashboardId}`)).body.Name, 'Later edit');
+});
+
+test('#461 a save during local validation returns the source conflict before the general metadata check', async t => {
+  const f = await authenticatedLocal(t), { analysisId, ...draft } = input();
+  good(await f.request(analyses, { method: 'POST', body: { analysisId, ...draft } }), 201);
+  const count = LocalDashboards.prototype.workspaceDashboardCount;
+  t.mock.method(LocalDashboards.prototype, 'workspaceDashboardCount', async function () {
+    good(await f.request(`${analyses}/${analysisId}`, { method: 'PUT', body: { ...draft, name: 'Later edit' }, headers: at(1) }));
+    return count.call(this);
+  });
+  error(await publish(f), 409, 'ANALYSIS_REVISION_CONFLICT');
+  assert.deepEqual(good(await f.request(dashboards)).body.items, []);
+});
+
 for (const [plane, fixture] of [['hosted', hosted], ['local', local]]) test(`v1 dashboards ${plane}: durable publish, append, immutable old versions, deletes and severed source links`, async t => {
   const f = await fixture(t);
   const original = input(); good(await f.request(analyses, { method: 'POST', body: original }), 201);
@@ -54,7 +130,7 @@ for (const [plane, fixture] of [['hosted', hosted], ['local', local]]) test(`v1 
   const v1 = good(await f.request(`${dashboards}/${id}/versions/1`));
   const { analysisId, ...replacement } = original;
   good(await f.request(`${analyses}/analysis`, { method: 'PUT', body: { ...replacement, name: 'Second name' }, headers: at(1) }));
-  const second = good(await publish(f, 'analysis', id), 201); assert.equal(second.body.Version, 2);
+  const second = good(await publish(f, 'analysis', id, at(2)), 201); assert.equal(second.body.Version, 2);
   assert.equal(JSON.stringify((await f.request(`${dashboards}/${id}/versions/1`)).body), JSON.stringify(v1.body));
   assert.equal((await f.request(`${dashboards}/${id}`)).body.Name, 'Second name');
   if (f.restart) { await f.restart(); assert.equal(JSON.stringify((await f.request(`${dashboards}/${id}/versions/1`)).body), JSON.stringify(v1.body)); }
@@ -242,7 +318,7 @@ test('v1 dashboards: synchronous CSV/PDF artifacts use frozen definitions and li
   good(await f.request(analyses, { method: 'POST', body: input('analysis', true) }), 201);
   const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}/exports`;
   const { analysisId, ...replacement } = input('analysis', true); replacement.definition.calculatedFields = [{ dataSetIdentifier: 'sales', name: 'double', expression: '{amount} * 2' }]; replacement.definition.sheets[0].visuals = [visual('double')];
-  good(await f.request(`${analyses}/analysis`, { method: 'PUT', body: replacement, headers: at(1) })); good(await publish(f, 'analysis', id), 201);
+  good(await f.request(`${analyses}/analysis`, { method: 'PUT', body: replacement, headers: at(1) })); good(await publish(f, 'analysis', id, at(2)), 201);
   const before = await f.metadata.get(await f.context(), { kind: 'dashboard', id });
   const first = good(await f.request(path, { method: 'POST', body: { version: 1, format: 'csv' }, headers: { 'Idempotency-Key': 'csv' } }));
   assert.match(first.headers['content-type'], /text\/csv/); assert.match(first.body, /60/); assert.equal(first.headers.etag, '"1"');
@@ -283,9 +359,9 @@ test('v1 dashboards: source co-owner and folder checks, access-filtered lists, r
   error(await publish({ request: call }), 404, 'RESOURCE_NOT_FOUND');
   source = await f.metadata.get(await f.context(), { kind: 'analysis', id: 'analysis' });
   await put(f, 'analysis', 'analysis', { ...source.body, grants: [grant('co-owner')] }); await f.renew(); token = (await member.login()).token;
-  const options = { 'Idempotency-Key': 'author-publish' };
+  const options = { ...at(3), 'Idempotency-Key': 'author-publish' };
   const id = good(await publish({ request: call }, 'analysis', undefined, options), 201).body.DashboardId;
-  good(await publish(f), 201); // A private second dashboard is not visible to the author.
+  good(await publish(f, 'analysis', undefined, at(3)), 201); // A private second dashboard is not visible to the author.
   const list = good(await call(dashboards, { headers: { Limit: '1' } })).body; assert.equal(list.items.length, 1); assert.equal(list.items[0].id, id); assert.equal(list.nextCursor, null);
   const asset = await f.metadata.get(await f.context(), { kind: 'dashboard', id });
   await put(f, 'folder', 'private', { name: 'Private', grants: [] });
@@ -322,7 +398,7 @@ test('v1 dashboards local authenticated: grants and frozen versions survive rest
   good(await request(analyses, { method: 'POST', body: input() }), 201);
   const id = good(await publish({ request }), 201).body.DashboardId;
   const { analysisId, ...replacement } = input(); replacement.name = 'Second';
-  good(await request(`${analyses}/analysis`, { method: 'PUT', body: replacement, headers: at(1) })); good(await publish({ request }, 'analysis', id), 201);
+  good(await request(`${analyses}/analysis`, { method: 'PUT', body: replacement, headers: at(1) })); good(await publish({ request }, 'analysis', id, at(2)), 201);
   const url = `/dashboards/${id}/embed-url`, body = { parentOrigin: 'https://app.example.test' };
   const signed = good(await request(url, { method: 'POST', body: { ...body, version: 1 } })).body.url;
   const latest = good(await request(url, { method: 'POST', body })).body.url;

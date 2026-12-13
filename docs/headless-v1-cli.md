@@ -59,7 +59,7 @@ opensight dataset list --limit 20
 opensight dataset describe sales --format table
 opensight asset search --query Sales --kinds '["analyses","datasets"]'
 opensight dataset query sales --query '{"dimensions":[],"measures":[{"fieldId":"total","columnName":"amount","aggregation":"SUM"}],"filters":[]}'
-opensight dashboard publish analysis-1 --dashboardId report-1
+opensight dashboard publish analysis-1 --ifMatch '"3"' --dashboardId report-1
 opensight dashboard create-export dashboard-1 --body '{"format":"csv"}'
 ```
 
