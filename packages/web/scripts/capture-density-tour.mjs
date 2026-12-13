@@ -162,7 +162,7 @@ try {
     await summary.press('Space');
     assert.equal(await disclosure.evaluate(node => node.open), false);
   }
-  assert.match(await page.locator('.fixture-notice').innerText(), /fixed sample results.*region = East.*No live queries run/s);
+  assert.match(await page.locator('.fixture-notice').innerText(), /synthetic sales rows from all regions.*No live queries run/s);
   assert.match(await page.locator('.dataset-metadata').innerText(), /sample rows.*offline demo.*needs hosted API/s);
   assert.match(await page.locator('.app-footer').innerText(), /visual fidelity not measured/i);
   for (const width of [1920, 1440, 1400, 1399, 1366, 1280, 1101, 1100, 760, 390]) {

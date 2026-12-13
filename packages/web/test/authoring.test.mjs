@@ -202,7 +202,7 @@ for (const { kind } of VISUAL_TYPES.filter(t => ['bar', 'line', 'pie', 'kpi', 't
     assert.ok(compiled.table.rows.length);
     if (kind === 'table' || kind === 'pivot') {
       assert.deepEqual(compiled.table.columns, ['region', 'revenue']);
-      assert.deepEqual(compiled.table.rows, [['East', 500]]);
+      assert.deepEqual(compiled.table.rows, [['East', 500], ['West', 400]]);
       assert.equal(compiled.option.series, undefined);
     } else {
       const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 600, height: 320 });
@@ -211,15 +211,15 @@ for (const { kind } of VISUAL_TYPES.filter(t => ['bar', 'line', 'pie', 'kpi', 't
         const svg = chart.renderToSVGString();
         assert.match(svg, /<svg[^>]+width="600"/);
         assert.doesNotMatch(svg, /NaN|Infinity/);
-        if (kind === 'kpi') assert.match(svg, />500<\/text>/);
+        if (kind === 'kpi') assert.match(svg, />900<\/text>/);
       } finally { chart.dispose(); }
     }
     if (kind === 'line') {
       assert.deepEqual(compiled.option.xAxis.data, ['2025-01', '2025-03', '2025-04']);
-      assert.deepEqual(compiled.option.series[0].data, [400, 0, 100]);
+      assert.deepEqual(compiled.option.series[0].data, [600, 50, 250]);
     }
-    if (kind === 'bar') assert.deepEqual(compiled.option.series[0].data, [500]);
-    if (kind === 'pie') assert.deepEqual(compiled.option.series[0].data, [{ name: 'Hardware', value: 200 }, { name: 'Software', value: 300 }]);
+    if (kind === 'bar') assert.deepEqual(compiled.option.series[0].data, [500, 400]);
+    if (kind === 'pie') assert.deepEqual(compiled.option.series[0].data, [{ name: 'Hardware', value: 550 }, { name: 'Software', value: 350 }]);
   });
 }
 
@@ -227,23 +227,28 @@ test('authored donut compiles its serialized arc without changing sample slices'
   const draft = edit(add('pie'), { type: 'donut', donut: true });
   const compiled = compileVisual(buildAuthorPreview(visual(draft)));
   assert.deepEqual(compiled.option.series[0].radius, ['42%', '70%']);
-  assert.deepEqual(compiled.option.series[0].data.map(s => s.value), [200, 300]);
+  assert.deepEqual(compiled.option.series[0].data.map(s => s.value), [550, 350]);
 });
 
-test('preview uses only the explicit reviewed revenue grains for every chart kind', () => {
+test('author previews evaluate revenue by region, category and month across all sales rows', () => {
+  const expected = {
+    region: [['East', 500], ['West', 400]],
+    category: [['Hardware', 550], ['Software', 350]],
+    order_date: [['2025-01', 600], ['2025-03', 50], ['2025-04', 250]],
+  };
   for (const kind of ['bar', 'line', 'pie', 'table']) {
-    for (const dimension of ['region', 'category', 'order_date']) {
+    for (const [dimension, rows] of Object.entries(expected)) {
       const authored = visual(edit(add(kind), assign(dimension)));
       const preview = buildAuthorPreview(authored);
       const compiled = compileVisual(preview);
       assert.equal(compiled.state, 'ready', `${kind}/${dimension}`);
       assert.deepEqual(preview.bindings, dimension === 'order_date' ? { order_date: 'month' } : {});
-      assert.equal(compiled.table.rows.reduce((sum, row) => sum + row[1], 0), 500);
+      assert.deepEqual(compiled.table.rows, rows, `${kind}/${dimension}`);
     }
   }
 });
 
-test('profit, order IDs and multiple values never reuse unrelated or partial oracle results', () => {
+test('manual previews stay unavailable for profit, order IDs and multiple values', () => {
   for (const { kind } of VISUAL_TYPES.filter(t => ['bar', 'line', 'pie', 'kpi', 'table', 'pivot'].includes(t.kind))) {
     const profit = visual(edit(add(kind), unassign('revenue'), assign('profit')));
     const preview = buildAuthorPreview(profit);

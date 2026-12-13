@@ -152,7 +152,8 @@ test('live canvas initially shows loading without fixture data; offline Author r
   assert.doesNotMatch(live, /region = East/);
   const offline = renderToStaticMarkup(createElement(Author));
   assert.match(offline, /Offline demo/);
-  assert.match(offline, /region = East/);
+  assert.match(offline, /synthetic sales rows from all regions/);
+  assert.doesNotMatch(offline, /region = East/);
   assert.match(offline, /No live queries run/);
 });
 

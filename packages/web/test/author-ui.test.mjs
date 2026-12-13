@@ -74,7 +74,7 @@ test('Data hints name the actual dimension well, including specialized visual ty
 
 test('shared VisualCard shows ready, unavailable, empty and compiler error states', () => {
   const preview = buildAuthorPreview(activeSheet(add()).visuals[0]);
-  assert.match(renderCard(preview), /View data · 1 row/);
+  assert.match(renderCard(preview), /View data · 2 rows/);
   assert.match(renderCard({ ...preview, rows: null }), /Needs data/);
   assert.match(renderCard({ ...preview, rows: [] }), /No results/);
   const incomplete = authorReducer(add(), { type: 'unassign', field: 'revenue' });
@@ -88,6 +88,7 @@ test('shared table preview renders the validated cells as semantic HTML', () => 
   const html = renderCard(buildAuthorPreview(activeSheet(add('table')).visuals[0]));
   assert.match(html, /<th scope="col">region<\/th>/);
   assert.match(html, /<td>East<\/td><td>500<\/td>/);
+  assert.match(html, /<td>West<\/td><td>400<\/td>/);
   assert.doesNotMatch(html, /role="img"/);
 });
 
@@ -95,11 +96,12 @@ test('Author discloses fixture boundaries and recovers when browser storage is u
   const html = renderToStaticMarkup(createElement(Author));
   assert.match(html, /Browser storage is unavailable outside a browser/);
   assert.match(html, /Export JSON to keep your work/);
-  assert.match(html, /region = East/);
+  assert.match(html, /synthetic sales rows from all regions/);
+  assert.doesNotMatch(html, /region = East|fixed East preview filter/);
   assert.match(html, /No live queries run/);
   assert.doesNotMatch(html, /disabled="" aria-describedby="export-help">Export JSON/);
   assert.match(html, /aria-describedby="export-help">Export JSON/);
-  assert.match(html, /sample rows and the fixed East preview filter are not included/);
+  assert.match(html, /sheet layouts without sample rows/);
 });
 
 

@@ -165,8 +165,9 @@ screens. Local well pickers avoid scrolling back to the panel on mobile. All
 controls work with clicks or a keyboard; no drag-and-drop is required.
 
 `src/authoring.ts` holds the pure immutable reducer and serialization;
-`src/author-preview.ts` builds visual definitions and binds reviewed offline
-fixture results; `src/author-query.ts` builds live requests. Explorer and
+`src/author-preview.ts` builds visual definitions and attaches offline results
+from `src/fixture-query.ts`. Both live and offline previews build requests
+with `src/author-query.ts`. Explorer and
 Author share `src/VisualCard.tsx`, including the existing `compileVisual` call,
 SVG charts, semantic HTML tables, View data, ready / Data unavailable / No
 results / error states. Removing a required field shows the compiler error
@@ -190,21 +191,24 @@ removing cards or leaving Author aborts requests; late responses cannot restore
 old rows. Title/selection edits do not query again. Result columns and cell types
 are validated before rendering; MONTH binds explicitly to `month`.
 
-The **single-file demo** uses `VITE_OPENSIGHT_OFFLINE_DEMO=true`, set explicitly
-by `build:demo`, and keeps Author's pinned precomputed oracles. Its visible
-notice says **Offline demo**, discloses **region = East** and UTC month grouping,
-and says no live queries run. No client-side aggregation or CSV loading occurs.
-Fixtures mode remains offline in both builds.
+The **single-file demo** uses `VITE_OPENSIGHT_OFFLINE_DEMO=true`, set by
+`build:demo`. Author evaluates the governed query locally over all eight
+synthetic sales rows. Basic manual previews support unfiltered revenue by
+region, category or date, plus overall revenue. Dates default to UTC months.
+Profit-only, order ID and multi-measure selections remain unavailable in
+these previews. Extra tooltip measures aggregate within the existing groups
+and cannot enable an unavailable preview. The sample dashboard and definition
+explorer keep their separate precomputed results.
 
-In that offline demo, only revenue by region, category or month, and overall revenue for KPI, have
-reviewed results. Those grains may be presented in any compatible visual type.
-`order_date` binds explicitly to the oracle's `month` column. Profit, order IDs
-and multiple-measure configurations have no matching oracle: every value in
-that preview is unavailable, rather than showing a partial or unrelated total.
-The explorer's discounted-revenue calculation is not offered as profit. Fixture
-generation still checks the complete dependency/security pins before either
-mode can use these results. This author-only mapping never relaxes API mode's
-whole-definition matching rule.
+### Offline preview check (#463)
+
+In the rebuilt static demo, adding and then removing average profit from the
+regional bar tooltip kept East at 500 and West at 400 throughout. Both regions
+appeared in the filter editor. The previous plain preview showed only East.
+The browser recorded no page errors or HTTP requests. Against the same
+reference screenshots at pixel tolerance 16, the classic editor difference
+went from 41.22% to 41.16% and the new-look editor from 33.97% to 33.88%.
+The Q view stayed at 45.30%. No new layout gap was observed.
 
 ### Drafts and Export JSON
 
@@ -230,9 +234,8 @@ is imported into the browser.
 
 The download contains visual definitions only, referencing `sales_data`. It has
 no result rows, aliases, draft metadata, dataset declarations, filter context,
-sheet wrapper or ZIP archive. In particular, the fixed East preview filter is
-**not** exported: these are visual definitions, not a reproduction of the sample
-analysis's query context. A consumer supplies its own dataset context and
+sheet wrapper or ZIP archive. Author adds no implicit region filter.
+A consumer supplies its own dataset context and
 authorized preaggregated results. General bundle import/reimport is not claimed.
 
 Drag-drop, filters, parameters, calculated fields, themes, grid layout,
@@ -246,8 +249,8 @@ npm run build:demo --workspace @opensight/web
 
 This rebuilds fixtures, runs strict TypeScript and emits
 `packages/web/dist/opensight-demo.html` with inline JavaScript and CSS. Open it
-directly for offline fixtures and Author with fixed fixture rows, including charts and JSON downloads;
-there are no external asset requests. File-URL localStorage behavior depends on
+directly for offline fixtures, local Author previews and JSON downloads.
+There are no external asset requests. File-URL localStorage behavior depends on
 the browser; use the dev/preview server for a stable origin. API mode still needs
 the separately served API and proxy described above. The normal split Vite
 build remains available with `npm run build`. Generated demo/build files are
@@ -524,8 +527,8 @@ Click a well or its picker to choose where a field goes; click a pill's × to
 remove it. Tables accept multiple group fields; pivots have independent row and
 column wells. The title, legend, labels, bar orientation/stacking, donut and
 applicable totals options are controlled in Properties. Category filters use
-checkboxes and removable pills. Live distinct values use a grouped COUNT query;
-fixture values come only from pinned oracle results.
+checkboxes and removable pills. Live and offline filter choices use the same
+grouped COUNT query. Only the distinct category values are displayed.
 
 The middle panel contains a 12-column `react-grid-layout` canvas. Drag the handle
 or resize a lower corner; the entire resulting sheet layout is persisted,
@@ -576,10 +579,8 @@ single `value` contract. Values within a filter are ORed using bound SQL IN
 parameters; separate filters are ANDed before aggregation. An empty selection
 means FALSE. DuckDB and Postgres share this behavior. Neither filters nor
 calculations can select data sources or supply SQL. The API still uses the
-explicit local sales binding. API failures never fall back to fixture data;
-offline previews retain exactly the original four reviewed revenue grains.
-Unsupported filtered, calculated or multi-dimension fixture previews report
-Data unavailable rather than fabricate results.
+explicit local sales binding. API failures never fall back to fixture data.
+Unsupported manual previews show **Needs data**.
 
 New runtime dependency: `react-grid-layout` 2.2.4, verified MIT before addition.
 Its added dependencies (`clsx`, `fast-equals`, `prop-types`, `react-draggable`,

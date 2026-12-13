@@ -173,10 +173,14 @@ test('filter checkboxes, select-none and removable pills apply static filters to
   const ui = await mount(t, authorReducer(emptyDraft(), { type: 'add', kind: 'bar' }));
   await ui.click('Interaction');
   const group = ui.find('div', p => p['aria-label'] === 'region values');
-  await ui.change(group.findByType('input'), false);
+  const labels = group.findAllByType('label');
+  assert.deepEqual(labels.map(label => label.children.at(-1)), ['East', 'West']);
+  await ui.change(labels[0].findByType('input'), false);
+  assert.deepEqual(buildAuthorQuery(selected(ui.state())).filters, [{ columnName: 'region', values: ['West'] }]);
+  await ui.click('Select none');
   assert.deepEqual(buildAuthorQuery(selected(ui.state())).filters, [{ columnName: 'region', values: [] }]);
   await ui.click('Select all');
-  assert.deepEqual(buildAuthorQuery(selected(ui.state())).filters, [{ columnName: 'region', values: ['East'] }]);
+  assert.deepEqual(buildAuthorQuery(selected(ui.state())).filters, [{ columnName: 'region', values: ['East', 'West'] }]);
   await ui.click('Remove region filter');
   assert.deepEqual(buildAuthorQuery(selected(ui.state())).filters, []);
 });
