@@ -176,11 +176,14 @@ paths:
       - dashboards
       operationId: publish_analysis
       summary: Publish analysis
-      description: Requires build capability and co-owner source access. Drafts publish with their validation
-        diagnostics attached to the version (D-49); only unvalidatable definitions fail. Omit dashboardId
-        to mint a dashboard; supplying it appends only to the same active source link. Hard validation
-        failures return Errors and publish nothing.
+      description: Requires build capability and co-owner source access. Send the reviewed analysis
+        ETag in If-Match. If the analysis changes before publication, the server returns 409
+        ANALYSIS_REVISION_CONFLICT and publishes nothing. Retry a successful request with the same
+        Idempotency-Key, If-Match and body to receive the original result. Drafts publish with their
+        validation diagnostics attached (D-49). Hard validation failures return Errors and publish
+        nothing. Omit dashboardId to create a dashboard or supply it to append to the same active source link.
       parameters:
+      - $ref: '#/components/parameters/IfMatch'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
@@ -215,6 +218,8 @@ paths:
         '413':
           $ref: '#/components/responses/AnalysisError'
         '422':
+          $ref: '#/components/responses/AnalysisError'
+        '428':
           $ref: '#/components/responses/AnalysisError'
         '429':
           $ref: '#/components/responses/RateLimited'
@@ -3768,8 +3773,9 @@ components:
     AnalysisError:
       description: >-
         Named error. Missing If-Match is 428 V1_IF_MATCH_REQUIRED; malformed
-        If-Match is 400 V1_IF_MATCH_INVALID; stale version is 409
-        METADATA_CONFLICT. Validation errors include a field path. Every
+        If-Match is 400 V1_IF_MATCH_INVALID. A stale analysis version returns
+        409 ANALYSIS_REVISION_CONFLICT on publish and 409 METADATA_CONFLICT
+        on edit. Validation errors include a field path. Every
         update/delete requires the quoted current whole-analysis version.
         Creates require build capability and grant creator co-owner; edits
         require build plus co-owner through asset and folder grants. Definition
