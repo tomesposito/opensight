@@ -18,13 +18,22 @@ test('reports and dashboard exports forward resolved metrics for grouped totals 
   } } } }] }] };
   const result = { rows: [{ period: 'A', value: 10 }, { period: 'B', value: 30 }], bindings: { period: 'period', value: 'value' },
     metrics: [{ ...metric, expression: 'sum({amount})' }], plan: { dimensions: [{ fieldId: 'period', outputName: 'period' }], measures: [{ fieldId: 'value', outputName: 'value' }] } };
-  const snapshots = new DashboardSnapshots({ get: () => ({ Definition: definition }) }, { executeVisual: async () => result });
+  const snapshots = new DashboardSnapshots({ get: () => ({ Definition: definition }), dashboards: () => [] }, { executeVisual: async () => result });
   assert.equal((await snapshots.capture('dashboard')).visuals[0].option.graphic[0].style.text, '40');
   const backend = { query: async () => result }, record = { id: 'dashboard', versions: [{ version: 1, name: 'Test', wireDefinition: definition }] };
   assert.match((await dashboardExport(backend, record, 1, 'csv', {})).bytes.toString(), /sheet,total/);
   result.metrics = [{ ...metric, expression: 'sum({profit}) / sum({amount})' }];
   await assert.rejects(snapshots.capture('dashboard'), /NONADDITIVE_MEASURE_COMBINATION/);
   await assert.rejects(dashboardExport(backend, record, 1, 'csv', {}), /NONADDITIVE_MEASURE_COMBINATION/);
+});
+
+test('#460 local subscriptions cannot substitute fixture sales for a published prepared binding', async () => {
+  const version = { version: 1, datasetBindings: { sales: { kind: 'prepared-dataset', id: 'sales' } } };
+  const snapshots = new DashboardSnapshots({
+    get: () => ({ Definition: { Sheets: [] } }),
+    dashboards: () => [{ id: 'dashboard', latest: 1, versions: [version] }],
+  }, { executeVisual: () => assert.fail('must reject before sales execution') });
+  await assert.rejects(snapshots.capture('dashboard'), /JOB_DATASET_UNSUPPORTED/);
 });
 
 test('metric definition dedupes targeted lookups per full dataset key and preserves each binding result', async () => {

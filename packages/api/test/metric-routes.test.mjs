@@ -228,6 +228,11 @@ test('metrics: explicitly floating dashboard follows latest publication; drafts 
   assert.equal(good(await f.request(`${old}/versions/1/visuals/kpi/query`, { method: 'POST', body: {} })).rows[0].value, 900 / 7);
   assert.equal(good(await f.request(`${old}/question`, { method: 'POST', body: { query } })).rows[0].value, 900 / 7);
   assert.equal(good(await f.request(old)).Metrics[0].version, 2);
+  const subscription = '/api/users/reader/subscriptions/review';
+  good(await f.request(subscription, { method: 'PUT', body: { dashboardId: pinned.DashboardId, recipients: ['reader@example.test'],
+    enabled: false, schedule: { kind: 'interval', minutes: 60, timeZone: 'UTC' } } }));
+  assert.equal(good(await f.request(`${subscription}/runs`, { method: 'POST' })).state, 'sent');
+  assert.match(f.mail.messages[0].html, />128\.57/);
   assert.equal(good(await f.request(path, { method: 'POST', body: {} })).rows[0].value, 1800);
   assert.equal(good(await f.request(`/api/v1/dashboards/${published.DashboardId}/question`, { method: 'POST', body: { query } })).rows[0].value, 1800);
   assert.equal(good(await f.request(`/api/v1/dashboards/${published.DashboardId}`)).Metrics[0].name, 'Renamed revenue');

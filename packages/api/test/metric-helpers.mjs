@@ -4,7 +4,7 @@ import { request as httpRequest } from 'node:http';
 import { mkdtemp, cp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createApiServer } from '../dist/index.js';
+import { createApiServer, StubMailTransport } from '../dist/index.js';
 import { authFixture } from './hosted-helpers.mjs';
 import { serving } from './v1-helpers.mjs';
 import { TenantMetadata } from '../dist/metadata.js';
@@ -14,6 +14,7 @@ const input = (id, name = id) => ({ analysisId: id, name, definition: { dataSetI
 function good(r, status = 200) { assert.equal(r.status, status, JSON.stringify(r.body)); return r; }
 function error(r, status, code) { assert.equal(r.status, status, JSON.stringify(r.body)); assert.equal(r.body.errorCode, code); }
 export async function metricLocal(t, authenticated = true) {
+  const mail = new StubMailTransport();
   const directory = await mkdtemp(join(tmpdir(), 'opensight-assets-')), root = join(directory, 'data'), securityPath = join(directory, 'security.json');
   await cp(resolve('../../fixtures/renderable-sales'), root, { recursive: true });
   const users = ['admin','author','peer','reader'].map(id => ({ id, namespaceId: 'default', name: id, role: id === 'admin' ? 'administrator' : id === 'reader' ? 'reader' : 'author' }));
@@ -24,7 +25,7 @@ export async function metricLocal(t, authenticated = true) {
   ] } };
   let server;
   const close = async () => { if (server?.listening) await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }); };
-  const start = async () => { server = await createApiServer({ dataRoot: root, prepStorePath: join(directory, 'prep.json'), ...(authenticated ? { security } : {}) }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); };
+  const start = async () => { server = await createApiServer({ dataRoot: root, mailTransport: mail, prepStorePath: join(directory, 'prep.json'), ...(authenticated ? { security } : {}) }); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); };
   await start(); t.after(async () => { await close(); await rm(directory, { recursive: true, force: true }); });
   const request = (path, { method = 'GET', body, headers = {}, user = 'author' } = {}) => new Promise((resolve, reject) => {
     const bytes = body === undefined ? undefined : JSON.stringify(body);
@@ -32,7 +33,7 @@ export async function metricLocal(t, authenticated = true) {
       const chunks = []; res.on('data', b => chunks.push(b)); res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: JSON.parse(Buffer.concat(chunks).toString()) }));
     }); req.on('error', reject); req.end(bytes);
   });
-  return { request, restart: async () => { await close(); await start(); }, state: async () => JSON.parse(await readFile(securityPath, 'utf8')) };
+  return { request, mail, restart: async () => { await close(); await start(); }, state: async () => JSON.parse(await readFile(securityPath, 'utf8')) };
 }
 export async function metricHosted(t, env = {}) {
   const f = await authFixture(t), call = await serving(t, f, env), metadata = new TenantMetadata(f.db, f.db);

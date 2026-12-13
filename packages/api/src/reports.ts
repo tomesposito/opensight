@@ -5,6 +5,7 @@ import type { RefreshState } from './refresh.js';
 import { enabled, id, nextRun, record, validateSchedule, type Schedule } from './schedule.js';
 import { MailError, recipients, type MailTransport } from './mail.js';
 import { RequestError, type SalesQuery } from './query.js';
+import { dashboardVersion } from './dashboard-model.js';
 import type { DefinitionStore } from './store.js';
 import { isObject } from './mapping.js';
 
@@ -35,7 +36,15 @@ export class DashboardSnapshots implements SnapshotProvider {
   async capture(dashboardId: string): Promise<DashboardSnapshot> {
     const dashboard = this.definitions.get('dashboard', dashboardId);
     if (!dashboard) throw new RequestError(404, 'Dashboard not found');
-    const definition = dashboard.Definition;
+    const record = this.definitions.dashboards().find(d => d.id === dashboardId);
+    const version = record && dashboardVersion(record);
+    // The local subscription renderer has only the fixture sales binding.
+    // A prepared binding must never be interpreted as that fixture.
+    if (version && Object.values(version.datasetBindings).some(b => b.kind !== 'dataset' || b.id !== 'sales')) {
+      throw new RequestError(422, 'JOB_DATASET_UNSUPPORTED');
+    }
+    const pins = version?.revisions?.mode === 'pinned' ? version.revisions : undefined;
+    const definition = version?.wireDefinition ?? dashboard.Definition;
     if (!isObject(definition) || !Array.isArray(definition.Sheets) || !this.sales) throw new Error('Snapshot source is not resolved');
     const visuals: CompiledVisual[] = [];
     for (const [si, sheet] of definition.Sheets.entries()) {
@@ -44,7 +53,7 @@ export class DashboardSnapshots implements SnapshotProvider {
         if (!isObject(visual) || Object.keys(visual).length !== 1) throw new Error('Invalid snapshot visual');
         const body = Object.values(visual)[0];
         if (!isObject(body) || typeof body.VisualId !== 'string') throw new Error('Invalid snapshot visual');
-        const result = await this.sales.executeVisual(definition, body.VisualId);
+        const result = await this.sales.executeVisual(definition, body.VisualId, undefined, undefined, pins);
         visuals.push(compileVisual({ source: 'api', definition: visual, rows: result.rows, metrics: result.metrics, bindings: Object.fromEntries([...result.plan.dimensions, ...result.plan.measures].map(f => [f.fieldId, f.outputName])), path: `Definition.Sheets[${si}].Visuals[${vi}]` }));
       }
     }
