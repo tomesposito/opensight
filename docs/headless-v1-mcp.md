@@ -63,7 +63,13 @@ and generates `src/generated.ts`. Missing/duplicate/non-snake-case IDs,
 unsupported headers, external references and parameter collisions fail the
 build. No network access is used in generation or compilation.
 
-There are **60 tools**, one per implemented OpenAPI operation: 11 dataset/source/
+There are **60 tools**, one per implemented OpenAPI operation. The hosted
+(durable) route serves the full set (#462): folder, source and asset-catalog
+tools were previously filtered out of the hosted listing by the serverless
+route contract, leaving 43 of 60. A drift test in
+`packages/api/test/serverless-authoring.test.mjs` asserts the hosted
+`tools/list` equals the generated set, so the two cannot drift silently again.
+The 60 break down as: 11 dataset/source/
 query operations, 13 analysis operations, 12 dashboard operations, 17
 asset/folder/share additions and three governed metric reads (#327):
 `list_metrics`, `describe_metric`, and `list_metric_versions`, plus `ask_question`

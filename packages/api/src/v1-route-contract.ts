@@ -1,4 +1,4 @@
-/** The tested hosted-UI slice only; identifiers are literal and never URL-decoded. */
+/** The tested durable (serverless) v1 slice; identifiers are literal and never URL-decoded. */
 export function serverlessV1Methods(path: string): readonly string[] | undefined {
   const id = '[\\w-]';
   if (path === '/api/v1/workspace/action-history') return ['GET'];
