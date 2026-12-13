@@ -1,7 +1,7 @@
 import { MetricCatalog } from './metric-model.js';
 import { LocalAssets } from './local-assets.js';
 import { MetadataError } from './metadata-db.js';
-import { changeDashboard, changeDashboardGrants, describeDashboard, type DashboardBackend, type DashboardChange, type DashboardRecord, type DashboardVersion } from './dashboard-model.js';
+import { changeDashboard, changeDashboardGrants, checkPublishSource, describeDashboard, type DashboardBackend, type DashboardChange, type DashboardRecord, type DashboardVersion } from './dashboard-model.js';
 import type { AnalysisBackend } from './analysis-model.js';
 import type { DefinitionStore } from './store.js';
 import type { SalesQuery } from './query.js';
@@ -70,14 +70,14 @@ export class LocalDashboards implements DashboardBackend {
     const organization = this.organization;
     if (!this.durableSecurity) throw new MetadataError('DASHBOARD_DURABLE_STORE_REQUIRED', 503);
     const commit = () => organization.security.store.change(state => {
-      if (JSON.stringify(state) !== stamp) throw new MetadataError('METADATA_REVISED', 403);
       const prior = organization.asset(state, this.identity.namespaceId, 'dashboard', id);
       this.access(change.kind === 'publish' ? undefined : id, change.kind === 'share' ? 'admin' : change.kind === 'publish' ? 'read' : 'write', state);
       if (change.kind === 'publish') {
         const source = organization.asset(state, this.identity.namespaceId, 'analysis', change.source.id);
         if (!organization.definition(this.identity.namespaceId, 'analysis', change.source.id, state)) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
-        if ((source?.analysisVersion ?? 1) !== change.source.version) throw new MetadataError('METADATA_CONFLICT', 409);
+        checkPublishSource(change, source?.analysisVersion ?? 1);
       }
+      if (JSON.stringify(state) !== stamp) throw new MetadataError('METADATA_REVISED', 403);
       if (!prior?.dashboard && organization.definition(this.identity.namespaceId, 'dashboard', id, state)) throw new MetadataError('DASHBOARD_SOURCE_MISMATCH', 409);
       const next = changeDashboard(prior?.deleted ? undefined : prior?.dashboard, change, this.identity.userId);
       const asset: OrganizedAsset = prior ?? { id, kind: 'dashboard', namespaceId: this.identity.namespaceId, folderId: null, grants: [{ principal: { type: 'user', id: this.identity.userId }, role: 'co-owner' }] };

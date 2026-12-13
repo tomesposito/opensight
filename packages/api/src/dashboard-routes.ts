@@ -10,7 +10,7 @@ import { MetadataError } from './metadata-db.js';
 import { identifier } from './metadata-resources.js';
 import { method, send } from './automation-routes.js';
 import { readBody } from './query.js';
-import { dashboardVersion, describeDashboard, type DashboardBackend, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
+import { analysisRevisionConflict, dashboardVersion, describeDashboard, type DashboardBackend, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
 import { dashboardControls } from './dashboard-controls.js';
 import { collectColumnNames, FIELD_NAME_PII_MESSAGE, hasFieldNamePII } from './ai-guard.js';
 import { dashboardExport } from './dashboard-export.js';
@@ -21,6 +21,7 @@ import { claimedAppSession, type EmbedInteractionFeatures } from './embed-sessio
 interface Reply { status: number; body: unknown; version?: number; bytes?: Buffer; contentType?: string; filename?: string }
 interface Replay { fingerprint: string; reply: Omit<Reply, 'bytes'> & { bytes?: string }; id: string; sourceId?: string; removed?: boolean; access?: unknown; dataVersion?: number; dataStamp?: unknown }
 interface DashboardProtocol extends Pick<AnalysisProtocol, 'paging'> {
+  ifMatch?: AnalysisProtocol['ifMatch'];
   publishData?(request: IncomingMessage, response: ServerResponse, status: number, body: unknown, recheck: () => Promise<void>): Promise<void>;
 }
 function canonical(v: unknown): string {
@@ -111,6 +112,8 @@ export class DashboardRoutes {
       if (pathId && !principalId && (!versions || pinned)) this.analytics.track(backend.analyses.scope, { name: 'dashboard_viewed' });
       this.send(response, { status: 200, body, version: etag }); return;
     }
+    let expected: number | undefined;
+    if (publish) expected = this.protocol.ifMatch?.(request) ?? fail('V1_IF_MATCH_REQUIRED', 428);
     const raw: unknown = verb === 'DELETE' ? undefined : await readBody(request);
     if (verb === 'DELETE' && (request.headers['transfer-encoding'] || request.headers['content-length'] && request.headers['content-length'] !== '0')) fail('DASHBOARD_INVALID_INPUT');
     const body = verb === 'DELETE' ? {} : analysisObject(raw, '$');
@@ -121,7 +124,6 @@ export class DashboardRoutes {
     if (exports) { keys(body, ['version', 'format']); if (body.format !== 'csv' && body.format !== 'pdf') fail('DASHBOARD_EXPORT_FORMAT_INVALID'); }
     if (principalId) { keys(body, ['role']); if (verb === 'PUT' && body.role !== 'viewer' && body.role !== 'co-owner') fail('DASHBOARD_INVALID_INPUT'); }
     const id = pathId ?? (body.dashboardId === undefined ? randomUUID() : analysisId(body.dashboardId, '$.dashboardId'));
-    let expected: number | undefined;
     if (verb === 'DELETE' && !principalId) {
       const raw = request.headers['if-match'];
       if (typeof raw !== 'string' || !/^"[1-9]\d*"$/.test(raw) || !Number.isSafeInteger(Number(raw.slice(1, -1)))) fail('DASHBOARD_PRECONDITION_FAILED', 412);
@@ -173,6 +175,7 @@ export class DashboardRoutes {
       };
       if (publish) {
         const source = await backend.analyses.get(publish[1]!);
+        if (source.version !== expected) analysisRevisionConflict();
         let diagnostics: AnalysisDiagnostic[], revisions: DashboardRevisions;
         try {
           // D-49: drafts publish with their diagnostics attached; only unvalidatable definitions fail.
@@ -185,10 +188,19 @@ export class DashboardRoutes {
           throw e;
         }
         if (body.dashboardId !== undefined) record = await backend.get(id);
-        change = { kind: 'publish', dashboardId: id, create: body.dashboardId === undefined, source, revisions, publishedAt: new Date().toISOString(), cap: this.cap, errors: diagnostics };
+        change = { kind: 'publish', dashboardId: id, create: body.dashboardId === undefined, source, expectedSourceVersion: expected, revisions, publishedAt: new Date().toISOString(), cap: this.cap, errors: diagnostics };
         // Workspace-first is measured before this publish commits (#179).
         const workspaceDashboards = backend.workspaceDashboardCount ? await backend.workspaceDashboardCount() : (await backend.list()).length;
-        await backend.analyses.check(stamp);
+        try { await backend.analyses.check(stamp); }
+        catch (error) {
+          // Authenticated local storage includes the analysis itself in the admission stamp.
+          // Distinguish a concurrent save from unrelated permission or data changes.
+          if (error instanceof MetadataError && error.code === 'METADATA_REVISED') {
+            await backend.analyses.authorize(source.id, true);
+            if ((await backend.analyses.get(source.id)).version !== expected) analysisRevisionConflict();
+          }
+          throw error;
+        }
         const publishReply = (next: DashboardRecord) => {
           const v = dashboardVersion(next); reply = { status: 201, body: { DashboardId: id, Version: v.version, RevisionMode: revisionMode(v), PublishedAt: v.publishedAt, Errors: diagnostics }, version: v.version };
           return prepare();

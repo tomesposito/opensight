@@ -41,7 +41,7 @@ async function fixture(t, { managed = true, entitlement = {}, stub = false, anal
   await file('other', 'region,revenue,private\neast,4,hidden\nwest,6,hidden\n');
   await routes.prep.save(await login(), 'sales', { name: 'Sales', pipeline: { version: 1, input: 'orders', steps: [] }, expectedVersion: 0 });
   const wire = interactiveRequest(query, { dataSet: { DataSet: { Arn: 'urn:synthetic:sales' } }, dataSource: {}, localData: {} }).analysis.Definition;
-  const record = changeDashboard(undefined, { kind: 'publish', create: true, dashboardId: 'daily', publishedAt: '2026-11-05T00:00:00Z', errors: [], source: { id: 'analysis', name: 'Daily', definition: convertDefinition(wire), datasetBindings: { sales_data: { kind: 'prepared-dataset', id: 'sales' } }, version: 1 } }, 'admin');
+  const record = changeDashboard(undefined, { kind: 'publish', create: true, expectedSourceVersion: 1, dashboardId: 'daily', publishedAt: '2026-11-05T00:00:00Z', errors: [], source: { id: 'analysis', name: 'Daily', definition: convertDefinition(wire), datasetBindings: { sales_data: { kind: 'prepared-dataset', id: 'sales' } }, version: 1 } }, 'admin');
   await metadata.put(await login(), { kind: 'dashboard', id: 'daily' }, { definition: describeDashboard(record), published: record, datasets: [{ kind: 'prepared-dataset', id: 'sales', ownerId: 'admin' }], folderId: null, grants: [{ principal: { type: 'user', id: 'other' }, role: 'viewer' }] });
   let text = '{"question":"sum revenue by region"}', fail = false, pending;
   const calls = [];

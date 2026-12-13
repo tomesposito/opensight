@@ -6,7 +6,7 @@ import { retainGeneration, RetainedGenerations } from './retained-generations.js
 import { checkStoredQuota, storedMaterialization, type StoredMaterialization } from './stored-tables.js';
 import { AssetCatalog, assetKey, type MetricDiscoveryItem, type MetricDiscoveryPage, type MetricListPage } from './asset-model.js';
 import { MetricCatalog, guardMetricView, metricDataset, metricDiscoveryError, metricRecord, metricView } from './metric-model.js';
-import { changeDashboard, changeDashboardGrants, describeDashboard, dashboardVersion, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
+import { changeDashboard, changeDashboardGrants, checkPublishSource, describeDashboard, dashboardVersion, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
 import type { AssetGrant } from './organization.js';
 import { hasCapability, isRole, type MetricDataset, type MetricResolution, type PublishedMetric, type SecurityContext } from '@opensight/query-engine';
 import { MetadataError, missing, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
@@ -418,7 +418,7 @@ export class TenantMetadata {
           const source = (await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, { kind: 'analysis', id: change.source.id })))[0];
           if (!source) missing();
           await this.analysisWriteAccess(c, context, user, resource(source).body);
-          if (Number(source.version) !== change.source.version) throw new MetadataError('METADATA_CONFLICT', 409);
+          checkPublishSource(change, Number(source.version));
         } else await this.analysisWriteAccess(c, context, user, old);
       }
       if (row && !old.published) throw new MetadataError('DASHBOARD_SOURCE_MISMATCH', 409);

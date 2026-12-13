@@ -3,6 +3,15 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { DashboardRoutes } from '../dist/dashboard-routes.js';
 
+test('#461 publish fails closed without an If-Match parser', async () => {
+  const routes = new DashboardRoutes({}, {});
+  const request = Readable.from([Buffer.from('{}')]);
+  request.method = 'POST';
+  request.headers = { 'content-type': 'application/json', 'if-match': '"1"' };
+  await assert.rejects(routes.route(request, {}, '/api/v1/analyses/review/publish', {}),
+    { code: 'V1_IF_MATCH_REQUIRED', status: 428 });
+});
+
 test('D-86 dashboard query and replay use authorized output publication; changed authority prevents publication', async () => {
   let allowed = true, publications = 0, queries = 0;
   const check = async () => { if (!allowed) throw Error('ACCESS_REVOKED'); };

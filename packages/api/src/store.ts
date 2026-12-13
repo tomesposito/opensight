@@ -10,7 +10,7 @@ import { assertLegacyWritable, legacyWrite } from './metadata-maintenance.js';
 
 import { AutomationStore } from './automation-store.js';
 import { MetadataError } from './metadata-db.js';
-import { validateDashboardRecord, changeDashboard, describeDashboard, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
+import { validateDashboardRecord, changeDashboard, checkPublishSource, describeDashboard, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
 import type { AnalysisRecord } from './analysis-model.js';
 import { projectDefinition } from '@opensight/web/analysis';
 
@@ -59,7 +59,7 @@ export class DefinitionStore {
         if (change.kind === 'publish') {
           const source = Object.hasOwn(state.records, change.source.id) ? state.records[change.source.id] : undefined;
           if (source === null || !source && !this.get('analysis', change.source.id)) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
-          if ((source?.version ?? 1) !== change.source.version) throw new MetadataError('METADATA_CONFLICT', 409);
+          checkPublishSource(change, source?.version ?? 1);
         }
         const records = state.dashboards ??= {};
         const prior = Object.hasOwn(records, id) ? records[id] ?? undefined : undefined;

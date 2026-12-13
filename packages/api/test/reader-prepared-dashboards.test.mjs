@@ -27,7 +27,7 @@ async function fixture(t, { missingRight = false, pipeline = joined } = {}) {
   };
   const save = async (id, pipeline, user = 'admin', ns = 'one') => routes.prep.save(await login(user, ns), id, { name: id, pipeline, expectedVersion: 0 });
   const publish = async (ns = 'one') => {
-    const record = changeDashboard(undefined, { kind: 'publish', create: true, dashboardId: 'daily', publishedAt: '2026-10-28T00:00:00.000Z', errors: [],
+    const record = changeDashboard(undefined, { kind: 'publish', create: true, expectedSourceVersion: 1, dashboardId: 'daily', publishedAt: '2026-10-28T00:00:00.000Z', errors: [],
       source: { id: 'analysis', name: 'Daily', version: 1, definition, datasetBindings: { sales: { kind: 'prepared-dataset', id: 'sales' } } } }, 'admin');
     await f.metadata.put(await login('admin', ns), { kind: 'dashboard', id: 'daily' }, { definition: describeDashboard(record), published: record, folderId: null,
       datasets: [{ kind: 'prepared-dataset', id: 'sales', ownerId: 'admin' }], grants: [{ principal: { type: 'user', id: 'other' }, role: 'viewer' }] });
