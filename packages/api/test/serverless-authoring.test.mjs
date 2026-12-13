@@ -242,6 +242,10 @@ test('D-86 route and method grammar stays closed outside the tested authoring sl
     '/api/v1/dashboards/versions': ['GET', 'DELETE'], '/api/v1/dashboards/question': ['GET', 'DELETE'],
     '/api/v1/metric-subscriptions/preview': ['DELETE'], '/api/v1/prep-templates/publish': ['GET', 'PUT'],
     '/api/v1/analyses/a/sheets/s/visuals/visuals': ['PUT', 'DELETE'], '/api/v1/analyses/a/filter-groups/filter-groups': ['PUT', 'DELETE'],
+    // Collection paths whose analysis or sheet id equals a collection word
+    // stay POST (segment parity, not the trailing word, decides).
+    '/api/v1/analyses/visuals/filter-groups': ['POST'], '/api/v1/analyses/filter-groups/filter-groups': ['POST'],
+    '/api/v1/analyses/a/sheets/visuals/visuals': ['POST'], '/api/v1/analyses/a/sheets/filter-groups/visuals': ['POST'],
   })) assert.deepEqual(serverlessV1Methods(path), methods, path);
   for (const path of Object.keys(catalog)) {
     assert.equal(serverlessDataPath(path), true, path);

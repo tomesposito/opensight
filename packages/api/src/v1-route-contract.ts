@@ -28,8 +28,11 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
   if (new RegExp(`^/api/v1/analyses/${id}{1,512}(?:/publish)?$`).test(path))
     return !path.split(/\//)[5] ? ['GET', 'PUT', 'DELETE'] : ['POST'];
   if (new RegExp(`^/api/v1/analyses/${id}{1,512}/(?:sheets/${id}{1,512}/layouts|calculated-fields)$`).test(path)) return ['PUT'];
+  // The two collection paths have 6 and 8 segments, their item paths 7 and 9;
+  // segment parity decides, because an analysis or sheet id can itself be
+  // 'visuals' or 'filter-groups'.
   if (new RegExp(`^/api/v1/analyses/${id}{1,512}/(?:sheets/${id}{1,512}/visuals|filter-groups)(?:/${id}{1,512})?$`).test(path))
-    return /\/visuals\/[\w-]+$/.test(path) || /\/filter-groups\/[\w-]+$/.test(path) ? ['PUT', 'DELETE'] : ['POST'];
+    return path.split(/\//).length % 2 === 0 ? ['POST'] : ['PUT', 'DELETE'];
   if (new RegExp(`^/api/v1/(?:analyses|dashboards)/${id}{1,512}/shares/(?:user|group)/${id}{1,512}$`).test(path)) return ['GET', 'PUT', 'DELETE'];
   if (path === '/api/v1/dashboards'
     || new RegExp(`^/api/v1/dashboards/${id}{1,512}(?:/(?:question|exports|versions(?:/[1-9][0-9]*(?:/visuals/${id}{1,512}/query)?)?))?$`).test(path))

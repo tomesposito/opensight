@@ -34,7 +34,7 @@ if($f === '/api/v1/analyses')
 return['GET', 'POST'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}(?:\/publish)?$/.test($f))
 return !$f.split(/\//)[5] ? ['GET', 'PUT', 'DELETE'] : ['POST'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}\/(?:sheets\/[\w-]{1,512}\/layouts|calculated-fields)$/.test($f))
 return['PUT'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}\/(?:sheets\/[\w-]{1,512}\/visuals|filter-groups)(?:\/[\w-]{1,512})?$/.test($f))
-return /\/visuals\/[\w-]+$/.test($f) || /\/filter-groups\/[\w-]+$/.test($f) ? ['PUT', 'DELETE'] : ['POST'];return;case "sources":
+return $f.split(/\//).length % 2 === 0 ? ['POST'] : ['PUT', 'DELETE'];return;case "sources":
 if($f === '/api/v1/sources')
 return['GET'];if(/^\/api\/v1\/sources\/[\w-]{1,512}$/.test($f))
 return['GET', 'DELETE'];return;case "folders":
