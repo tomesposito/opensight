@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseBundleResource } from '@opensight/bundle-parser';
 import { activeSheet, authorReducer, emptyDraft, serializeDraft, validateDraft, loadDraft, saveDraft, calculationError, dataFields } from '../build/test/authoring.js';
 import { buildAuthorQuery } from '../build/test/author-query.js';
-import { buildAuthorPreview } from '../build/test/author-preview.js';
+import { buildAuthorPreview, fixtureCategoryValues } from '../build/test/author-preview.js';
 const edit = (d, ...actions) => actions.reduce(authorReducer, d);
 const add = kind => authorReducer(emptyDraft(), { type: 'add', kind });
 const visual = d => activeSheet(d).visuals.find(v => v.id === activeSheet(d).selectedId);
@@ -105,6 +105,13 @@ test('calculation validation blocks blank, duplicate and dangerous inputs while 
     assert.equal(authorReducer(emptyDraft(), { type: 'calculation-add', field }).calculatedFields.length, 0);
   }
   assert.equal(calculationError({ ...base, expression: 'ifelse({revenue} > 0, {revenue}, 0)' }, dataFields()), undefined);
+});
+
+test('fixture filter choices include each category across all regions once', () => {
+  assert.deepEqual(fixtureCategoryValues('region'), ['East', 'West']);
+  assert.deepEqual(fixtureCategoryValues('category'), ['Hardware', 'Software']);
+  assert.deepEqual(fixtureCategoryValues('revenue'), []);
+  assert.deepEqual(fixtureCategoryValues('unknown'), []);
 });
 
 test('category filters stay scoped to one visual; multi-select and select-none are explicit query predicates', () => {

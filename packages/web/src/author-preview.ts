@@ -51,8 +51,4 @@ export function buildAuthorVisual(visual: AuthorVisual, calculations: readonly C
   };
 }
 
-/** Distinct lists are taken only from the pinned results; they never authorize new preview grains. */
-export function fixtureCategoryValues(column: string): string[] {
-  const grain = grains[column as keyof typeof grains];
-  return [...new Set((grain ? oracles.get(grain) ?? [] : []).flatMap(row => typeof row[column] === 'string' ? [row[column]] : []))];
-}
+export { fixtureCategoryValues } from './fixture-query.js';
