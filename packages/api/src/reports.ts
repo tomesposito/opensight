@@ -30,21 +30,24 @@ export function assembleReport(snapshot: DashboardSnapshot): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(snapshot.title)}</title></head><body><h1>${escapeHtml(snapshot.title)}</h1><p>Dashboard snapshot · ${escapeHtml(snapshot.capturedAt)}</p>${sections || '<p>No visuals in this dashboard.</p>'}</body></html>`;
 }
 
+/** Local reports and alerts can only execute the fixture sales binding. */
+export function salesDashboard(definitions: DefinitionStore, dashboardId: string) {
+  const dashboard = definitions.get('dashboard', dashboardId);
+  if (!dashboard) throw new RequestError(404, 'Dashboard not found');
+  const record = definitions.dashboards().find(d => d.id === dashboardId);
+  const version = record && dashboardVersion(record);
+  if (version && Object.values(version.datasetBindings).some(b => b.kind !== 'dataset' || b.id !== 'sales')) {
+    throw new RequestError(422, 'JOB_DATASET_UNSUPPORTED');
+  }
+  const pins = version?.revisions?.mode === 'pinned' ? version.revisions : undefined;
+  return { dashboard, definition: version?.wireDefinition ?? dashboard.Definition, pins };
+}
+
 export class DashboardSnapshots implements SnapshotProvider {
   constructor(private readonly definitions: DefinitionStore, private readonly sales?: SalesQuery) {}
   has(dashboardId: string): boolean { return !!this.definitions.get('dashboard', dashboardId); }
   async capture(dashboardId: string): Promise<DashboardSnapshot> {
-    const dashboard = this.definitions.get('dashboard', dashboardId);
-    if (!dashboard) throw new RequestError(404, 'Dashboard not found');
-    const record = this.definitions.dashboards().find(d => d.id === dashboardId);
-    const version = record && dashboardVersion(record);
-    // The local subscription renderer has only the fixture sales binding.
-    // A prepared binding must never be interpreted as that fixture.
-    if (version && Object.values(version.datasetBindings).some(b => b.kind !== 'dataset' || b.id !== 'sales')) {
-      throw new RequestError(422, 'JOB_DATASET_UNSUPPORTED');
-    }
-    const pins = version?.revisions?.mode === 'pinned' ? version.revisions : undefined;
-    const definition = version?.wireDefinition ?? dashboard.Definition;
+    const { dashboard, definition, pins } = salesDashboard(this.definitions, dashboardId);
     if (!isObject(definition) || !Array.isArray(definition.Sheets) || !this.sales) throw new Error('Snapshot source is not resolved');
     const visuals: CompiledVisual[] = [];
     for (const [si, sheet] of definition.Sheets.entries()) {

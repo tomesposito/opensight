@@ -6,7 +6,7 @@ import type { DefinitionStore } from './store.js';
 import { enabled, id, invalid, record } from './schedule.js';
 import { RequestError, type SalesQuery } from './query.js';
 import { MailError, recipients, type MailTransport } from './mail.js';
-import { escapeHtml } from './reports.js';
+import { escapeHtml, salesDashboard } from './reports.js';
 
 export type AlertCondition = { kind: 'above' | 'below'; threshold: number }
   | { kind: 'percent-change'; comparison: 'above' | 'below'; threshold: number; period: { columnName: string; unit: 'day' | 'week' | 'month' } };
@@ -69,21 +69,19 @@ export function evaluateCondition(condition: AlertCondition, current: number, pr
 
 export class DashboardMetrics implements MetricProvider {
   constructor(private readonly definitions: DefinitionStore, private readonly sales?: SalesQuery) {}
-  private definition(rule: AlertRule): unknown {
+  private dashboard(rule: AlertRule) {
     if (rule.datasetId !== 'sales' || !this.sales) throw new RequestError(404, 'Dataset has no configured local metric binding');
-    const dashboard = this.definitions.get('dashboard', rule.dashboardId);
-    if (!dashboard) throw new RequestError(404, 'Dashboard not found');
-    return dashboard.Definition;
+    return salesDashboard(this.definitions, rule.dashboardId);
   }
   validate(rule: AlertRule): void {
-    const definition = this.definition(rule);
+    const { definition } = this.dashboard(rule);
     const window = rule.condition.kind === 'percent-change' ? { ...periodWindows(rule.condition.period.unit, new Date()).current, columnName: rule.condition.period.columnName } : undefined;
     const plan = this.sales!.planDefinition(definition, rule.visualId, window);
     if (!plan.measures.some(m => m.fieldId === rule.fieldId)) invalid('$.fieldId', 'metric must reference a visual measure');
     if (Object.keys(rule.dimensions).some(key => !plan.dimensions.some(d => d.fieldId === key))) invalid('$.dimensions', 'selector must reference a visual dimension field ID');
   }
   async measure(rule: AlertRule, now: Date): Promise<{ current: number; previous?: number }> {
-    const definition = this.definition(rule);
+    const { definition, pins } = this.dashboard(rule);
     const metric = (result: QueryResult): number => {
       const matches = result.rows.filter(row => Object.entries(rule.dimensions).every(([key, value]) => row[result.plan.dimensions.find(d => d.fieldId === key)!.outputName] === value));
       const measure = result.plan.measures.find(m => m.fieldId === rule.fieldId);
@@ -91,11 +89,13 @@ export class DashboardMetrics implements MetricProvider {
       if (matches.length !== 1 || typeof value !== 'number' || !Number.isFinite(value)) throw new MetricError('METRIC_UNAVAILABLE', 'Metric requires exactly one finite aggregate value; supply dimension selectors for grouped visuals');
       return value;
     };
-    if (rule.condition.kind !== 'percent-change') return { current: metric(await this.sales!.executeVisual(definition, rule.visualId)) };
+    const evaluate = async (window?: { columnName: string; start: string; end: string }) =>
+      metric(await this.sales!.executeVisual(definition, rule.visualId, window, undefined, pins));
+    if (rule.condition.kind !== 'percent-change') return { current: await evaluate() };
     const windows = periodWindows(rule.condition.period.unit, now), columnName = rule.condition.period.columnName;
-    const current = metric(await this.sales!.executeVisual(definition, rule.visualId, { columnName, ...windows.current }));
+    const current = await evaluate({ columnName, ...windows.current });
     let previous: number;
-    try { previous = metric(await this.sales!.executeVisual(definition, rule.visualId, { columnName, ...windows.previous })); }
+    try { previous = await evaluate({ columnName, ...windows.previous }); }
     catch (error) { if (error instanceof MetricError) throw new MetricError('PREVIOUS_PERIOD_UNAVAILABLE', 'Previous period has no finite metric'); throw error; }
     return { current, previous };
   }
