@@ -5,6 +5,7 @@ import { serving } from './v1-helpers.mjs';
 import { upload } from './source-helpers.mjs';
 import { assetDefinition } from './embed-content-helpers.mjs';
 import { convertDefinition } from '@opensight/web/analysis';
+import { RetryStore } from '../dist/retry-store.js';
 
 const dashboards = '/api/v1/dashboards', publishPath = '/api/v1/analyses/review/publish';
 const post = (body = {}, headers = {}) => ({ method: 'POST', body, headers });
@@ -79,12 +80,22 @@ test('#460 publication records only reviewed definitions, exposes the mode on ev
 test('#460 legacy history stays unpinned on latest, specific, list and append reads and executes the current recipe', async t => {
   const f = await fixture(t);
   await f.analysis();
-  const id = (await f.publish()).DashboardId, path = `${dashboards}/${id}`;
+  const key = { 'Idempotency-Key': 'legacy' }, first = await f.publish({}, key);
+  const id = first.DashboardId, path = `${dashboards}/${id}`;
   await f.stored('dashboard', id, body => {
     delete body.published.versions[0].revisions;
     delete body.definition.RevisionMode;
   });
+  // A pre-upgrade publish receipt also lacks the mode. Its original request
+  // fingerprint must still replay without creating another dashboard.
+  const get = RetryStore.prototype.get;
+  t.mock.method(RetryStore.prototype, 'get', function (key) {
+    const receipt = structuredClone(get.call(this, key));
+    if (receipt?.reply?.body?.DashboardId === id) delete receipt.reply.body.RevisionMode;
+    return receipt;
+  });
   await f.save('orders', pipeline(f.source, [filter('east')]), 1);
+  assert.deepEqual(await f.publish({}, key), { ...first, RevisionMode: 'legacy-unpinned' });
   assert.equal(good(await f.request(path)).RevisionMode, 'legacy-unpinned');
   assert.equal(good(await f.request(dashboards)).items[0].revisionMode, 'legacy-unpinned');
   assert.equal(await f.total(id), 40);
