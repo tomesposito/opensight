@@ -4,9 +4,9 @@ import { assetKey, type AssetBackend } from './asset-model.js';
 import { MetricCatalog } from './metric-model.js';
 export type MetricLookup = (ref: MetricDataset, pins?: DashboardPins) => Promise<MetricResolution>;
 export const lookupMetrics = (backend: AssetBackend): MetricLookup => (ref, pins) => backend.metricExecution ? backend.metricExecution(ref, pins) : backend.transaction(false, c => new MetricCatalog(c).execution(ref, pins));
-export async function metricQuery(query: InteractiveQuery, ref: MetricDataset, lookup: MetricLookup, resolved?: (metrics: readonly PublishedMetric[]) => void) {
+export async function metricQuery(query: InteractiveQuery, ref: MetricDataset, lookup: MetricLookup, resolved?: (metrics: readonly PublishedMetric[]) => void, pins?: DashboardPins) {
   if (!queryUsesMetrics(query)) return query;
-  return resolveMetricQuery(query, await lookup(ref), resolved);
+  return resolveMetricQuery(query, await lookup(ref, pins), resolved);
 }
 export async function metricDefinition(definition: Record<string, unknown>, bindings: Record<string, MetricDataset>, lookup: MetricLookup, resolved?: (metrics: readonly PublishedMetric[]) => void, pins?: DashboardPins) {
   // Resolve only definitions that contain a reserved reference. No extra data admission for ordinary visuals.

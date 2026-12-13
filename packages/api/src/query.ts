@@ -158,9 +158,9 @@ export class SalesQuery {
     return { source, rowCount: table.rowCount, value: table.value };
   }
 
-  async execute(body: QueryBody, identity?: Identity) {
+  async execute(body: QueryBody, identity?: Identity, pins?: DashboardPins) {
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
-    if (this.metricLookup) body = await metricQuery(body, { kind: 'dataset', id: 'sales' }, this.metricLookup(identity), value => { metrics = value; });
+    if (this.metricLookup) body = await metricQuery(body, { kind: 'dataset', id: 'sales' }, this.metricLookup(identity), value => { metrics = value; }, pins);
     const { plan, rows, provenance } = await executeLocal(this.secured(interactiveRequest(body, this.metadata), identity), { dataRoot: this.dataRoot });
     return {
       columns: [...plan.dimensions.map(field => ({ name: field.outputName, type: 'string' as const })),
