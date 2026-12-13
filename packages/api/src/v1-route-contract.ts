@@ -34,5 +34,19 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
   if (path === '/api/v1/dashboards' || new RegExp(`^/api/v1/dashboards/${id}{1,512}/versions$`).test(path)) return ['GET'];
   if (new RegExp(`^/api/v1/dashboards/${id}{1,512}(?:/versions/[1-9][0-9]*)?$`).test(path)) return ['GET', 'DELETE'];
   if (new RegExp(`^/api/v1/dashboards/${id}{1,512}/(?:question|exports|versions/[1-9][0-9]*/visuals/${id}{1,512}/query)$`).test(path)) return ['POST'];
+  // Issue #462: folders, sources and asset-catalog routes join the durable
+  // slice. Their handlers run on the same durable metadata/asset backends as
+  // the authoring slice above (AssetRoutes with the durable receipt store,
+  // hosted source discovery/retire), so the hosted MCP surface can serve the
+  // full generated tool set instead of silently dropping these 17 tools.
+  if (path === '/api/v1/sources') return ['GET'];
+  if (new RegExp(`^/api/v1/sources/${id}{1,512}$`).test(path)) return ['GET', 'DELETE'];
+  if (path === '/api/v1/folders') return ['GET'];
+  if (new RegExp(`^/api/v1/folders/${id}{1,512}$`).test(path)) return ['GET', 'PUT', 'DELETE'];
+  if (new RegExp(`^/api/v1/folders/${id}{1,512}/assets$`).test(path)) return ['GET'];
+  if (new RegExp(`^/api/v1/folders/${id}{1,512}/permissions$`).test(path)) return ['GET', 'PUT'];
+  if (path === '/api/v1/assets' || new RegExp(`^/api/v1/assets/(?:analyses|dashboards|datasets)$`).test(path)) return ['GET'];
+  if (path === '/api/v1/assets/search') return ['POST'];
+  if (new RegExp(`^/api/v1/assets/${id}{1,512}/${id}{1,512}/(?:move|copy)$`).test(path)) return ['POST'];
   return undefined;
 }
