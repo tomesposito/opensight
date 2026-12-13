@@ -55,6 +55,14 @@ export function describeDashboard(record: DashboardRecord, version = record.late
   const v = dashboardVersion(record, version);
   return { DashboardId: record.id, Name: v.name, RevisionMode: revisionMode(v), Definition: structuredClone(v.wireDefinition), Errors: structuredClone(v.errors ?? []), Version: v.version, PublishedAt: v.publishedAt, SourceAnalysisId: v.sourceAnalysisId };
 }
+/** A copy starts its own history with the reviewed bindings and revisions
+ * of the latest release, detached from the original analysis. */
+export function copyDashboard(record: DashboardRecord, id: string, name?: string): DashboardRecord {
+  const latest = structuredClone(dashboardVersion(record));
+  latest.version = 1;
+  latest.name = name ?? latest.name;
+  return { id, sourceAnalysisId: record.sourceAnalysisId, sourceActive: false, latest: 1, versions: [latest] };
+}
 export function changeDashboard(prior: DashboardRecord | undefined, change: DashboardChange, userId: string): DashboardRecord | null {
   if (change.kind === 'publish') {
     if (!prior && !change.create) throw new MetadataError('RESOURCE_NOT_FOUND', 404);

@@ -34,10 +34,12 @@ test('#460 local Ask O grounds and executes the reviewed metric for a published 
   definition.dataSetIdentifierDeclarations[0].dataSetArn = sample.Definition.DataSetIdentifierDeclarations[0].DataSetArn;
   await request('/api/v1/analyses', { analysisId: 'review', name: 'Review', definition, datasetBindings: { data: dataset } });
   const { DashboardId: dashboardId } = await request('/api/v1/analyses/review/publish', {});
+  await request(`/api/assets/dashboard/${dashboardId}/copy`, { newId: 'review-copy', folderId: null });
   await request(metric, { definition: { ...net, name: 'Double', expression: '{revenue} * 2' } }, 2, 'PUT');
   await request(`${metric}/publish`, {}, 3);
   const query = { dimensions: [], measures: [{ fieldId: 'value', columnName: '__metric_net', aggregation: 'SUM' }], filters: [] };
   assert.deepEqual((await request('/api/o/query', { dashboardId, query })).rows, [{ value: 900 }]);
+  assert.deepEqual((await request('/api/o/query', { dashboardId: 'review-copy', query })).rows, [{ value: 900 }]);
   assert.deepEqual((await request('/api/o/query', { query })).rows, [{ value: 1800 }]);
   const answer = await request(route, { dashboardId, question: 'sum turnover' });
   assert.equal(prompts[0].find(f => f.name === 'Turnover').metric.version, 2);
