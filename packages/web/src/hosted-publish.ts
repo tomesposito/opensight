@@ -42,7 +42,8 @@ export async function publishHostedDraft(client: PublishingClient, input: Hosted
     next = await saveHostedDraft(client, input, next, persist);
     next = { ...next, pendingPublish: crypto.randomUUID() }; persist(next);
   }
-  const result = await client.publishAnalysis(next.analysisId, next.dashboardId, next.pendingPublish!);
+  if (next.revision === undefined) throw new Error('ANALYSIS_REVISION_REQUIRED: The saved analysis revision is missing.');
+  const result = await client.publishAnalysis(next.analysisId, next.dashboardId, next.pendingPublish!, next.revision);
   persist({ analysisId: next.analysisId, revision: next.revision, dashboardId: result.DashboardId });
   return result;
 }

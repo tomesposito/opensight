@@ -310,7 +310,8 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     if (value === undefined) throw new ApiError('The server returned an unreadable response.', response.status, 'API_RESPONSE_INVALID');
     if (!response.ok) {
       const error = object(value, 'API error');
-      throw new ApiError(`${typeof error.errorCode === 'string' ? `${error.errorCode}: ` : ''}${typeof error.Message === 'string' ? error.Message : 'Request failed'}`, response.status, typeof error.errorCode === 'string' ? error.errorCode : undefined);
+      const message = typeof error.Message === 'string' ? error.Message : typeof error.message === 'string' ? error.message : 'Request failed';
+      throw new ApiError(`${typeof error.errorCode === 'string' ? `${error.errorCode}: ` : ''}${message}`, response.status, typeof error.errorCode === 'string' ? error.errorCode : undefined);
     }
     currentSession(expected, signal); received?.(response); return value;
   }
@@ -659,8 +660,9 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     if (body.AnalysisId !== id || !etag || !/^"[1-9]\d*"$/.test(etag) || !Number.isSafeInteger(Number(etag.slice(1, -1)))) throw new ApiError('ANALYSIS_RESPONSE_INVALID: Missing analysis identity or revision.');
     return Number(etag.slice(1, -1));
   }
-  async function publishAnalysis(id: string, dashboardId: string | undefined, key: string): Promise<Publication> {
-    const body = object(await rawResource(`/api/v1/analyses/${encodeURIComponent(id)}/publish`, 'POST', dashboardId ? { dashboardId } : {}, undefined, key), 'Publish response');
+  async function publishAnalysis(id: string, dashboardId: string | undefined, key: string, revision: number): Promise<Publication> {
+    if (!Number.isSafeInteger(revision) || revision < 1) throw new ApiError('ANALYSIS_REVISION_REQUIRED: Save the analysis before publishing.');
+    const body = object(await rawResource(`/api/v1/analyses/${encodeURIComponent(id)}/publish`, 'POST', dashboardId ? { dashboardId } : {}, undefined, key, { 'If-Match': `"${revision}"` }), 'Publish response');
     if (typeof body.DashboardId !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(body.DashboardId) || !Number.isSafeInteger(body.Version) || Number(body.Version) < 1 || !Array.isArray(body.Errors)) throw new ApiError('DASHBOARD_RESPONSE_INVALID: Missing publication receipt.');
     return body as unknown as Publication;
   }
