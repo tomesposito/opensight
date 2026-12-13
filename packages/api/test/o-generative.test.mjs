@@ -33,7 +33,7 @@ test('#460 local Ask O grounds and executes the reviewed metric for a published 
   const sample = JSON.parse(await readFile(join(dataRoot, 'analysis.json'), 'utf8'));
   definition.dataSetIdentifierDeclarations[0].dataSetArn = sample.Definition.DataSetIdentifierDeclarations[0].DataSetArn;
   await request('/api/v1/analyses', { analysisId: 'review', name: 'Review', definition, datasetBindings: { data: dataset } });
-  const { DashboardId: dashboardId } = await request('/api/v1/analyses/review/publish', {});
+  const { DashboardId: dashboardId } = await request('/api/v1/analyses/review/publish', {}, 1);
   await request(`/api/assets/dashboard/${dashboardId}/copy`, { newId: 'review-copy', folderId: null });
   await request(metric, { definition: { ...net, name: 'Double', expression: '{revenue} * 2' } }, 2, 'PUT');
   await request(`${metric}/publish`, {}, 3);

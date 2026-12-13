@@ -68,7 +68,7 @@ test('OAuth MCP returns a named error for a real >1 MiB dashboard query through 
     ] }] }
   } });
   assert.equal(draft.status, 201, JSON.stringify(draft.body));
-  const published = await f.http('/api/v1/analyses/large-result/publish', { method: 'POST', token: f.token(), body: {} });
+  const published = await f.http('/api/v1/analyses/large-result/publish', { method: 'POST', token: f.token(), body: {}, headers: { 'If-Match': '"1"' } });
   assert.equal(published.status, 201, JSON.stringify(published.body));
   const id = published.body.DashboardId, grant = await f.grant(readScope);
   const args = visualId => ({ id, version: 1, visualId, body: {} });
@@ -133,7 +133,7 @@ test('OAuth MCP budgets the final JSON-RPC representation against the gateway li
     ] }] }
   } });
   assert.equal(draft.status, 201, JSON.stringify(draft.body));
-  const published = await f.http('/api/v1/analyses/gateway-result/publish', { method: 'POST', token: f.token(), body: {} });
+  const published = await f.http('/api/v1/analyses/gateway-result/publish', { method: 'POST', token: f.token(), body: {}, headers: { 'If-Match': '"1"' } });
   assert.equal(published.status, 201, JSON.stringify(published.body));
   const id = published.body.DashboardId, grant = await f.grant(readScope);
   const args = { id, version: 1, visualId: 'small', body: {} };

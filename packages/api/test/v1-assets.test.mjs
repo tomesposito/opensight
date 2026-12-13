@@ -116,7 +116,7 @@ test('v1 assets: folder rename, permissions CAS, empty delete, inherited access 
 
 for (const [plane,fixture] of [['local',local],['hosted',hosted]]) test(`v1 assets ${plane}: copy frozen dashboard, share revision, deletes preserve publications and sever republish`,async t=>{
   const f=await fixture(t); await create(f,'source','Frozen');
-  const published=good(await f.request('/api/v1/analyses/source/publish',{method:'POST',body:{}}),201).body.DashboardId;
+  const published=good(await f.request('/api/v1/analyses/source/publish',{method:'POST',headers:at(1),body:{}}),201).body.DashboardId;
   const frozen=good(await f.request(`/api/v1/dashboards/${published}/versions/1`)).body;
   const {analysisId,...update}=input('source','Live draft'); good(await f.request('/api/v1/analyses/source',{method:'PUT',body:update,headers:at(1)}));
   good(await f.request(asset(published,'copy','dashboards'),{method:'POST',body:{newId:'frozen-copy'}}),201);
@@ -132,7 +132,7 @@ for (const [plane,fixture] of [['local',local],['hosted',hosted]]) test(`v1 asse
   const del={method:'DELETE',headers:{...at(2),'Idempotency-Key':'delete-source'}};
   good(await f.request('/api/v1/analyses/source',del)); assert.equal(good(await f.request('/api/v1/analyses/source',del)).headers['idempotent-replayed'],'true');
   assert.deepEqual(good(await f.request(`/api/v1/dashboards/${published}/versions/1`)).body,frozen);
-  await create(f,'source'); error(await f.request('/api/v1/analyses/source/publish',{method:'POST',body:{dashboardId:published}}),409,'DASHBOARD_SOURCE_MISMATCH');
+  await create(f,'source'); error(await f.request('/api/v1/analyses/source/publish',{method:'POST',headers:at(1),body:{dashboardId:published}}),409,'DASHBOARD_SOURCE_MISMATCH');
   error(await f.request(`/api/v1/dashboards/${published}`,{method:'DELETE'}),428,'V1_IF_MATCH_REQUIRED');
   const current=good(await f.request(`/api/v1/dashboards/${published}`)).headers.etag;
   good(await f.request(`/api/v1/dashboards/${published}`,{method:'DELETE',headers:{'If-Match':current}}));
@@ -154,7 +154,7 @@ test('v1 assets hosted: dataset reference guard is fail-closed and owner scoped'
 
 test('v1 assets: mere dashboard reader copies frozen definition with only creator grant and no prepared-data delegation',async t=>{
   const f=await local(t); await create(f,'a');
-  const id=good(await f.request('/api/v1/analyses/a/publish',{method:'POST',body:{}}),201).body.DashboardId;
+  const id=good(await f.request('/api/v1/analyses/a/publish',{method:'POST',headers:at(1),body:{}}),201).body.DashboardId;
   good(await f.request(share(id,'reader','dashboards'),{method:'PUT',body:{role:'viewer'},headers:at(1)}));
   const copy=good(await f.request(asset(id,'copy','dashboards'),{user:'reader',method:'POST',body:{newId:'reader-copy'}}),201);
   assert.equal(copy.body.Id,'reader-copy');
@@ -232,7 +232,7 @@ test('v1 assets hosted: published copy preserves another owner pin and grants ne
   good(await f.request('/api/datasets/prepared/prep',{method:'PUT',body:{name:'Prepared',pipeline:{version:1,input:source.body.id,steps:[]},expectedVersion:0}})); await f.renew();
   const body=input('bound'); body.definition.dataSetIdentifierDeclarations=[{identifier:'data',dataSetArn:'urn:synthetic:dataset'}]; body.datasetBindings={data:{kind:'prepared-dataset',id:'prepared'}};
   good(await f.request('/api/v1/analyses',{method:'POST',body}),201);
-  const id=good(await f.request('/api/v1/analyses/bound/publish',{method:'POST',body:{}}),201).body.DashboardId;
+  const id=good(await f.request('/api/v1/analyses/bound/publish',{method:'POST',headers:at(1),body:{}}),201).body.DashboardId;
   good(await f.request(share(id,peer.identity.userId,'dashboards'),{method:'PUT',body:{role:'viewer'},headers:at(1)}));
   const token=(await peer.login()).token, call=await serving(t,f);
   good(await call(asset(id,'copy','dashboards'),{token,method:'POST',body:{newId:'reader-copy'}}),201);

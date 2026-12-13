@@ -23,7 +23,7 @@ try {
     chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'amount', column: { dataSetIdentifier: 'data', columnName: 'amount' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } }];
   const token = async () => `Bearer ${(await f.login()).token}`;
   assert.equal((await f.call('/api/v1/analyses', 'POST', initial, await token())).status, 201);
-  const published = await f.call('/api/v1/analyses/working/publish', 'POST', {}, await token()); assert.equal(published.status, 201);
+  const published = await f.call('/api/v1/analyses/working/publish', 'POST', {}, await token(), { 'If-Match': '"1"' }); assert.equal(published.status, 201);
   const settings = new HostedAISettings(f.metadata, f.hostedConfig.encryptionKey.toString('base64'), {});
   await settings.save(await f.context(), { provider: 'openai', model: 'synthetic-model' });
   await settings.saveKey(await f.context(), { key: 'synthetic-test-only-not-a-credential' });

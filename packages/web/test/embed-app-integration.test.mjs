@@ -31,7 +31,7 @@ test('full-app real App mounts every allowed landing class through the scoped HT
   await settings.saveKey(await f.context(), { key: 'synthetic-test-only-not-a-credential' });
   const active = await f.open('/data');
   assert.equal((await active.app('/api/v1/analyses', 'POST', input())).status, 201);
-  const published = await active.app('/api/v1/analyses/working/publish', 'POST', {}); assert.equal(published.status, 201);
+  const published = await active.app('/api/v1/analyses/working/publish', 'POST', {}, { 'If-Match': '"1"' }); assert.equal(published.status, 201);
   const client = embedAppClient({ app: async (path, init = {}) => {
     const result = await active.app(path, init.method, init.body ? JSON.parse(init.body) : undefined, Object.fromEntries(new Headers(init.headers)));
     return Response.json(result.body, { status: result.status, headers: result.headers });

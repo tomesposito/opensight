@@ -108,12 +108,12 @@ test('Issue #179: first dashboard save is flagged first, a republish is an edit,
   for (const id of ['campaign-one', 'campaign-two']) {
     assert.equal((await request(base, { token, method: 'POST', body: { analysisId: id, name: 'Private analysis', definition, datasetBindings: {} } })).status, 201);
   }
-  const first = await request(`${base}/campaign-one/publish`, { token, method: 'POST', body: {} });
+  const first = await request(`${base}/campaign-one/publish`, { token, method: 'POST', body: {}, headers: { 'if-match': '"1"' } });
   assert.equal(first.status, 201, JSON.stringify(first.body));
-  const republish = { token, method: 'POST', body: { dashboardId: first.body.DashboardId }, headers: { 'idempotency-key': 'republish-one' } };
+  const republish = { token, method: 'POST', body: { dashboardId: first.body.DashboardId }, headers: { 'if-match': '"1"', 'idempotency-key': 'republish-one' } };
   assert.equal((await request(`${base}/campaign-one/publish`, republish)).status, 201);
   assert.equal((await request(`${base}/campaign-one/publish`, republish)).status, 201); // replay: no extra events
-  const second = await request(`${base}/campaign-two/publish`, { token, method: 'POST', body: {} });
+  const second = await request(`${base}/campaign-two/publish`, { token, method: 'POST', body: {}, headers: { 'if-match': '"1"' } });
   assert.equal(second.status, 201, JSON.stringify(second.body));
   await analytics.flush();
   const dashboardEvents = calls.filter(c => ['dashboard_saved', 'dashboard_edited'].includes(c.event))
@@ -139,7 +139,7 @@ test('analysis first visual survives removal and server restart; dashboard views
   assert.equal((await request(`${path}/first`, { token, method: 'DELETE', headers: { 'if-match': '"2"' } })).status, 200);
   const restart = await serving(t, f, analytics);
   assert.equal((await restart(path, { token, method: 'POST', body: visual, headers: { 'if-match': '"3"' } })).status, 200);
-  const published = await restart(`${base}/tracked/publish`, { token, method: 'POST', body: {} }); assert.equal(published.status, 201, JSON.stringify(published.body));
+  const published = await restart(`${base}/tracked/publish`, { token, method: 'POST', body: {}, headers: { 'if-match': '"4"' } }); assert.equal(published.status, 201, JSON.stringify(published.body));
   const dash = `/api/v1/dashboards/${published.body.DashboardId}`;
   assert.equal((await restart(dash, { token })).status, 200);
   const userId = (await f.db.transaction(c => c.query('SELECT user_id FROM h2_memberships WHERE tenant_id = ? AND status = ?', [f.tenant.tenantId, 'active'])))[0].user_id;

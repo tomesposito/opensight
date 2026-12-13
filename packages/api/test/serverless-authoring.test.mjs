@@ -145,7 +145,7 @@ test('D-86 generated edge, gateway and real invocation composition support save,
   assert.equal(saved.status, 201, JSON.stringify(saved.body)); assert.equal(saved.headers.etag, '"1"');
   const retry = await f.call('/api/v1/analyses', 'POST', draft('draft'), { 'idempotency-key': 'save' });
   assert.equal(retry.headers['idempotent-replayed'], 'true'); assert.deepEqual(retry.body, saved.body);
-  const publish = () => f.call('/api/v1/analyses/draft/publish', 'POST', {}, { 'idempotency-key': 'publish' });
+  const publish = () => f.call('/api/v1/analyses/draft/publish', 'POST', {}, { 'if-match': saved.headers.etag, 'idempotency-key': 'publish' });
   const published = await publish(); assert.equal(published.status, 201, JSON.stringify(published.body));
   const again = await publish(); assert.equal(again.headers['idempotent-replayed'], 'true'); assert.deepEqual(again.body, published.body);
   const id = published.body.DashboardId, list = await f.call('/api/v1/dashboards'); assert.equal(list.body.items.length, 1); assert.equal(list.body.items[0].id, id);
@@ -175,7 +175,7 @@ test('D-86 tenant invitations work through edge and Lambda and cannot cross tena
 });
 test('D-86 concurrent publishes and revoked access cannot reuse a receipt unsafely', async t => {
   const f = await fixture(t); assert.equal((await f.call('/api/v1/analyses', 'POST', draft('draft'))).status, 201);
-  const call = () => f.call('/api/v1/analyses/draft/publish', 'POST', {}, { 'idempotency-key': 'publish' });
+  const call = () => f.call('/api/v1/analyses/draft/publish', 'POST', {}, { 'if-match': '"1"', 'idempotency-key': 'publish' });
   const results = await Promise.all([call(), call()]);
   assert.ok(results.some(r => r.status === 201)); assert.ok(results.every(r => r.status === 201 || r.status === 409));
   const replay = await call(); assert.equal(replay.status, 201); assert.equal(replay.headers['idempotent-replayed'], 'true');

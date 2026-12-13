@@ -14,7 +14,7 @@ async function publishInteractive(f) {
   const asset = await f.metadata.get(c, { kind: 'analysis', id: 'analysis' });
   const stored = interactiveDefinition();
   await f.metadata.put(c, { kind: 'analysis', id: 'analysis' }, { ...asset.body, definition: { AnalysisId: 'analysis', Name: stored.Name, Definition: stored.Definition } }, asset.version);
-  const published = await f.call('/api/v1/analyses/analysis/publish', 'POST', {}, `Bearer ${(await f.login()).token}`);
+  const published = await f.call('/api/v1/analyses/analysis/publish', 'POST', {}, `Bearer ${(await f.login()).token}`, { 'if-match': `"${asset.version + 1}"` });
   assert.equal(published.status, 201, JSON.stringify(published.body));
   return published.body.DashboardId;
 }

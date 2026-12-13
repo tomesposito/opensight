@@ -217,8 +217,8 @@ test('metrics: explicitly floating dashboard follows latest publication; drafts 
   error(await f.request('/api/datasets/sales/query', { method: 'POST', body: { ...query, calculatedFields: [{ name: '__metric_net', expression: '1' }] } }), 422, 'METRIC_OVERRIDE_FORBIDDEN');
   const definition = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'arn:aws:quicksight:us-east-1:123456789012:dataset/renderable-sales' }], calculatedFields: [], sheets: [{ sheetId: 'sheet', name: 'Sheet', visuals: [{ kpiVisual: { visualId: 'kpi', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'value', column: { dataSetIdentifier: 'data', columnName: '__metric_net' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } }] }] };
   good(await f.request('/api/v1/analyses', { method: 'POST', body: { analysisId: 'governed', name: 'Governed', definition, datasetBindings: { data: dataset } } }), 201);
-  const pinned = good(await f.request('/api/v1/analyses/governed/publish', { method: 'POST', body: {} }), 201);
-  const published = good(await f.request('/api/v1/analyses/governed/publish', { method: 'POST', body: { revisionMode: 'latest' } }), 201);
+  const pinned = good(await f.request('/api/v1/analyses/governed/publish', { method: 'POST', headers: at(1), body: {} }), 201);
+  const published = good(await f.request('/api/v1/analyses/governed/publish', { method: 'POST', headers: at(1), body: { revisionMode: 'latest' } }), 201);
   const path = `/api/v1/dashboards/${published.DashboardId}/versions/1/visuals/kpi/query`;
   assert.equal(good(await f.request(path, { method: 'POST', body: {} })).rows[0].value, 900 / 7);
   good(await f.request('/api/v1/metrics/net', { method: 'PUT', body: { definition: { ...def, name: 'Renamed revenue', expression: '{revenue} * 2' } }, headers: at(2) }));
@@ -252,7 +252,7 @@ test('dashboard questions: PII result aliases and calculated-field dependencies 
   const f = await metricLocal(t, false), pii = 'jane.doe@example.com';
   const definition = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'arn:aws:quicksight:us-east-1:123456789012:dataset/renderable-sales' }], calculatedFields: [], sheets: [{ sheetId: 'sheet', name: 'Sheet', visuals: [{ kpiVisual: { visualId: 'kpi', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'value', column: { dataSetIdentifier: 'data', columnName: 'revenue' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } }] }] };
   good(await f.request('/api/v1/analyses', { method: 'POST', body: { analysisId: 'q381', name: 'Q381', definition, datasetBindings: { data: { kind: 'dataset', id: 'sales' } } } }), 201);
-  const published = good(await f.request('/api/v1/analyses/q381/publish', { method: 'POST', body: {} }), 201);
+  const published = good(await f.request('/api/v1/analyses/q381/publish', { method: 'POST', headers: at(1), body: {} }), 201);
   const path = `/api/v1/dashboards/${published.DashboardId}/question`;
   const clean = { dimensions: [], measures: [{ fieldId: 'value', columnName: 'revenue', aggregation: 'SUM' }], filters: [] };
   assert.equal(good(await f.request(path, { method: 'POST', body: { query: clean } })).rows[0].value, 900);
@@ -280,7 +280,7 @@ test('dashboard descriptions guard names, legacy synonyms and field references i
   const binding = { kind: 'prepared-dataset', id: 'prepared' };
   const definition = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:prepared' }], sheets: [] };
   good(await f.request('/api/v1/analyses', { method: 'POST', body: { analysisId: 'vocab', name: 'Vocabulary', definition, datasetBindings: { data: binding } } }), 201);
-  const published = good(await f.request('/api/v1/analyses/vocab/publish', { method: 'POST', body: {} }), 201);
+  const published = good(await f.request('/api/v1/analyses/vocab/publish', { method: 'POST', headers: at(1), body: {} }), 201);
   const path = `/api/v1/dashboards/${published.DashboardId}`, metric = { ...def, expression: 'sum({amount})' };
   good(await f.request('/api/v1/metrics', { method: 'POST', body: { id: 'net', dataset: { ...binding, ownerId: f.identity.userId }, definition: metric } }), 201);
   good(await f.request('/api/v1/metrics/net/publish', { method: 'POST', body: {}, headers: at(1) }));
@@ -311,7 +311,7 @@ test('hosted metric consumers resolve analyses, dashboards, vocabulary and prep 
   const definition = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:prepared' }], calculatedFields: [], sheets: [{ sheetId: 'sheet', name: 'Sheet', visuals: [{ kpiVisual: { visualId: 'kpi', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'value', column: { dataSetIdentifier: 'data', columnName: '__metric_amount' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } } } }] }] };
   const body = { analysisId: 'governed', name: 'Governed', definition, datasetBindings: { data: { kind: 'prepared-dataset', id: 'prepared' } } };
   good(await f.request('/api/v1/analyses', { method: 'POST', body }), 201);
-  const published = good(await f.request('/api/v1/analyses/governed/publish', { method: 'POST', body: {} }), 201);
+  const published = good(await f.request('/api/v1/analyses/governed/publish', { method: 'POST', headers: at(1), body: {} }), 201);
   const context = await f.context();
   await f.db.transaction(c => c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,?)', [context.tenantId, context.namespaceId, 'analysis', '', 'unrelated-broken', 'not JSON', 1]));
   await assert.rejects(f.metadata.assetTransaction(context, false, () => null), SyntaxError);
