@@ -30,6 +30,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Adding or removing a tooltip field in the offline author preview now preserves the same rows, groups and revenue totals. Regional previews and filter choices include both East and West (#463).
+
 - Dashboard publishing now requires the reviewed analysis revision in `If-Match`. If another save lands first, publishing stops with `409 ANALYSIS_REVISION_CONFLICT` and creates no dashboard version. Retrying a successful publish with the same key, revision and body returns the original receipt (#461).
 
 - Published dashboards now keep the reviewed recipe and governed metric revisions while querying live rows. Publishers can opt into tracking the latest definitions. Older versions are labeled `legacy-unpinned` (#460).
