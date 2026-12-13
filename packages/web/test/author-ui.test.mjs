@@ -96,11 +96,12 @@ test('Author discloses fixture boundaries and recovers when browser storage is u
   const html = renderToStaticMarkup(createElement(Author));
   assert.match(html, /Browser storage is unavailable outside a browser/);
   assert.match(html, /Export JSON to keep your work/);
-  assert.match(html, /region = East/);
+  assert.match(html, /synthetic sales rows from all regions/);
+  assert.doesNotMatch(html, /region = East|fixed East preview filter/);
   assert.match(html, /No live queries run/);
   assert.doesNotMatch(html, /disabled="" aria-describedby="export-help">Export JSON/);
   assert.match(html, /aria-describedby="export-help">Export JSON/);
-  assert.match(html, /sample rows and the fixed East preview filter are not included/);
+  assert.match(html, /sheet layouts without sample rows/);
 });
 
 
