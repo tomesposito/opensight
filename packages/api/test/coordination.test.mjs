@@ -230,6 +230,11 @@ test('#465 coordination admits the last ordinary query once before midnight, hol
   assert.equal((await overview()).queries, 2);
   now++;
   await assert.rejects(duplicate(), { code: 'ATTEMPT_ALREADY_ADMITTED' });
+  // A recovered worker gets a fresh execution fence, but the original
+  // operation's admission is still valid even though the month is full.
+  const recovered = { ...await f.input(), operationId: query.attemptId };
+  await b.release(await b.admit(context, recovered));
+  assert.equal((await overview()).queries, 2);
   const next = await f.input(), denied = { code: 'USAGE_LIMIT_EXCEEDED', status: 429 };
   await assert.rejects(b.admit(context, next), denied);
   await assert.rejects(a.admit(context, next), denied);
@@ -242,7 +247,7 @@ test('#465 coordination admits the last ordinary query once before midnight, hol
   await assert.rejects(b.admit(context, next), denied);
   await b.release(await b.admit(context, await f.input()));
   assert.equal((await overview()).queries, 1);
-  assert.equal((await rows(f, 'sr_admission')).length, 3);
+  assert.equal((await rows(f, 'sr_admission')).length, 4);
   assert.equal((await rows(f, 'h8_usage_events')).length, 5);
   assert.deepEqual((await rows(f, 'h8_usage ORDER BY period')).map(r => [r.period, r.admitted, r.denied]), [
     ['2026-10-01', 1, 0], ['2026-10-15', 1, 0], ['2026-10-16', 0, 1], ['2026-10-31', 0, 1], ['2026-11-01', 1, 0],

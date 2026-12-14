@@ -295,7 +295,7 @@ test('#465 HostedUsage admits the last ordinary query once before midnight, hold
   await ordinary('last'); await ordinary('last');
   assert.equal((await overview()).queries, 2);
   f.setTime('2026-10-16T00:00:00Z');
-  await new HostedUsage(f.db, f.config, f.usage.clock).consume(f.metadata, context, 'computeAttempts', 'last');
+  await ordinary('last');
   const denied = { code: 'USAGE_LIMIT_EXCEEDED', status: 429 };
   await assert.rejects(ordinary('next'), denied);
   await assert.rejects(ordinary('next'), denied);
