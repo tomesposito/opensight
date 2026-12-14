@@ -193,6 +193,36 @@ test('eight parallel page reads share a 512 KiB cap across instances and settle 
   await f.usage.releaseEgress(next);
 });
 
+test('a stranded claim expires after 15 minutes and late settlement still counts served bytes once', async t => {
+  const f = await setup(t, { ...base, egressBytes: 100 });
+  const stranded = await f.usage.reserveEgress(one);
+  assert.equal((await reservations(f))[0].reserved_bytes, 100);
+  f.at('2026-10-03T00:15:00.000Z');
+  await assert.rejects(f.usage.checkEgress(one), exceeded);
+  f.at('2026-10-03T00:15:00.001Z');
+  await f.usage.checkEgress(one);
+  assert.deepEqual(await reservations(f), []);
+  const next = await f.usage.reserveEgress(one);
+  await f.usage.settleEgress(stranded, 25);
+  await f.usage.settleEgress(stranded, 25);
+  assert.equal((await f.usage.rollupMonthlyUsage(one, '2026-10')).egressBytes, 25);
+  assert.deepEqual((await reservations(f)).map(row => row.id), [next.id]);
+  await f.usage.releaseEgress(next);
+});
+
+test('reserve reclaims expired claims only in its own scope, even when recorded bytes exhaust the cap', async t => {
+  const f = await setup(t, { ...base, egressBytes: 100 });
+  await f.usage.reserveEgress(one);
+  const unrelated = await f.usage.reserveEgress(two);
+  f.at('2026-10-03T00:16:00.000Z');
+  await f.usage.recordEgressBytes(one, 100);
+  await assert.rejects(f.usage.reserveEgress(one), exceeded);
+  assert.deepEqual((await reservations(f)).map(row => row.id), [unrelated.id]);
+  const next = await f.usage.reserveEgress(two);
+  assert.deepEqual((await reservations(f)).map(row => row.id), [next.id]);
+  await f.usage.releaseEgress(next);
+});
+
 test('reservation claims the whole remainder, excludes usage reporting, and reconciles only actual bytes', async t => {
   const f = await setup(t, { ...base, egressBytes: 100 });
   await f.usage.recordEgressBytes(one, 20);
