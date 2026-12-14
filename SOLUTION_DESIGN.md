@@ -2201,6 +2201,26 @@ pinned fixture files before bundling a full-app surface. This generates local
 fixtures only and preserves fixture hash validation and hosted security behavior.
 Verify the combined dependency tree with the full root test suite and rebuilt demo.
 
+### Phase 5 hosted cold starts and release completion (#443, #473)
+
+After trusted ingress validation, serve the three fixed MCP discovery documents
+and the access-request OPTIONS response without opening SQL. Use the canonical
+configured origin and the same discovery metadata and marketing CORS policy as
+the hosted server. Reject foreign preflight origins and unsupported preflight
+methods or headers. Keep tenant data and authorization behind readiness.
+
+Allow the initial database connection up to 18 seconds for sign-in, restore,
+MCP protocol and OAuth operations, access requests and anonymous embed entry
+points. Keep the gateway deadline for business requests and the existing
+cleanup reserve. Report a transient pre-dispatch wake as WORKSPACE_STARTING
+with Retry-After. Never replay credentials, mutations or application requests.
+Keep the explicit startup contract, ordinary three-second connection budget
+and Aurora auto-pause policy.
+
+Allow the CI build job 75 minutes for the full offline suite, isolated Postgres,
+runtime packaging, export and artifact upload. Preserve the audit, publication
+and provenance requirements. Verify a complete master build and publication.
+
 ### Phase 5 AWS/GitHub readiness (2026-11-21; #110, #117, #209, #236)
 
 Before the next deployment, complete the existing operator handoffs using the
