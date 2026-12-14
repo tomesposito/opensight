@@ -33,6 +33,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- A real dataset named `sales` no longer fails draft validation or vanishes when selected in the editor: the bundled sample's identity is confined to its fixture adapter under a sentinel id outside the dataset-id namespace, so any otherwise-valid dataset name — including `sales` — validates, saves and reopens normally (#470).
 - Dashboard CSV exports now return the table the reader is looking at: the export endpoint accepts the same declared `controlValues` as a visual query and, by default, emits the rectangular compiled table under those controls instead of a row-per-cell dump under default controls. The old whole-dashboard shape remains available only under its explicit name (`exportKind: "whole-dashboard-legacy"`, with a `-whole-dashboard-legacy` filename) (#469).
 - Test-only imports are now declared where they are used: `@opensight/web` declares `fflate` (plus `@electric-sql/pglite`, `@duckdb/node-api` and `qrcode-terminal`) and `@opensight/api` declares `js-yaml` and `@cfworker/json-schema` as devDependencies, so the test suites no longer depend on lockfile hoisting to resolve them (#475).
 
