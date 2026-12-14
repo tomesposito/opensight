@@ -35,6 +35,8 @@ export function checkPublishSource(change: Extract<DashboardChange, { kind: 'pub
 
 export interface DashboardBackend {
   readonly analyses: AnalysisBackend;
+  /** Bind data rechecks on a response replay to its original compute admission. */
+  bindComputeOperation?(operationId: string): void;
   authorize(id?: string, mode?: 'read' | 'write' | 'admin'): Promise<void>;
   list(): Promise<DashboardRecord[]>;
   /** Tenant/workspace-wide published-dashboard count, ignoring the caller's

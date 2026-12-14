@@ -21,6 +21,9 @@ export class HostedDashboards implements DashboardBackend {
   constructor(private readonly routes: HostedDataRoutes, private readonly context: TenantContext, private readonly recheck: () => Promise<void>) {
     this.analyses = new HostedAnalyses(routes, context, recheck); this.content = new EmbedContent(routes.data);
   }
+  bindComputeOperation(operationId: string): void {
+    this.routes.data.begin(this.context, undefined, this.recheck, undefined, operationId);
+  }
   private get metadata() { return this.routes.data.sources.metadata; }
   async authorize(id?: string, mode: 'read' | 'write' | 'admin' = 'read') {
     await this.recheck();
