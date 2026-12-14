@@ -577,3 +577,38 @@ test('v1 analyses local prepared owner pins reject same-ID substitution even by 
   // D-59 authorizes definition deletion independently of prepared-data access.
   assert.equal((await f.request(`${base}/analysis`, { method: 'DELETE', headers: { ...auth('admin'), ...at(1) } })).status, 200);
 });
+
+test('v1 analyses reopen (#471): owner reopens the saved record under the normal session; isolation preserved', async t => {
+  const f = await hosted(t), input = create(); input.definition.sheets[0].visuals = [visual()];
+  assert.equal((await f.request(base, { method: 'POST', body: input })).status, 201);
+  const opened = await f.request(`${base}/analysis/reopen`);
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  assert.equal(opened.body.id, 'analysis'); assert.equal(opened.body.name, 'Analysis'); assert.equal(opened.body.version, 1);
+  assert.deepEqual(opened.body.definition, input.definition);
+  assert.deepEqual(opened.body.datasetBindings, { sales: { kind: 'prepared-dataset', id: 'sales' } });
+  assert.ok(opened.body.schemas.sales.columns.some(c => c.name === 'amount'), JSON.stringify(opened.body.schemas));
+  // The reopened revision moves with the saved revision, so the editor's
+  // If-Match save continues from exactly what was opened.
+  const { analysisId, ...replacement } = input;
+  assert.equal((await f.request(`${base}/analysis`, { method: 'PUT', body: { ...replacement, name: 'Replaced' }, headers: at(1) })).status, 200);
+  const reopened = await f.request(`${base}/analysis/reopen`);
+  assert.equal(reopened.body.version, 2); assert.equal(reopened.body.name, 'Replaced');
+  // A member with no grant cannot see the analysis exists; another tenant
+  // gets the same 404. A granted member still cannot reopen it: the prepared
+  // binding is owned by the creator, exactly as the item read enforces.
+  const m = await member(f);
+  error(await f.call(`${base}/analysis/reopen`, { token: (await m.login()).token }), 404, 'RESOURCE_NOT_FOUND');
+  await changeAsset(f, 'analysis', { grants: [grant(m.identity.userId)] }); await f.renew();
+  error(await f.call(`${base}/analysis/reopen`, { token: (await m.login()).token }), 422, 'SECURITY_REJECTED', true);
+  error(await f.call(`${base}/analysis/reopen`, { token: await otherTenant(f) }), 404, 'RESOURCE_NOT_FOUND');
+  error(await f.request(`${base}/missing/reopen`), 404, 'RESOURCE_NOT_FOUND');
+  assert.equal((await f.request(`${base}/analysis/reopen`, { method: 'POST', body: {} })).status, 405);
+});
+
+test('v1 analyses reopen contract (#471): serverless methods admit GET only, an id named reopen keeps item methods', async () => {
+  const { serverlessV1Methods } = await import('../dist/v1-route-contract.js');
+  assert.deepEqual(serverlessV1Methods('/api/v1/analyses/analysis/reopen'), ['GET']);
+  assert.deepEqual(serverlessV1Methods('/api/v1/analyses/reopen'), ['GET', 'PUT', 'DELETE']);
+  assert.deepEqual(serverlessV1Methods('/api/v1/analyses/reopen/reopen'), ['GET']);
+  assert.deepEqual(serverlessV1Methods('/api/v1/analyses/analysis/publish'), ['POST']);
+});

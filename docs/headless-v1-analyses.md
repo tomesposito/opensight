@@ -181,6 +181,13 @@ analysis and its outgoing links; already-published dashboard definitions
 remain unchanged. No Lambda integration or durable distributed replay/rate
 state was added; those remain the remote serverless handoff.
 
+Alongside the 13 SDK operations, the web editor has one internal read:
+`GET /analyses/{id}/reopen` (#471) returns the saved record in editor form
+(id, name, version, internal definition, dataset bindings and resolved
+schemas with denied columns removed) under the caller's normal session, so
+an analysis saved by any client can be reopened from the analyses list
+without an embed token. It is deliberately not an OpenAPI/SDK operation.
+
 The existing TypeScript headless SDK now maps all 13 operations. Analysis
 reads and edits return `{ value, etag }`, preserving the PascalCase wire
 envelope in `value`; updates require `ifMatch` in their options. Every
