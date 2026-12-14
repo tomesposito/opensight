@@ -7,17 +7,24 @@ for the future Stripe integration (D-81); this slice does not invoice or charge.
 API-call and query quotas are enforced per UTC calendar month (#225), using
 the daily ledger directly; admission does not depend on a billing rollup.
 
-## Monthly admission (#225)
+## Monthly admission (#225, #465)
 
-`HostedUsage.consume()` sums admitted `apiCalls` or `computeAttempts` across
-the tenant/namespace's daily rows from `YYYY-MM-01` through `YYYY-MM-31`.
+[One query](billing.md#query-metering-465) is one admitted compute attempt
+(`computeAttempts`). Ordinary queries, previews, outputs and refreshes share
+the same quota. `HostedUsage.consume()`, serverless coordination and the live
+operator overview use the same sum of admitted units across the tenant and
+namespace's daily rows from `YYYY-MM-01` through `YYYY-MM-31` in UTC.
 Within the existing transaction, the active-tenant lock and authorization
 revision check run before reading these counters. A total at or above the
 entitlement denies the call with `USAGE_LIMIT_EXCEEDED` (429); zero denies
 everything. Allowance resets at the next UTC month, with no overage.
 
-Admissions and denials still increment today's row and append one event with
-the call's timestamp. Every daily admitted/denied counter and the admitted sum
+The first decision increments today's row and appends one event. Compute
+admission stores the outcome in `h8_compute_receipts` in the same transaction,
+keyed by tenant, namespace and operation ID. A duplicate returns that decision
+without another count or event, even after the month changes. The coordinator
+also prevents duplicate execution with `sr_admission`. API requests continue
+to count individually. Every daily admitted/denied counter and the admitted sum
 must be non-negative safe integers. Corrupt rows or an unsafe sum fail with
 `ENTITLEMENT_UNRESOLVED` (503) and roll back all writes.
 
@@ -139,9 +146,13 @@ and removed with tenant erasure by single-node maintenance. Older backups
 without the table remain accepted and restore without billing snapshots.
 No time-based monthly pruning or automatic monthly scheduler is added.
 
-Operators must retain the current month's API/query ledger rows for admission,
-roll up completed months before pruning any of their daily source rows,
-and keep daily rows through any required recomputation window. Recomputing
+Offline retention preserves the current month's compute rows and keeps
+operation receipts independently of usage event retention. Both backup
+formats include the receipts and accept older snapshots without them.
+Tenant erasure removes receipts. Operators must retain the current month's
+API ledger rows for admission, roll up completed months before pruning any
+of their daily source rows, and keep daily rows through any required
+recomputation window. Recomputing
 after daily retention only sees remaining rows and cannot reconstruct deleted
 history. Reading an existing monthly record preserves its stored totals after
 daily pruning. Restore quota fences remain unchanged; do not interpret a

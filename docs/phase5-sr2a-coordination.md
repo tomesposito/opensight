@@ -126,10 +126,13 @@ The old reservation remains counted. An existing attempt ID always returns
 `ATTEMPT_ALREADY_ADMITTED`; duplicate delivery is resolved by the later durable
 operation layer, never by executing the same attempt twice.
 
-Preserve H8 usage units: queries do not become new compute charges in this slice;
-each admitted refresh records exactly one `computeAttempts` unit in the daily ledger in the
-same transaction as its admission/claim. Read the migration-frozen entitlement
-snapshot, fail unresolved tenants closed, and use the existing H8 counters/events.
+Under [#465](billing.md#query-metering-465), one query is one admitted compute
+attempt. Ordinary queries and refreshes share the UTC calendar month limit.
+The admission and claim transaction checks the operation receipt before
+spending a `computeAttempts` unit in the daily ledger. Recovery can acquire
+a fresh fenced attempt for the same operation without spending again. Read
+the migration-frozen entitlement snapshot, fail unresolved tenants closed,
+and use the existing H8 counters/events.
 Quota denial commits a denied usage event but creates no admission or claim.
 Capacity/authority rejection creates neither a partial reservation nor a charge.
 
