@@ -20,6 +20,7 @@ export interface Entitlement {
   aiCostCentsPerMillionTokens?: number;
 }
 export interface Entitlements { defaults: Entitlement | null; tenants: Record<string, Entitlement> }
+export const EGRESS_RESERVATION_BYTES = 65_536;
 export interface EgressReservation {
   readonly scope: Readonly<Scope>;
   /** Null for uncapped admissions, which have no durable reservation row. */
@@ -327,9 +328,8 @@ export class HostedUsage {
     }).catch((error: unknown) => { if (error instanceof MetadataError) throw error; throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503); });
     if (denied) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
   }
-  /** Claim the ENTIRE remainder: response size is unknown at admission. While
-   * a capped response is in flight, concurrent admissions for its scope get
-   * 429. This bounds overshoot to the one permitted crossing response. */
+  /** Reserve up to 64 KiB of the remaining monthly allowance per response.
+   * Parallel requests can share the budget until settlement records actual bytes. */
   async reserveEgress(scope: Scope): Promise<EgressReservation> {
     return this.db.transaction(async c => {
       await this.lockAiScope(c, scope);
@@ -340,7 +340,7 @@ export class HostedUsage {
       if (committed >= cap) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
       const id = randomUUID();
       await c.query('INSERT INTO h8_egress_reservations (id, tenant_id, namespace_id, period, reserved_bytes, created_at) VALUES (?,?,?,?,?,?)',
-        [id, scope.tenantId, scope.namespaceId, month, cap - committed, now]);
+        [id, scope.tenantId, scope.namespaceId, month, Math.min(cap - committed, EGRESS_RESERVATION_BYTES), now]);
       return { scope: { tenantId: scope.tenantId, namespaceId: scope.namespaceId }, id };
     }).catch((error: unknown) => {
       if (error instanceof MetadataError && ['TENANT_UNAVAILABLE', 'ENTITLEMENT_UNRESOLVED', 'USAGE_LIMIT_EXCEEDED'].includes(error.code)) throw error;
