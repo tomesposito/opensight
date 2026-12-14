@@ -117,9 +117,9 @@ export class DurableJobs {
     if (!run) { await this.execution.complete(handle); return; }
     const verify = () => this.execution.checked(handle, async c => { await this.store.checkRun(c, run); });
     const owner = await this.store.context(run, run.ownerId);
-    this.executor.begin(owner, verify);
-    if (run.spec.kind !== 'refresh') await this.store.metadata.usage?.consume(this.store.metadata, owner, 'computeAttempts');
-    // SR2's data adapter accounts/admit/fences actual native work, including refresh.
+    this.executor.begin(owner, verify, run.id);
+    if (run.spec.kind !== 'refresh') await this.store.metadata.usage?.consume(this.store.metadata, owner, 'computeAttempts', run.id);
+    // Coordination charges refresh in the claim transaction. Other work reuses the occurrence receipt.
     let result: { triggered?: boolean };
     if (run.spec.kind === 'digest' && run.spec.destination === 'shared') {
       if (!this.executor.authorizeSharedDigest) throw new MetadataError('DIGEST_SHARED_RESOLVER_REQUIRED', 503);
@@ -163,24 +163,25 @@ export class DurableJobs {
     });
     await verify();
     const owner = await this.store.context(run, run.ownerId);
+    const deliveryId = handle.event.aggregateId;
     let message: MailMessage, authorize: () => Promise<void>;
     if (run.spec.kind === 'digest' && run.spec.destination === 'shared') {
       if (!this.executor.renderSharedDigest) throw new MetadataError('DIGEST_SHARED_RESOLVER_REQUIRED', 503);
-      this.executor.begin(owner, verify);
-      await this.store.metadata.usage?.consume(this.store.metadata, owner, 'computeAttempts');
+      this.executor.begin(owner, verify, deliveryId);
+      await this.store.metadata.usage?.consume(this.store.metadata, owner, 'computeAttempts', deliveryId);
       const delivery = await this.executor.renderSharedDigest(owner, run.spec, occurrenceTime(run), run.jobId, this.store);
-      message = { ...delivery.message, dedupeKey: handle.event.aggregateId };
+      message = { ...delivery.message, dedupeKey: deliveryId };
       authorize = async () => { await delivery.verify(); await this.executor.verifyDelivery?.(owner); await verify(); };
     } else {
-      this.executor.begin(owner, verify); await this.executor.authorize(owner, run.spec);
+      this.executor.begin(owner, verify, deliveryId); await this.executor.authorize(owner, run.spec);
       const recipient = await this.store.context(run, String(delivery.recipient_id));
-      this.executor.begin(recipient, verify); await this.executor.authorize(recipient, run.spec);
-      await this.store.metadata.usage?.consume(this.store.metadata, recipient, 'computeAttempts');
+      this.executor.begin(recipient, verify, deliveryId); await this.executor.authorize(recipient, run.spec);
+      await this.store.metadata.usage?.consume(this.store.metadata, recipient, 'computeAttempts', deliveryId);
       const rendered = await this.executor.render(recipient, run.spec, occurrenceTime(run), run.jobId);
-      message = { ...rendered, to: [address!], dedupeKey: handle.event.aggregateId };
+      message = { ...rendered, to: [address!], dedupeKey: deliveryId };
       authorize = async () => {
-        this.executor.begin(owner, verify); await this.executor.authorize(owner, run.spec);
-        this.executor.begin(recipient, verify); await this.executor.authorize(recipient, run.spec);
+        this.executor.begin(owner, verify, deliveryId); await this.executor.authorize(owner, run.spec);
+        this.executor.begin(recipient, verify, deliveryId); await this.executor.authorize(recipient, run.spec);
         await this.executor.verifyDelivery?.(recipient); await verify();
       };
     }
@@ -240,9 +241,8 @@ export class DurableJobs {
     }
     await this.execution.replay(envelope, async c => {
       if (this.store.metadata.usage) {
-        const limit = this.store.metadata.usage.entitlement(event.scope), period = new Date(await this.store.dispatch!.time(c)).toISOString().slice(0, 10);
-        const usage = (await c.query(`SELECT admitted FROM h8_usage WHERE ${scoped} AND period = ? AND metric = 'computeAttempts'`, [...scopeArgs(event.scope), period]))[0];
-        if (Number(usage?.admitted ?? 0) >= limit.computeAttempts) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
+        await this.store.metadata.usage.checkCompute(c, event.scope, await this.store.dispatch!.time(c),
+          event.kind === 'job-due' ? undefined : event.aggregateId);
       }
       if (event.kind === 'job-due') {
         await currentAuthority(c, this.store.metadata, dueAuthority!.context, dueAuthority!.revisions);

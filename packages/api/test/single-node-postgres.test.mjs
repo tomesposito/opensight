@@ -64,7 +64,7 @@ test('H8 live Postgres fresh install/migrate/restart/restore/deletion, single-no
   assert.equal(status, 200); child.kill('SIGTERM'); assert.equal((await once(child, 'exit'))[0], 0);
   assert.match(output, /Pilot, single-node, no HA claims/);
   reference = new ReferencePostgres(env); await reference.lock(() => {});
-  for (const table of ['h8_usage', 'h8_usage_events', 'h8_audit', 'h2_identities', 'h7_jobs']) await assert.rejects(reference.tenantPool.query(`SELECT * FROM ${table}`), { code: '42501' });
+  for (const table of ['h8_usage', 'h8_usage_events', 'h8_compute_receipts', 'h8_audit', 'h2_identities', 'h7_jobs']) await assert.rejects(reference.tenantPool.query(`SELECT * FROM ${table}`), { code: '42501' });
   await assert.rejects(reference.tenantPool.query('DELETE FROM h1_outbox'), { code: '42501' });
   await assert.rejects(reference.tenantPool.query("UPDATE h1_outbox SET event_type = 'forged'"), { code: '42501' });
   await seedSources(reference.operator);
@@ -76,6 +76,8 @@ test('H8 live Postgres fresh install/migrate/restart/restore/deletion, single-no
   assert.equal(outcomes.filter(r => r.status === 'fulfilled').length, 16);
   assert.equal(outcomes.filter(r => r.status === 'rejected' && r.reason.code === 'USAGE_LIMIT_EXCEEDED').length, 48);
   const loadMs = Math.round(performance.now() - loadStart);
+  await Promise.all(Array.from({ length: 4 }, () => usage.consume(metadata, one, 'computeAttempts', 'same')));
+  assert.equal(Number((await reference.operator.transaction(c => c.query("SELECT admitted FROM h8_usage WHERE metric = 'computeAttempts'")))[0].admitted), 1);
   await assert.rejects(usage.consume(metadata, { ...one, tenantId: two.tenantId }, 'apiCalls'), { code: 'TENANT_CONTEXT_REQUIRED' });
   await metadata.put(one, { kind: 'group', id: 'same' }, { name: 'One', userIds: [] });
   await assert.rejects(metadata.get(two, { kind: 'group', id: 'same' }), { code: 'RESOURCE_NOT_FOUND' });

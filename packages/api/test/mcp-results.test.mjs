@@ -162,7 +162,7 @@ test('OAuth MCP budgets the final JSON-RPC representation against the gateway li
       body: Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: requestId, method: 'tools/call', params: { name: 'query_dashboard_visual', arguments: args } })) }, new AbortController().signal);
     const delivered = Buffer.from(raw.body, raw.isBase64Encoded ? 'base64' : 'utf8');
     return { ...raw, json: JSON.parse(delivered.toString()), bodyBytes: delivered.length };
-  });
+  }, { compute: true });
   const output = t.mock.method(HostedDataRoutes.prototype, 'output', async () => ({ status: 200, body: { rows: [{ value: 'x'.repeat(500 * 1024) }] } }));
   const fits = await bridgeCall(41);
   assert.equal(fits.statusCode, 200, JSON.stringify(fits.json)); assert.equal(fits.json.id, 41);

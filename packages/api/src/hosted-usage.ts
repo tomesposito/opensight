@@ -331,6 +331,16 @@ export class HostedUsage {
     });
     if (outcome === 'denied') throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
   }
+  /** Replay checks eligibility without reserving a second unit. Execution still
+   * needs current authority and the normal locked admission. */
+  async checkCompute(c: SqlConnection, scope: Scope, now: number, operationId?: string): Promise<void> {
+    const limit = this.entitlement(scope).computeAttempts;
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
+    const receipt = operationId === undefined ? undefined : await computeReceipt(c, scope, operationId);
+    if (receipt === 'admitted') return;
+    if (receipt === 'denied' || await monthlyAdmitted(c, scope, new Date(now).toISOString().slice(0, 7), 'computeAttempts') >= limit)
+      throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
+  }
   private egressCap(scope: Scope): number | undefined {
     const cap = this.entitlement(scope).egressBytes;
     if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < 0)) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);

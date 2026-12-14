@@ -43,13 +43,13 @@ export class ServerlessWork implements HostedWorkAdapter {
     this.attempt(context);
     return this.budgets.run(context, false, () => this.current().verify(), work, this.invocation.signal);
   }
-  async run<T>(context: TenantContext, refresh: boolean, revisions: Revisions, admissions: readonly Admission[], request: HostedWorkRequest | undefined, work: () => Promise<T>): Promise<T> {
+  async run<T>(context: TenantContext, refresh: boolean, revisions: Revisions, admissions: readonly Admission[], request: HostedWorkRequest | undefined, work: () => Promise<T>, operationId?: string): Promise<T> {
     if (this.finished) throw new MetadataError('EXECUTION_CANCELLED', 409);
     this.invocation.check();
     for (const admission of admissions) if (admission.source.binding.expiresAt) this.expiresAt = Math.min(this.expiresAt, Date.parse(admission.source.binding.expiresAt));
     if (!this.handle) {
       if (refresh && !request) throw new MetadataError('MANIFEST_REFRESH_REQUIRED', 403);
-      const input: AdmissionInput = { attemptId: randomUUID(), class: refresh ? 'refresh' : 'query', revisions,
+      const input: AdmissionInput = { attemptId: randomUUID(), operationId, class: refresh ? 'refresh' : 'query', revisions,
         platformRemainingMs: Math.min(28000, Math.floor(this.invocation.deadline - Date.now())),
         ...(refresh ? { claim: { kind: request!.claim.kind, id: request!.claim.id, expectedVersion: request!.claim.version } } : {}) };
       const preparation = refresh ? new DurableArtifactWrites(this.manifests, this.dispatch, this.ledger, context, input) : undefined;
@@ -57,7 +57,7 @@ export class ServerlessWork implements HostedWorkAdapter {
       this.adapter = new ArtifactCache(this.manifests, this.handle, this.transfer, preparation);
     } else {
       const current = this.coordinator.describe(this.attempt(context));
-      if (current.input.class !== (refresh ? 'refresh' : 'query') || JSON.stringify(current.input.revisions) !== JSON.stringify(revisions)
+      if (current.input.operationId !== operationId || current.input.class !== (refresh ? 'refresh' : 'query') || JSON.stringify(current.input.revisions) !== JSON.stringify(revisions)
         || refresh && (!request || current.input.claim?.id !== request.claim.id || current.input.claim.kind !== request.claim.kind
           || current.input.claim.expectedVersion !== request.claim.version)) throw new MetadataError('ATTEMPT_CONTEXT_CHANGED', 403);
     }

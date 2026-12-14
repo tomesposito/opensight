@@ -20,7 +20,7 @@ export interface JobExecutor {
   authorize(context: TenantContext, spec: JobSpec): Promise<void>;
   execute(context: TenantContext, spec: JobSpec, now: Date): Promise<{ triggered?: boolean }>;
   render(context: TenantContext, spec: JobSpec, now: Date, jobId?: string): Promise<Pick<MailMessage, 'subject' | 'html'>>;
-  begin(context: TenantContext, recheck: () => Promise<void>): void;
+  begin(context: TenantContext, recheck: () => Promise<void>, operationId?: string): void;
   authorizeSharedDigest?(context: TenantContext, spec: DigestSpec, store: JobStore): Promise<void>;
   renderSharedDigest?(context: TenantContext, spec: DigestSpec, now: Date, jobId: string, store: JobStore): Promise<{ message: Omit<MailMessage, 'dedupeKey'>; verify: () => Promise<void> }>;
   verifyDelivery?(context: TenantContext): Promise<void>;
@@ -30,7 +30,10 @@ export interface JobExecutor {
 export class JobRenderer implements JobExecutor {
   readonly prep: HostedPrep;
   constructor(readonly data: HostedData, readonly content: EmbedContent, readonly origin = process.env.OPENSIGHT_PUBLIC_ORIGIN) { this.prep = new HostedPrep(data); }
-  begin(context: TenantContext, recheck: () => Promise<void>): void { this.data.prepaidCompute.add(context); this.content.data.prepaidCompute.add(context); this.data.begin(context, undefined, recheck, recheck); this.content.data.begin(context, undefined, recheck, recheck); }
+  begin(context: TenantContext, recheck: () => Promise<void>, operationId?: string): void {
+    this.data.begin(context, undefined, recheck, recheck, operationId);
+    this.content.data.begin(context, undefined, recheck, recheck, operationId);
+  }
   async verifyDelivery(context: TenantContext): Promise<void> {
     await this.data.publication(context, await this.data.sources.metadata.revisions(context));
     await this.content.data.publication(context, await this.content.data.sources.metadata.revisions(context));

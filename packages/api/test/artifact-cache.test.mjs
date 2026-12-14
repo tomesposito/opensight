@@ -20,7 +20,7 @@ async function invoke(f, storage, target, work, options = {}) {
     const budgets = new TenantBudgets(f.budgets, c => f.metadata.assertContext(c)), context = f.contexts[0];
     const attempt = await f.admit(target, options.definitions ?? []);
     const transfer = storage.transfer(invocation), cache = new ArtifactCache(f.manifests, attempt, transfer, Object.hasOwn(options, 'preparation') ? options.preparation : prepare);
-    const data = new HostedData(f.sources, undefined, budgets, cache); data.begin(context); if (target) data.prepaidCompute.add(context);
+    const data = new HostedData(f.sources, undefined, budgets, cache); data.begin(context, undefined, undefined, undefined, attempt.attemptId);
     try { return await work({ context, attempt, data, cache, invocation, budgets }); }
     finally { await budgets.shutdown(); await f.coordinator.release(attempt); }
   });

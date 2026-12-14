@@ -22,7 +22,7 @@ async function setup(t, overrides = {}) {
   let now = Date.UTC(2026, 9, 3);
   const usage = new HostedUsage(f.db, config, () => now), metadata = new TenantMetadata(f.db, f.db, usage);
   const login = (ns = 'one') => metadata.authenticate(null, async () => ({ namespaceId: ns, userId: 'admin' }));
-  return { ...f, config, usage, metadata, login, advance: () => { now += 86400000; } };
+  return { ...f, config, usage, metadata, login, setTime: iso => { now = Date.parse(iso); }, advance: () => { now += 86400000; } };
 }
 
 test('H8 competing tenants have atomic durable monthly limits, exact events, restart and UTC month reset', async t => {
@@ -274,4 +274,53 @@ test('#465 a failed receipt write rolls back both the ledger and usage event', a
   for (const table of ['h8_compute_receipts', 'h8_usage', 'h8_usage_events']) {
     assert.deepEqual(await f.db.transaction(c => c.query(`SELECT * FROM ${table}`)), []);
   }
+});
+
+test('#465 HostedUsage admits the last ordinary query once before midnight, holds the monthly limit and resets at UTC month end', async t => {
+  const f = await setup(t), sources = new HostedSources(f.metadata, f.env.OPENSIGHT_AUTH_ENCRYPTION_KEY, endpoints);
+  const source = await sources.upload(await f.login(), upload()), context = await f.login();
+  const budgets = new TenantBudgets(budgetConfig, c => f.metadata.assertContext(c)); t.after(() => budgets.close());
+  const data = new HostedData(sources, undefined, budgets);
+  const query = { dimensions: [], measures: [{ fieldId: 'total', columnName: 'amount', aggregation: 'SUM' }], filters: [] };
+  const ordinary = async id => {
+    const request = await f.login();
+    data.begin(request, undefined, undefined, undefined, id);
+    const result = await data.execute(request, source.id, 'query', { query });
+    assert.deepEqual(result.rows, [{ total: 60 }]);
+  };
+  const overview = () => f.usage.operatorOverview(context.tenantId, new Date(f.usage.clock()).toISOString().slice(0, 7));
+  f.setTime('2026-10-01T00:00:00Z');
+  await data.refresh(context, source.id);
+  f.setTime('2026-10-15T23:59:59.999Z');
+  await ordinary('last'); await ordinary('last');
+  assert.equal((await overview()).queries, 2);
+  f.setTime('2026-10-16T00:00:00Z');
+  await new HostedUsage(f.db, f.config, f.usage.clock).consume(f.metadata, context, 'computeAttempts', 'last');
+  const denied = { code: 'USAGE_LIMIT_EXCEEDED', status: 429 };
+  await assert.rejects(ordinary('next'), denied);
+  await assert.rejects(ordinary('next'), denied);
+  assert.equal((await overview()).queries, 2);
+  f.setTime('2026-10-31T23:59:59.999Z');
+  await assert.rejects(data.refresh(context, source.id), denied);
+  f.setTime('2026-11-01T00:00:00Z');
+  assert.equal((await overview()).queries, 0);
+  await assert.rejects(ordinary('next'), denied);
+  await ordinary('new-month');
+  assert.equal((await overview()).queries, 1);
+  const attempts = await f.db.transaction(c => c.query("SELECT period, admitted, denied FROM h8_usage WHERE metric = 'computeAttempts' ORDER BY period"));
+  assert.deepEqual(attempts.map(r => [r.period, r.admitted, r.denied]), [
+    ['2026-10-01', 1, 0], ['2026-10-15', 1, 0], ['2026-10-16', 0, 1], ['2026-10-31', 0, 1], ['2026-11-01', 1, 0],
+  ]);
+  assert.equal((await f.db.transaction(c => c.query("SELECT * FROM h8_usage_events WHERE metric = 'computeAttempts'"))).length, 5);
+});
+
+test('#465 independent previews and outputs each spend once and exhaustion stops source I/O', async t => {
+  const f = await setup(t), sources = new HostedSources(f.metadata, f.env.OPENSIGHT_AUTH_ENCRYPTION_KEY, endpoints);
+  const source = await sources.upload(await f.login(), upload()), context = await f.login();
+  const budgets = new TenantBudgets(budgetConfig, c => f.metadata.assertContext(c)); t.after(() => budgets.close());
+  const data = new HostedData(sources, undefined, budgets), payload = t.mock.method(sources, 'payload');
+  for (const path of ['preview', 'output']) await data.execute(context, source.id, path, {});
+  await assert.rejects(data.execute(context, source.id, 'preview', {}), { code: 'USAGE_LIMIT_EXCEEDED', status: 429 });
+  assert.equal(payload.mock.callCount(), 2);
+  assert.equal((await f.usage.operatorOverview(context.tenantId, '2026-10')).queries, 2);
 });
