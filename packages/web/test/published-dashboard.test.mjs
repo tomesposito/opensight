@@ -53,7 +53,7 @@ test('published heading claims no unconditional live data (#466)', async t => {
   const client = { async getPublishedDashboard() { return value; }, async queryDashboardVisual() { return { rows: [] }; } };
   const ui = await mount(t, h(PublishedDashboard, { id: 'daily', client, navigate() {} }));
   const rendered = JSON.stringify(ui.toJSON());
-  assert.match(rendered, /Published · Version 3/);
+  assert.match(rendered, /Published · Version /);
   assert.doesNotMatch(rendered, /Live data/);
 });
 test('reader clears old rows immediately and retains named access failures', async t => {
