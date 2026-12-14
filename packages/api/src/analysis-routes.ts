@@ -66,7 +66,11 @@ export class AnalysisRoutes {
         // analysis saved by any client (editor, MCP) can be reopened from
         // the analyses list without an embed token. Authorization and
         // tenant scoping are the backend's, exactly as for the item read;
-        // denied columns never leave in a schema.
+        // denied columns never leave in a schema. Like the embed loader,
+        // this first-party editor read returns the definition as saved —
+        // the item read's AI field-name guard does not apply here, or an
+        // analysis whose fields trip it could never be opened for editing;
+        // resolve() still enforces binding ownership and policy admission.
         const record = await backend.get(pathId!), schemas = await backend.resolve(record.datasetBindings);
         await backend.check(stamp);
         send(response, 200, { id: record.id, name: record.name, version: record.version, definition: record.definition, datasetBindings: record.datasetBindings, schemas: Object.fromEntries([...schemas].map(([id, schema]) => [id, { columns: schema.columns.filter(c => !schema.deniedColumns?.includes(c.name)) }])) });

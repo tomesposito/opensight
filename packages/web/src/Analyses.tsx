@@ -43,8 +43,8 @@ export function Analyses({ navigate, client }: { navigate: Navigate; client?: Pi
   };
   const empty = !state.entries.length && !state.message;
   const createAnalysis = <AppLink className="primary-button" to={{ page: 'author', newAnalysis: true }} navigate={navigate}>New analysis</AppLink>;
-  return <div className="analyses-home"><CollectionPage title="My analyses" introduction="Create interactive analyses" description="Explore your data with charts and tables. Save drafts on this device and export definitions to share your work." actions={!empty && createAnalysis}>
-    {access.mode === 'hosted' && <HostedAnalyses navigate={navigate} client={client} />}
+  return <div className="analyses-home"><CollectionPage title="My analyses" introduction="Create interactive analyses" description="Explore your data with charts and tables. Save drafts on this device and export definitions to share your work." actions={(!empty || access.mode === 'hosted') && createAnalysis}>
+    {access.mode === 'hosted' && <><HostedAnalyses navigate={navigate} client={client} />{empty && <p>{createAnalysis}</p>}</>}
     {empty && access.mode !== 'hosted' && <EmptyPageState guidance="Create your first analysis and find it here.">{createAnalysis}<button type="button" className="empty-state-secondary" onClick={() => setState(read())}>Refresh drafts</button></EmptyPageState>}
     {state.message && <p role="alert">{state.message}</p>}
     {!empty && <LocalDrafts expanded entries={state.entries} onRefresh={() => setState(read())} onOpen={draftId => navigate({ page: 'author', draftId })} onRename={(id, name) => change(() => { store.rename(id, name); })} onDelete={id => change(() => store.delete(id))} />}

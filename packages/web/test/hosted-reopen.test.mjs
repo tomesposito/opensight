@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, createElement as h } from 'react';
 import { create } from 'react-test-renderer';
 import { AccessProvider } from '../build/test/access.js';
-import { HostedAnalyses } from '../build/test/Analyses.js';
+import { Analyses, HostedAnalyses } from '../build/test/Analyses.js';
 import { EmbeddedAnalysis, embeddedAnalysisDraft } from '../build/test/EmbeddedAnalysis.js';
 import { createApiClient, ApiError } from '../build/test/api-client.js';
 import { parseRoute, routeHash } from '../build/test/app-navigation.js';
@@ -70,6 +70,17 @@ test('non-embed reopen (#471): the saved revision opens as a draft linked for th
   assert.equal(opened.title, 'Existing'); assert.equal(opened.dataset.id, 'prepared');
   assert.deepEqual(JSON.parse(values.get(`${draftStorageKey(access)}:hosted:${route.draftId}`)), { analysisId: 'saved-1', revision: 4 });
   assert.deepEqual(embeddedAnalysisDraft(record).title, 'Existing');
+});
+
+test('hosted My analyses (#471): New analysis action survives an empty local draft store', async t => {
+  const values = new Map();
+  const oldWindow = globalThis.window;
+  globalThis.window = { localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) } };
+  t.after(() => { globalThis.window = oldWindow; });
+  const ui = await mount(t, h(Analyses, { navigate() {}, client: { async listHostedAnalyses() { return []; } } }));
+  const rendered = JSON.stringify(ui.toJSON());
+  assert.match(rendered, /No hosted analyses are saved/);
+  assert.ok(ui.root.findAllByType('a').some(n => n.props.children === 'New analysis'), rendered);
 });
 
 test('non-embed reopen (#471): without a hosted session client the opener still fails closed', async t => {
