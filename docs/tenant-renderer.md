@@ -5,15 +5,21 @@ Governing decision: [IDD D-104 — bring-your-own renderer](idd/D-104-byo-render
 
 In a self-hosted workspace, open **Admin → AI provider settings → Chart renderer**.
 The preference applies to the workspace and its dashboard and single-visual
-embeds. ECharts is the default and the only bundled renderer. Choosing
-**External renderer** records the preference. Charts continue to use ECharts.
+embeds. ECharts is the default and the only bundled renderer, and it is the
+only renderer the settings form offers: an external preference cannot take
+effect until a renderer source can be named in the settings surface, so the
+form does not present that choice (#467). The HTTP contract below still
+records an external preference with its license attestation, and a workspace
+that already has one saved sees it in the form as its current value, with the
+attestation shown, so an administrator can switch it back to ECharts. Charts
+render with ECharts until a loaded external adapter is available.
 
-To save an external preference, a tenant administrator must check the license
+Saving an external preference through the API requires the license
 acknowledgement. The notice explains that the vendor may require an OEM license
-for hosted or customer-facing use. After saving, the form shows the
-administrator’s member ID and the UTC time of acknowledgement. Switching to
-ECharts clears the live attestation. The tenant’s action history retains the
-original notice, actor, time and revision.
+for hosted or customer-facing use. The record shows the administrator’s member
+ID and the UTC time of acknowledgement. Switching to ECharts clears the live
+attestation. The tenant’s action history retains the original notice, actor,
+time and revision.
 
 ## HTTP contract
 
