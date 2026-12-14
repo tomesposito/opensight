@@ -39,33 +39,46 @@ test('renderer control requires self-hosted admin access and stays out of embeds
   assert.deepEqual(calls, []);
 });
 
-test('renderer form requires explicit acknowledgement, displays the saved signer and reloads on conflict', async t => {
-  let server = initial;
+test('renderer form does not offer the external choice to a tenant that has not saved it (#467)', async t => {
+  const view = await mount(t, { mode: 'hosted', session }, {
+    async getRendererSettings() { return initial; },
+    async saveRendererSettings() { throw new Error('must not save'); },
+  });
+  assert.deepEqual(view.root.findAllByType('option').map(option => option.props.value), ['echarts']);
+  assert.ok(!JSON.stringify(view.toJSON()).includes('External renderer'));
+  assert.ok(!JSON.stringify(view.toJSON()).includes(RENDERER_LICENSE_NOTICE));
+  assert.equal(view.root.findAllByType('input').length, 0);
+  assert.equal(view.root.findByType('button').props.disabled, true);
+});
+
+test('saved external preference stays as the current value, displays the saved signer, switches back and reloads on conflict', async t => {
+  let server = recorded;
   const writes = [];
   const view = await mount(t, { mode: 'hosted', session }, {
     async getRendererSettings() { return server; },
     async saveRendererSettings(update, revision) {
       writes.push({ update, revision });
-      if (update.renderer === 'external') return server = recorded;
-      throw new ApiError('Conflict', 412, 'RENDERER_CONFIG_REVISION_CONFLICT');
+      if (writes.length === 1) throw new ApiError('Conflict', 412, 'RENDERER_CONFIG_REVISION_CONFLICT');
+      return server = { revision: 2, config: { renderer: 'echarts', attestation: null } };
     },
   });
   const choose = value => act(() => view.root.findByType('select').props.onChange({ target: { value } }));
   const submit = () => act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
-  await choose('external');
-  assert.equal(view.root.findByType('button').props.disabled, true);
+  assert.equal(view.root.findByType('select').props.value, 'external');
+  assert.deepEqual(view.root.findAllByType('option').map(option => option.props.value), ['echarts', 'external']);
   assert.ok(JSON.stringify(view.toJSON()).includes(RENDERER_LICENSE_NOTICE));
-  await submit(); assert.deepEqual(writes, []);
-  await act(() => view.root.findByType('input').props.onChange({ target: { checked: true } }));
-  await submit();
-  assert.deepEqual(writes, [{ update: { renderer: 'external', acknowledgedNotice: RENDERER_LICENSE_NOTICE }, revision: 0 }]);
   assert.ok(JSON.stringify(view.toJSON()).includes(attestation.attestedBy));
   assert.equal(view.root.findByType('time').props.dateTime, attestation.attestedAt);
   await choose('echarts');
   await submit();
-  assert.deepEqual(writes[1], { update: { renderer: 'echarts' }, revision: 1 });
-  assert.equal(view.root.findByType('select').props.value, 'external');
+  assert.deepEqual(writes, [{ update: { renderer: 'echarts' }, revision: 1 }]);
   assert.match(view.root.findByProps({ role: 'alert' }).props.children, /Another administrator/);
+  assert.equal(view.root.findByType('select').props.value, 'external');
+  await choose('echarts');
+  await submit();
+  assert.deepEqual(writes[1], { update: { renderer: 'echarts' }, revision: 1 });
+  assert.equal(view.root.findByType('select').props.value, 'echarts');
+  assert.deepEqual(view.root.findAllByType('option').map(option => option.props.value), ['echarts']);
 });
 
 test('web client reads the tenant choice from the session and uses a quoted revision for renderer writes', async () => {
