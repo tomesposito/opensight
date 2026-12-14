@@ -63,7 +63,7 @@ test('issue #129: selecting prepared data or sample and importing a bundle clear
 });
 
 test('issue #470: selecting a real dataset whose id is sales keeps it as the draft dataset', () => {
-  const real = { id: 'sales', name: 'Sales', columns: [{ name: 'team', type: 'STRING' }, { name: 'amount', type: 'DECIMAL' }] };
+  const real = { id: 'sales', name: 'Sales', columns: [{ name: 'region', type: 'STRING' }, { name: 'revenue', type: 'DECIMAL' }] };
   const selected = authorReducer(remove(withVisual()), { type: 'dataset', dataset: real });
   assert.deepEqual(selected.dataset, real);
   assert.deepEqual(parseDraft(JSON.stringify(selected)), selected);
