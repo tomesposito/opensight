@@ -25,8 +25,9 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
   if (new RegExp(`^/api/v1/datasets/${id}{1,512}/metrics$`).test(path)) return ['GET'];
   if (new RegExp(`^/api/v1/dashboards/${id}{1,512}/versions/[1-9][0-9]*/input-grants/(?:user|group)/${id}{1,512}$`).test(path)) return ['GET', 'PUT', 'DELETE'];
   if (path === '/api/v1/analyses') return ['GET', 'POST'];
-  if (new RegExp(`^/api/v1/analyses/${id}{1,512}(?:/publish)?$`).test(path))
-    return !path.split(/\//)[5] ? ['GET', 'PUT', 'DELETE'] : ['POST'];
+  if (new RegExp(`^/api/v1/analyses/${id}{1,512}(?:/publish|/reopen)?$`).test(path))
+    // The only suffixes are publish and reopen (#471); reopen alone ends in 'n'.
+    return !path.split(/\//)[5] ? ['GET', 'PUT', 'DELETE'] : path.slice(-1) === 'n' ? ['GET'] : ['POST'];
   if (new RegExp(`^/api/v1/analyses/${id}{1,512}/(?:sheets/${id}{1,512}/layouts|calculated-fields)$`).test(path)) return ['PUT'];
   // The two collection paths have 6 and 8 segments, their item paths 7 and 9;
   // segment parity decides, because an analysis or sheet id can itself be

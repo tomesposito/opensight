@@ -31,8 +31,8 @@ return['GET', 'PUT', 'DELETE'];if($f === '/api/v1/dashboards'
 return $f.split(/\//)[9] || ($f.split(/\//)[5] && /\/(?:question|exports)$/.test($f)) ? ['POST']
 : !$f.split(/\//)[4] || ($f.split(/\//)[5] && !$f.split(/\//)[6] && /\/versions$/.test($f)) ? ['GET'] : ['GET', 'DELETE'];return;case "analyses":
 if($f === '/api/v1/analyses')
-return['GET', 'POST'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}(?:\/publish)?$/.test($f))
-return !$f.split(/\//)[5] ? ['GET', 'PUT', 'DELETE'] : ['POST'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}\/(?:sheets\/[\w-]{1,512}\/layouts|calculated-fields)$/.test($f))
+return['GET', 'POST'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}(?:\/publish|\/reopen)?$/.test($f))
+return !$f.split(/\//)[5] ? ['GET', 'PUT', 'DELETE'] : $f.slice(-1) === 'n' ? ['GET'] : ['POST'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}\/(?:sheets\/[\w-]{1,512}\/layouts|calculated-fields)$/.test($f))
 return['PUT'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}\/(?:sheets\/[\w-]{1,512}\/visuals|filter-groups)(?:\/[\w-]{1,512})?$/.test($f))
 return $f.split(/\//).length % 2 === 0 ? ['POST'] : ['PUT', 'DELETE'];return;case "sources":
 if($f === '/api/v1/sources')

@@ -51,16 +51,26 @@ export class AnalysisRoutes {
     return describeAnalysis(record, projectDefinition(checked.definition), checked.Errors);
   }
   async route(request: IncomingMessage, response: ServerResponse, path: string, backend: AnalysisBackend): Promise<void> {
-    const match = /^\/api\/v1\/analyses(?:\/([A-Za-z0-9_-]{1,512})(?:\/(?:sheets\/([A-Za-z0-9_-]{1,512})\/(visuals|layouts)(?:\/([A-Za-z0-9_-]{1,512}))?|(filter-groups|calculated-fields)(?:\/([A-Za-z0-9_-]{1,512}))?))?)?$/.exec(path);
+    const match = /^\/api\/v1\/analyses(?:\/([A-Za-z0-9_-]{1,512})(?:\/(?:sheets\/([A-Za-z0-9_-]{1,512})\/(visuals|layouts)(?:\/([A-Za-z0-9_-]{1,512}))?|(filter-groups|calculated-fields)(?:\/([A-Za-z0-9_-]{1,512}))?|(reopen)))?)?$/.exec(path);
     if (!match) unknown();
-    const [, pathId, sheetId, sheetAction, visualId, collection, groupId] = match;
+    const [, pathId, sheetId, sheetAction, visualId, collection, groupId, reopen] = match;
     if (sheetAction === 'layouts' && visualId || collection === 'calculated-fields' && groupId) unknown();
-    const allowed = !pathId ? ['GET', 'POST'] : !sheetAction && !collection ? ['GET', 'PUT', 'DELETE']
+    const allowed = reopen ? ['GET'] : !pathId ? ['GET', 'POST'] : !sheetAction && !collection ? ['GET', 'PUT', 'DELETE']
       : sheetAction === 'layouts' || collection === 'calculated-fields' ? ['PUT'] : visualId || groupId ? ['PUT', 'DELETE'] : ['POST'];
     const verb = method(request, response, allowed);
     if (verb === 'GET') {
       await backend.authorize(pathId); const stamp = await backend.stamp();
-      if (pathId) {
+      if (reopen) {
+        // Editor reopen under the caller's own session (#471): the same
+        // record + resolved schemas the embed loader returns, so a hosted
+        // analysis saved by any client (editor, MCP) can be reopened from
+        // the analyses list without an embed token. Authorization and
+        // tenant scoping are the backend's, exactly as for the item read;
+        // denied columns never leave in a schema.
+        const record = await backend.get(pathId!), schemas = await backend.resolve(record.datasetBindings);
+        await backend.check(stamp);
+        send(response, 200, { id: record.id, name: record.name, version: record.version, definition: record.definition, datasetBindings: record.datasetBindings, schemas: Object.fromEntries([...schemas].map(([id, schema]) => [id, { columns: schema.columns.filter(c => !schema.deniedColumns?.includes(c.name)) }])) });
+      } else if (pathId) {
         const record = await backend.get(pathId), body = await this.describe(record, backend, true);
         await backend.check(stamp); response.setHeader('ETag', `"${record.version}"`); send(response, 200, body);
       } else {
