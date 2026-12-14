@@ -16,3 +16,9 @@ These are dependency and build maintenance changes with no new product behavior.
 Validation uses a clean checkout without generated fixture files, the complete
 root test suite and rebuilt static demo. CI also validates the isolated Postgres
 path, exact runtime packaging, release licenses and artifact manifest.
+
+The CI build job allows 75 minutes for the full offline suite, isolated
+PostgreSQL integration, packaging and image export (#473). GitHub recorded
+35-minute job timeouts during different steps in runs 48488189122,
+48768038947 and 49360007609. Audit and publication retain separate ten-minute
+limits and all checks are required.
