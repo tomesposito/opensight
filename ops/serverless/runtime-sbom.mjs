@@ -15,6 +15,10 @@ async function visit(dir) {
   }
 }
 await visit('/var/task/node_modules');
+for (const workspace of await readdir('/var/task/packages')) {
+  const dir = join('/var/task/packages', workspace);
+  if ((await readdir(dir)).includes('node_modules')) await visit(join(dir, 'node_modules'));
+}
 const rpm = execFileSync('rpm', ['-qa', '--queryformat', '%{NAME}\t%{VERSION}-%{RELEASE}\t%{LICENSE}\n'], { encoding: 'utf8' });
 for (const line of rpm.trim().split('\n')) { const [name, version, license] = line.split('\t'); packages.push({ type: 'operating-system', name, version, licenses: [{ license: { name: license } }] }); }
 console.log(JSON.stringify({ bomFormat: 'CycloneDX', specVersion: '1.5', version: 1,

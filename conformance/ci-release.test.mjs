@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkSource, checkWorkspaceManifests } from '../ops/serverless/ci-check.mjs';
 import { compatibility, validateManifest } from '../ops/serverless/release-manifest.mjs';
 
@@ -41,4 +45,32 @@ test('release dependency installation includes every workspace before offline bu
   assert.throws(() => checkWorkspaceManifests(paths, start + copy(paths[1]) + install + copy(paths[2])), /WORKSPACE_MANIFEST_MISSING/);
   assert.throws(() => checkWorkspaceManifests(paths, start + copy(paths[1]) + install + 'FROM dependencies AS test\n' + copy(paths[2])), /WORKSPACE_MANIFEST_MISSING/);
   assert.throws(() => checkWorkspaceManifests(paths, start + paths.slice(1).map(copy).join('')), /DEPENDENCY_INSTALL_REQUIRED/);
+});
+
+test('#473 runtime preserves workspace package resolution after production prune', async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'opensight-runtime-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const cwd = join(temp, 'build'), target = join(temp, 'runtime');
+  async function file(name, contents = '{}') {
+    await mkdir(dirname(join(cwd, name)), { recursive: true });
+    await writeFile(join(cwd, name), contents);
+  }
+  for (const name of ['package.json', 'package-lock.json', 'LICENSE', 'ops/serverless/rds-ca.pem',
+    'packages/engine/package.json', 'packages/hoisted/package.json', 'packages/engine/src/private.ts',
+    'packages/headless-sdk-python/package.json']) await file(name);
+  await file('node_modules/client/index.js', 'module.exports = "root"');
+  await file('packages/engine/node_modules/client/index.js', 'module.exports = "local"');
+  for (const name of ['engine', 'hoisted']) {
+    await file(`packages/${name}/dist/main.mjs`, "import client from 'client'; console.log(client);");
+  }
+  const script = fileURLToPath(new URL('../ops/serverless/package.mjs', import.meta.url));
+  execFileSync(process.execPath, [script, 'runtime', target], { cwd });
+  for (const [name, expected] of [['engine', 'local'], ['hoisted', 'root']]) {
+    const output = execFileSync(process.execPath, [`packages/${name}/dist/main.mjs`], { cwd: target, encoding: 'utf8' });
+    assert.equal(output.trim(), expected);
+  }
+  const { files } = JSON.parse(await readFile(join(target, 'manifest.json'), 'utf8'));
+  assert.match(files['packages/engine/node_modules/client/index.js'], /^[a-f0-9]{64}$/);
+  assert.equal(files['packages/engine/src/private.ts'], undefined);
+  assert.equal(files['packages/headless-sdk-python/package.json'], undefined);
 });

@@ -14,6 +14,12 @@ else {
     if (nonRuntime.has(name)) continue;
     await mkdir(join(target, 'packages', name), { recursive: true });
     await cp(join('packages', name, 'package.json'), join(target, 'packages', name, 'package.json'));
+    // npm may install a different SDK version inside a workspace. Preserve
+    // its post-prune resolution order instead of assuming every package hoists.
+    const modules = join('packages', name, 'node_modules');
+    if ((await readdir(join('packages', name))).includes('node_modules')) {
+      await cp(modules, join(target, modules), { recursive: true, verbatimSymlinks: true });
+    }
     if (name === 'web') {
       await cp('packages/web/build/server', join(target, 'packages/web/build/server'), { recursive: true });
       await mkdir(join(target, 'packages/web/dist'));

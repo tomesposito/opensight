@@ -26,3 +26,8 @@ limits and all checks are required.
 The December CI update (#454) pins setup-node v7.2.0 and records the same
 commit in the release inventory. The action remains MIT-licensed. The audit
 continues to use Node 24 and the application dependency tree is unchanged.
+
+The production image includes dependencies installed inside each shipped
+Node workspace after the offline prune (#473). This preserves the versions
+npm selected when two clients need different AWS SDK versions. The runtime
+SBOM includes these nested installations in the release license check.
