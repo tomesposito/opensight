@@ -102,7 +102,7 @@ test('SR2a/SR2d live Postgres: independent pools serialize admission, publicatio
     const next = await mb.admit(other, await input(otherMetadata, other)); assert.equal(next.fence, '2');
     await mb.fail(next, 'BLAZE_REFRESH_FAILED'); await b.release(next);
     const usage = await db.transaction(c => c.query("SELECT admitted FROM h8_usage WHERE metric = 'computeAttempts'"));
-    assert.equal(Number(usage[0].admitted), 2);
+    assert.equal(Number(usage[0].admitted), 3); // refresh, ordinary read, refresh
 
     const transport = { recover: async () => {}, dispatch: async () => {} };
     const dispatches = [new DurableDispatch(db, metadata, 'test', transport), new DurableDispatch(otherDb, otherMetadata, 'test', transport)];

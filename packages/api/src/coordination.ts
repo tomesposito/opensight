@@ -4,11 +4,13 @@ import { MetadataError, type Database, type SqlConnection, type SqlRow, type Sql
 import { type TenantContext, type Revisions, TenantMetadata } from './metadata.js';
 import { identifier, object } from './metadata-resources.js';
 import { validateBudgets, type BudgetConfig, type WorkLimits } from './budgets.js';
-import { entitlementConfig, type Entitlements } from './hosted-usage.js';
+import { admitUsage, entitlementConfig, type Entitlements } from './hosted-usage.js';
 import { coordinationChecksum, coordinationDeployment, coordinationFailure, coordinationNow, type CoordinationDialect } from './coordination-schema.js';
 
 export interface AdmissionInput {
   attemptId: string;
+  /** A server-owned operation can span several fenced attempts (e.g. job recovery). */
+  operationId?: string;
   class: 'query' | 'refresh';
   revisions: Revisions;
   platformRemainingMs: number;
@@ -44,9 +46,10 @@ const counter = (v: SqlValue | undefined): string => {
 };
 const invalid = (): never => { throw new MetadataError('COORDINATION_INPUT_INVALID', 400); };
 function inputSnapshot(raw: AdmissionInput): AdmissionInput {
-  const input = structuredClone(raw), r = object(input, ['attemptId', 'class', 'revisions', 'platformRemainingMs', 'claim']);
+  const input = structuredClone(raw), r = object(input, ['attemptId', 'operationId', 'class', 'revisions', 'platformRemainingMs', 'claim']);
   if (typeof r.attemptId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(r.attemptId)
     || !['query', 'refresh'].includes(String(r.class)) || !Number.isSafeInteger(r.platformRemainingMs) || Number(r.platformRemainingMs) <= 3000 || Number(r.platformRemainingMs) > 120000) invalid();
+  if (r.operationId !== undefined) identifier(r.operationId);
   const revisions = object(r.revisions, ['authorization', 'policy', 'configuration']);
   if (!['authorization', 'policy', 'configuration'].every(k => Number.isSafeInteger(revisions[k]) && Number(revisions[k]) > 0)) invalid();
   if (r.class === 'query' && r.claim !== undefined || r.class === 'refresh' && r.claim === undefined) invalid();
@@ -113,7 +116,17 @@ export class DurableCoordinator {
   private attemptValues(attempt: Attempt): SqlValue[] {
     return [this.deployment, attempt.input.attemptId, attempt.token, attempt.context.tenantId, attempt.context.namespaceId, attempt.context.userId];
   }
-  async admit(context: TenantContext, raw: AdmissionInput, admittedWork?: (c: SqlConnection, details: AttemptDetails) => Promise<void>): Promise<AttemptHandle> {
+  admit(context: TenantContext, raw: AdmissionInput, admittedWork?: (c: SqlConnection, details: AttemptDetails) => Promise<void>): Promise<AttemptHandle> {
+    return this.reserve(context, raw, admittedWork);
+  }
+  /** File ingestion shares query capacity, but like single-node uploads it is not an analytics query.
+   * The worker must claim the durable upload in this transaction. */
+  admitIngestion(context: TenantContext, uploadOperationId: string, raw: Omit<AdmissionInput, 'class' | 'claim' | 'operationId'>,
+    claimUpload: (c: SqlConnection, details: AttemptDetails) => Promise<void>): Promise<AttemptHandle> {
+    return this.reserve(context, { ...raw, class: 'query' }, claimUpload, identifier(uploadOperationId));
+  }
+  private async reserve(context: TenantContext, raw: AdmissionInput,
+    admittedWork?: (c: SqlConnection, details: AttemptDetails) => Promise<void>, uploadOperationId?: string): Promise<AttemptHandle> {
     this.metadata.assertContext(context);
     const entered = performance.now(), input = inputSnapshot(raw), token = randomUUID();
     const admitted = await this.transaction(async c => {
@@ -137,15 +150,7 @@ export class DurableCoordinator {
         if (prior?.state === 'held' && integer(prior.revoked) === 0 && integer(prior.lease_until) > now && integer(prior.execution_deadline) > now) throw new MetadataError('BLAZE_BUSY', 409);
       }
       if (claim && (counter(claim.fence) === maximumFence || counter(claim.generation) === maximumFence)) throw new MetadataError('CLAIM_FENCE_EXHAUSTED', 503);
-      if (input.class === 'refresh') {
-        const timestamp = new Date(now).toISOString(), period = timestamp.slice(0, 10), args = [context.tenantId, context.namespaceId, period, 'computeAttempts'];
-        await c.query('INSERT INTO h8_usage VALUES (?,?,?,?,0,0) ON CONFLICT (tenant_id, namespace_id, period, metric) DO NOTHING', args);
-        const count = integer((await c.query('SELECT admitted FROM h8_usage WHERE tenant_id = ? AND namespace_id = ? AND period = ? AND metric = ?', args))[0]?.admitted);
-        const denied = count >= entitlement.computeAttempts;
-        await c.query(`UPDATE h8_usage SET ${denied ? 'denied = denied + 1' : 'admitted = admitted + 1'} WHERE tenant_id = ? AND namespace_id = ? AND period = ? AND metric = ?`, args);
-        await c.query('INSERT INTO h8_usage_events VALUES (?,?,?,?,?,?,?,?)', [randomUUID(), context.tenantId, context.namespaceId, timestamp, 'computeAttempts', 'attempt', 1, denied ? 'denied' : 'admitted']);
-        if (denied) return undefined;
-      }
+      if (!uploadOperationId && await admitUsage(c, context, 'computeAttempts', entitlement.computeAttempts, now, input.operationId ?? input.attemptId) === 'denied') return undefined;
       const executionDeadline = now + Math.min(limits.executionMs, remaining - 3000);
       const holdUntil = now + remaining + 10000, leaseUntil = Math.min(executionDeadline, now + 30000);
       await c.query(`INSERT INTO sr_admission VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'held',0)`, [this.deployment, input.attemptId, token,
@@ -160,6 +165,9 @@ export class DurableCoordinator {
         const allocated = await this.claim(c, { context, input }); fence = counter(allocated?.fence); generation = counter(allocated?.generation);
       }
       await admittedWork?.(c, this.details({ context, input, epoch: configuration.epoch, limits, fence, generation }));
+      if (uploadOperationId && !(await c.query(`SELECT 1 FROM sr_operation WHERE deployment = ? AND operation_id = ?
+        AND attempt_id = ? AND kind = 'ingest' AND state = 'running'`, [this.deployment, uploadOperationId, input.attemptId])).length)
+        throw new MetadataError('OPERATION_CLAIM_LOST', 409);
       if (await coordinationNow(c, this.dialect) >= executionDeadline) throw new MetadataError('EXECUTION_CANCELLED', 409);
       return { configuration, limits, executionDeadline, holdUntil, leaseUntil, fence, generation };
     });

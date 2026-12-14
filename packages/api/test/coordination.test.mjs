@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { HostedUsage } from '../dist/hosted-usage.js';
 import { DurableCoordinator } from '../dist/coordination.js';
 import { SqliteMetadataDatabase } from '../dist/metadata-db.js';
 import { TenantMetadata } from '../dist/metadata.js';
@@ -9,13 +10,14 @@ import { budgetConfig } from './budget-helpers.mjs';
 const coordinator = (f, db = f.db, metadata = f.metadata) => new DurableCoordinator(db, metadata, 'test', 'sqlite');
 const rows = (f, table) => f.db.transaction(c => c.query(`SELECT * FROM ${table}`));
 
-test('SR2a overlapping coordinator instances serialize tenant capacity and queries do not consume refresh units', async t => {
+test('SR2a overlapping coordinator instances serialize tenant capacity and charge only the admitted query', async t => {
   const f = await coordinationFixture(t); await f.open();
   const a = coordinator(f), b = coordinator(f), inputs = [await f.input(), await f.input()];
   const results = await Promise.allSettled([a.admit(f.contexts[0], inputs[0]), b.admit(f.contexts[0], inputs[1])]);
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
   assert.equal(results.find(r => r.status === 'rejected').reason.code, 'TENANT_BUDGET_EXCEEDED');
-  assert.equal((await rows(f, 'sr_admission')).length, 1); assert.deepEqual(await rows(f, 'h8_usage'), []);
+  assert.equal((await rows(f, 'sr_admission')).length, 1);
+  assert.deepEqual((await rows(f, 'h8_usage')).map(r => [r.metric, r.admitted, r.denied]), [['computeAttempts', 1, 0]]);
   const winner = results[0].status === 'fulfilled' ? [a, results[0].value] : [b, results[1].value];
   await winner[0].release(winner[1]); await winner[0].release(winner[1]);
   await b.admit(f.contexts[0], await f.input());
@@ -88,7 +90,7 @@ test('SR2a SQL failures and publication callback failures roll back charges, res
     return c.query(sql, values);
   } })) };
   await assert.rejects(coordinator(f, broken).admit(f.contexts[0], await f.input(0, true)), { code: 'COORDINATION_UNAVAILABLE', message: 'COORDINATION_UNAVAILABLE' });
-  for (const table of ['sr_admission', 'sr_claim', 'h8_usage', 'h8_usage_events']) assert.deepEqual(await rows(f, table), []);
+  for (const table of ['sr_admission', 'sr_claim', 'h8_usage', 'h8_usage_events', 'h8_compute_receipts']) assert.deepEqual(await rows(f, table), []);
   const c = coordinator(f), handle = await c.admit(f.contexts[0], await f.input(0, true)), before = await rows(f, 'h8_audit');
   await assert.rejects(c.publish(handle, async sql => {
     await sql.query("INSERT INTO h8_audit (event_id, created_at, action) VALUES ('rollback','synthetic','test')"); throw Error('sensitive failure');
@@ -208,4 +210,50 @@ test('SR2a SQL-time expiry before admission commit or after publication callback
       assert.deepEqual(await rows(f, 'h8_audit'), before); offset = 0; await c.release(handle);
     }
   }
+});
+
+test('#465 coordination admits the last ordinary query once before midnight, holds the monthly limit and resets at UTC month end', async t => {
+  const f = await coordinationFixture(t, { computeAttempts: 2 }); await f.open();
+  let now = Date.parse('2026-10-01T00:00:00Z');
+  const db = { durable: true, close: async () => {}, transaction: work => f.db.transaction(c => work({
+    query: (sql, values) => sql.includes(' AS now_ms') ? Promise.resolve([{ now_ms: now }]) : c.query(sql, values),
+  })) };
+  const a = coordinator(f, db), b = coordinator(f, db), context = f.contexts[0];
+  const usage = new HostedUsage(f.db, f.entitlements, () => now);
+  const overview = () => usage.operatorOverview(context.tenantId, new Date(now).toISOString().slice(0, 7));
+  await a.release(await a.admit(context, await f.input(0, true)));
+  now = Date.parse('2026-10-15T23:59:59.999Z');
+  const query = await f.input(), handle = await a.admit(context, query);
+  const duplicate = () => b.admit(context, query, () => assert.fail('duplicate cannot start new work'));
+  await assert.rejects(duplicate(), { code: 'ATTEMPT_ALREADY_ADMITTED' });
+  await a.release(handle);
+  assert.equal((await overview()).queries, 2);
+  now++;
+  await assert.rejects(duplicate(), { code: 'ATTEMPT_ALREADY_ADMITTED' });
+  const next = await f.input(), denied = { code: 'USAGE_LIMIT_EXCEEDED', status: 429 };
+  await assert.rejects(b.admit(context, next), denied);
+  await assert.rejects(a.admit(context, next), denied);
+  assert.equal((await overview()).queries, 2);
+  now = Date.parse('2026-10-31T23:59:59.999Z');
+  await assert.rejects(b.admit(context, await f.input(0, true)), denied);
+  now++;
+  assert.equal((await overview()).queries, 0);
+  await assert.rejects(duplicate(), { code: 'ATTEMPT_ALREADY_ADMITTED' });
+  await assert.rejects(b.admit(context, next), denied);
+  await b.release(await b.admit(context, await f.input()));
+  assert.equal((await overview()).queries, 1);
+  assert.equal((await rows(f, 'sr_admission')).length, 3);
+  assert.equal((await rows(f, 'h8_usage_events')).length, 5);
+  assert.deepEqual((await rows(f, 'h8_usage ORDER BY period')).map(r => [r.period, r.admitted, r.denied]), [
+    ['2026-10-01', 1, 0], ['2026-10-15', 1, 0], ['2026-10-16', 0, 1], ['2026-10-31', 0, 1], ['2026-11-01', 1, 0],
+  ]);
+});
+
+test('#465 coordination fails closed on unresolved entitlements even for a prior operation', async t => {
+  const f = await coordinationFixture(t); await f.open();
+  const c = coordinator(f), context = f.contexts[0], input = await f.input();
+  await c.release(await c.admit(context, input));
+  await f.db.transaction(sql => sql.query('UPDATE sr_limits SET entitlements = ?', [JSON.stringify({ defaults: null, tenants: {} })]));
+  for (const request of [input, await f.input()]) await assert.rejects(c.admit(context, request), { code: 'ENTITLEMENT_UNRESOLVED', status: 503 });
+  assert.equal((await rows(f, 'h8_usage_events')).length, 1);
 });

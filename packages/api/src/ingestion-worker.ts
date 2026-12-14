@@ -71,7 +71,7 @@ export class IngestionWorker {
       const context = await this.metadata.authenticate(null, async () => ({ namespaceId: event.scope.namespaceId, userId: event.scope.userId }));
       if (context.tenantId !== event.scope.tenantId) throw new MetadataError('UNKNOWN_PRINCIPAL', 403);
       const revisions = this.revisions(original);
-      attempt = await this.coordinator.admit(context, { attemptId: randomUUID(), class: 'query', revisions, platformRemainingMs: Math.min(120000, remainingMs) }, async (c, admitted) => {
+      attempt = await this.coordinator.admitIngestion(context, event.aggregateId, { attemptId: randomUUID(), revisions, platformRemainingMs: Math.min(120000, remainingMs) }, async (c, admitted) => {
         const row = await this.row(c, event), now = await coordinationNow(c, this.dialect);
         if (terminalStates.includes(String(row.state))) throw new MetadataError('OPERATION_FINAL', 409);
         if (Number(row.expires_at) <= now) throw new MetadataError('UPLOAD_EXPIRED', 409);
