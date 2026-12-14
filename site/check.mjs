@@ -255,7 +255,7 @@ try {
   check(false, `docs generation failed: ${error.message}`);
 }
 
-// 14. Pricing page (issue #184): the copy Tom approved on 2026-11-03 is exact,
+// 14. Pricing page (issues #184, #465): check the approved copy and metering,
 // the tier table carries the decided quotas, vendor sources are linked, and
 // the home nav links Pricing next to Request access.
 const pricingUrl = 'https://getopensight.org/pricing/';
@@ -270,11 +270,20 @@ check(pricingCanonicals.length === 1 && pricingCanonicals[0] === pricingUrl,
 check(pricing.includes('Apache-2.0'), 'pricing: page must name the Apache-2.0 license');
 check(!/MIT license/i.test(pricing), 'pricing: page must not claim an MIT license');
 const pricingParas = [...pricing.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)].map(m => stripTags(m[1]));
+const queryUnit = 'One query is one admitted compute attempt.';
+const countedWork = `${queryUnit} Ordinary queries, previews, data outputs and refreshes share the same quota. A scheduled job counts once, plus one attempt for each report we generate for a recipient. Retrying the same operation counts only once.`;
+const queryLimit = 'At the limit, new queries and refreshes stop until the next month or an upgrade to a higher tier.';
+const queryPeriod = `Query quotas reset at the start of each UTC calendar month. ${queryLimit}`;
+const trialExpiry = 'Your workspace pauses at the end of the trial unless you start a paid plan.';
+const trialConversion = 'Trials do not automatically convert to Free.';
+const freeTier = 'Workspaces on the hosted Free tier have usage quotas and no time limit.';
 for (const copy of [
   'OpenSight is free. Run it yourself and it costs nothing: the code is Apache-2.0, it is the same product we host, and no feature sits behind a paywall.',
   'Hosted OpenSight is paying us to run it for you — hosting, backups, updates, and support. The tiers below differ in quotas, not in features.',
-  'The free tier has no time limit. The quotas above are its limit, not a clock.',
-  'Hit a quota and that usage stops until the next month or a higher tier. There is no overage bill running in the background.',
+  countedWork,
+  `${queryPeriod} There are no overage charges.`,
+  `Self-serve signup starts one 14-day trial with Light quotas. ${trialExpiry} ${trialConversion}`,
+  'Workspaces on the hosted Free tier have the quotas shown above and no time limit.',
   'Take a team of 20: 4 people who build dashboards and 16 who view them. That team fits the Regular tier above, at 20 users.',
   'Tableau (Standard): 4 Creators at $75 is $300 a month. 16 Viewers at $15 is $240 a month. That is $540 a month, $6,480 a year, billed annually.',
   'Power BI (Pro): $14 per person, so 20 people is $280 a month, $3,360 a year, paid yearly. One check first: Pro is included in Microsoft 365 E5, so if your team already has E5, you may already be paying for it.',
@@ -507,6 +516,10 @@ const legalPages = [
     title: 'Terms of Service — OpenSight', h1: 'Terms of Service',
     copy: [
       'These terms govern the hosted OpenSight service at app.getopensight.org',
+      'New Customers may start one 14-day trial.',
+      'Trial workspaces carry the Light tier quotas',
+      'the workspace moves to the paused state (section 6) unless the Customer starts a paid plan.',
+      trialConversion, freeTier, countedWork, queryPeriod,
       'Light $29/month, Regular $99/month, Heavy $399/month, per workspace.',
       'These terms do not include a service-level agreement or uptime guarantee in version 1.0.',
       'Governing law: the laws of the State of Illinois, without regard to its conflict-of-law rules.',
@@ -556,6 +569,11 @@ for (const name of footerPages) {
   check(pageFooter?.includes('<a href="/legal/privacy/">Privacy</a>'), `${name}: footer must link the Privacy page`);
 }
 const signup = readArtifact('signup/index.html');
+for (const copy of [
+  'Your 14-day trial includes the full product with Light quotas.', 'One trial per person.',
+  trialExpiry, trialConversion, freeTier, queryUnit,
+  'Ordinary queries and refreshes share a quota per UTC calendar month.', queryLimit,
+]) check(signup.includes(copy), `signup: missing trial or quota copy: ${copy}`);
 for (const [prefix, form] of [['access', access], ['signup', signup]]) {
   check(form?.includes(`<label for="${prefix}-source">How did you hear about OpenSight? (optional)</label>`), `${prefix}: discovery question`);
   const source = form?.match(/<select\b([^>]*name="hearAbout"[^>]*)>([\s\S]*?)<\/select>/);

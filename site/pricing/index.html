@@ -157,8 +157,10 @@
           </tbody>
         </table>
       </div>
-      <p>The free tier has no time limit. The quotas above are its limit, not a clock.</p>
-      <p>Hit a quota and that usage stops until the next month or a higher tier. There is no overage bill running in the background.</p>
+      <p>One query is one admitted compute attempt. Ordinary queries, previews, data outputs and refreshes share the same quota. A scheduled job counts once, plus one attempt for each report we generate for a recipient. Retrying the same operation counts only once.</p>
+      <p>Query quotas reset at the start of each UTC calendar month. At the limit, new queries and refreshes stop until the next month or an upgrade to a higher tier. There are no overage charges.</p>
+      <p>Self-serve signup starts one 14-day trial with Light quotas. Your workspace pauses at the end of the trial unless you start a paid plan. Trials do not automatically convert to Free.</p>
+      <p>Workspaces on the hosted Free tier have the quotas shown above and no time limit.</p>
     </div>
   </section>
 

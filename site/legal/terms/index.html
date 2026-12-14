@@ -106,6 +106,7 @@
         <li>New Customers may start one 14-day trial. No payment card is required.</li>
         <li>Trial workspaces carry the Light tier quotas, with outbound email capped at 25 messages for the trial period.</li>
         <li>At the end of the trial, the workspace moves to the paused state (section 6) unless the Customer starts a paid plan.</li>
+        <li>Trials do not automatically convert to Free. Workspaces on the hosted Free tier have usage quotas and no time limit.</li>
         <li>Trials are offered in good faith for evaluation. We may end a trial early, or decline additional trials, where we reasonably believe the trial is being used to run production workloads, resell access, or evade plan limits.</li>
       </ul>
       <h2>4. Fees and payment</h2>
@@ -118,7 +119,9 @@
       <h2>5. Quotas and fair use</h2>
       <ul>
         <li>Each tier carries monthly quotas (users, storage, API calls, queries, AI questions, outbound email, data egress). Usage is metered continuously and shown in the product.</li>
-        <li>When a quota is reached, the metered activity stops until the next cycle or a plan change. We do not bill overages, and we do not silently exceed a quota.</li>
+        <li>One query is one admitted compute attempt. Ordinary queries, previews, data outputs and refreshes share the same quota. A scheduled job counts once, plus one attempt for each report we generate for a recipient. Retrying the same operation counts only once.</li>
+        <li>Query quotas reset at the start of each UTC calendar month. At the limit, new queries and refreshes stop until the next month or an upgrade to a higher tier.</li>
+        <li>When another quota is reached, the metered activity stops until the next cycle or a plan change. We do not bill overages, and we do not silently exceed a quota.</li>
         <li>You agree not to circumvent quotas or metering, including by creating multiple workspaces or trials for the same organization.</li>
       </ul>
       <h2>6. Non-payment, pause, and closure</h2>
