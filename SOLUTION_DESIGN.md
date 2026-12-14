@@ -2227,6 +2227,17 @@ Allow the CI build job 75 minutes for the full offline suite, isolated Postgres,
 runtime packaging, export and artifact upload. Preserve the audit, publication
 and provenance requirements. Verify a complete master build and publication.
 
+### Phase 5 runtime workspace packaging (#473)
+
+After the offline production prune, package the root dependency tree and
+each shipped Node workspace's own installed dependencies at their original
+relative paths, including symlinks. A missing workspace dependency directory
+is normal for a fully hoisted workspace. Preserve manifest coverage for
+nested files. Exclude workspace sources, test tools and the non-runtime
+Python shim. Verify resolution of both a nested package and a hoisted
+package from the packaged workspace, then import the actual Lambda entry
+with the Lambda Node flags before publishing the image.
+
 ### Phase 5 AWS/GitHub readiness (2026-11-21; #110, #117, #209, #236)
 
 Before the next deployment, complete the existing operator handoffs using the
