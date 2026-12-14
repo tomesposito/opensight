@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { AuthorDataset } from './authoring.js';
-import { SALES_FIELDS } from './authoring.js';
+import { SALES_FIELDS, SAMPLE_DATASET_ID } from './authoring.js';
 import type { QueryClient } from './author-query.js';
 import type { PrepSourceSummary } from './data-prep.js';
 import { DataDialog, DataTable } from './DataSectionUI.js';
@@ -24,8 +24,10 @@ export function ManageDataSkeleton() {
   </div>;
 }
 
-/** Bundled sample dataset id, matching the Data panel picker's 'sales' option. */
-export const SAMPLE_DATASET_ID = 'sales';
+/** The bundled sample dataset — the fixture adapter that owns the sample
+ * identity (SAMPLE_DATASET_ID, from authoring.ts). Real datasets keep their
+ * own ids, including 'sales' (#470). */
+export { SAMPLE_DATASET_ID };
 export const sampleDataset = (): AuthorDataset => ({
   id: SAMPLE_DATASET_ID,
   name: 'Sample sales data',
