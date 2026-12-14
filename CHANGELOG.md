@@ -32,6 +32,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Test-only imports are now declared where they are used: `@opensight/web` declares `fflate` (plus `@electric-sql/pglite`, `@duckdb/node-api` and `qrcode-terminal`) and `@opensight/api` declares `js-yaml` and `@cfworker/json-schema` as devDependencies, so the test suites no longer depend on lockfile hoisting to resolve them (#475).
+
 - Hosted queries, previews, outputs and refreshes now count once per operation toward the same UTC calendar month quota shown to operators. Retrying the same operation uses its original admission (#465).
 
 - Hosted pages can load data in parallel under a monthly egress cap. Each request reserves up to 64 KiB of the remaining allowance, and stranded reservations expire after 15 minutes. Usage reflects the bytes actually served (#464).
