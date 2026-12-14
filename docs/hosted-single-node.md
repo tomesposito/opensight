@@ -149,7 +149,8 @@ To restart, drain and wait for process exit, then run `serve` with the same
 configuration. Metadata, sessions, job histories, audit and usage counters
 survive. Blaze snapshots are empty and require authorized refresh; there is no
 stale fallback or shared Parquet hydration. Interrupted H7 work uses its existing
-recovery/reauthorization path and consumes another compute attempt if executed.
+recovery/reauthorization path and reuses the original compute admission for
+the same occurrence or delivery.
 
 ## Operator health, metrics and drain
 
@@ -236,7 +237,7 @@ also apply to the stored serverless entitlements snapshot. See
 | --- | --- | --- |
 | API | One authenticated, correctly namespace-scoped tenant or verified embed API request admitted past the identity boundary | Exact durable admissions summed per UTC calendar month from daily counters; later validation/operation errors still consume a call. Over-limit calls return `USAGE_LIMIT_EXCEEDED` (429) until the next month. Authentication attempts, embed shell/bootstrap redemption and operator calls are excluded; H2 authentication throttles still apply. |
 | Storage | Exact sum of UTF-8 bytes of serialized `h1_resources.body` within a tenant | Logical current occupancy, including encrypted source/upload payload envelopes and base64 overhead. Growing writes above the ceiling roll back metadata, links, secrets and revisions together. Shrinking/deleting data remains possible after a limit reduction. Every committed tenant resource write emits the resulting byte gauge. |
-| Compute | One admitted execution attempt of a manual source/prepared refresh, an H7 refresh/report/alert occurrence, or a recipient rendering attempt | Exact count of admissions summed per UTC calendar month from daily counters, **not** CPU time, row count or cost. Exhaustion returns `USAGE_LIMIT_EXCEEDED` (429) until the next month. A report may use one execution attempt plus one per rendered recipient. Retries/restarts doing new work count again; reuse of a saved delivery message does not render or consume another attempt. A scheduled refresh is not double-counted by the underlying refresh path. |
+| Compute | [One query is one admitted compute attempt](billing.md#query-metering-465), including ordinary queries, previews, outputs and refreshes | The limiter and operator overview sum admitted units per UTC calendar month. Exhaustion returns `USAGE_LIMIT_EXCEEDED` (429). Job occurrences and individual delivery renders have separate identities. Retries and nested work reuse their operation's receipt. |
 | Egress | Actual response body bytes of authenticated tenant API responses on the hosted path | Durable daily counters summed per UTC calendar month. With an `egressBytes` cap, each admission reserves up to 64 KiB for up to 15 minutes. Recorded bytes and live claims determine availability. Only actual transfers count toward usage. Operator, health, pre-auth, billing resolution and embed-session responses are excluded. |
 | AI | `aiCalls`: validated managed answers delivered to the caller; `aiTokens`: reported input + output tokens, or a marked deterministic estimate | Durable UTC daily totals. A configured positive rate and recorded spend at/above the cap deny the next call with `AI_SPEND_CAP_EXCEEDED` (429). At the threshold, the charge commits with a durable intent to deliver one `ai.spend.warning` per tenant/day. Audit delivery retries on later admission/recording and can never erase or block the charge; undelivered warnings stay pending until the audit store recovers. Hosted generative O/admin AI routes are available (#190). Managed generations additionally require `aiCallsPerMonth` and stop at `AI_CREDITS_EXHAUSTED` (429). BYO and admin connection tests do not consume credits; failed/invalid answers are not charged. |
 
@@ -254,8 +255,7 @@ included in the next measurement and `/metrics`. The selected storage unit
 excludes SQL pages/indexes/WAL, audit/session/job history, H5 appearance, cached
 Blaze, external source databases and backup files. It is not a disk quota. H4
 continues to enforce memory/concurrency/cache/row limits for those execution
-paths, including interactive queries; interactive query CPU is not an H8
-compute-attempt unit.
+paths. H8 counts interactive query admissions independently of CPU time.
 
 `opensight_requests_total` and `opensight_request_errors_total` count process
 HTTP requests and failures and reset on restart. `opensight_usage_admitted` and
@@ -277,8 +277,10 @@ cryptographic tamper-proof audit against the database owner.
 Audit is retained indefinitely by default. Positive audit retention and usage
 retention are applied only when the operator runs offline `retain`; there is no
 automatic deletion deadline. Ordinary tenant code cannot update/delete audit or
-private counters. Retention deletes old rows; it does not rewrite existing audit
-records. Existing encrypted backups can retain older rows until those backups
+private counters. The current month's compute ledger and the durable
+`h8_compute_receipts` table survive daily retention. Retention deletes old rows
+and leaves existing audit records unchanged. Existing encrypted backups can
+retain older rows until those backups
 are purged. Immutable tenant/namespace reservation tombstones are retained
 indefinitely to prevent ID reuse/resurrection.
 

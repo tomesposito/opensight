@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { inputPolicy, type DashboardUse } from './dashboard-inputs.js';
 import { intersectSecurity } from './digest-admission.js';
 import { datasetSecurity, type DatasetSecurity } from './embed-content.js';
@@ -30,19 +31,30 @@ export interface Admission {
 }
 export interface HostedWorkRequest { claim: ManifestDefinition; definitions: ManifestDefinition[] }
 export interface HostedWorkAdapter {
-  run<T>(context: TenantContext, refresh: boolean, revisions: Revisions, admissions: readonly Admission[], request: HostedWorkRequest | undefined, work: () => Promise<T>): Promise<T>;
+  run<T>(context: TenantContext, refresh: boolean, revisions: Revisions, admissions: readonly Admission[], request: HostedWorkRequest | undefined, work: () => Promise<T>, operationId?: string): Promise<T>;
 }
 /** Every hosted data path enters here, before payload/connector/cache I/O. */
 export class HostedData {
   readonly cache?: HostedCacheAdapter;
   storedFiles = new StoredTableFiles();
-  readonly prepaidCompute = new WeakSet<TenantContext>();
+  // Only the request/job owner supplies an identity. Independent work without a
+  // request scope gets a fresh admission, even when the caller reuses a context.
+  private readonly computeOperations = new WeakMap<TenantContext, string>();
   private readonly verifiers = new WeakMap<TenantContext, () => Promise<void>>();
   private readonly publicationChecks = new WeakMap<TenantContext, () => Promise<void>>();
   private readonly signals = new WeakMap<TenantContext, AbortSignal>();
   private readonly admitted = new WeakMap<TenantContext, Set<Admission>>();
   signal(context: TenantContext): AbortSignal | undefined { return this.signals.get(context); }
-  begin(context: TenantContext, signal?: AbortSignal, verify?: () => Promise<void>, beforePublication?: () => Promise<void>): void { if (verify) this.verifiers.set(context, verify); if (beforePublication) this.publicationChecks.set(context, beforePublication); this.admitted.set(context, new Set()); if (signal) this.signals.set(context, signal); }
+  begin(context: TenantContext, signal?: AbortSignal, verify?: () => Promise<void>, beforePublication?: () => Promise<void>, operationId?: string): void {
+    if (verify) this.verifiers.set(context, verify);
+    if (beforePublication) this.publicationChecks.set(context, beforePublication);
+    this.admitted.set(context, new Set());
+    if (signal) this.signals.set(context, signal);
+    // Multi-step reads (e.g. several visuals in one export) share one admission.
+    // ServerlessWork already owns one attempt ID for the invocation.
+    if (operationId !== undefined || !this.durableWork) this.computeOperations.set(context, operationId ?? randomUUID());
+    else this.computeOperations.delete(context);
+  }
   async publication(context: TenantContext, revisions: Revisions): Promise<void> { await this.finish(context, [...this.admitted.get(context) ?? []], revisions); }
   constructor(readonly sources: HostedSources, private readonly postgres = streamSourcePostgres, readonly budgets?: TenantBudgets, cache?: HostedCacheAdapter,
     private readonly durableWork?: HostedWorkAdapter, readonly analytics = disabledAnalytics, private readonly mysql = streamSourceMySql, private readonly redshift = streamSourceRedshift) { this.cache = cache ?? (budgets ? new HostedCache(budgets) : undefined); }
@@ -59,17 +71,17 @@ export class HostedData {
   }
   async work<T>(context: TenantContext, refresh: boolean, admissions: readonly Admission[], run: () => Promise<T>, revisions?: Revisions, request?: HostedWorkRequest): Promise<T> {
     if (!this.budgets) throw new MetadataError('BUDGET_MIGRATION_REQUIRED', 503);
+    const operationId = this.computeOperations.get(context);
     const local = () => this.budgets!.run(context, refresh, async () => { await this.verifiers.get(context)?.(); await this.finish(context, admissions, revisions); }, async () => {
-      if (refresh && !this.prepaidCompute.has(context)) await this.sources.metadata.usage?.consume(this.sources.metadata, context, 'computeAttempts');
+      // Durable admission owns the transaction, including any refresh claim.
+      if (!this.durableWork) await this.sources.metadata.usage?.consume(this.sources.metadata, context, 'computeAttempts', operationId);
       const result = await run(); const scope = this.scope(context);
       if (Buffer.byteLength(JSON.stringify(result)) > scope.limits.resultBytes) throw new MetadataError('TENANT_BUDGET_EXCEEDED', 429);
       scope.check(); return result;
     }, this.signals.get(context));
     if (!this.durableWork) return local();
-    const prepaid = this.prepaidCompute.has(context);
-    if (refresh) this.prepaidCompute.add(context); // SR2 charges the refresh inside durable admission.
-    try { return await this.durableWork.run(context, refresh, revisions ?? admissions[0]?.revisions ?? await this.sources.metadata.revisions(context), admissions, request, local); }
-    finally { if (refresh && !prepaid) this.prepaidCompute.delete(context); }
+    return this.durableWork.run(context, refresh, revisions ?? admissions[0]?.revisions ?? await this.sources.metadata.revisions(context),
+      admissions, request, local, operationId);
   }
   sink(context: TenantContext, table: BlazeTable, source = false) {
     const scope = this.scope(context);

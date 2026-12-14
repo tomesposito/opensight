@@ -19,7 +19,7 @@ import { RetryStore, type RetryAdapter } from './retry-store.js';
 import { claimedAppSession, type EmbedInteractionFeatures } from './embed-sessions.js';
 
 interface Reply { status: number; body: unknown; version?: number; bytes?: Buffer; contentType?: string; filename?: string }
-interface Replay { fingerprint: string; reply: Omit<Reply, 'bytes'> & { bytes?: string }; id: string; sourceId?: string; removed?: boolean; access?: unknown; dataVersion?: number; dataStamp?: unknown }
+interface Replay { fingerprint: string; reply: Omit<Reply, 'bytes'> & { bytes?: string }; id: string; sourceId?: string; removed?: boolean; access?: unknown; dataVersion?: number; dataStamp?: unknown; computeOperationId?: string }
 interface DashboardProtocol extends Pick<AnalysisProtocol, 'paging'> {
   ifMatch?: AnalysisProtocol['ifMatch'];
   publishData?(request: IncomingMessage, response: ServerResponse, status: number, body: unknown, recheck: () => Promise<void>): Promise<void>;
@@ -146,6 +146,8 @@ export class DashboardRoutes {
         if (seen.fingerprint !== fingerprint) fail('IDEMPOTENCY_CONFLICT', 409);
         if (publish) { const source = await backend.analyses.get(publish[1]!); await backend.analyses.resolve(source.datasetBindings); }
         if (seen.dataVersion) {
+          // Authorization re-runs the governed query before releasing cached bytes.
+          if (seen.computeOperationId) backend.bindComputeOperation?.(seen.computeOperationId);
           const record = await backend.get(seen.id), v = dashboardVersion(record, seen.dataVersion);
           const definition = dashboardControls(v, visualId ? body : {}, features);
           if (visualId) await backend.query(v, definition, visualId, isEmbedded);
@@ -166,11 +168,13 @@ export class DashboardRoutes {
       const reservation = receiptKey === undefined ? undefined : await this.replay.reserve<Replay>(scope.tenantId, receiptKey);
       try {
       await authorize(id); const stamp = await backend.analyses.stamp();
+      const computeOperationId = receiptKey && (visualId || exports) && backend.bindComputeOperation ? randomUUID() : undefined;
+      if (computeOperationId) backend.bindComputeOperation!(computeOperationId);
       let record: DashboardRecord | undefined, change: DashboardChange | undefined, reply: Reply, access: unknown, dataVersion: number | undefined;
       const prepare = () => {
         const { bytes, ...json } = reply;
         reservation?.prepare({ fingerprint, reply: { ...json, ...(bytes === undefined ? {} : { bytes: bytes.toString('base64') }) }, id,
-          removed: change?.kind === 'delete', access, dataVersion, ...(dataVersion ? { dataStamp: stamp } : {}) });
+          removed: change?.kind === 'delete', access, dataVersion, ...(dataVersion ? { dataStamp: stamp } : {}), ...(computeOperationId ? { computeOperationId } : {}) });
         return reservation ?? {};
       };
       if (publish) {

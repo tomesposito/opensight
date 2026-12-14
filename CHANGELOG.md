@@ -30,6 +30,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Hosted queries, previews, outputs and refreshes now count once per operation toward the same UTC calendar month quota shown to operators. Retrying the same operation uses its original admission (#465).
+
 - Hosted pages can load data in parallel under a monthly egress cap. Each request reserves up to 64 KiB of the remaining allowance, and stranded reservations expire after 15 minutes. Usage reflects the bytes actually served (#464).
 
 - Adding or removing a tooltip field in the offline author preview now preserves the same rows, groups and revenue totals. Regional previews and filter choices include both East and West (#463).

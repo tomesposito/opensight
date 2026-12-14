@@ -68,6 +68,60 @@ export function entitlementConfig(raw: string | undefined): Entitlements {
     return { defaults: input.defaults === null ? null : limits(input.defaults), tenants };
   } catch { throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503); }
 }
+type AdmissionMetric = 'apiCalls' | 'computeAttempts';
+type AdmissionOutcome = 'admitted' | 'denied';
+
+export async function initializeComputeReceipts(c: SqlConnection): Promise<void> {
+  await c.query(`CREATE TABLE IF NOT EXISTS h8_compute_receipts (
+    tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, operation_id TEXT NOT NULL,
+    created_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK (outcome IN ('admitted','denied')),
+    PRIMARY KEY (tenant_id, namespace_id, operation_id),
+    FOREIGN KEY (tenant_id, namespace_id) REFERENCES h1_namespaces(tenant_id, namespace_id))`);
+}
+
+/** Monthly admission totals from the daily ledger, validating every counter. */
+async function monthlyAdmitted(c: SqlConnection, scope: Scope, month: string, metric: AdmissionMetric): Promise<number> {
+  const rows = await c.query(`SELECT admitted, denied FROM h8_usage
+    WHERE tenant_id = ? AND namespace_id = ? AND period >= ? AND period <= ? AND metric = ?`,
+  [scope.tenantId, scope.namespaceId, `${month}-01`, `${month}-31`, metric]);
+  let total = 0;
+  for (const row of rows) {
+    usageInteger(row.denied);
+    total = usageInteger(total + usageInteger(row.admitted));
+  }
+  return total;
+}
+
+async function computeReceipt(c: SqlConnection, scope: Scope, operationId: string): Promise<AdmissionOutcome | undefined> {
+  const row = (await c.query('SELECT outcome FROM h8_compute_receipts WHERE tenant_id = ? AND namespace_id = ? AND operation_id = ?',
+    [scope.tenantId, scope.namespaceId, identifier(operationId)]))[0];
+  if (!row) return undefined;
+  if (row.outcome !== 'admitted' && row.outcome !== 'denied') throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
+  return row.outcome;
+}
+
+/** Both runtimes hold the active tenant lock. Commit a denial before returning 429.
+ * The receipt survives daily event retention and is independent of the retry date. */
+export async function admitUsage(c: SqlConnection, scope: Scope, metric: AdmissionMetric, limit: number, now: number,
+  operationId?: string): Promise<AdmissionOutcome> {
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
+  const id = metric === 'computeAttempts' ? operationId ?? randomUUID() : undefined;
+  if (id !== undefined) {
+    const receipt = await computeReceipt(c, scope, id);
+    if (receipt) return receipt;
+  }
+  const timestamp = new Date(now).toISOString(), args = [scope.tenantId, scope.namespaceId, timestamp.slice(0, 10), metric];
+  const total = await monthlyAdmitted(c, scope, timestamp.slice(0, 7), metric);
+  const outcome = total >= limit ? 'denied' : 'admitted';
+  await c.query('INSERT INTO h8_usage VALUES (?,?,?,?,0,0) ON CONFLICT (tenant_id, namespace_id, period, metric) DO NOTHING', args);
+  const row = (await c.query('SELECT admitted, denied FROM h8_usage WHERE tenant_id = ? AND namespace_id = ? AND period = ? AND metric = ?', args))[0]!;
+  usageInteger(usageInteger(row[outcome]) + 1);
+  await c.query(`UPDATE h8_usage SET ${outcome} = ${outcome} + 1 WHERE tenant_id = ? AND namespace_id = ? AND period = ? AND metric = ?`, args);
+  await c.query('INSERT INTO h8_usage_events VALUES (?,?,?,?,?,?,?,?)', [randomUUID(), scope.tenantId, scope.namespaceId, timestamp, metric, metric === 'apiCalls' ? 'call' : 'attempt', 1, outcome]);
+  if (id !== undefined) await c.query('INSERT INTO h8_compute_receipts VALUES (?,?,?,?,?)', [scope.tenantId, scope.namespaceId, id, timestamp, outcome]);
+  return outcome;
+}
+
 export async function initializeUsage(db: Database): Promise<void> {
   await db.transaction(async c => {
     await c.query(`CREATE TABLE IF NOT EXISTS h8_usage (
@@ -78,6 +132,7 @@ export async function initializeUsage(db: Database): Promise<void> {
       event_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, created_at TEXT NOT NULL,
       metric TEXT NOT NULL, unit TEXT NOT NULL, amount BIGINT NOT NULL, outcome TEXT NOT NULL,
       FOREIGN KEY (tenant_id, namespace_id) REFERENCES h1_namespaces(tenant_id, namespace_id))`);
+    await initializeComputeReceipts(c);
     await c.query(`CREATE TABLE IF NOT EXISTS h8_egress_reservations (
       id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, period TEXT NOT NULL,
       reserved_bytes BIGINT NOT NULL, created_at TEXT NOT NULL,
@@ -225,7 +280,7 @@ export class HostedUsage {
     const quotas = this.entitlement(scope);
     return this.db.transaction(async c => {
       await this.billingScope(c, scope);
-      return { day, period, apiCalls: await this.monthlyAdmitted(c, scope, period, 'apiCalls'), queries: await this.monthlyAdmitted(c, scope, period, 'computeAttempts'), storageBytes: await this.storageBytes(c, scope),
+      return { day, period, apiCalls: await monthlyAdmitted(c, scope, period, 'apiCalls'), queries: await monthlyAdmitted(c, scope, period, 'computeAttempts'), storageBytes: await this.storageBytes(c, scope),
         nlq: await this.monthlyAiCalls(c, scope, period), quotas: { apiCalls: quotas.apiCalls, queries: quotas.computeAttempts, storageBytes: quotas.storageBytes, nlq: quotas.aiCallsPerMonth ?? null } };
     }).catch((error: unknown) => { if (error instanceof MetadataError) throw error; throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503); });
   }
@@ -260,41 +315,31 @@ export class HostedUsage {
     // stream so the tenant role cannot alter private entitlement counters.
     await appendMetadataEvent(c, scope, `usage.storage.bytes:${bytes}`);
   }
-  /** Monthly admission totals from the daily ledger, validating every counter. */
-  private async monthlyAdmitted(c: SqlConnection, scope: Scope, month: string, metric: 'apiCalls' | 'computeAttempts'): Promise<number> {
-    const rows = await c.query(`SELECT admitted, denied FROM h8_usage
-      WHERE tenant_id = ? AND namespace_id = ? AND period >= ? AND period <= ? AND metric = ?`,
-    [scope.tenantId, scope.namespaceId, `${month}-01`, `${month}-31`, metric]);
-    let total = 0;
-    for (const row of rows) {
-      usageInteger(row.denied);
-      total = usageInteger(total + usageInteger(row.admitted));
-    }
-    return total;
-  }
-  async consume(metadata: TenantMetadata, context: TenantContext, metric: 'apiCalls' | 'computeAttempts'): Promise<void> {
+  async consume(metadata: TenantMetadata, context: TenantContext, metric: AdmissionMetric, operationId?: string): Promise<void> {
     metadata.assertContext(context);
     await metadata.revisions(context);
-    const limit = this.entitlement(context), now = new Date(this.clock()).toISOString(), period = now.slice(0, 10);
-    const denied = await this.db.transaction(async c => {
+    const limit = this.entitlement(context);
+    const outcome = await this.db.transaction(async c => {
       // Same per-tenant serialization as H1 writes and lifecycle changes.
       if (!(await c.query("UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING tenant_id", [context.tenantId])).length) throw new MetadataError('TENANT_UNAVAILABLE', 403);
       const r = (await c.query('SELECT "authorization" FROM h1_revisions WHERE tenant_id = ? AND namespace_id = ?', [context.tenantId, context.namespaceId]))[0];
       if (Number(r?.authorization) !== context.authorizationRevision) throw new MetadataError('AUTHORIZATION_REVISED', 403);
-      const args = [context.tenantId, context.namespaceId, period, metric];
-      await c.query('INSERT INTO h8_usage VALUES (?,?,?,?,0,0) ON CONFLICT (tenant_id, namespace_id, period, metric) DO NOTHING', args);
-      const admitted = await this.monthlyAdmitted(c, context, period.slice(0, 7), metric);
-      const denied = admitted >= limit[metric];
-      const row = (await c.query('SELECT admitted, denied FROM h8_usage WHERE tenant_id = ? AND namespace_id = ? AND period = ? AND metric = ?', args))[0]!;
-      usageInteger(usageInteger(denied ? row.denied : row.admitted) + 1);
-      await c.query(`UPDATE h8_usage SET ${denied ? 'denied = denied + 1' : 'admitted = admitted + 1'} WHERE tenant_id = ? AND namespace_id = ? AND period = ? AND metric = ?`, args);
-      await c.query('INSERT INTO h8_usage_events VALUES (?,?,?,?,?,?,?,?)', [randomUUID(), context.tenantId, context.namespaceId, now, metric, metric === 'apiCalls' ? 'call' : 'attempt', 1, denied ? 'denied' : 'admitted']);
-      return denied;
+      return admitUsage(c, context, metric, limit[metric], this.clock(), operationId);
     }).catch((error: unknown) => {
       if (error instanceof MetadataError) throw error;
       throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
     });
-    if (denied) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
+    if (outcome === 'denied') throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
+  }
+  /** Replay checks eligibility without reserving a second unit. Execution still
+   * needs current authority and the normal locked admission. */
+  async checkCompute(c: SqlConnection, scope: Scope, now: number, operationId?: string): Promise<void> {
+    const limit = this.entitlement(scope).computeAttempts;
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
+    const receipt = operationId === undefined ? undefined : await computeReceipt(c, scope, operationId);
+    if (receipt === 'admitted') return;
+    if (receipt === 'denied' || await monthlyAdmitted(c, scope, new Date(now).toISOString().slice(0, 7), 'computeAttempts') >= limit)
+      throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
   }
   private egressCap(scope: Scope): number | undefined {
     const cap = this.entitlement(scope).egressBytes;

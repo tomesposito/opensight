@@ -89,8 +89,8 @@ export class JobRunner {
       });
       const context = await this.store.context(run, run.ownerId);
       await this.checkAccess?.(run.tenantId);
-      await this.store.metadata.usage?.consume(this.store.metadata, context, 'computeAttempts');
-      this.executor.begin(context, () => this.recheck(run));
+      await this.store.metadata.usage?.consume(this.store.metadata, context, 'computeAttempts', run.id);
+      this.executor.begin(context, () => this.recheck(run), run.id);
       let result: { triggered?: boolean };
       if (run.spec.kind === 'digest' && run.spec.destination === 'shared') {
         if (!this.executor.authorizeSharedDigest) throw new MetadataError('DIGEST_SHARED_RESOLVER_REQUIRED', 503);
@@ -166,8 +166,8 @@ export class JobRunner {
         await this.checkAccess?.(run.tenantId);
         if (run.spec.kind === 'digest' && run.spec.destination === 'shared') {
           if (!this.executor.renderSharedDigest) throw new MetadataError('DIGEST_SHARED_RESOLVER_REQUIRED', 503);
-          this.executor.begin(owner, verify);
-          await this.store.metadata.usage?.consume(this.store.metadata, owner, 'computeAttempts');
+          this.executor.begin(owner, verify, id);
+          await this.store.metadata.usage?.consume(this.store.metadata, owner, 'computeAttempts', id);
           const shared = await this.executor.renderSharedDigest(owner, run.spec, occurrenceTime(run), run.jobId, this.store);
           await verify();
           try { await this.mail.send({ ...shared.message, tenantId: run.tenantId, dedupeKey: id }, async () => {
@@ -175,11 +175,11 @@ export class JobRunner {
           }); }
           catch (error) { if (!(error instanceof Error && 'code' in error)) throw new MailError('SMTP_SEND_FAILED'); throw error; }
         } else {
-          this.executor.begin(owner, verify); await this.executor.authorize(owner, run.spec);
+          this.executor.begin(owner, verify, id); await this.executor.authorize(owner, run.spec);
           const recipient = await this.store.context(run, String(d.recipient_id));
-          this.executor.begin(recipient, verify); await this.executor.authorize(recipient, run.spec);
+          this.executor.begin(recipient, verify, id); await this.executor.authorize(recipient, run.spec);
           await this.checkAccess?.(run.tenantId);
-          if (!d.message) await this.store.metadata.usage?.consume(this.store.metadata, recipient, 'computeAttempts');
+          if (!d.message || run.spec.kind === 'digest') await this.store.metadata.usage?.consume(this.store.metadata, recipient, 'computeAttempts', id);
           const rendered = d.message && run.spec.kind !== 'digest' ? JSON.parse(String(d.message)) as Pick<MailMessage, 'subject' | 'html'> : await this.executor.render(recipient, run.spec, occurrenceTime(run), run.jobId);
           const message = await this.store.db.transaction(async c => {
             await this.store.checkRun(c, run); const user = await member(c, run, recipient.userId);
@@ -189,8 +189,8 @@ export class JobRunner {
           await verify();
           try { await this.mail.send({ ...message, tenantId: run.tenantId }, async () => {
             if (run.spec.kind === 'digest') {
-              this.executor.begin(owner, verify); await this.executor.authorize(owner, run.spec);
-              this.executor.begin(recipient, verify); await this.executor.authorize(recipient, run.spec);
+              this.executor.begin(owner, verify, id); await this.executor.authorize(owner, run.spec);
+              this.executor.begin(recipient, verify, id); await this.executor.authorize(recipient, run.spec);
               await this.executor.verifyDelivery?.(recipient);
               const current = await this.store.db.transaction(c => member(c, run, recipient.userId));
               if (current.email !== message.to[0]) throw new MetadataError('JOB_AUTHORIZATION_REVISED', 403);

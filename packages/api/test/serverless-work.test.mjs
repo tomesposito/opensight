@@ -1,3 +1,4 @@
+import { HostedUsage } from '../dist/hosted-usage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ServerlessWork } from '../dist/serverless-work.js';
@@ -18,7 +19,8 @@ async function invoke(f, storage, run, close) {
   });
 }
 test('SR2d HTTP work retains admission through publication, closes transfers before release, and hydrates on the next invocation', async t => {
-  const f = await uploadFixture(t), storage = objectStorage();
+  const f = await uploadFixture(t, { computeAttempts: 2 }), storage = objectStorage();
+  f.metadata.usage = new HostedUsage(f.db, f.entitlements);
   await invoke(f, storage, async ({ data, context }) => {
     await data.refresh(context, f.target().id);
     assert.equal((await f.rows('sr_admission'))[0].state, 'held');
@@ -35,6 +37,9 @@ test('SR2d HTTP work retains admission through publication, closes transfers bef
   });
   assert.equal((await f.rows('sr_admission')).length, 2, 'sequential data work shares one invocation admission');
   assert.ok((await f.rows('sr_admission')).every(r => r.state === 'released'));
+  assert.deepEqual((await f.rows('h8_usage_events')).map(r => r.outcome), ['admitted', 'admitted']);
+  await assert.rejects(invoke(f, storage, ({ data, context }) => data.execute(context, f.target().id, 'preview', {})),
+    { code: 'USAGE_LIMIT_EXCEEDED', status: 429 });
 });
 test('SR2d refresh prearms superseded-object cleanup before removing readability; failed recovery send changes nothing', async t => {
   const f = await uploadFixture(t), storage = objectStorage();
@@ -65,4 +70,16 @@ test('SR2d failed socket shutdown retains admission and an aborted invocation ne
 test('SR2d invocation gate permits durable data/jobs and refuses legacy payloads and operator paths', () => {
   for (const path of ['/api/uploads/reservations', '/api/namespaces/one/operations/op', '/api/sources/source/query', '/api/datasets/data/prep', '/api/jobs', '/api/jobs/job/runs', '/api/namespaces/one/jobs']) assert.equal(serverlessDataPath(path), true);
   for (const path of ['/api/uploads', '/api/uploads/upload_old', '/api/host/tenants', '/api/operations/op/secret', '/api/sources/source/query/extra']) assert.equal(serverlessDataPath(path), false);
+});
+
+test('#465 prepaid job work shares its receipt with durable admission and a recovered attempt', async t => {
+  const f = await uploadFixture(t, { computeAttempts: 1 }), storage = objectStorage();
+  f.metadata.usage = new HostedUsage(f.db, f.entitlements);
+  await f.metadata.usage.consume(f.metadata, f.contexts[0], 'computeAttempts', 'delivery');
+  for (let i = 0; i < 2; i++) await invoke(f, storage, async ({ data, context }) => {
+    data.begin(context, undefined, undefined, undefined, 'delivery');
+    await data.execute(context, f.target().id, 'query', { query });
+  });
+  assert.equal((await f.rows('sr_admission')).length, 2);
+  assert.deepEqual((await f.rows('h8_usage_events')).map(r => r.outcome), ['admitted']);
 });

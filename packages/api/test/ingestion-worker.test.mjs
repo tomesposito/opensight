@@ -123,3 +123,12 @@ test('Issue #288 durable file diagnostics read only the authenticated sample and
   const reads = f.calls.slice(before).filter(c => c.constructor.name === 'GetObjectCommand');
   assert.equal(reads.length, 1); assert.match(reads[0].input.Range, /^bytes=\d+-\d+$/);
 });
+
+test('#465 reserving upload capacity without the matching durable ingestion claim rolls back', async t => {
+  const f = await fixture(t), context = f.contexts[0];
+  await assert.rejects(f.coordinator.admitIngestion(context, f.op.id, {
+    attemptId: randomUUID(), revisions: await f.metadata.revisions(context), platformRemainingMs: 28000,
+  }, async () => {}), { code: 'OPERATION_CLAIM_LOST' });
+  assert.deepEqual(await f.rows('sr_admission'), []);
+  assert.deepEqual(await f.rows('h8_usage'), []);
+});

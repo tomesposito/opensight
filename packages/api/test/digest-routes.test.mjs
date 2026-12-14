@@ -22,6 +22,8 @@ test('digest HTTP routes create/list/preview/delete on the real hosted stack; no
   assert.equal(sub.subscriberId, f.identity.userId); assert.equal(sub.cadence, 'weekly');
   assert.deepEqual(good(await f.request(base)).items.map(s => s.id), [sub.id]);
   const preview = good(await f.request(`/api/v1/metric-subscriptions/${sub.id}/preview`)); assert.equal(preview.metric.id, 'revenue');
+  const attempts = await f.db.transaction(c => c.query("SELECT outcome FROM h8_usage_events WHERE metric = 'computeAttempts'"));
+  assert.deepEqual(attempts.map(r => r.outcome), ['admitted'], 'all comparison and driver queries are one preview');
   assert.equal((await f.request(base, { method: 'POST', body: { ...digestInput, subscriberId: 'other' } })).status, 400);
   const rows = await f.db.transaction(c => c.query('SELECT spec FROM h7_jobs WHERE job_id = ?', [sub.id])); const spec = JSON.parse(rows[0].spec);
   const bypass = await f.request('/api/jobs/forged', { method: 'PUT', body: { expectedVersion: 0, spec } }); assert.equal(bypass.body.errorCode, 'DIGEST_SUBSCRIPTION_ROUTE_REQUIRED');

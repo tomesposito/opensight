@@ -1,3 +1,4 @@
+import { initializeComputeReceipts } from './hosted-usage.js';
 import { aiReceiptTables, initializeAiAnswerReceipts } from './hosted-ai-receipts.js';
 import { initializeMcp, mcpTables } from './mcp/schema.js';
 import { initializeBilling } from './hosted-billing.js';
@@ -18,7 +19,7 @@ export const referenceTables = ['h1_tenants', 'h1_namespaces', 'h1_revisions', '
   'h2_control', 'h2_identities', 'h2_memberships', 'h2_invitations', 'h2_keys', 'h2_sessions', 'h2_attempts', 'h2_onboarding', 'h2_requests',
   'h4_budget_config', 'h5_embedding_config', 'h6_keys', 'h6_sessions', 'h7_jobs', 'h7_occurrences', 'h7_deliveries', 'h7_migrations',
   'h8_schema', 'h8_usage', 'h8_monthly_usage', 'h8_usage_events', 'h8_audit', 'h8_recovery', 'analytics_events', 'analytics_settings', 'h8_ideas'] as const;
-const optionalReferenceTables = ['h1_retained_generations', 'h2_refresh_tokens', ...mcpTables, ...aiReceiptTables, 'h8_egress_reservations', 'h9_billing', 'h9_billing_operations', 'h9_billing_links', 'h9_billing_events', 'h11_paid_requests', 'h10_signups', 'h10_signup_settings', 'h10_mail_usage', 'h10_mail_receipts'];
+const optionalReferenceTables = ['h1_retained_generations', 'h2_refresh_tokens', ...mcpTables, ...aiReceiptTables, 'h8_compute_receipts', 'h8_egress_reservations', 'h9_billing', 'h9_billing_operations', 'h9_billing_links', 'h9_billing_events', 'h11_paid_requests', 'h10_signups', 'h10_signup_settings', 'h10_mail_usage', 'h10_mail_receipts'];
 interface Registry { version: 1; backups: Record<string, string>; deleted: string[] }
 interface Snapshot { version: 1; tables: Record<string, SqlRow[]> }
 const maxBytes = 64 * 1024 * 1024;
@@ -134,6 +135,7 @@ export class ReferenceMaintenance {
         && (await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) failure('RESTORE_TARGET_NOT_EMPTY');
       // Inside the transaction, after the target checks, so a rejected restore
       // leaves the target schema untouched (#387).
+      if (snapshot.tables.h8_compute_receipts) await initializeComputeReceipts(c);
       if (snapshotMcp.length) await initializeMcp(c, this.db.dialect ?? 'sqlite');
       const tables: string[] = [...referenceTables];
       for (const table of optionalReferenceTables) if (await hasErasureTable(c, table)) tables.push(table);
@@ -259,8 +261,8 @@ export class ReferenceMaintenance {
       const usageBefore = new Date(now - usageDays * 86400000).toISOString();
       // Monthly billing snapshots outlive daily retention; erase only with the tenant.
       await c.query('DELETE FROM h8_usage_events WHERE created_at < ?', [usageBefore]);
-      // The current month's AI rows are the credit ledger, even with short daily retention.
-      await c.query("DELETE FROM h8_usage WHERE period < ? AND (metric <> 'aiCalls' OR period < ?)", [usageBefore.slice(0, 10), new Date(now).toISOString().slice(0, 7) + '-01']);
+      // Short retention must not reset the current month's query or AI allowance.
+      await c.query("DELETE FROM h8_usage WHERE period < ? AND (metric NOT IN ('aiCalls','computeAttempts') OR period < ?)", [usageBefore.slice(0, 10), new Date(now).toISOString().slice(0, 7) + '-01']);
       await c.query("DELETE FROM h1_outbox WHERE event_type LIKE 'usage.storage.bytes:%' AND created_at < ?", [usageBefore]);
       if (auditDays > 0) {
         const before = new Date(now - auditDays * 86400000).toISOString();

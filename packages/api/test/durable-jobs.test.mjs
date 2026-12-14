@@ -1,3 +1,4 @@
+import { HostedUsage } from '../dist/hosted-usage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sr3Fixture } from './sr3-helpers.mjs';
@@ -133,7 +134,11 @@ test('SR3 editing/stopping queued or rendering jobs prevents obsolete mail and o
 });
 test('SR3 SMTP acceptance with lost receipt stays ambiguous; only explicit reauthorized replay can resend', async t => {
   const messages = [], mail = { configured: true, async send(message, authorize) { await authorize(); messages.push(structuredClone(message)); } };
-  const f = await delivery(t, { mail });
+  const f = await sr3Fixture(t, { mail });
+  f.time.now = Date.parse('2026-10-15T23:59:59Z');
+  f.metadata.usage = new HostedUsage(f.db, { defaults: { ...f.entitlements.defaults, computeAttempts: 2 }, tenants: {} }, () => f.time.now);
+  await f.put(); await f.store.enqueue(f.contexts[0], 'report'); await f.jobs.run(await f.event('job-execute'));
+  f.envelope = await f.event('job-deliver');
   f.faults.query = sql => { if (sql.includes("SET state = 'sent'")) throw Error('receipt store unavailable'); };
   await assert.rejects(f.jobs.run(f.envelope)); assert.equal(messages.length, 1);
   f.faults.query = undefined; f.time.now += 110001;
@@ -141,6 +146,8 @@ test('SR3 SMTP acceptance with lost receipt stays ambiguous; only explicit reaut
   await assert.rejects(f.jobs.replay(f.envelope), { code: 'DELIVERY_AMBIGUOUS' });
   await f.jobs.replay(f.envelope, true); await f.jobs.run(f.envelope);
   assert.equal(messages.length, 2); assert.equal(messages[0].dedupeKey, messages[1].dedupeKey);
+  assert.deepEqual((await f.rows('h8_usage_events')).map(r => r.outcome), ['admitted', 'admitted']);
+  await assert.rejects(f.db.transaction(c => f.metadata.usage.checkCompute(c, f.contexts[0], f.time.now, 'other')), { code: 'USAGE_LIMIT_EXCEEDED', status: 429 });
   assert.equal((await f.rows('h7_deliveries'))[0].message, null);
 });
 test('SR3 unconfigured SMTP fails closed, dead-letters after five attempts and never caches a body', async t => {

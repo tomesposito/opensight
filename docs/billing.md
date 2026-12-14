@@ -30,7 +30,7 @@ those defaults fail-closed, while operator tenants without billing keep them.
 | `OPENSIGHT_STRIPE_PRICE_REGULAR` | Stripe price ID for Regular ($99/mo). |
 | `OPENSIGHT_STRIPE_PRICE_HEAVY` | Stripe price ID for Heavy ($399/mo). |
 | `OPENSIGHT_TRIAL_ENTITLEMENT` | Trial entitlement JSON, validated by the same shape; trial start requires it. |
-| `OPENSIGHT_BILLING_TIER_ENTITLEMENTS` | Optional JSON mapping tier names (`free`, `light`, `regular`, `heavy`) to entitlement objects in the `OPENSIGHT_ENTITLEMENTS` shape. Paid billing records require their tier entitlement; missing mappings deny fallback. Legacy stored `free` and operator-created tenants without billing preserve their existing operator defaults. |
+| `OPENSIGHT_BILLING_TIER_ENTITLEMENTS` | Optional JSON mapping tier names (`free`, `light`, `regular`, `heavy`) to entitlement objects in the `OPENSIGHT_ENTITLEMENTS` shape. Paid billing records require their tier entitlement; missing mappings deny fallback. A workspace on `free` uses its configured Free entitlement. Without that mapping it keeps the operator defaults, as do tenants without billing records. |
 
 API credentials remain configuration only. Billing operations snapshot the
 nonsecret Stripe price ID so a retry uses the original request. No secret key,
@@ -40,6 +40,37 @@ use synthetic Stripe identifiers and credentials.
 Tom's remaining steps (outside the product): create the Stripe account,
 create the three products/prices, and put the key, webhook secret, and
 price IDs in the deploy environment.
+
+## Query metering (#465)
+
+**One query is one admitted compute attempt** (one unit of `computeAttempts`).
+The pricing table and the operator overview call this unit “Queries”. Both
+hosted runtimes count it per tenant and namespace for the **UTC calendar
+month**. Admission and the live overview sum the same daily `h8_usage` rows.
+Neither waits for a [monthly rollup](usage-metering.md).
+
+- Ordinary queries, including MCP and dashboard queries, previews, data
+  outputs and refreshes each use one attempt. A multi-step operation such as
+  a digest preview shares its admission across its internal queries.
+- A scheduled job occurrence and each separate delivery render have their
+  own admissions. A report with two recipient renders can use three attempts.
+  A scheduled refresh uses one attempt in total.
+- Admission counts even if execution later fails. Denied attempts consume
+  no allowance. At the limit, new operations receive `USAGE_LIMIT_EXCEEDED`
+  (429) until the next UTC month or a higher quota. There are no overage fees.
+
+The usage transaction records the decision in `h8_compute_receipts` under the
+tenant, namespace and operation ID. A retry with that identity reuses the
+original admission or denial, even across midnight or a month boundary.
+It creates no second usage event. A fresh operation needs a fresh ID.
+Serverless coordination also retains the execution attempt ID. Submitting an
+already admitted attempt returns `ATTEMPT_ALREADY_ADMITTED` without granting
+another worker a handle. Current authorization and entitlement checks still
+apply. An unresolved entitlement returns `ENTITLEMENT_UNRESOLVED` (503).
+
+Self-serve signup starts one 14-day trial with Light quotas. The workspace
+pauses at expiry unless a paid plan starts. There is no automatic conversion
+to Free. Workspaces on the hosted Free tier have usage quotas and no time limit.
 
 ## Operator flow
 

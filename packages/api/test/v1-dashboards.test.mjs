@@ -216,8 +216,12 @@ test('Issue 155 HTTP: reader query/export use independent source rows, isolate r
   assert.deepEqual(good(await f.request(queryPath, query)).body.rows, [{ value: 60 }]);
   assert.deepEqual(good(await f.call(queryPath, { ...query, token })).body.rows, [{ value: 3 }]);
   assert.deepEqual(good(await f.call(queryPath, { ...query, token })).body.rows, [{ value: 3 }]);
+  const attempts = () => f.db.transaction(c => c.query("SELECT * FROM h8_usage_events WHERE metric = 'computeAttempts'"));
+  assert.equal((await attempts()).length, 2, 'one charge per principal even when the reader query is rechecked on replay');
   const artifact = { method: 'POST', body: { format: 'csv' }, headers: { 'Idempotency-Key': 'reader-export' }, token };
   assert.equal(good(await f.call(`${path}/exports`, artifact)).body, 'sheetId,visualId,row,column,value\r\nsheet,total,1,amount,3\r\n');
+  assert.equal(good(await f.call(`${path}/exports`, artifact)).headers['idempotent-replayed'], 'true');
+  assert.equal((await attempts()).length, 3, 'export replay rechecks access without charging again');
   // The protocol never accepts caller-supplied source/owner/tenant bindings.
   for (const forged of [{ ownerId: f.identity.userId }, { tenantId: 'tenant-other' }, { datasetBindings: owner.body.resource }]) {
     assert.equal((await f.call(queryPath, { token, method: 'POST', body: forged })).status, 422);

@@ -1,3 +1,4 @@
+import { HostedUsage, initializeUsage } from '../dist/hosted-usage.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { digestFixture, digestInput } from './digest-helpers.mjs';
@@ -43,6 +44,8 @@ test('digests: real durable delivery sends once per subscription/period and cont
 
 test('digests: a load-cancelled delivery attempt retries with backoff instead of cancelling', async t => {
   const f = await setup(t), c = await f.login();
+  await initializeUsage(f.db);
+  f.metadata.usage = new HostedUsage(f.db, { defaults: { apiCalls: 100, computeAttempts: 2, storageBytes: 1000000 }, tenants: {} }, () => f.time.now);
   const render = f.renderer.render.bind(f.renderer); let attempts = 0;
   f.renderer.render = async (...args) => { if (++attempts === 1) throw new MetadataError('EXECUTION_CANCELLED', 409); return render(...args); };
   await f.store.enqueue(c, f.sub.id); await f.runner.tick();
@@ -56,6 +59,8 @@ test('digests: a load-cancelled delivery attempt retries with backoff instead of
   assert.equal(f.mail.messages.length, 1);
   const sent = await f.store.deliveries(c, f.sub.id);
   assert.equal(sent[0].state, 'sent'); assert.ok(sent[0].attempts >= 2);
+  const events = await f.db.transaction(c => c.query("SELECT outcome FROM h8_usage_events WHERE metric = 'computeAttempts'"));
+  assert.deepEqual(events.map(r => r.outcome), ['admitted', 'admitted'], 'one occurrence and one delivery including all retries and comparisons');
 });
 
 test('digests: delayed execution uses the queued period and retry never reuses cached data', async t => {
