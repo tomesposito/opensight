@@ -50,7 +50,7 @@ function PublishedContent({ value, client }: { value: Definition; client: Reader
   const controls = useMemo(() => rawSheet ? readerControls(value.definition, rawSheet) : { bindings: [], messages: [] }, [value, rawSheet]);
   return <>
     <QSidePanel draft={questionDraft} client={questionClient} dashboardId={value.id} />
-    <div className="dashboard-heading"><h1>{value.name}</h1><span className="phase-badge">Published · Version {value.version} · Live data</span></div>
+    <div className="dashboard-heading"><h1>{value.name}</h1><span className="phase-badge">Published · Version {value.version}</span></div>
     {value.errors.map((error, i) => <p role="alert" key={i}>{error.errorCode}: {error.message}</p>)}
     <nav className="sheet-tabs" aria-label="Sheets">{preview.sheets.map(s => <button key={s.id} aria-current={s.id === sheetId ? 'page' : undefined} onClick={() => setSheetId(s.id)}>{s.name}</button>)}</nav>
     {!!controls.bindings.length && <SurfaceControl state={parameterControls}><section className="controls-strip" aria-label={`${sheet?.name} controls`}><div className="controls-row">{controls.bindings.map(({ control, parameter, problem }) => <ControlInput key={control.id} control={control} parameter={{ ...parameter, values: controlValues[control.id] ?? parameter.defaultValues }} error={problem} onChange={values => setControlValues(previous => {

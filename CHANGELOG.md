@@ -17,6 +17,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Changed
 
+- Published claims now match the product: the homepage governed-metrics card says every view built on a metric shares its definition (and that a measure whose join could fan out is refused with a named error) instead of claiming metrics apply to every dashboard and change everywhere, and the published-dashboard heading no longer claims "Live data" unconditionally. The site's "60 tools" MCP claim was verified true after #462 made the hosted route serve the full generated set (#466).
 - The getopensight.org homepage feature section now leads with Ask O, followed by a governed metrics block; the Blaze engine card moves below visual data prep and embedding, and a new "Built for agents, too" block between "Speaks QuickSight" and the Apache-2.0 band covers the MCP server, API, SDK and CLI (#452).
 - The getopensight.org homepage and QuickSight alternatives page now open with the same identity statement — what OpenSight is, where it lives, its Apache-2.0 terms, and which other products named OpenSight it is not — and the homepage's "Speaks QuickSight" section and the migration guide now carry one round-trip statement that says exactly what survives a bundle round-trip and that AWS QuickSight re-import of an edited bundle is untested and not claimed (#448).
 
