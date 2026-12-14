@@ -70,6 +70,14 @@ test('issue #470: selecting a real dataset whose id is sales keeps it as the dra
   assert.equal(serializeDraft(selected).definition.dataSetIdentifierDeclarations[0].dataSetArn, 'opensight:dataset:sales');
 });
 
+test('issue #470: the sample sentinel is pinned and can never be a persisted dataset id', () => {
+  // Pin the literal: if the sentinel ever becomes a valid dataset id, the
+  // reservation this issue removed would silently return.
+  assert.equal(SAMPLE_DATASET_ID, 'opensight:sample');
+  assert.equal(sampleDataset().id, 'opensight:sample');
+  assert.throws(() => validateDraft({ ...emptyDraft(), dataset: { id: 'opensight:sample', name: 'Sample sales data', columns: [{ name: 'region', type: 'STRING' }] } }));
+});
+
 test('issue #129: removal retains prepared calculations even when their names match sample columns', () => {
   let draft = withVisual(prepared);
   draft = authorReducer(draft, { type: 'calculation-add', field: { name: 'revenue', expression: '{amount} * 2', role: 'measure' } });
