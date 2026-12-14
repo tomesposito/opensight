@@ -28,6 +28,24 @@ test('sitemap still lists the marketing pages', () => {
   }
 });
 
+// Issue #476: the branded 404 page carries the #237 noindex treatment,
+// stays out of the sitemap, and links to the pages that matter.
+const notFound = readFileSync(resolve(root, '404.html'), 'utf8');
+
+test('404 page carries noindex and is not in the sitemap', () => {
+  assert.ok(notFound.includes('<meta name="robots" content="noindex, follow">'));
+  assert.ok(!locations.some(url => url.includes('404')));
+});
+
+test('404 page links to home, pricing, QuickSight alternative, migration guide and docs', () => {
+  for (const link of ['<a href="/">Home</a>', '<a href="/pricing/">Pricing</a>',
+    '<a href="/alternatives/quicksight/">QuickSight alternative</a>',
+    '<a href="/docs/migrating-from-quicksight/">Migration guide</a>',
+    '<a href="/docs/">Docs</a>']) {
+    assert.ok(notFound.includes(link), `404 page missing link: ${link}`);
+  }
+});
+
 test('the demo build injects the noindex, follow robots meta', () => {
   const builder = readFileSync(resolve(root, '../packages/web/scripts/build-demo.mjs'), 'utf8');
   assert.ok(builder.includes('<meta name="robots" content="noindex, follow" />'));
