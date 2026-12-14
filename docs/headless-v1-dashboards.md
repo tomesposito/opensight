@@ -53,7 +53,7 @@ and pinned-version ETags identify the frozen publication. Share reads use Pascal
 | `PUT /dashboards/{id}/shares/{principalType}/{principalId}` | `set_dashboard_share` | `{ role: "viewer" \| "co-owner" }`; build plus co-owner and If-Match |
 | `DELETE /dashboards/{id}/shares/{principalType}/{principalId}` | `delete_dashboard_share` | `{ Deleted: true }`; build plus co-owner |
 | `POST /dashboards/{id}/versions/{version}/visuals/{visualId}/query` | `query_dashboard_visual` | Live query with optional `{ controlValues: { controlId: [typedValue] } }` |
-| `POST /dashboards/{id}/exports` | `create_dashboard_export` | `{ version?, format: "csv" \| "pdf" }`; synchronous attachment, default latest |
+| `POST /dashboards/{id}/exports` | `create_dashboard_export` | `{ version?, format: "csv" \| "pdf", controlValues?, exportKind? }`; synchronous attachment, default latest |
 
 `principalType` is exactly `user` or `group`, covering both requested share
 paths without duplicate OpenAPI operation IDs. Shares attach to the dashboard
@@ -214,8 +214,17 @@ with `EMBED_DATASET_UNSUPPORTED` / `JOB_DATASET_UNSUPPORTED` or
 
 Exports render the frozen version against currently authorized live data and
 return `Content-Disposition: attachment`, a version ETag and `Cache-Control:
-no-store`. CSV uses a rectangular `sheetId,visualId,row,column,value` layout
-for heterogeneous visual tables, reusing the spreadsheet-safe CSV encoder.
+no-store`. By default (`exportKind: "current-controls"`, #469) an export runs
+under the caller's current `controlValues` — the same declared-control
+validation as a visual query — and CSV is the rectangular compiled table the
+reader sees: a single visual exports exactly its table, and several visuals
+share one rectangular table with leading `sheetId,visualId` provenance
+columns and the union of their columns (empty where a visual has no such
+column), reusing the spreadsheet-safe CSV encoder. The pre-#469
+whole-dashboard shape stays available only under its explicit name,
+`exportKind: "whole-dashboard-legacy"`: default controls, CSV as
+`sheetId,visualId,row,column,value` rows, and a `-whole-dashboard-legacy`
+filename, so nobody mistakes it for the filtered table.
 PDF reuses the existing report compiler and ordered report tables. It is a
 report-table export, not a claim of graphical chart or layout fidelity.
 

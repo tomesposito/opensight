@@ -22,7 +22,10 @@ test('reports and dashboard exports forward resolved metrics for grouped totals 
   const snapshots = new DashboardSnapshots({ get: () => ({ Definition: definition }), dashboards: () => [] }, { executeVisual: async () => result });
   assert.equal((await snapshots.capture('dashboard')).visuals[0].option.graphic[0].style.text, '40');
   const backend = { query: async () => result }, record = { id: 'dashboard', versions: [{ version: 1, name: 'Test', wireDefinition: definition }] };
-  assert.match((await dashboardExport(backend, record, 1, 'csv', {})).bytes.toString(), /sheet,total/);
+  assert.equal((await dashboardExport(backend, record, 1, 'csv', {})).bytes.toString(), 'period,__metric_total\r\nA,10\r\nB,30\r\n');
+  // The explicitly named legacy export keeps the pre-#469 row-per-cell shape under default controls.
+  assert.equal((await dashboardExport(backend, record, 1, 'csv', {}, false, { exportKind: 'whole-dashboard-legacy' })).bytes.toString(),
+    'sheetId,visualId,row,column,value\r\nsheet,total,1,period,A\r\nsheet,total,1,__metric_total,10\r\nsheet,total,2,period,B\r\nsheet,total,2,__metric_total,30\r\n');
   result.metrics = [{ ...metric, expression: 'sum({profit}) / sum({amount})' }];
   await assert.rejects(snapshots.capture('dashboard'), /NONADDITIVE_MEASURE_COMBINATION/);
   await assert.rejects(dashboardExport(backend, record, 1, 'csv', {}), /NONADDITIVE_MEASURE_COMBINATION/);
