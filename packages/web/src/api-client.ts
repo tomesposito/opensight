@@ -11,6 +11,8 @@ import type { PrepTemplate } from './prep-templates.js';
 import type { MetricDatasetOption, MetricList, MetricSummary, MetricHistory } from './governed-metrics.js';
 import type { MetricDataset, MetricDefinition } from '@opensight/query-engine/browser';
 import type { DashboardSummary, PublishedDashboard, ControlValues } from './published-dashboard.js';
+import type { EmbeddedAnalysisRecord } from './EmbeddedAnalysis.js';
+export interface HostedAnalysisSummary { kind: 'analysis'; id: string; name: string }
 import type { HostedAnalysisInput, Publication } from './hosted-publish.js';
 import type { PrepPipeline } from '@opensight/bundle-parser/prep';
 import type { PrepPreview, QueryResult } from '@opensight/query-engine';
@@ -639,6 +641,43 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     } while (cursor);
     return items;
   }
+  async function listHostedAnalyses(signal?: AbortSignal): Promise<HostedAnalysisSummary[]> {
+    const items: HostedAnalysisSummary[] = [], seen = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      const body = object(await rawResource('/api/v1/analyses', 'GET', undefined, signal, undefined, cursor ? { Cursor: cursor } : {}), 'Analysis collection');
+      if (!Array.isArray(body.items) || !(body.nextCursor === null || typeof body.nextCursor === 'string')) throw new ApiError('ANALYSIS_RESPONSE_INVALID: Invalid collection.');
+      for (const raw of body.items) {
+        const item = object(raw, 'Analysis');
+        if (item.kind !== 'analysis' || typeof item.id !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(item.id) || typeof item.name !== 'string') throw new ApiError('ANALYSIS_RESPONSE_INVALID: Invalid collection item.');
+        items.push(item as unknown as HostedAnalysisSummary);
+      }
+      cursor = body.nextCursor as string | null;
+      if (cursor && seen.has(cursor)) throw new ApiError('ANALYSIS_RESPONSE_INVALID: Repeated collection cursor.');
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    return items;
+  }
+  async function getHostedAnalysis(id: string, signal?: AbortSignal): Promise<EmbeddedAnalysisRecord> {
+    if (!/^[A-Za-z0-9_-]{1,512}$/.test(id)) throw new ApiError('ANALYSIS_RESPONSE_INVALID: Invalid analysis ID.');
+    const body = object(await rawResource(`/api/v1/analyses/${encodeURIComponent(id)}/reopen`, 'GET', undefined, signal), 'Analysis reopen');
+    if (body.id !== id || typeof body.name !== 'string' || !Number.isSafeInteger(body.version) || Number(body.version) < 1
+      || !body.definition || typeof body.definition !== 'object' || Array.isArray(body.definition)
+      || !body.datasetBindings || typeof body.datasetBindings !== 'object' || Array.isArray(body.datasetBindings)
+      || !body.schemas || typeof body.schemas !== 'object' || Array.isArray(body.schemas)) throw new ApiError('ANALYSIS_RESPONSE_INVALID: Invalid reopen record.');
+    for (const binding of Object.values(body.datasetBindings as Record<string, unknown>)) {
+      if (!binding || typeof binding !== 'object' || Array.isArray(binding)) throw new ApiError('ANALYSIS_RESPONSE_INVALID: Invalid dataset binding.');
+      const value = binding as Record<string, unknown>;
+      if (Object.keys(value).sort().join(',') !== 'id,kind' || (value.kind !== 'dataset' && value.kind !== 'prepared-dataset') || typeof value.id !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(value.id)) throw new ApiError('ANALYSIS_RESPONSE_INVALID: Invalid dataset binding.');
+    }
+    for (const schema of Object.values(body.schemas as Record<string, unknown>)) {
+      if (!schema || typeof schema !== 'object' || Array.isArray(schema) || !Array.isArray((schema as Record<string, unknown>).columns)) throw new ApiError('ANALYSIS_RESPONSE_INVALID: Invalid analysis schema.');
+      for (const column of (schema as { columns: unknown[] }).columns) {
+        if (!column || typeof column !== 'object' || typeof (column as Record<string, unknown>).name !== 'string' || typeof (column as Record<string, unknown>).type !== 'string') throw new ApiError('ANALYSIS_RESPONSE_INVALID: Invalid analysis schema column.');
+      }
+    }
+    return body as unknown as EmbeddedAnalysisRecord;
+  }
   async function getPublishedDashboard(id: string, signal?: AbortSignal): Promise<PublishedDashboard> {
     let etag: string | null = null;
     const body = object(await rawResource(`/api/v1/dashboards/${encodeURIComponent(id)}`, 'GET', undefined, signal, undefined, {}, response => { etag = response.headers.get('etag'); }), 'Dashboard');
@@ -690,6 +729,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     unsubscribeMetric: (id: string) => rawResource(`/api/v1/metric-subscriptions/${encodeURIComponent(id)}`, 'DELETE'),
     previewMetricDigest: (id: string) => rawResource(`/api/v1/metric-subscriptions/${encodeURIComponent(id)}/preview`, 'GET') as Promise<MetricDigestPreview>,
     listDashboards, getPublishedDashboard, queryDashboardVisual,
+    listHostedAnalyses, getHostedAnalysis,
     saveHostedAnalysis, publishAnalysis,
     onDemand, connect, subscribeAvailability,
     checkout, requestPaidPlan, withdrawPaidRequest, exportWorkspace, closeWorkspace, enroll, acceptEnrollment, login, selectWorkspace, restoreSession, logout, clearSession, getTransportCapabilities, uploadDirectFile, getOperation, getUploadReservation, cancelOperation, cancelUploadReservation,
