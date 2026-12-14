@@ -20,11 +20,13 @@ export interface Entitlement {
   aiCostCentsPerMillionTokens?: number;
 }
 export interface Entitlements { defaults: Entitlement | null; tenants: Record<string, Entitlement> }
-export interface EgressReservation {
-  readonly scope: Readonly<Scope>;
-  /** Null for uncapped admissions, which have no durable reservation row. */
-  readonly id: string | null;
-}
+export const EGRESS_RESERVATION_BYTES = 65_536;
+export const EGRESS_RESERVATION_TTL_MS = 15 * 60_000;
+/** Uncapped admissions have no durable reservation row or expiry. */
+export type EgressReservation = { readonly scope: Readonly<Scope> } & (
+  | { readonly id: null }
+  | { readonly id: string; readonly expiresAt: number }
+);
 /** Durable monthly billing shape for D-81. Counts and bytes only; no customer content.
  * A null storageAsOf denotes an explicit empty read before the first rollup. */
 export interface MonthlyUsage {
@@ -300,7 +302,14 @@ export class HostedUsage {
     return cap;
   }
   /** Admission accounting only: reservations never enter usage, events or metrics. */
-  private async committedEgress(c: SqlConnection, scope: Scope, month: string): Promise<number> {
+  private async committedEgress(c: SqlConnection, scope: Scope, now: number, excludeId?: string): Promise<number> {
+    const month = new Date(now).toISOString().slice(0, 7);
+    const cutoff = new Date(now - EGRESS_RESERVATION_TTL_MS).toISOString();
+    // Under the tenant lock, reclaim stranded claims even from prior months.
+    if (excludeId === undefined) {
+      await c.query('DELETE FROM h8_egress_reservations WHERE tenant_id = ? AND namespace_id = ? AND created_at < ?',
+        [scope.tenantId, scope.namespaceId, cutoff]);
+    }
     const rows = await c.query(`SELECT admitted, denied FROM h8_usage
       WHERE tenant_id = ? AND namespace_id = ? AND period >= ? AND period <= ?
       AND metric = 'egressBytes'`, [scope.tenantId, scope.namespaceId, `${month}-01`, `${month}-31`]);
@@ -309,9 +318,12 @@ export class HostedUsage {
       usageInteger(row.denied);
       total = usageInteger(total + usageInteger(row.admitted));
     }
-    const reservations = await c.query('SELECT reserved_bytes FROM h8_egress_reservations WHERE tenant_id = ? AND namespace_id = ? AND period = ?',
-      [scope.tenantId, scope.namespaceId, month]);
-    for (const row of reservations) total = usageInteger(total + usageInteger(row.reserved_bytes));
+    const reservations = await c.query(`SELECT id, reserved_bytes FROM h8_egress_reservations
+      WHERE tenant_id = ? AND namespace_id = ? AND period = ? AND created_at >= ?`,
+      [scope.tenantId, scope.namespaceId, month, cutoff]);
+    for (const row of reservations) {
+      if (row.id !== excludeId) total = usageInteger(total + usageInteger(row.reserved_bytes));
+    }
     return total;
   }
   /** Check recorded plus reserved monthly bytes without claiming allowance.
@@ -319,48 +331,54 @@ export class HostedUsage {
    * fail closed. Concurrent hosted requests must use reserveEgress instead. */
   async checkEgress(scope: Scope): Promise<void> {
     const cap = this.egressCap(scope);
-    const month = new Date(this.clock()).toISOString().slice(0, 7);
     const denied = await this.db.transaction(async c => {
       await this.lockAiScope(c, scope);
-      const total = await this.committedEgress(c, scope, month);
+      const total = await this.committedEgress(c, scope, this.clock());
       return cap !== undefined && total >= cap;
     }).catch((error: unknown) => { if (error instanceof MetadataError) throw error; throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503); });
     if (denied) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
   }
-  /** Claim the ENTIRE remainder: response size is unknown at admission. While
-   * a capped response is in flight, concurrent admissions for its scope get
-   * 429. This bounds overshoot to the one permitted crossing response. */
+  /** Reserve up to 64 KiB of the remaining monthly allowance per response.
+   * Parallel requests can share the budget. Claims older than 15 minutes expire. */
   async reserveEgress(scope: Scope): Promise<EgressReservation> {
-    return this.db.transaction(async c => {
+    const reservation = await this.db.transaction(async c => {
       await this.lockAiScope(c, scope);
       const cap = this.egressCap(scope);
       if (cap === undefined) return { scope: { tenantId: scope.tenantId, namespaceId: scope.namespaceId }, id: null };
-      const now = new Date(this.clock()).toISOString(), month = now.slice(0, 7);
-      const committed = await this.committedEgress(c, scope, month);
-      if (committed >= cap) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
-      const id = randomUUID();
+      const now = this.clock();
+      const committed = await this.committedEgress(c, scope, now);
+      if (committed >= cap) return null; // Commit expiry cleanup even on denial.
+      const id = randomUUID(), createdAt = new Date(now).toISOString();
       await c.query('INSERT INTO h8_egress_reservations (id, tenant_id, namespace_id, period, reserved_bytes, created_at) VALUES (?,?,?,?,?,?)',
-        [id, scope.tenantId, scope.namespaceId, month, cap - committed, now]);
-      return { scope: { tenantId: scope.tenantId, namespaceId: scope.namespaceId }, id };
+        [id, scope.tenantId, scope.namespaceId, createdAt.slice(0, 7), Math.min(cap - committed, EGRESS_RESERVATION_BYTES), createdAt]);
+      return { scope: { tenantId: scope.tenantId, namespaceId: scope.namespaceId }, id, expiresAt: now + EGRESS_RESERVATION_TTL_MS };
     }).catch((error: unknown) => {
       if (error instanceof MetadataError && ['TENANT_UNAVAILABLE', 'ENTITLEMENT_UNRESOLVED', 'USAGE_LIMIT_EXCEEDED'].includes(error.code)) throw error;
       throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
     });
+    if (!reservation) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
+    return reservation;
   }
-  /** Known-size downloads must fit the already reserved remainder before headers.
-   * Ordinary JSON responses retain the established one-crossing-response rule. */
+  /** Before headers, a known-size download must fit the monthly cap with its
+   * exact size in place of its own claim. Other live claims still count. */
   async assertEgressSize(handle: EgressReservation, bytes: number): Promise<void> {
     if (!Number.isSafeInteger(bytes) || bytes < 0) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
-    if (handle.id === null) return;
+    const { id, scope } = handle;
+    if (id === null) return;
     await this.db.transaction(async c => {
-      await this.lockAiScope(c, handle.scope);
-      const row = (await c.query('SELECT reserved_bytes FROM h8_egress_reservations WHERE id = ? AND tenant_id = ? AND namespace_id = ?', [handle.id!, handle.scope.tenantId, handle.scope.namespaceId]))[0];
+      await this.lockAiScope(c, scope);
+      const cap = this.egressCap(scope);
+      if (cap === undefined) return;
+      const row = (await c.query('SELECT reserved_bytes FROM h8_egress_reservations WHERE id = ? AND tenant_id = ? AND namespace_id = ?',
+        [id, scope.tenantId, scope.namespaceId]))[0];
       if (!row) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
-      if (bytes > usageInteger(row.reserved_bytes)) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
+      usageInteger(row.reserved_bytes);
+      const committed = await this.committedEgress(c, scope, this.clock(), id);
+      if (bytes > cap - committed) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
     });
   }
   /** Record actual bytes and remove the claim atomically. A failed transaction
-   * retains the full claim, including after restart; never release on failure. */
+   * retains the claim until expiry, including after restart. */
   settleEgress(handle: EgressReservation, actualBytes: number): Promise<void> {
     return this.finishEgress(handle, { bytes: actualBytes });
   }
@@ -381,10 +399,14 @@ export class HostedUsage {
       // Release needs only the scoped row deletion, so a suspension between
       // admission and API charging cannot strand an unpublished response's claim.
       if (settlement) await this.lockAiScope(c, scope);
-      // The tenant lock and durable row also prevent duplicate capped settlement
-      // through another HostedUsage instance. Rollback restores a deleted claim.
-      if (id !== null && !(await c.query('DELETE FROM h8_egress_reservations WHERE id = ? AND tenant_id = ? AND namespace_id = ? RETURNING id',
-        [id, scope.tenantId, scope.namespaceId])).length) return;
+      if (id !== null) {
+        const removed = await c.query('DELETE FROM h8_egress_reservations WHERE id = ? AND tenant_id = ? AND namespace_id = ? RETURNING id',
+          [id, scope.tenantId, scope.namespaceId]);
+        // A missing live claim was already finished. After expiry, count served
+        // bytes even if reclaimed. We accept the cross-instance duplicate-settle
+        // window then because 15 minutes far exceeds a live response.
+        if (!removed.length && this.clock() <= handle.expiresAt) return;
+      }
       if (settlement) {
         const { bytes } = settlement;
         if (!Number.isSafeInteger(bytes) || bytes < 0) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);

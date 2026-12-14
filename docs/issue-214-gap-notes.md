@@ -1,20 +1,22 @@
 # Issue #214 — durable egress reservations
 
-## Implemented behavior
+## Original behavior and update in #464
 
-Capped hosted tenant requests reserve the whole remaining monthly allowance
-before the API-call charge. The tenant-row lock serializes admission against recorded
-bytes plus live reservations, including insertion. Other admissions for that scope receive
-429 while the reservation is held. A response may still cross the cap once;
-settlement records its full actual bytes on the settlement date and deletes the
-reservation in the same transaction. Reservations never enter usage rollups,
-events or metrics. Both admission methods validate corrupt and unsafe counters.
+Issue #214 originally reserved the whole remaining monthly allowance for one
+request. [Issue #464](usage-metering.md) bounds each claim to 64 KiB or the
+remaining allowance, whichever is smaller. The tenant-row lock serializes
+admission against recorded bytes plus live reservations before the API-call
+charge. Parallel requests can proceed while allowance remains. Known-size
+downloads must fit alongside recorded usage and other live claims. An ordinary
+response can cross the cap. Settlement records actual bytes on the settlement
+date and deletes the reservation in the same transaction. Reservations never
+enter usage rollups, events or metrics. Both admission methods reject corrupt
+and unsafe counters.
 
-A settlement failure rolls back both recording and deletion, retains the full
-claim, and logs `EGRESS_RECORD_FAILED`. Later admissions stay denied even after
-the write fault disappears or usage is reinitialized. There is no automatic
-release or fallback recording after failure. Reservations count only in their
-admission month.
+A settlement failure rolls back both recording and deletion, retains the
+claim, and logs `EGRESS_RECORD_FAILED`. Claims survive restart and count only
+in their admission month. Since #464, claims older than 15 minutes expire.
+Even if the claim has been reclaimed, late settlement still counts served bytes.
 
 The server selects settlement or release once. Failures before byte counting
 starts release without an egress event; errors after it starts retain the

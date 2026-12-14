@@ -323,8 +323,8 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       downloadAdmission(response, bytes => usage.assertEgressSize(reservation, bytes));
       let bytes = 0, counted = false, recording: Promise<void> | undefined;
       const startRecording = (): void => {
-        // A failed settlement retains the durable claim: later admissions
-        // stay denied. Never release it or retry with plain recording.
+        // A failed settlement retains its bounded claim until expiry.
+        // Never release it or retry with plain recording.
         recording ??= (counted ? usage.settleEgress(reservation, bytes) : usage.releaseEgress(reservation))
           .catch(() => { console.error('EGRESS_RECORD_FAILED'); });
       };

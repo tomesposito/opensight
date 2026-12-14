@@ -58,30 +58,31 @@ rollup uses current storage, not a reconstructed month-end or byte-time value.
 Thus a rerun can change the timestamp and storage snapshot without changing
 the counters. This is a refreshable record, not an immutable invoice.
 
-Egress is **recorded from actual transfers**. `recordEgressBytes(scope, bytes)`
-accepts an actual non-negative safe integer byte count and atomically updates
-the daily admitted counter and appends an `h8_usage_events` row
-(`metric: egressBytes`, `unit: byte`, `outcome: admitted`). It uses the
-existing active-tenant serialization and scope checks. The hosted server
-supplies it with the real response body bytes of authenticated tenant API
-requests (the same population that consumes `apiCalls` there); it is counted
-after the response is sent, never estimated from API calls. Operator,
+Egress is **recorded from actual transfers**. Both `recordEgressBytes(scope, bytes)`
+and `settleEgress(handle, bytes)` accept a nonnegative safe integer byte count.
+Under the active-tenant lock they update the daily admitted counter and append
+an `h8_usage_events` row (`metric: egressBytes`, `unit: byte`, `outcome: admitted`)
+in one transaction. The hosted server settles the actual response body bytes
+of authenticated tenant API requests after sending the response. Operator,
 health/metrics and pre-auth responses have no tenant context and are not
 counted, and embed-session responses are not counted in this slice.
 `egress.ts` remains an unrelated endpoint allowlist.
 
-When the tenant's entitlement sets the optional `egressBytes` cap (#193),
-egress is also **hard-capped per UTC calendar month**. The hosted path checks
-the month's recorded admitted total before routing a tenant request
-(check-before / record-after, like the AI spend cap): at or over the cap the
-request is refused with `USAGE_LIMIT_EXCEEDED` (429) before routing and
-before the `apiCalls` charge, and the refusal records no admitted bytes. The
-response that crosses the cap is admitted and recorded in full; the next
-request is denied. A tenant whose entitlement omits `egressBytes` is metered
-but never denied by this gate. A recording failure after a response is sent
-is surfaced as `EGRESS_RECORD_FAILED` on the server console rather than
-hidden; the gate reads only durably recorded bytes, and corrupt or unsafe
-monthly counters fail closed with `ENTITLEMENT_UNRESOLVED` (503).
+With an `egressBytes` cap (#193, #214, #464), `reserveEgress` counts recorded
+bytes and live reservations for the tenant, namespace and UTC calendar month.
+At or above the cap, it returns `USAGE_LIMIT_EXCEEDED` (429) before routing or
+charging `apiCalls`. Otherwise it reserves the smaller of 64 KiB and the
+remaining allowance. Without a cap the server meters egress without a claim.
+Reservations and admission denials add no bytes to the rollup.
+
+For a known-size download, `assertEgressSize` checks that recorded bytes,
+other live claims and the full download fit the cap before headers go out.
+An admitted response of unknown size can cross the cap and is recorded in
+full. Settlement removes the claim atomically with recording. A failure logs
+`EGRESS_RECORD_FAILED` and leaves the claim in place. Claims older than
+15 minutes no longer count and are removed on the next check or reservation
+for that scope. Late settlement still records actual bytes after cleanup.
+Corrupt or unsafe monthly counters fail closed with `ENTITLEMENT_UNRESOLVED` (503).
 
 ## Operator access and D-81 record
 
