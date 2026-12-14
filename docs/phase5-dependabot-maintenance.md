@@ -22,3 +22,7 @@ PostgreSQL integration, packaging and image export (#473). GitHub recorded
 35-minute job timeouts during different steps in runs 48488189122,
 48768038947 and 49360007609. Audit and publication retain separate ten-minute
 limits and all checks are required.
+
+The December CI update (#454) pins setup-node v7.2.0 and records the same
+commit in the release inventory. The action remains MIT-licensed. The audit
+continues to use Node 24 and the application dependency tree is unchanged.
