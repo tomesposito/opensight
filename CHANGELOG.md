@@ -30,6 +30,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Hosted pages can load data in parallel under a monthly egress cap. Each request reserves up to 64 KiB of the remaining allowance, and stranded reservations expire after 15 minutes. Usage reflects the bytes actually served (#464).
+
 - Adding or removing a tooltip field in the offline author preview now preserves the same rows, groups and revenue totals. Regional previews and filter choices include both East and West (#463).
 
 - Dashboard publishing now requires the reviewed analysis revision in `If-Match`. If another save lands first, publishing stops with `409 ANALYSIS_REVISION_CONFLICT` and creates no dashboard version. Retrying a successful publish with the same key, revision and body returns the original receipt (#461).
