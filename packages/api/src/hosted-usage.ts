@@ -302,12 +302,14 @@ export class HostedUsage {
     return cap;
   }
   /** Admission accounting only: reservations never enter usage, events or metrics. */
-  private async committedEgress(c: SqlConnection, scope: Scope, now: number): Promise<number> {
+  private async committedEgress(c: SqlConnection, scope: Scope, now: number, excludeId?: string): Promise<number> {
     const month = new Date(now).toISOString().slice(0, 7);
     const cutoff = new Date(now - EGRESS_RESERVATION_TTL_MS).toISOString();
     // Under the tenant lock, reclaim stranded claims even from prior months.
-    await c.query('DELETE FROM h8_egress_reservations WHERE tenant_id = ? AND namespace_id = ? AND created_at < ?',
-      [scope.tenantId, scope.namespaceId, cutoff]);
+    if (excludeId === undefined) {
+      await c.query('DELETE FROM h8_egress_reservations WHERE tenant_id = ? AND namespace_id = ? AND created_at < ?',
+        [scope.tenantId, scope.namespaceId, cutoff]);
+    }
     const rows = await c.query(`SELECT admitted, denied FROM h8_usage
       WHERE tenant_id = ? AND namespace_id = ? AND period >= ? AND period <= ?
       AND metric = 'egressBytes'`, [scope.tenantId, scope.namespaceId, `${month}-01`, `${month}-31`]);
@@ -316,9 +318,12 @@ export class HostedUsage {
       usageInteger(row.denied);
       total = usageInteger(total + usageInteger(row.admitted));
     }
-    const reservations = await c.query('SELECT reserved_bytes FROM h8_egress_reservations WHERE tenant_id = ? AND namespace_id = ? AND period = ?',
-      [scope.tenantId, scope.namespaceId, month]);
-    for (const row of reservations) total = usageInteger(total + usageInteger(row.reserved_bytes));
+    const reservations = await c.query(`SELECT id, reserved_bytes FROM h8_egress_reservations
+      WHERE tenant_id = ? AND namespace_id = ? AND period = ? AND created_at >= ?`,
+      [scope.tenantId, scope.namespaceId, month, cutoff]);
+    for (const row of reservations) {
+      if (row.id !== excludeId) total = usageInteger(total + usageInteger(row.reserved_bytes));
+    }
     return total;
   }
   /** Check recorded plus reserved monthly bytes without claiming allowance.
@@ -354,16 +359,22 @@ export class HostedUsage {
     if (!reservation) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
     return reservation;
   }
-  /** Known-size downloads must fit the already reserved remainder before headers.
-   * Ordinary JSON responses retain the established one-crossing-response rule. */
+  /** Before headers, a known-size download must fit the monthly cap with its
+   * exact size in place of its own claim. Other live claims still count. */
   async assertEgressSize(handle: EgressReservation, bytes: number): Promise<void> {
     if (!Number.isSafeInteger(bytes) || bytes < 0) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
-    if (handle.id === null) return;
+    const { id, scope } = handle;
+    if (id === null) return;
     await this.db.transaction(async c => {
-      await this.lockAiScope(c, handle.scope);
-      const row = (await c.query('SELECT reserved_bytes FROM h8_egress_reservations WHERE id = ? AND tenant_id = ? AND namespace_id = ?', [handle.id!, handle.scope.tenantId, handle.scope.namespaceId]))[0];
+      await this.lockAiScope(c, scope);
+      const cap = this.egressCap(scope);
+      if (cap === undefined) return;
+      const row = (await c.query('SELECT reserved_bytes FROM h8_egress_reservations WHERE id = ? AND tenant_id = ? AND namespace_id = ?',
+        [id, scope.tenantId, scope.namespaceId]))[0];
       if (!row) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
-      if (bytes > usageInteger(row.reserved_bytes)) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
+      usageInteger(row.reserved_bytes);
+      const committed = await this.committedEgress(c, scope, this.clock(), id);
+      if (bytes > cap - committed) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
     });
   }
   /** Record actual bytes and remove the claim atomically. A failed transaction

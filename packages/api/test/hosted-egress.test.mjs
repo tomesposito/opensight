@@ -223,6 +223,31 @@ test('reserve reclaims expired claims only in its own scope, even when recorded 
   await f.usage.releaseEgress(next);
 });
 
+test('a known-size download may exceed its 64 KiB claim but cannot cross the monthly cap', async t => {
+  const f = await setup(t, { ...base, egressBytes: 100_000 });
+  const handle = await f.usage.reserveEgress(one);
+  assert.equal((await reservations(f))[0].reserved_bytes, 65_536);
+  await f.usage.assertEgressSize(handle, 100_000);
+  await assert.rejects(f.usage.assertEgressSize(handle, 100_001), exceeded);
+  await f.usage.releaseEgress(handle);
+});
+
+test('download admission counts recorded bytes and other live claims, ignoring expired claims', async t => {
+  const f = await setup(t, { ...base, egressBytes: 150_000 });
+  await f.usage.recordEgressBytes(one, 5_000);
+  const other = await f.usage.reserveEgress(one);
+  f.at('2026-10-03T00:05:00.000Z');
+  const handle = await f.usage.reserveEgress(one);
+  await f.usage.assertEgressSize(handle, 79_464);
+  await assert.rejects(f.usage.assertEgressSize(handle, 79_465), exceeded);
+  f.at('2026-10-03T00:16:00.000Z');
+  await f.usage.assertEgressSize(handle, 145_000);
+  await assert.rejects(f.usage.assertEgressSize(handle, 145_001), exceeded);
+  await f.usage.settleEgress(handle, 145_000);
+  assert.equal((await f.usage.rollupMonthlyUsage(one, '2026-10')).egressBytes, 150_000);
+  await f.usage.releaseEgress(other);
+});
+
 test('reservation claims the whole remainder, excludes usage reporting, and reconciles only actual bytes', async t => {
   const f = await setup(t, { ...base, egressBytes: 100 });
   await f.usage.recordEgressBytes(one, 20);
