@@ -380,3 +380,21 @@ test('registered migration accepts backups from before per-generation accounting
   assert.deepEqual(await f.db.transaction(c => c.query('SELECT * FROM h1_retained_generations')), []);
   assert.equal((await migrateRegistered(f.db, f.env, snapshot, registry, id, 'sqlite')).replayed, true);
 });
+
+test('#465 serverless backup and registered migration preserve compute receipts and accept older inventories', async t => {
+  const { migrateRegistered } = await import('../dist/serverless-backup.js');
+  for (const legacy of [false, true]) {
+    const f = await fixture(t);
+    if (legacy) await f.db.transaction(c => c.query('DROP TABLE h8_compute_receipts'));
+    else await new HostedUsage(f.db, f.entitlements).consume(f.metadata, f.contexts[0], 'computeAttempts', 'query');
+    const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+    assert.equal(snapshot.tables.h8_compute_receipts?.length, legacy ? undefined : 1);
+    const registry = { ...f.registry, backups: { [snapshot.id]: checksum(snapshot) } };
+    await migrateRegistered(f.db, f.env, snapshot, { ...registry, epoch: 1 }, randomUUID(), 'sqlite');
+    await restoreServerless(f.target, snapshot, registry, 'sqlite');
+    for (const db of [f.db, f.target]) {
+      const rows = await db.transaction(c => c.query('SELECT * FROM h8_compute_receipts'));
+      assert.deepEqual(rows, snapshot.tables.h8_compute_receipts ?? []);
+    }
+  }
+});

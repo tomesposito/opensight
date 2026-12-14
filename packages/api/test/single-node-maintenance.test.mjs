@@ -171,3 +171,26 @@ test('#229 single-node backup restores optional durable answer receipts into old
   const restore = await ReferenceMaintenance.open(target, f.backups, f.key, 'frozen'); await restore.restore(backup.id);
   assert.deepEqual(await target.transaction(c => c.query('SELECT * FROM ai_answer_receipts')), before);
 });
+
+test('#465 short retention keeps the monthly compute ledger and receipts survive restore until tenant erasure', async t => {
+  const f = await fixture(t), config = JSON.parse(referenceEnv.OPENSIGHT_ENTITLEMENTS);
+  const usage = new HostedUsage(f.db, config, () => Date.UTC(2026, 9, 1)), metadata = new TenantMetadata(f.db, f.db, usage);
+  const context = await metadata.authenticate(null, async () => ({ namespaceId: 'one', userId: 'admin' }));
+  const spend = () => usage.consume(metadata, context, 'computeAttempts', 'query');
+  await spend();
+  await f.maintenance.retain(0, 1, Date.UTC(2026, 9, 31));
+  await spend();
+  assert.equal((await usage.operatorOverview(context.tenantId, '2026-10')).queries, 1);
+  assert.deepEqual(await f.db.transaction(c => c.query('SELECT * FROM h8_usage_events')), []);
+  const rows = db => db.transaction(c => c.query('SELECT * FROM h8_compute_receipts'));
+  const before = await rows(f.db), backup = await f.maintenance.backup();
+  assert.equal(before.length, 1);
+  const target = new SqliteMetadataDatabase(join(f.dir, 'restore.sqlite')); t.after(() => target.close());
+  await migrateReference(target, referenceEnv, 'sqlite');
+  await target.transaction(c => c.query('DROP TABLE h8_compute_receipts'));
+  await (await ReferenceMaintenance.open(target, f.backups, f.key, 'frozen')).restore(backup.id);
+  assert.deepEqual(await rows(target), before);
+  await new MetadataOperator(f.db).transition('compute-delete', context.tenantId, 'delete', 1);
+  await f.maintenance.deleteTenant('compute-delete', 'none', { dryRun: false, confirmTenantId: context.tenantId });
+  assert.deepEqual(await rows(f.db), []);
+});

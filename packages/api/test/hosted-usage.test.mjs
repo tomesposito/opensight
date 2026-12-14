@@ -247,3 +247,31 @@ test('H8 verified embed requests share the tenant API limit; frame credentials c
   assert.equal(events.length, 2); assert.ok(events.every(e => e.tenant_id === f.tenant.tenantId && e.metric === 'apiCalls' && e.outcome === 'denied'));
   await drainHostedServer(server);
 });
+
+test('#465 compute receipts serialize duplicates, isolate tenants and recheck authority and entitlement', async t => {
+  const f = await setup(t, { computeAttempts: 1 }), one = await f.login(), two = await f.login('two');
+  const restarted = new HostedUsage(f.db, f.config, f.usage.clock);
+  const spend = (usage, context, id) => usage.consume(f.metadata, context, 'computeAttempts', id);
+  await Promise.all([spend(f.usage, one, 'same'), spend(restarted, one, 'same'), spend(f.usage, two, 'same')]);
+  await initializeUsage(f.db);
+  await spend(restarted, one, 'same');
+  for (const usage of [f.usage, restarted]) {
+    await assert.rejects(spend(usage, one, 'over'), { code: 'USAGE_LIMIT_EXCEEDED', status: 429 });
+  }
+  await assert.rejects(spend(new HostedUsage(f.db, { defaults: null, tenants: {} }), one, 'same'), { code: 'ENTITLEMENT_UNRESOLVED', status: 503 });
+  await f.db.transaction(c => c.query("UPDATE h1_tenants SET state = 'suspended' WHERE tenant_id = 'tenant-one'"));
+  await assert.rejects(spend(f.usage, one, 'same'), { code: 'TENANT_UNAVAILABLE' });
+  for (const table of ['h8_compute_receipts', 'h8_usage_events']) {
+    const rows = await f.db.transaction(c => c.query(`SELECT tenant_id, outcome FROM ${table} ORDER BY tenant_id, outcome`));
+    assert.deepEqual(rows.map(r => [r.tenant_id, r.outcome]), [['tenant-one', 'admitted'], ['tenant-one', 'denied'], ['tenant-two', 'admitted']]);
+  }
+});
+
+test('#465 a failed receipt write rolls back both the ledger and usage event', async t => {
+  const f = await setup(t), context = await f.login();
+  await f.db.transaction(c => c.query("CREATE TRIGGER fail_compute BEFORE INSERT ON h8_compute_receipts BEGIN SELECT RAISE(ABORT, 'unavailable'); END"));
+  await assert.rejects(f.usage.consume(f.metadata, context, 'computeAttempts', 'rollback'), { code: 'ENTITLEMENT_UNRESOLVED' });
+  for (const table of ['h8_compute_receipts', 'h8_usage', 'h8_usage_events']) {
+    assert.deepEqual(await f.db.transaction(c => c.query(`SELECT * FROM ${table}`)), []);
+  }
+});
