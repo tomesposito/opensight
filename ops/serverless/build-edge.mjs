@@ -74,7 +74,13 @@ export async function edgeSource() {
       if (!pattern.startsWith('^/api/v1/')) throw Error('EDGE_SOURCE_CHANGED');
       grammar = grammar.replace(node.getText(v1), '/' + pattern.replaceAll('/', '\\/') + '/'); folded++;
     }
-    if (ts.isStringLiteral(node) && node.text.startsWith('/') && !node.text.startsWith('/api/v1/')) throw Error('EDGE_SOURCE_CHANGED');
+    if (ts.isStringLiteral(node) && node.text.startsWith('/') && !node.text.startsWith('/api/v1/')) {
+      // The literal delimiter in path.split('/') is not a route. A regex
+      // separator can exhaust CloudFront's instruction budget on long IDs.
+      const call = node.parent;
+      if (node.text !== '/' || !ts.isCallExpression(call) || call.expression.getText(v1) !== 'path.split'
+        || call.arguments.length !== 1 || call.arguments[0] !== node) throw Error('EDGE_SOURCE_CHANGED');
+    }
     ts.forEachChild(node, visit);
   };
   visit(contract);
