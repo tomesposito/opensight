@@ -22,6 +22,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- The getopensight.org marketing site now has a branded 404 page (`site/404.html`) in the site's existing design, with a plain-words headline and links to home, pricing, the QuickSight alternative page, the migration guide and the docs; it carries the noindex treatment and stays out of the sitemap. Serving it is a deploy step: the distribution's custom error response must point at this page while keeping the 404 status (#476).
 - The hosted MCP surface now serves the full 60-tool set: folder, source and asset-catalog tools (including `list_sources`) were previously filtered out of the hosted route, leaving 43 of 60. A drift test asserts the hosted tool listing against the generated set, and the site and docs now state the real count of 60 (#462).
 - Hosted dashboard publishers and administrators can check and grant a member or group access to selected upload columns and rows for one published version. Queries, Ask O and exports recheck access, including on retry (#459).
 - The getopensight.org marketing site now carries a privacy-first PostHog pageview tag on every sitemap page (home, pricing, legal, alternatives, versus and docs pages): pageviews only, no autocapture, no person profiles, memory-only persistence and no session recording, with event properties filtered to the page URL and the referrer's origin. The /demo/ app shell is not tagged (#442).

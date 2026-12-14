@@ -1,4 +1,4 @@
-// Integrity check for the marketing site (issues #93, #106, #134, #176, #183, #184, #185, #186, #187, #210, #237, #238, #239, #442).
+// Integrity check for the marketing site (issues #93, #106, #134, #176, #183, #184, #185, #186, #187, #210, #237, #238, #239, #442, #476).
 // Usage: node site/check.mjs  (exit 0 = pass)
 // Verifies: every local asset referenced from index.html exists, no external
 // requests beyond allowlisted links, required sections and AEO artifacts present.
@@ -737,6 +737,33 @@ check((analyticsSnippet.match(/phc_[A-Za-z0-9]+/g) ?? []).length === 1,
   'analytics snippet must carry exactly one PostHog project token');
 check(!analyticsSnippet.includes('identify(') && !analyticsSnippet.includes('capture('),
   'analytics snippet must not identify people or capture custom events');
+
+// Issue #476: the branded 404 page. It is the CloudFront custom error
+// response body (wired at deploy time, Tom's step); in the repo it must
+// exist, carry the #237 noindex treatment, stay out of the sitemap, and
+// link only to pages that exist. Its asset and link paths are
+// root-absolute because an error page is served at any URL depth.
+const notFound = readArtifact('404.html');
+check(notFound.includes('<meta name="robots" content="noindex, follow">'),
+  '404: page must carry the noindex, follow robots meta (#237 precedent)');
+check(notFound.includes("<h1>This page doesn't exist.</h1>"),
+  '404: H1 must say in plain words that the page does not exist');
+check(!locations.some(url => url.includes('404')), '404: page must not be in the sitemap');
+for (const link of ['<a href="/">Home</a>', '<a href="/pricing/">Pricing</a>',
+  '<a href="/alternatives/quicksight/">QuickSight alternative</a>',
+  '<a href="/docs/migrating-from-quicksight/">Migration guide</a>',
+  '<a href="/docs/">Docs</a>']) {
+  check(notFound.includes(link), `404: missing link: ${link}`);
+}
+for (const match of notFound.matchAll(/\b(?:href|src)="([^"]+)"/g)) {
+  const ref = match[1];
+  if (/^(https?:|mailto:)/.test(ref)) continue;
+  check(ref.startsWith('/'), `404: local reference must be root-absolute: ${ref}`);
+  const path = ref.split(/[?#]/)[0];
+  if (path === '/demo/') continue; // deploy-time artifact, as in section 2
+  const target = path.endsWith('/') ? resolve(root, path.slice(1), 'index.html') : resolve(root, path.slice(1));
+  check(existsSync(target), `404: missing local reference: ${ref}`);
+}
 
 if (failures.length) {
   console.error(`site/check.mjs FAILED (${failures.length}):`);
