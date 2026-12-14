@@ -59,7 +59,7 @@ test('Issue 459: grant revision during final dashboard authorization stops fresh
     ran = false;
     const request = Readable.from([Buffer.from('{"format":"csv"}')]);
     request.method = 'POST'; request.headers = { 'content-type': 'application/json', 'idempotency-key': key };
-    const response = { setHeader() {}, writeHead() {}, end(bytes) { sent++; assert.match(bytes.toString(), /amount,40/); } };
+    const response = { setHeader() {}, writeHead() {}, end(bytes) { sent++; assert.equal(bytes.toString(), 'amount\r\n40\r\n'); } };
     await routes.route(request, response, '/api/v1/dashboards/daily/exports', backend);
   };
   await call('original');

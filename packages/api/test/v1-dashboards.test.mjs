@@ -219,7 +219,7 @@ test('Issue 155 HTTP: reader query/export use independent source rows, isolate r
   const attempts = () => f.db.transaction(c => c.query("SELECT * FROM h8_usage_events WHERE metric = 'computeAttempts'"));
   assert.equal((await attempts()).length, 2, 'one charge per principal even when the reader query is rechecked on replay');
   const artifact = { method: 'POST', body: { format: 'csv' }, headers: { 'Idempotency-Key': 'reader-export' }, token };
-  assert.equal(good(await f.call(`${path}/exports`, artifact)).body, 'sheetId,visualId,row,column,value\r\nsheet,total,1,amount,3\r\n');
+  assert.equal(good(await f.call(`${path}/exports`, artifact)).body, 'amount\r\n3\r\n');
   assert.equal(good(await f.call(`${path}/exports`, artifact)).headers['idempotent-replayed'], 'true');
   assert.equal((await attempts()).length, 3, 'export replay rechecks access without charging again');
   // The protocol never accepts caller-supplied source/owner/tenant bindings.
@@ -290,6 +290,24 @@ test('v1 dashboards: typed declared controls change live queries, injection and 
   for (const rejected of [{ controlValues: { Scale: [1] } }, { controlValues: { unknown: ['east'] } }, { filters: [] }, { sql: 'SELECT 1' }, { ownerId: 'other' }, { controlValues: {}, parameterBindings: {} }]) error(await f.request(path, { method: 'POST', body: rejected }), 422, 'DASHBOARD_UNDECLARED_CONTROL');
   for (const value of [['1'], [1, 2], [1.5], { sql: 'SELECT 1' }]) error(await f.request(path, { method: 'POST', body: { controlValues: { 'scale-control': value } } }), 422, 'DASHBOARD_CONTROL_VALUE_INVALID');
   assert.deepEqual((await f.request(`${dashboards}/${id}/versions/1`)).body, before);
+});
+
+test('v1 dashboards #469: export returns the reader table under current controls; the legacy whole-dashboard export is explicitly named', async t => {
+  const f = await hosted(t, {}, true), body = controlledInput();
+  good(await f.request(analyses, { method: 'POST', body }), 201);
+  const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}/exports`;
+  // The reader sees west = 40 under the region control; the download is that same rectangular table.
+  const west = good(await f.request(path, { method: 'POST', body: { format: 'csv', controlValues: { 'region-control': ['west'] } } }));
+  assert.equal(west.body, 'scaled\r\n40\r\n');
+  assert.match(west.headers['content-disposition'], new RegExp(`filename="${id}-v1\\.csv"`));
+  // Default controls: both regions at the default scale, still rectangular.
+  assert.equal(good(await f.request(path, { method: 'POST', body: { format: 'csv' } })).body, 'scaled\r\n120\r\n');
+  // The legacy export ignores the caller's controls, keeps the row-per-cell shape, and says so in its name.
+  const legacy = good(await f.request(path, { method: 'POST', body: { format: 'csv', exportKind: 'whole-dashboard-legacy', controlValues: { 'region-control': ['west'] } } }));
+  assert.equal(legacy.body, 'sheetId,visualId,row,column,value\r\nsheet,total,1,scaled,120\r\n');
+  assert.match(legacy.headers['content-disposition'], new RegExp(`filename="${id}-v1-whole-dashboard-legacy\\.csv"`));
+  error(await f.request(path, { method: 'POST', body: { format: 'csv', controlValues: { unknown: ['east'] } } }), 422, 'DASHBOARD_UNDECLARED_CONTROL');
+  error(await f.request(path, { method: 'POST', body: { format: 'csv', exportKind: 'whole' } }), 422, 'DASHBOARD_EXPORT_FORMAT_INVALID');
 });
 
 async function pdfFixture(t) {
@@ -430,7 +448,8 @@ test('v1 dashboards local legacy: live query/export, maintenance fencing and tra
   const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}`;
   const result = good(await f.request(`${path}/versions/1/visuals/total/query`, { method: 'POST', body: {} })); assert.ok(result.body.rows[0].value > 0);
   const before = await readFile(join(f.root, '.opensight-analyses.json'), 'utf8');
-  const csv = good(await f.request(`${path}/exports`, { method: 'POST', body: { format: 'csv' } })); assert.match(csv.body, /sheetId,visualId,row,column,value/);
+  const csv = good(await f.request(`${path}/exports`, { method: 'POST', body: { format: 'csv' } })); assert.match(csv.body, /^revenue\r\n900\r\n$/);
+  const legacyCsv = good(await f.request(`${path}/exports`, { method: 'POST', body: { format: 'csv', exportKind: 'whole-dashboard-legacy' } })); assert.match(legacyCsv.body, /sheetId,visualId,row,column,value/);
   assert.equal(await readFile(join(f.root, '.opensight-analyses.json'), 'utf8'), before);
   error(await f.request(`${path}/exports`, { method: 'POST', body: { format: 'pdf' } }), 503, 'DASHBOARD_PDF_RENDERER_REQUIRED');
   await writeFile(`${f.root}.h1-frozen`, 'synthetic-maintenance');
@@ -638,7 +657,7 @@ test('Issue 459 HQ-4: one upload, owner 60, east-only reader 40, empty west, pri
   error(await asReader(`/api/sources/${f.sourceId}/output`, { method: 'POST', body: {} }), 404, 'RESOURCE_NOT_FOUND');
   error(await asReader('/api/datasets/sales/download', { method: 'POST', body: { format: 'csv' } }), 404, 'RESOURCE_NOT_FOUND');
   const csv = good(await asReader(`${f.path}/exports`, artifact));
-  assert.equal(csv.body, 'sheetId,visualId,row,column,value\r\nsheet,total,1,amount,40\r\n');
+  assert.equal(csv.body, 'amount\r\n40\r\n');
   assert.equal(good(await asReader(`${f.path}/exports`, artifact)).headers['idempotent-replayed'], 'true');
   assert.match(good(await asReader(`${f.path}/exports`, pdf)).body, /^%PDF-/);
   const html = await report();
@@ -695,7 +714,7 @@ test('Issue 459 HTTP: narrowing an input blocks replay of wider results and conc
   const query = { method: 'POST', body: {}, token, headers: { 'Idempotency-Key': 'wide-read' } };
   const csv = { ...query, body: { format: 'csv' } };
   assert.deepEqual(good(await f.call(queryPath, query)).body.rows, [{ value: 60 }]);
-  assert.match(good(await f.call(exportPath, csv)).body, /amount,60/);
+  assert.match(good(await f.call(exportPath, csv)).body, /amount\r\n60\r\n/);
   good(await f.request(f.grant, { method: 'PUT', headers: at(3), body: { inputs: [f.east] } }));
   error(await f.call(queryPath, query), 409, 'DASHBOARD_REPLAY_REVISED');
   error(await f.call(exportPath, csv), 409, 'DASHBOARD_REPLAY_REVISED');
@@ -727,7 +746,7 @@ test('#460 pinned grants and Ask O use reviewed steps after the owner changes an
     assert.deepEqual(good(await f.call(path, { token, method: 'POST', body })).body.rows, [{ group: 'west', sum: 20 }]);
   }
   const csv = { ...query, body: { format: 'csv', version: 1 } }, path = `${f.path}/exports`;
-  assert.match(good(await f.call(path, csv)).body, /amount,20/);
+  assert.match(good(await f.call(path, csv)).body, /amount\r\n20\r\n/);
   good(await f.request(f.grant, { method: 'DELETE', headers: at(3) }));
   error(await f.call(path, csv), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
   error(await f.call(visual, query), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');

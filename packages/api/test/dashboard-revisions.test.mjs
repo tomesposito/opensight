@@ -191,7 +191,7 @@ test('#460 metric drafts and republication preserve reviewed values, vocabulary,
     const result = good(await f.request(url, post({ query, ...(url === '/api/o/query' ? { dashboardId: id } : {}) })));
     assert.deepEqual(result.rows, [{ value: 60 }]);
   }
-  assert.match(good(await f.request(`${path}/exports`, post({ format: 'csv' }))), /,60/);
+  assert.match(good(await f.request(`${path}/exports`, post({ format: 'csv' }))), /__metric_revenue\r\n60\r\n/);
   assert.equal(await f.total(floating), 120);
   await f.publish({ dashboardId: id });
   const v2 = good(await f.query(id, 2));

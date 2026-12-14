@@ -756,7 +756,7 @@ export const operations: Operation[] = [
     "emptyBody": false,
     "tool": {
       "name": "create_dashboard_export",
-      "description": "POST /api/v1/dashboards/{id}/exports — Create dashboard export. Synchronous CSV or PDF using live authorized data and a frozen version (latest by default). CSV uses sheetId, visualId, row, column, value columns; spreadsheet-safe cells. PDF uses the existing report tables and requires operator-installed Chromium via OPENSIGHT_PDF_CHROMIUM. Larger/job-backed exports are deferred.",
+      "description": "POST /api/v1/dashboards/{id}/exports — Create dashboard export. Synchronous CSV or PDF using live authorized data and a frozen version (latest by default). By default (exportKind current-controls) the export runs under the caller's current controlValues and CSV is the rectangular compiled table the reader sees (a single visual exports exactly its table; several visuals share one rectangular table with leading sheetId/visualId columns); spreadsheet-safe cells. The explicitly named exportKind whole-dashboard-legacy instead returns the pre-#469 whole-dashboard shape under default controls (CSV as sheetId, visualId, row, column, value rows) and a -whole-dashboard-legacy filename. PDF uses the existing report tables and requires operator-installed Chromium via OPENSIGHT_PDF_CHROMIUM. Larger/job-backed exports are deferred.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -788,6 +788,30 @@ export const operations: Operation[] = [
                   "csv",
                   "pdf"
                 ]
+              },
+              "controlValues": {
+                "type": "object",
+                "description": "Frozen control IDs map to typed selected values, exactly as in DashboardVisualQuery. Applies to the default current-controls export; the whole-dashboard-legacy export always uses default controls. Undeclared controls, ad-hoc filters, SQL and principal assertions are rejected.",
+                "additionalProperties": {
+                  "type": "array",
+                  "maxItems": 1000,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": [
+                      "string",
+                      "number"
+                    ]
+                  }
+                }
+              },
+              "exportKind": {
+                "type": "string",
+                "description": "current-controls (default) exports the rectangular table under the caller's current controls; whole-dashboard-legacy explicitly names the pre-#469 whole-dashboard export under default controls.",
+                "enum": [
+                  "current-controls",
+                  "whole-dashboard-legacy"
+                ],
+                "default": "current-controls"
               }
             }
           }

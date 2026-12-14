@@ -121,7 +121,7 @@ export class DashboardRoutes {
       keys(body, ['dashboardId', 'revisionMode']);
       if (body.revisionMode !== undefined && body.revisionMode !== 'pinned' && body.revisionMode !== 'latest') fail('DASHBOARD_INVALID_INPUT');
     }
-    if (exports) { keys(body, ['version', 'format']); if (body.format !== 'csv' && body.format !== 'pdf') fail('DASHBOARD_EXPORT_FORMAT_INVALID'); }
+    if (exports) { keys(body, ['version', 'format', 'controlValues', 'exportKind']); if (body.format !== 'csv' && body.format !== 'pdf') fail('DASHBOARD_EXPORT_FORMAT_INVALID'); }
     if (principalId) { keys(body, ['role']); if (verb === 'PUT' && body.role !== 'viewer' && body.role !== 'co-owner') fail('DASHBOARD_INVALID_INPUT'); }
     const id = pathId ?? (body.dashboardId === undefined ? randomUUID() : analysisId(body.dashboardId, '$.dashboardId'));
     if (verb === 'DELETE' && !principalId) {
@@ -151,7 +151,7 @@ export class DashboardRoutes {
           const record = await backend.get(seen.id), v = dashboardVersion(record, seen.dataVersion);
           const definition = dashboardControls(v, visualId ? body : {}, features);
           if (visualId) await backend.query(v, definition, visualId, isEmbedded);
-          else await dashboardExport(backend, record, v.version, String(body.format), this.env, true);
+          else await dashboardExport(backend, record, v.version, String(body.format), this.env, true, { controls: { controlValues: body.controlValues }, exportKind: body.exportKind as string | undefined, features });
         }
         if (seen.dataVersion && canonical(seen.dataStamp) !== canonical(stamp)) fail('DASHBOARD_REPLAY_REVISED', 409);
         await authorize(seen.id, seen.removed, seen.access); await backend.analyses.check(stamp);
@@ -227,7 +227,7 @@ export class DashboardRoutes {
           const { bindings: _bindings, ...result } = await backend.query(v, definition, visualId, isEmbedded); reply = { status: 200, body: result, version: v.version };
         } else {
           const selected = body.version === undefined ? record.latest : version(body.version); dataVersion = selected;
-          const artifact = await dashboardExport(backend, record, selected, String(body.format), this.env);
+          const artifact = await dashboardExport(backend, record, selected, String(body.format), this.env, false, { controls: { controlValues: body.controlValues }, exportKind: body.exportKind as string | undefined, features });
           reply = { status: 200, body: null, version: selected, ...artifact };
         }
         await backend.analyses.check(stamp);
