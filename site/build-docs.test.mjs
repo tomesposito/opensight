@@ -202,7 +202,7 @@ test('site integrity checks catch missing docs, sitemap/canonical drift and exte
   mkdirSync(join(root, 'site'), { recursive: true });
   mkdirSync(join(root, 'docs'));
   for (const { source } of manifest) cpSync(resolve(repoRoot, source), join(root, source));
-  for (const name of ['index.html', 'check.mjs', 'build-docs.mjs', 'sitemap.xml', 'robots.txt', 'styles.css', 'app.js']) {
+  for (const name of ['index.html', '404.html', 'check.mjs', 'build-docs.mjs', 'sitemap.xml', 'robots.txt', 'styles.css', 'app.js']) {
     cpSync(resolve(repoRoot, 'site', name), join(root, 'site', name));
   }
   cpSync(resolve(repoRoot, 'site/docs'), join(root, 'site/docs'), { recursive: true });
