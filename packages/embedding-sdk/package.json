@@ -17,5 +17,5 @@
     "./origins": { "types": "./dist/origins.d.ts", "import": "./dist/origins.js" }
   },
   "types": "./dist/index.d.ts",
-  "devDependencies": { "typescript": "^5.6.0" }
+  "devDependencies": { "typescript": "^7.0.2" }
 }
