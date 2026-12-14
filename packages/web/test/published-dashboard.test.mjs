@@ -48,6 +48,14 @@ test('reader queries pinned published version and refreshes rows when a declared
   assert.equal(ui.root.findByType(VisualCard).props.visual.rows[0].region, 'west');
   assert.equal(ui.root.findAllByProps({ className: 'author-menu' }).length, 0);
 });
+test('published heading claims no unconditional live data (#466)', async t => {
+  const value = published();
+  const client = { async getPublishedDashboard() { return value; }, async queryDashboardVisual() { return { rows: [] }; } };
+  const ui = await mount(t, h(PublishedDashboard, { id: 'daily', client, navigate() {} }));
+  const rendered = JSON.stringify(ui.toJSON());
+  assert.match(rendered, /Published · Version 3/);
+  assert.doesNotMatch(rendered, /Live data/);
+});
 test('reader clears old rows immediately and retains named access failures', async t => {
   const value = published(); let reject, calls = 0;
   const client = { async getPublishedDashboard() { return value; }, queryDashboardVisual() { return ++calls === 1 ? Promise.resolve({ rows: [{ region: 'east', revenue: 40 }] }) : new Promise((_, r) => { reject = r; }); } };

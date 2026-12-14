@@ -77,7 +77,7 @@ test('homepage feature cards run Ask O, governed metrics, data prep, embedding, 
 
 test('homepage carries the approved Ask O and governed metrics copy', () => {
   assert.ok(flat.includes('Ask a question in plain words — "revenue by region," "returns last quarter" — and get the chart and the number, built on your data. Ask O shows its work: the fields it used and how confident it is, so an answer you cannot check is never the final word.'));
-  assert.ok(flat.includes('Define revenue, margin, or churn once, in one place. Every dashboard, analysis, and Ask O answer uses that same definition, so two people never argue over two different numbers with the same name. Change the definition and it changes everywhere, on the record.'));
+  assert.ok(flat.includes('Define revenue, margin, or churn once, in one place. Every dashboard, analysis, and Ask O answer built on that metric uses the same definition, so two people never argue over two different numbers with the same name. Change the definition and every view built on it follows, on the record. A measure whose join could fan out is refused with a named error, never silently doubled.'));
 });
 
 test('Built for agents block sits between Speaks QuickSight and Apache-2.0, with the approved copy', () => {
