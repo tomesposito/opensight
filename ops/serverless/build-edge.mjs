@@ -23,6 +23,11 @@ export async function edgeSource() {
           const value = field.value;
           ${loop.statement.statements.map(node => node.getText(file)).join('\n')}
         }`);
+        // The viewer rejects *every* ingress-prefixed header. Its stricter
+        // check subsumes the gateway-only allowlist and saves a second pass.
+        const gateway = statement.body.statements.find(node => ts.isForOfStatement(node) && node.expression.getText(file) === 'Object.keys(result)');
+        if (!gateway || !gateway.getText(file).includes("startsWith('x-opensight-ingress-')")) throw Error('EDGE_SOURCE_CHANGED');
+        text = text.replace(gateway.getText(file), '');
       }
       if (statement.name.text === 'validateViewerRequest') {
         const loop = statement.body.statements[1];

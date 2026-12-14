@@ -66,6 +66,26 @@ test('#347 authenticated browser routes skip unrelated route families without we
     assert.equal(isolated.handler(rejected).statusCode, 403);
   }
 });
+test('#471 analysis reopen handles large header sets with constant regex calls and rejects malformed late fields', () => {
+  const sandbox = vm.createContext({ Buffer: { byteLength: Buffer.byteLength } });
+  vm.runInContext(source.replaceAll('__OPENSIGHT_ORIGIN__', JSON.stringify(origin)).replaceAll('__OPENSIGHT_HOST__', JSON.stringify(host)), sandbox);
+  vm.runInContext('var calls = 0, test = RegExp.prototype.test; RegExp.prototype.test = function(v) { calls++; return test.call(this, v); };', sandbox);
+  const e = frame();
+  e.request.uri = '/api/api/v1/analyses/demo/reopen';
+  e.request.headers.authorization = { value: 'Bearer ' + 'x'.repeat(3000) };
+  assert.equal(sandbox.handler(structuredClone(e)).uri, e.request.uri);
+  const baseline = sandbox.calls;
+  for (let i = 0; i < 30; i++) e.request.headers[`x-synthetic-${i}`] = { value: 'v'.repeat(36) };
+  sandbox.calls = 0;
+  assert.equal(sandbox.handler(structuredClone(e)).uri, e.request.uri);
+  assert.equal(sandbox.calls, baseline);
+  for (const [key, value] of [['', 'x'], ['bad key', 'x'], ['x-last', 'a\rb'], ['x-last', 'a\x7fb'], ['x-opensight-ingress-extra', 'x']]) {
+    const bad = structuredClone(e);
+    bad.request.headers[key] = { value };
+    assert.throws(() => validateViewerRequest({ ...bad.request, protocol: 'https' }, origin));
+    assert.equal(sandbox.handler(bad).statusCode, 403);
+  }
+});
 test('edge rejects unsupported paths before reading a large header map', () => {
   const e = frame(); e.request.uri = '/api/api/v1/sources/a/unknown';
   Object.defineProperty(e.request.headers, 'authorization', { enumerable: true, get() { throw Error('Unsupported route scanned headers'); } });

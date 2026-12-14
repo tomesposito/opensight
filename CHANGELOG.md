@@ -34,6 +34,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Reopening a hosted analysis with many browser headers no longer exceeds the CloudFront regular expression limit (#471).
 - Hosted MCP discovery and the access form preflight now work while the database sleeps. Sign-in, session restore, MCP and embed requests allow more time for the database to wake (#443).
 - A real dataset named `sales` no longer fails draft validation or vanishes when selected in the editor: the bundled sample's identity is confined to its fixture adapter under a sentinel id outside the dataset-id namespace, so any otherwise-valid dataset name — including `sales` — validates, saves and reopens normally (#470).
 - Dashboard CSV exports now return the table the reader is looking at: the export endpoint accepts the same declared `controlValues` as a visual query and, by default, emits the rectangular compiled table under those controls instead of a row-per-cell dump under default controls. The old whole-dashboard shape remains available only under its explicit name (`exportKind: "whole-dashboard-legacy"`, with a `-whole-dashboard-legacy` filename) (#469).
