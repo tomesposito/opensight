@@ -194,7 +194,7 @@ export function adaptGatewayRequest(raw: unknown, env: NodeJS.ProcessEnv): Runti
   if (['GET', 'HEAD'].includes(method) && body.length || h['content-length'] !== undefined && (!/^\d+$/.test(h['content-length']) || Number(h['content-length']) !== body.length)) invalid();
   routeMethod(path, method);
   const forwarded: Record<string, string> = { host: new URL(config.origin).host, 'content-length': String(body.length) };
-  for (const name of ['authorization', 'content-type', 'origin', 'idempotency-key', 'if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since', 'range', 'accept', 'accept-encoding', 'limit', 'cursor', 'metric-dataset', 'mcp-protocol-version', 'mcp-session-id']) if (h[name] !== undefined) forwarded[name] = h[name];
+  for (const name of ['authorization', 'content-type', 'origin', 'access-control-request-method', 'access-control-request-headers', 'idempotency-key', 'if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since', 'range', 'accept', 'accept-encoding', 'limit', 'cursor', 'metric-dataset', 'mcp-protocol-version', 'mcp-session-id']) if (h[name] !== undefined) forwarded[name] = h[name];
   if (event.cookies !== undefined) {
     if (h.cookie !== undefined) invalid();
     if (!Array.isArray(event.cookies) || event.cookies.some(c => typeof c !== 'string' || /[\r\n\x00]/.test(c)) || Buffer.byteLength(event.cookies.join('; ')) > 8192) invalid();

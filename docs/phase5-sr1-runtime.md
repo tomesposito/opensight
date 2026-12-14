@@ -80,7 +80,16 @@ so ingress authorizer and request-runtime initialization do not consume its
 application budget (#148). In both cases the deadline is
 `min(anchor + 25s, current time + remaining Lambda time - 3s)`.
 Business work stops three seconds before that deadline, reserving cleanup time.
-Startup connect attempts are at most 18s; ordinary connects are at most 3s.
+Startup and initial auth, MCP, embed and access-request connections allow
+up to 18 seconds (#443). After preparation, connections have a three-second
+limit. The same limit applies to other ordinary requests. A transient wake
+failure before dispatch returns WORKSPACE_STARTING and Retry-After, without
+replaying the request. Only explicit startup receives a fresh deadline.
+
+After ingress validation, the three fixed OAuth discovery documents and the
+access-request preflight require no SQL. Preflight accepts only the canonical
+app or marketing origin, POST and Content-Type. Access-request submissions
+still pass through readiness and the existing rate limit.
 Readiness statements have a 2s total budget after connecting. Statements are
 limited to 2s, locks to 500ms, idle transactions to 3s, and idle sessions to 5s.
 Private invocations have an additional 110s maximum application budget, bounded

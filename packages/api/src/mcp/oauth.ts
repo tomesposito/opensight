@@ -8,6 +8,14 @@ import { send, method } from '../automation-routes.js';
 import { readBody } from '../query.js';
 import { workspaceLabel } from '../workspace-naming.js';
 
+/** Public metadata depends only on the configured origin and supported scopes. */
+export function discoveryMetadata(path: string, origin: string) {
+  const resource = `${origin}/api/mcp`;
+  return path.includes('oauth-protected-resource') ? { resource, authorization_servers: [origin], scopes_supported: mcpScopes, bearer_methods_supported: ['header'] }
+    : { issuer: origin, authorization_endpoint: `${origin}/?mcp_oauth=1`, token_endpoint: `${resource}/oauth/token`, registration_endpoint: `${resource}/register`, revocation_endpoint: `${resource}/oauth/revoke`,
+      response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], token_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'], scopes_supported: mcpScopes };
+}
+
 const random = (prefix = '') => prefix + randomBytes(32).toString('base64url');
 const hour = 3600000, lifetime = 30 * 24 * hour;
 class OAuthError extends Error {
@@ -374,9 +382,7 @@ export class McpOAuth {
     try {
       if (mcpDiscoveryPaths.includes(path)) {
         method(request, response, ['GET']);
-        send(response, 200, path.includes('oauth-protected-resource') ? { resource: this.resource, authorization_servers: [this.origin], scopes_supported: mcpScopes, bearer_methods_supported: ['header'] }
-          : { issuer: this.origin, authorization_endpoint: `${this.origin}/?mcp_oauth=1`, token_endpoint: `${this.resource}/oauth/token`, registration_endpoint: `${this.resource}/register`, revocation_endpoint: `${this.resource}/oauth/revoke`,
-            response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], token_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'], scopes_supported: mcpScopes }); return true;
+        send(response, 200, discoveryMetadata(path, this.origin)); return true;
       }
       method(request, response, path === '/api/mcp/connections' ? ['GET', 'POST'] : ['POST']);
       const browser = path.endsWith('/interaction') || path.endsWith('/authorize') || path.endsWith('/connections');

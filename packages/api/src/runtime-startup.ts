@@ -10,6 +10,32 @@ import { objectChecksum } from './object-schema.js';
 import { operationChecksum } from './operation-schema.js';
 import { executionChecksum } from './execution-schema.js';
 import { v1DurableChecksum } from './v1-durable-schema.js';
+import { mcpDiscoveryPaths, isMcpPublicPath } from './mcp/paths.js';
+import { discoveryMetadata } from './mcp/oauth.js';
+
+/** Called only after the gateway or local adapter has validated the request. */
+export function publicMetadata(request: RuntimeRequest, origin: string): RuntimeResponse | undefined {
+  const { path, method, headers } = request;
+  if (method === 'GET' && mcpDiscoveryPaths.includes(path)) {
+    return { statusCode: 200, headers: { 'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store', pragma: 'no-cache', 'referrer-policy': 'no-referrer' },
+      body: JSON.stringify(discoveryMetadata(path, origin)) };
+  }
+  if (method !== 'OPTIONS' || path !== '/api/access-requests') return;
+  const marketing = 'https://getopensight.org';
+  if (!headers.origin || headers.origin !== marketing && headers.origin !== origin) throw new MetadataError('UNTRUSTED_ORIGIN', 403);
+  if (request.body.length || headers['access-control-request-method'] !== undefined && headers['access-control-request-method'] !== 'POST'
+    || headers['access-control-request-headers'] !== undefined && headers['access-control-request-headers'].toLowerCase() !== 'content-type')
+    throw new MetadataError('HOSTED_REQUEST_INVALID', 400);
+  return { statusCode: 204, headers: { 'access-control-allow-origin': headers.origin, vary: 'Origin',
+    'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'Content-Type', 'cache-control': 'no-store' }, body: '' };
+}
+
+/** Only entry points that can be the first action on a sleeping workspace. */
+export function needsWake(path: string): boolean {
+  return path.startsWith('/api/auth/') || path === '/api/access-requests' || isMcpPublicPath(path)
+    || path.startsWith('/embed/sessions/') || path.startsWith('/api/embed/sessions/');
+}
 
 export const runtimeProtocol = 1;
 export function deploymentId(env: NodeJS.ProcessEnv): string {
