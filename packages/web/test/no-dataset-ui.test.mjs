@@ -10,7 +10,7 @@ import { AuthorToolbar } from '../build/test/AuthorToolbar.js';
 import { ManageDataDialog } from '../build/test/ManageDataDialog.js';
 import { CreateAnalysisDialog } from '../build/test/CreateAnalysisDialog.js';
 import { LiveAuthorVisual } from '../build/test/LiveAuthorVisual.js';
-import { authorReducer, emptyDraft, serializeDraft } from '../build/test/authoring.js';
+import { authorReducer, emptyDraft, serializeDraft, SAMPLE_DATASET_ID } from '../build/test/authoring.js';
 import { createDraftStore } from '../build/test/local-drafts.js';
 
 const prepared = { id: 'prepared', name: 'Team data', columns: [{ name: 'team', type: 'STRING' }, { name: 'amount', type: 'DECIMAL' }] };
@@ -152,10 +152,10 @@ for (const choice of ['sales', 'prepared']) test(`issue #129 application: datase
   assert.equal(ui.store.restore().draft.noDataset, undefined);
 });
 
-test('issue #129 application: Manage data sample replacement saves, removes and undoes without invalid sales dataset', async t => {
+test('issue #129 application: Manage data sample replacement saves, removes and undoes without an invalid sample dataset', async t => {
   const ui = await mount(t, { access: { mode: 'local' }, sample: true, seed: { ...emptyDraft(), dataset: prepared } });
   await ui.click('Manage data…'); await ui.click('Replace');
-  await act(async () => { ui.root.findByProps({ 'aria-label': 'Replacement dataset' }).props.onChange({ target: { value: 'sales' } }); });
+  await act(async () => { ui.root.findByProps({ 'aria-label': 'Replacement dataset' }).props.onChange({ target: { value: SAMPLE_DATASET_ID } }); });
   await ui.click('Replace dataset');
   assert.equal(ui.draft().dataset, undefined);
   assert.equal(ui.draft().noDataset, undefined);

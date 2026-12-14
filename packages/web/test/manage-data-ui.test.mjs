@@ -15,7 +15,10 @@ const source = (id, overrides = {}) => ({
 
 test('datasetTypeLabel names what OpenSight actually uses and never guesses', () => {
   const d = dataset('d1');
-  assert.equal(datasetTypeLabel({ id: 'sales', name: 'Sample', columns: [] }), 'Sample');
+  assert.equal(datasetTypeLabel(sampleDataset()), 'Sample');
+  // Issue #470: a real dataset whose id is 'sales' is not the sample.
+  assert.equal(datasetTypeLabel(dataset('sales'), source('sales')), 'Prepared');
+  assert.equal(datasetTypeLabel(dataset('sales'), undefined), 'Unknown');
   assert.equal(datasetTypeLabel(d, source('d1', { execution: { mode: 'BLAZE' } })), 'BLAZE · Cached');
   assert.equal(datasetTypeLabel(d, source('d1', { execution: { mode: 'DIRECT_QUERY' } })), 'Direct query');
   assert.equal(datasetTypeLabel(d, source('d1')), 'Prepared');

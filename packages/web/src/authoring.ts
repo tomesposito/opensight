@@ -49,6 +49,12 @@ export function fieldGroup(field: DataField): FieldGroup {
   return 'Sales';
 }
 export interface AuthorDataset { metrics?: readonly PublishedMetric[]; id: string; name: string; columns: readonly (PrepColumn & Pick<DataField, 'synonyms'>)[] }
+/** Identity of the bundled sample dataset, owned by the sample fixture adapter
+ * (ManageDataDialog's sampleDataset). The colon keeps it outside the dataset-id
+ * namespace validateDraft accepts (`^[A-Za-z0-9_-]{1,128}$`), so it can never
+ * collide with — or reserve — a real dataset id such as 'sales' (#470). The
+ * sample itself is implicit in a draft: selecting it stores no dataset. */
+export const SAMPLE_DATASET_ID = 'opensight:sample';
 export const datasetFields = (dataset?: AuthorDataset): readonly DataField[] => dataset ? dataset.columns.map(c => ({ ...c, role: c.type === 'INTEGER' || c.type === 'DECIMAL' ? 'measure' : 'dimension' })) : SALES_FIELDS;
 export function calculationInfo(name: string, calculations: readonly CalculatedField[], dataset?: AuthorDataset) {
   const visiting = new Set<string>();
@@ -588,10 +594,11 @@ export function authorReducer(draft: AuthorDraft, action: AuthorAction): AuthorD
   if (action.type === 'metrics') return draft.dataset && JSON.stringify(draft.dataset.metrics ?? []) !== JSON.stringify(action.metrics) ? { ...draft, dataset: { ...draft.dataset, metrics: action.metrics } } : draft;
   if (action.type === 'dataset') {
     const { dataset: _dataset, noDataset: _noDataset, ...content } = draft;
-    // The sample uses the existing implicit schema/query path, never a prepared
-    // dataset named "sales" (which persisted draft validation deliberately rejects).
+    // The sample uses the existing implicit schema/query path: selecting it
+    // stores no dataset. Any real dataset — including one whose id is 'sales' —
+    // is stored as itself (#470).
     return !action.dataset ? { ...content, noDataset: true }
-      : action.dataset.id === 'sales' ? content : { ...content, dataset: action.dataset };
+      : action.dataset.id === SAMPLE_DATASET_ID ? content : { ...content, dataset: action.dataset };
   }
   if (action.type === 'calculation-add') {
     if (calculationError(action.field, dataFields(draft.calculatedFields, draft.dataset))) return draft;
@@ -1425,7 +1432,7 @@ export function validateDraft(value: unknown): asserts value is AuthorDraft {
   // datasets and removed datasets persist hygienic unresolved names; the built-in sample stays strict.
   const unresolvedAllowed = value.dataset !== undefined || value.noDataset === true;
   if (dataset !== undefined) {
-    if (!isObject(dataset) || !onlyKeys(dataset, ['id', 'name', 'columns', 'metrics']) || typeof dataset.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(dataset.id) || dataset.id === 'sales' || typeof dataset.name !== 'string' || !dataset.name.trim() || !Array.isArray(dataset.columns) || !dataset.columns.length || dataset.columns.length > 256) return fail();
+    if (!isObject(dataset) || !onlyKeys(dataset, ['id', 'name', 'columns', 'metrics']) || typeof dataset.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(dataset.id) || typeof dataset.name !== 'string' || !dataset.name.trim() || !Array.isArray(dataset.columns) || !dataset.columns.length || dataset.columns.length > 256) return fail();
     if (dataset.metrics !== undefined && (!Array.isArray(dataset.metrics) || dataset.metrics.some(m => !m || typeof m.id !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(m.id) || typeof m.name !== 'string' || typeof m.expression !== 'string' || !Number.isSafeInteger(m.version) || m.version < 1 || !validMetricFormat(m.format) || !['SUM', 'AVG', 'COUNT', 'MIN', 'MAX', 'DISTINCT_COUNT'].includes(m.defaultAggregation) || !Array.isArray(m.synonyms) || m.synonyms.some((s: unknown) => typeof s !== 'string')))) return fail();
     const names = new Set<string>();
     for (const c of dataset.columns) {

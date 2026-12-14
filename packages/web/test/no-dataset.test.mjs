@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { authorReducer, emptyDraft, parseDraft, saveDraft, loadDraft, serializeDraft, validateDraft, SALES_FIELDS, datasetFields } from '../build/test/authoring.js';
+import { authorReducer, emptyDraft, parseDraft, saveDraft, loadDraft, serializeDraft, validateDraft, SALES_FIELDS, SAMPLE_DATASET_ID, datasetFields } from '../build/test/authoring.js';
 import { authorHistoryReducer, createAuthorHistory } from '../build/test/author-history.js';
 import { exportBundle, importBundleFile } from '../build/test/bundle-authoring.js';
 import { sampleDataset } from '../build/test/ManageDataDialog.js';
@@ -49,9 +49,9 @@ test('issue #129: selecting prepared data or sample and importing a bundle clear
   for (const dataset of [prepared, sampleDataset()]) {
     const selected = authorReducer(removed, { type: 'dataset', dataset });
     assert.equal(Object.hasOwn(selected, 'noDataset'), false);
-    assert.deepEqual(selected.dataset, dataset.id === 'sales' ? undefined : dataset);
+    assert.deepEqual(selected.dataset, dataset.id === SAMPLE_DATASET_ID ? undefined : dataset);
     assert.deepEqual(parseDraft(JSON.stringify(selected)), selected);
-    if (dataset.id === 'sales') assert.deepEqual(serializeDraft(selected), serializeDraft(withVisual()));
+    if (dataset.id === SAMPLE_DATASET_ID) assert.deepEqual(serializeDraft(selected), serializeDraft(withVisual()));
   }
   const resource = serializeDraft(withVisual());
   const imported = await importBundleFile(new File([JSON.stringify(resource)], 'analysis.json'));
@@ -60,6 +60,22 @@ test('issue #129: selecting prepared data or sample and importing a bundle clear
   assert.ok(next.bundle);
   assert.doesNotThrow(() => exportBundle(next));
   assert.throws(() => exportBundle(remove(next)), /NO_DATASET/);
+});
+
+test('issue #470: selecting a real dataset whose id is sales keeps it as the draft dataset', () => {
+  const real = { id: 'sales', name: 'Sales', columns: [{ name: 'region', type: 'STRING' }, { name: 'revenue', type: 'DECIMAL' }] };
+  const selected = authorReducer(remove(withVisual()), { type: 'dataset', dataset: real });
+  assert.deepEqual(selected.dataset, real);
+  assert.deepEqual(parseDraft(JSON.stringify(selected)), selected);
+  assert.equal(serializeDraft(selected).definition.dataSetIdentifierDeclarations[0].dataSetArn, 'opensight:dataset:sales');
+});
+
+test('issue #470: the sample sentinel is pinned and can never be a persisted dataset id', () => {
+  // Pin the literal: if the sentinel ever becomes a valid dataset id, the
+  // reservation this issue removed would silently return.
+  assert.equal(SAMPLE_DATASET_ID, 'opensight:sample');
+  assert.equal(sampleDataset().id, 'opensight:sample');
+  assert.throws(() => validateDraft({ ...emptyDraft(), dataset: { id: 'opensight:sample', name: 'Sample sales data', columns: [{ name: 'region', type: 'STRING' }] } }));
 });
 
 test('issue #129: removal retains prepared calculations even when their names match sample columns', () => {

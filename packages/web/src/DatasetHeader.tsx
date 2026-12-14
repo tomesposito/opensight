@@ -8,8 +8,10 @@ import sales from './sales.generated.json' with { type: 'json' };
 type Result<T> = { client: QueryClient; value?: T; error?: string };
 
 /** Metadata describes the local dataset, independently of the selected visual's filters. */
-export function DatasetHeader({ client, datasetId = 'sales', datasetName = 'Local sales dataset' }: { client?: QueryClient; datasetId?: string; datasetName?: string }) {
-  if (datasetId === 'sales') return <SalesDatasetHeader client={client} />;
+export function DatasetHeader({ client, datasetId, datasetName = 'Local sales dataset' }: { client?: QueryClient; datasetId?: string; datasetName?: string }) {
+  // No explicit dataset means the implicit bundled sample. Any real dataset —
+  // including one whose id is 'sales' — gets its own header (#470).
+  if (datasetId === undefined) return <SalesDatasetHeader client={client} />;
   const execution = client?.getDatasetExecution && client.setDatasetExecution && client.refreshBlaze && client.getPreparedRows ? client as QueryClient & ExecutionClient : undefined;
   return <section className="dataset-header" aria-label="Dataset metadata"><span className="dataset-label">Dataset</span><strong className="dataset-name">{datasetName}</strong><DatasetExecution key={datasetId} client={execution} datasetId={datasetId} compact /></section>;
 }

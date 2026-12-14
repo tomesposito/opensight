@@ -46,7 +46,15 @@ test('local draft validation and export preserve the binding without inventing a
   const exported = serializeDraft(d);
   assert.equal(exported.definition.dataSetIdentifierDeclarations[0].dataSetArn, 'opensight:dataset:prepared-csv');
   assert.doesNotMatch(JSON.stringify(exported), /renderable-sales|"rows":\[/);
-  for (const bad of [{ ...dataset, id: '../escape' }, { ...dataset, id: 'sales' }, { ...dataset, columns: [{ name: 'bad', type: 'SQL' }] }, { ...dataset, columns: [dataset.columns[0], dataset.columns[0]] }, { ...dataset, sql: 'SELECT *' }]) assert.throws(() => validateDraft({ ...d, dataset: bad }));
+  for (const bad of [{ ...dataset, id: '../escape' }, { ...dataset, columns: [{ name: 'bad', type: 'SQL' }] }, { ...dataset, columns: [dataset.columns[0], dataset.columns[0]] }, { ...dataset, sql: 'SELECT *' }]) assert.throws(() => validateDraft({ ...d, dataset: bad }));
+  // Issue #470: 'sales' is an ordinary dataset id now — the fixture name is no
+  // longer reserved. A real dataset with that id validates, saves and reopens.
+  const salesDataset = { ...dataset, id: 'sales', name: 'Sales' };
+  const salesDraft = { ...d, dataset: salesDataset };
+  validateDraft(salesDraft);
+  assert.equal(saveDraft(salesDraft, storage), 'Draft saved on this device.');
+  assert.deepEqual(loadDraft(storage).draft, salesDraft);
+  assert.equal(serializeDraft(salesDraft).definition.dataSetIdentifierDeclarations[0].dataSetArn, 'opensight:dataset:sales');
 });
 test('local file UI discloses its cap and expiry while the static demo stays disabled', () => {
   const html = renderToStaticMarkup(createElement(DataSources, { local: true, client: { uploadFile() {}, validateConnector() {} } }));
