@@ -17,6 +17,7 @@ const journeys = [
   ['j10-ai-agent-mcp', 'AI Agent'], // MCP-level; not browser-driven, zero screenshots.
   ['j11-notebooks', 'Author'],
   ['j12-reader-handoff', 'Author + Reader'],
+  ['j13-ask-o-reopen', 'Author'],
 ];
 const results = [];
 for (const [journey, persona] of journeys) {
