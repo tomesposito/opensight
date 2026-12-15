@@ -47,7 +47,7 @@ an upgraded table to the immutable snapshot; all existing fields remain exact.
   registered snapshot/version/digest and transactional preservation before DDL.
   Rehearse actual old PostgreSQL shapes with nonzero retained retry attempts,
   migration/replay, injected preservation failure rollback and runtime grant denial.
-- Change only the independently specified D-95 SMTP sender configuration during
+- Change only the independently specified ITD D-95 SMTP sender configuration during
   the held operation; record before/after fingerprints, unchanged other runtime
   values and exact restricted IAM policy. Preserve billing and sandbox settings.
 - Promote the exact attested image/frontend and reviewed edge routes, validate

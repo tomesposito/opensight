@@ -2241,7 +2241,7 @@ with the Lambda Node flags before publishing the image.
 ### Phase 5 AWS/GitHub readiness (2026-11-21; #110, #117, #209, #236)
 
 Before the next deployment, complete the existing operator handoffs using the
-bounded contract in [D-95](docs/itd/D-95-operator-readiness.md). Add a pinned,
+bounded contract in [ITD D-95](docs/itd/D-95-operator-readiness.md). Add a pinned,
 read-only dependency-audit job to CI; publication depends on both audit and build.
 Separate the SMTP sender address/verified identity from the budget-alert recipient,
 with only the exact sender and verified destination identity ARNs required by SES
@@ -2274,11 +2274,11 @@ unchanged egress/AI-receipt table inventory. Add nonnegative delivery cumulative
 attempt/retry counters with exact legacy backfill, and nullable analytics
 quarantine state. Preserve every other value, object, cleanup obligation, epoch
 and recovery entry. D-96 specifies snapshot normalization, PostgreSQL rehearsal,
-exact cloud authority, D-95 sender fingerprint recording and attested promotion.
+exact cloud authority, ITD D-95 sender fingerprint recording and attested promotion.
 No arbitrary compatibility relabeling, billing activation or startup DDL bypass.
 
 
-#### D-95 Free-plan CSP correction
+#### ITD D-95 Free-plan CSP correction
 
 The existing CloudFront Free plan rejects custom response headers policies.
 Preserve that plan and its managed security headers. Enforce the generated CSP
@@ -2287,7 +2287,7 @@ only, preserving viewer-request functions and all dynamic API/embed headers.
 The function changes only CSP; conflicting response-function associations fail
 closed. Origin error responses of 400 or higher keep managed headers because
 CloudFront does not invoke viewer-response functions for those responses. See
-[D-95](docs/itd/D-95-operator-readiness.md) for the measured restriction and checks.
+[ITD D-95](docs/itd/D-95-operator-readiness.md) for the measured restriction and checks.
 
 ### Operator transition: MCP and hosted refresh (D-100)
 

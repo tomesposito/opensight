@@ -1,4 +1,4 @@
-# D-95 — Bounded operator readiness ✅
+# ITD D-95 — Bounded operator readiness ✅
 
 **Type:** ITD. **Date:** 2026-11-21. **Issues:** #110, #117, #209, #236/#111.
 
