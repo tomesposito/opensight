@@ -17,6 +17,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       kind: ${{ steps.route.outputs.kind }}
       base: ${{ steps.route.outputs.base }}
@@ -269,7 +270,7 @@ jobs:
           docker rm -f opensight-pg 2>/dev/null || true
           docker network rm opensight-ci 2>/dev/null || true
   verdict:
-    name: Tested merge ${{ github.sha }}
+    name: Tested merge ${{ github.sha }} PR ${{ github.event.pull_request.number }}
     needs: [plan, compile, suites, build, audit]
     if: github.event_name == 'pull_request' && needs.plan.outputs.kind == 'application'
     runs-on: ubuntu-24.04-arm

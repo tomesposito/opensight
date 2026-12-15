@@ -17,13 +17,14 @@ function proof() {
   const repo = 'example/project', head = 'a'.repeat(40), base = 'b'.repeat(40), tree = 'c'.repeat(40), sha = 'd'.repeat(40);
   const repository = { full_name: repo, id: 11 };
   const now = Date.now(), workflow = 7;
-  const pr = { base: { ref: 'master', sha: base, repo: {id: 11} }, head: { sha: head, repo: {id: 11} } };
+  const commit = 'e'.repeat(40);
+  const pr = { number: 5, merge_commit_sha: commit, merged_at: new Date(now).toISOString(), base: { ref: 'master', sha: base, repo: {id: 11} }, head: { sha: head, repo: {id: 11} } };
   const runs = [{ id: 42, workflow_id: workflow, event: 'pull_request', path: '.github/workflows/ci.yml', repository,
     head_sha: head, head_repository: { ...repository }, updated_at: new Date(now).toISOString(), status: 'completed',
-    conclusion: 'success', run_attempt: 1, pull_requests: [pr] }];
-  const jobs = ['audit','compile','build','Suite api-1','Suite api-2','Suite api-3','Suite api-4','Suite other','Tested merge ' + sha]
+    conclusion: 'success', run_attempt: 1, pull_requests: [] }];
+  const jobs = ['audit','compile','build','Suite api-1','Suite api-2','Suite api-3','Suite api-4','Suite other','Tested merge ' + sha + ' PR 5']
     .map(name => ({ name, run_id: 42, conclusion: 'success' }));
-  return { repo, workflow, base, head, tree, changed: ['packages/web/src/index.ts'], runs, jobs, now,
+  return { repo, workflow, base, head, tree, commit, pulls: [pr], changed: ['packages/web/src/index.ts'], runs, jobs, now,
     merge: { sha, tree: { sha: tree }, parents: [{ sha: base }, { sha: head }] } };
 }
 test('reuse requires a recent successful run and the same tested merge, parents and job set', () => {
@@ -32,7 +33,8 @@ test('reuse requires a recent successful run and the same tested merge, parents 
     p => p.tree = p.head, p => p.merge.parents.reverse(), p => p.head = p.base,
     p => p.changed.push('ops/serverless/Dockerfile'), p => p.changed.push('.github/workflows/ci.yml'),
     p => p.runs[0].head_repository.full_name = 'another/project', p => p.runs[0].run_attempt++,
-    p => p.runs[0].pull_requests[0].base.sha = p.head, p => p.runs[0].conclusion = 'cancelled',
+    p => p.pulls[0].base.sha = p.head, p => p.pulls[0].number++, p => p.pulls[0].merged_at = null,
+    p => p.pulls[0].merge_commit_sha = p.head, p => p.runs[0].pull_requests.push({number:9}), p => p.pulls.pop(), p => p.runs[0].conclusion = 'cancelled',
     p => p.jobs[3].conclusion = 'skipped', p => p.jobs[4].run_id++, p => p.jobs.pop(),
     p => p.jobs.push(p.jobs[3]), p => p.workflow++, p => p.now += 86400000, p => p.runs.push(p.runs[0]),
   ]) {

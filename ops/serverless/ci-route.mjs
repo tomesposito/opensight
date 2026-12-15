@@ -15,17 +15,22 @@ export function marketingOnly(paths) {
     paths.every(p => !p.split('/').includes('..') && (delivered.has(p) || support.test(p)));
 }
 
-export function verifiedPR({ repo, workflow, base, head, tree, changed, runs, jobs, merge, now }) {
+export function verifiedPR({ repo, workflow, base, head, tree, changed, runs, jobs, merge, now, pulls, commit }) {
   if (changed.some(p => policy.test(p)) || runs.length !== 1) return false;
   const [r] = runs, age = now - Date.parse(r.updated_at);
   if (r.event !== 'pull_request' || r.path !== '.github/workflows/ci.yml' || r.workflow_id !== workflow ||
       r.repository?.full_name !== repo || r.head_repository?.full_name !== repo || r.head_sha !== head ||
       r.run_attempt !== 1 || r.status !== 'completed' || r.conclusion !== 'success' ||
-      !(age >= 0 && age < 24 * 3600_000) || r.pull_requests?.length !== 1) return false;
-  const [pr] = r.pull_requests;
+      !(age >= 0 && age < 24 * 3600_000) || pulls?.length !== 1) return false;
+  // GitHub can clear the run's pull_requests array as soon as the branch merges.
+  // Resolve the landed PR from the actual master commit and match its job marker.
+  const [pr] = pulls;
+  if (!sha.test(commit) || pr.merge_commit_sha !== commit || !Number.isSafeInteger(pr.number) ||
+      !(Date.parse(pr.merged_at) >= Date.parse(r.updated_at)) ||
+      (r.pull_requests?.length && (r.pull_requests.length !== 1 || r.pull_requests[0].number !== pr.number))) return false;
   if (pr.base.ref !== 'master' || pr.base.sha !== base || pr.head.sha !== head ||
       pr.head.repo.id !== r.repository.id || pr.base.repo.id !== r.repository.id) return false;
-  const expected = ['audit', 'build', 'compile', ...groups.map(g => 'Suite ' + g), 'Tested merge ' + merge.sha];
+  const expected = ['audit', 'build', 'compile', ...groups.map(g => 'Suite ' + g), 'Tested merge ' + merge.sha + ' PR ' + pr.number];
   return sha.test(merge.sha) && merge.tree.sha === tree && merge.parents.length === 2 &&
     merge.parents[0].sha === base && merge.parents[1].sha === head &&
     expected.every(n => {
@@ -46,10 +51,11 @@ function proof(env, base, head, changed) {
   if (runs.total_count !== 1) return false;
   const jobs = api('actions/runs/' + runs.workflow_runs[0].id + '/jobs?per_page=100');
   if (jobs.total_count !== jobs.jobs.length) return false;
-  const records = jobs.jobs.filter(j => /^Tested merge [0-9a-f]{40}$/.test(j.name));
+  const records = jobs.jobs.filter(j => /^Tested merge [0-9a-f]{40} PR [1-9][0-9]*$/.test(j.name));
   if (records.length !== 1) return false;
-  const merge = api('git/commits/' + records[0].name.slice(-40));
-  return verifiedPR({ repo, workflow, base, head, changed, tree: git('rev-parse','HEAD^{tree}'),
+  const merge = api('git/commits/' + records[0].name.split(' ')[2]);
+  const pulls = api('commits/' + env.GITHUB_SHA + '/pulls?per_page=2');
+  return verifiedPR({ repo, workflow, base, head, changed, pulls, commit: env.GITHUB_SHA, tree: git('rev-parse','HEAD^{tree}'),
     runs: runs.workflow_runs, jobs: jobs.jobs, merge, now: Date.now() });
 }
 export function route(env, event) {
