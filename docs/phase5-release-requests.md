@@ -8,14 +8,19 @@ operator approves it and dispatches the existing private OIDC controller.
 
 ## Remote developer
 
-After the master build has published `build-<full-source-sha>`, run the public
-**Request a production release** workflow from master with that source SHA.
-Its output gives a GitHub deployment request ID and exact manifest digest.
-It needs no AWS credentials or private-repository access. The equivalent CLI is:
+Select an attested master build and its full SHA in **Request a production
+release**. Choose `application` for `build-<sha>` or `marketing` for
+`marketing-<sha>`. The workflow returns a request ID and exact manifest
+digest. The [release procedure](phase5-faster-releases.md) covers eligibility.
+The equivalent CLI uses one request command per release.
 
 ```sh
 export OPENSIGHT_PUBLIC_REPOSITORY=owner/repository
+# For an application build
 node ops/serverless/release-requests.mjs request "$RELEASE_SOURCE"
+# For a marketing build
+node ops/serverless/release-requests.mjs request-marketing "$RELEASE_SOURCE"
+# For either type
 node ops/serverless/release-requests.mjs list
 ```
 
@@ -56,12 +61,19 @@ Keep the existing owner-only `ci-config.json` outside both repositories. Set
 The scripts reject the CI read/deploy role as the approving operator. Neither
 the request workflow nor private controller receives a new IAM permission.
 
+After independent review, approve the exact request. The next command
+automates dispatch, polling and production verification.
+
 ```sh
-node ops/serverless/release-requests.mjs approve "$REQUEST_ID"
-node ops/serverless/release-requests.mjs dispatch "$REQUEST_ID"
-node ops/serverless/release-requests.mjs reconcile "$REQUEST_ID"
-node ops/serverless/release-requests.mjs observe
+node ops/serverless/release-requests.mjs approve "$REQUEST_ID" &&
+  node ops/serverless/release-requests.mjs promote "$REQUEST_ID"
 ```
+
+`promote` requires an existing approval. It checks for a matching run up to
+80 times with 15 seconds between checks. After a timeout or interrupted
+response, run only `promote` again with the same ID. It resumes an existing
+intent without a second dispatch. The individual `dispatch`, `reconcile`
+and `observe` commands remain available for manual operation.
 
 1. Review the source and semantic compatibility before `approve`. It repeats
    attestation/digest verification, checks private configuration against AWS,
@@ -86,11 +98,10 @@ node ops/serverless/release-requests.mjs observe
    sends no mail and does not wake Aurora. Its only write is the sanitized GitHub
    deployment record. API failures never become a successful observation.
 
-All commands are bounded, one-shot invocations. Call `reconcile` again when a run
-finishes; no permanent poller or background service is required. Public status
-publication failure does not undo an approval/deployment or permit redispatch.
-The existing private controller still owns the actual lock, watchdog, drain,
-promotion, smoke and rollback protocol.
+A public status publication failure cannot undo an approval or authorize
+redispatch. Application releases retain the watchdog, drain, smoke and rollback
+protocol. A marketing promotion checks the signed predecessor, backs up and
+verifies changed site files and keeps the runtime source unchanged.
 
 ## Recovery and activation
 
@@ -102,13 +113,12 @@ attempted request receipt to retry. An uncertain dispatch must be reconciled;
 if there truly was no dispatch, a new independently reviewed request is required.
 The AWS operation lock is separate and must never be removed by this procedure.
 
-The companion private change only adds a correlation input and run name to the
-dispatch wrapper. It does not change the reusable controller, its OIDC pin or any
-AWS policy. Both source changes require the owner's normal master merge. Once
-merged, the public workflow and correlated dispatch are usable immediately;
-there is no infrastructure apply for this slice.
+The marketing path requires activation of the updated private controller
+and matching immutable pin. Reconcile the dispatcher, private configuration
+and existing OIDC trust as described in the [activation notes](phase5-faster-releases.md).
+Public workflow changes alone confer no production authority.
 
-## Verification
+## Original D-78 verification
 
 The live operator exercised manifest/provenance verification and public request
 creation for the already published master release. Its compatibility mismatch

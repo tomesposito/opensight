@@ -151,21 +151,17 @@ product verification before a tour can show them.
 
 ## `demo/` and the "Try the live demo" CTA
 
-The CTA points at the relative path `demo/`, which is **populated at deploy
-time, not committed**: the CI extension (below) builds the single-file offline
-demo from source and copies it into the site artifact as `demo/index.html`.
-The demo runs fully offline from one file (the same artifact the README tour
-uses), so `getopensight.org/demo/` works with no backend.
+The CTA points to `demo/`. A full application build generates the offline
+demo and packages its HTML and JavaScript at that path. The demo requires no
+backend. A marketing-only update preserves the deployed demo.
 
 ## CI
 
-`.github/workflows/ci.yml` gains a `site` job on master push: build the web
-demo from source, copy `site/` + `demo/index.html` into a `site-dist/`
-artifact, and validate the site with `site/check.mjs`. Deployment to
-getopensight.org stays Tom's manual step — the workflow never touches
-DNS/CloudFront. (Workflow files can't be published through the
-public-scope Git Database API; the extension is committed on the branch and
-handed to Tom for web-UI application — see the issue #93 thread.)
+The [release procedure](phase5-faster-releases.md) covers both signed
+artifacts. A full master release includes the marketing files and demo and
+uploads a short-lived preview. An eligible content change produces an
+independent marketing archive after site checks. Both require an approved
+private promotion. Public CI has no AWS access.
 
 ## Review gate (hard, from the issue)
 
