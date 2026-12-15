@@ -6,7 +6,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { analyticsSnippet, canonicalUrl, manifest, renderDocs } from './build-docs.mjs';
+import { analyticsJs, analyticsTag, canonicalUrl, docsPath, manifest, renderDocs } from './build-docs.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(resolve(root, 'index.html'), 'utf8');
@@ -226,7 +226,7 @@ for (const { slug } of docsPages) {
   check(!/<meta\b[^>]*(?:noindex|nofollow)/i.test(page), `${name}: docs must be indexable`);
   // The analytics snippet (issue #442) is the one script a docs page may
   // carry; anything else script-like is still forbidden.
-  check(!/<(?:script|iframe|object|embed|style)\b/i.test(page.replace(analyticsSnippet, '')),
+  check(!/<(?:script|iframe|object|embed|style)\b/i.test(page.replace(analyticsTag(docsPath(slug)), '')),
     `${name}: scripts and embedded content are not allowed beyond the analytics snippet`);
   check(page.includes(`href="${slug ? '../' : ''}docs.css"`), `${name}: missing relative docs.css`);
   for (const tag of page.matchAll(/<(?:link|img|video|audio|source|input|image)\b[^>]*>/gi)) {
@@ -697,30 +697,17 @@ if (pricingLd) {
     'pricing JSON-LD offers must all be USD Offers');
 }
 
-// 20. Marketing analytics (issue #442): every sitemap page carries exactly
-// one copy of the PostHog pageview snippet, byte-identical to the canonical
-// analyticsSnippet exported by build-docs.mjs (the docs pages get it from
-// the template; the static pages carry the same text). The config is the
-// privacy-first set from the issue: pageviews only, no autocapture, no
-// person profiles, memory persistence, no session recording. This snippet
-// is the site's single allowlisted third-party load (the PostHog array.js
-// bundle); section 4's attribute scan does not see it because it is
-// injected by the inline snippet, so it is verified here instead. The
-// /demo/ app shell is not a sitemap page and must not carry the tag.
-const snippetPages = [
-  'index.html', 'pricing/index.html', 'legal/terms/index.html',
-  'legal/privacy/index.html', 'alternatives/quicksight/index.html',
-  'alternatives/tableau/index.html', 'alternatives/power-bi/index.html',
-  'vs/metabase/index.html', 'vs/superset/index.html',
-  ...docsPages.map(({ slug }) => `docs/${slug ? `${slug}/` : ''}index.html`),
-];
-check(snippetPages.length === publicUrls.length,
-  `analytics coverage must span all ${publicUrls.length} sitemap pages`);
-for (const name of snippetPages) {
+// 20. Only the local initializer loads the PostHog SDK (#442, #477).
+// Every sitemap page uses the same async tag relative to its directory.
+for (const url of publicUrls) {
+  const directory = new URL(url).pathname;
+  const name = directory.slice(1) + 'index.html';
   const page = readArtifact(name);
-  check(page.split(analyticsSnippet).length - 1 === 1,
-    `${name}: exactly one analytics snippet required`);
+  check(page.split(analyticsTag(directory)).length - 1 === 1,
+    `${name}: exactly one analytics script tag required`);
 }
+const analytics = readArtifact('assets/analytics.js');
+check(analytics === analyticsJs, 'stale assets/analytics.js; run node site/build-docs.mjs');
 for (const marker of [
   "api_host: 'https://us.i.posthog.com'",
   'capture_pageview: true',
@@ -731,11 +718,11 @@ for (const marker of [
   "script.src = 'https://us-assets.i.posthog.com/static/array.js'",
   'script.async = true',
 ]) {
-  check(analyticsSnippet.includes(marker), `analytics snippet missing config: ${marker}`);
+  check(analytics.includes(marker), `analytics snippet missing config: ${marker}`);
 }
-check((analyticsSnippet.match(/phc_[A-Za-z0-9]+/g) ?? []).length === 1,
+check((analytics.match(/phc_[A-Za-z0-9]+/g) ?? []).length === 1,
   'analytics snippet must carry exactly one PostHog project token');
-check(!analyticsSnippet.includes('identify(') && !analyticsSnippet.includes('capture('),
+check(!analytics.includes('identify(') && !analytics.includes('capture('),
   'analytics snippet must not identify people or capture custom events');
 
 // Issue #476: the branded 404 page. It is the CloudFront custom error

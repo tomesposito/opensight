@@ -25,10 +25,9 @@ export const manifest = [
 // recording, and a before_send filter that keeps only the page URL
 // (query/fragment stripped) and the referrer's origin. The project token
 // is PostHog's write-only client key, designed to be embedded in page
-// source. The same snippet is pasted into the static site pages;
-// site/check.mjs verifies both copies agree on every sitemap page.
-export const analyticsSnippet = `<script>
-(() => {
+// source. Emit the initializer as a same-origin asset for the static CSP
+// and share the async tag with the sitemap checks (#477).
+export const analyticsJs = `(() => {
   // Queue initialization for the asynchronously loaded PostHog web SDK.
   const posthog = window.posthog = [];
   posthog._i = [['phc_ChCzy42tpAxHXuojJ3wFRTU68C6MbTN4DXNJqQuDPURr', {
@@ -65,7 +64,12 @@ export const analyticsSnippet = `<script>
   script.crossOrigin = 'anonymous';
   document.head.appendChild(script);
 })();
-</script>`;
+`;
+
+export function analyticsTag(pageDirectory) {
+  const src = posix.relative(pageDirectory, '/assets/analytics.js');
+  return `<script src="${src}" async></script>`;
+}
 
 export const docsPath = slug => `/docs/${slug ? `${slug}/` : ''}`;
 export const canonicalUrl = slug => `https://getopensight.org${docsPath(slug)}`;
@@ -333,7 +337,7 @@ function pageHtml({ title, summary, slug = '', article, footer, brand, metaTitle
 <meta property="og:image:alt" content="${escapeHtml(pageTitle)}">
 <link rel="canonical" href="${canonicalUrl(slug)}">
 <link rel="stylesheet" href="${slug ? '../' : ''}docs.css">
-${analyticsSnippet}
+${analyticsTag(docsPath(slug))}
 </head>
 <body>
 <a class="skip-link" href="#content">Skip to content</a>
@@ -393,6 +397,8 @@ export function renderDocs(root = repoRoot) {
 
 export function buildDocs(root = repoRoot) {
   const pages = renderDocs(root);
+  mkdirSync(resolve(root, 'site/assets'), { recursive: true });
+  writeFileSync(resolve(root, 'site/assets/analytics.js'), analyticsJs);
   for (const [path, html] of pages) {
     mkdirSync(dirname(resolve(root, path)), { recursive: true });
     writeFileSync(resolve(root, path), html);

@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writ
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { analyticsSnippet, buildDocs, canonicalUrl, description, escapeHtml, manifest, renderDocs, renderMarkdown, repoRoot, rewriteLink } from './build-docs.mjs';
+import { analyticsTag, buildDocs, canonicalUrl, description, docsPath, escapeHtml, manifest, renderDocs, renderMarkdown, repoRoot, rewriteLink } from './build-docs.mjs';
 
 test('docs headings, paragraphs and inline formatting preserve text and make unique anchors', () => {
   const result = renderMarkdown('# Hello & `world`\n\nA **bold** and *italic*\nparagraph with __strong__ and _emphasis_.\n\n## Repeat\n## Repeat\n## Repeat-1');
@@ -156,8 +156,9 @@ test('docs current sources render complete HTML5 pages and an index with all tit
     assert.match(page, /<footer class="footer">/);
     // The analytics snippet (issue #442) is the one script a docs page may
     // carry; the rendered article and everything else stays script-free.
-    assert.ok(page.includes(analyticsSnippet));
-    assert.ok(!/<script\b|<meta[^>]*noindex/i.test(page.replace(analyticsSnippet, '')));
+    const tag = analyticsTag(docsPath(entry.slug));
+    assert.ok(page.includes(tag));
+    assert.ok(!/<script\b|<meta[^>]*noindex/i.test(page.replace(tag, '')));
     assert.ok(index.includes(escapeHtml(doc.summary)));
     assert.ok(index.includes(`<h2><a href="/docs/${entry.slug}/">${escapeHtml(doc.title)}</a></h2>`));
     assert.ok(page.includes(`<title>${escapeHtml(entry.metaTitle ?? doc.title)} — OpenSight docs</title>`));
@@ -216,12 +217,13 @@ test('site integrity checks catch missing docs, sitemap/canonical drift and exte
   mkdirSync(join(root, 'packages/web/scripts'), { recursive: true });
   cpSync(resolve(repoRoot, 'packages/web/scripts/build-demo.mjs'),
     join(root, 'packages/web/scripts/build-demo.mjs'));
-  // The existing homepage check only checks asset existence: no media copies needed.
+  // Only the initializer needs real bytes. Stub the media files.
   mkdirSync(join(root, 'site/assets'));
   const home = readFileSync(join(root, 'site/index.html'), 'utf8');
   for (const match of home.matchAll(/(?:src|href|poster)="(assets\/[^"?#]+)(?:[?#][^"]*)?"/g)) {
     writeFileSync(join(root, 'site', match[1]), '');
   }
+  cpSync(resolve(repoRoot, 'site/assets/analytics.js'), join(root, 'site/assets/analytics.js'));
   const run = () => spawnSync(process.execPath, [join(root, 'site/check.mjs')], { encoding: 'utf8' });
   const baseline = run();
   assert.equal(baseline.status, 0, baseline.stderr);
