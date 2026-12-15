@@ -2317,3 +2317,26 @@ turn on experimental Lambda flags. D-100 permits a recorded return to the prior
 verified runtime after a post-reopen startup failure only when exact snapshot
 comparison proves no application writes, excluding only this operation's known
 control/audit/receipt changes; preserve the current database and all history.
+
+### Phase 5 — OpenSight homepage product tour (#93, #452)
+
+The homepage opens on a silent, looping product story. Follow one sales
+question from a business user's regional comparison through checking the
+numbers to an analyst asking Ask O for a dashboard, reviewing the proposed
+charts and choosing whether to add the sheet. Give evaluators a direct path
+to try the demo. Keep the approved product identity, comparison, licensing,
+feature and access copy available on the page.
+
+Record real OpenSight interactions against synthetic orders in an isolated
+hosted test workspace. Label the example AI responses and distinguish the
+hosted generative workflow from the offline demo. No production data, live
+model calls, fabricated interface, new tracking or external media service.
+Use legible close-ups, action captions and pointer movement. The MP4, WebM,
+poster and companion GIF use the existing first-party asset paths.
+
+Make the inline tour easy to pause, replay by chapter and enlarge. Respect
+reduced motion, data saving, visibility and deliberate pauses. Provide a
+static fallback, native controls without script and an equivalent written
+walkthrough. Check desktop and phone layouts, playback, keyboard access,
+failed media and the rendered data against the captured example. Product
+behavior, the offline demo and the release process stay unchanged.
