@@ -1,6 +1,6 @@
 # AWS and GitHub operator readiness
 
-D-95 records the contract for issues #110, #117, #209 and #236/#111.
+ITD D-95 records the contract for issues #110, #117, #209 and #236/#111.
 All deployment inputs, plans, state, receipts and raw mail stay outside Git.
 
 ## Dependency audit

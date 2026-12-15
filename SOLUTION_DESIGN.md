@@ -4,14 +4,18 @@
 > technical decisions. It changes as we learn. Every significant decision is recorded here
 > with its options and reasoning, so nobody has to hold the whole design in memory.
 >
-> - **Status:** Draft — Phase 0 (research)
-> - **Last updated:** 2026-10-10
+> - **Status:** Living contract — Phases 0–4 shipped; Phase 5 (hosted correctness
+>   and serverless readiness) in progress. The phase sections below are the
+>   historical plan as written; current decisions live in `docs/idd/` and
+>   `docs/itd/`, and the hosted contract in `docs/hosted-architecture.md`.
+> - **Last updated:** 2026-12-14
 > - **Name:** OpenSight *(decided 2026-09-26 — see OQ-1)*
 
 ## Changelog
 
 | Date       | Change |
 |------------|--------|
+| 2026-12-14 | Issue #474: decision-register cleanup — header no longer heads this document "Draft — Phase 0"; ITD D-21 marked decided (approved 2026-12-08, #444); decision IDs are cited scoped by kind (IDD D-95 vs ITD D-95) per `docs/decisions/README.md`. |
 | 2026-10-11 | Freeze SR4b1 initial pilot activation: promote protected resources, privately create isolated testers and open initial admission only after schema/receipt checks; actual application acceptance gates DNS. |
 | 2026-10-11 | SR4a live edge correction discards nonauthoritative CloudFront viewer-address metadata and uses native UTF-8 byte counting; event viewer IP and private origin authorization remain mandatory. |
 | 2026-10-10 | SR4a SMTP validation specifies a tagged sender/recipient-restricted IAM login, private key derivation outside Terraform, SES sandbox identity verification and a twenty-attempt mail cap. Request, migration and probe remain the three isolated functions; no public ingress is added. |
@@ -2241,7 +2245,7 @@ with the Lambda Node flags before publishing the image.
 ### Phase 5 AWS/GitHub readiness (2026-11-21; #110, #117, #209, #236)
 
 Before the next deployment, complete the existing operator handoffs using the
-bounded contract in [D-95](docs/itd/D-95-operator-readiness.md). Add a pinned,
+bounded contract in [ITD D-95](docs/itd/D-95-operator-readiness.md). Add a pinned,
 read-only dependency-audit job to CI; publication depends on both audit and build.
 Separate the SMTP sender address/verified identity from the budget-alert recipient,
 with only the exact sender and verified destination identity ARNs required by SES
@@ -2274,11 +2278,11 @@ unchanged egress/AI-receipt table inventory. Add nonnegative delivery cumulative
 attempt/retry counters with exact legacy backfill, and nullable analytics
 quarantine state. Preserve every other value, object, cleanup obligation, epoch
 and recovery entry. D-96 specifies snapshot normalization, PostgreSQL rehearsal,
-exact cloud authority, D-95 sender fingerprint recording and attested promotion.
+exact cloud authority, ITD D-95 sender fingerprint recording and attested promotion.
 No arbitrary compatibility relabeling, billing activation or startup DDL bypass.
 
 
-#### D-95 Free-plan CSP correction
+#### ITD D-95 Free-plan CSP correction
 
 The existing CloudFront Free plan rejects custom response headers policies.
 Preserve that plan and its managed security headers. Enforce the generated CSP
@@ -2287,7 +2291,7 @@ only, preserving viewer-request functions and all dynamic API/embed headers.
 The function changes only CSP; conflicting response-function associations fail
 closed. Origin error responses of 400 or higher keep managed headers because
 CloudFront does not invoke viewer-response functions for those responses. See
-[D-95](docs/itd/D-95-operator-readiness.md) for the measured restriction and checks.
+[ITD D-95](docs/itd/D-95-operator-readiness.md) for the measured restriction and checks.
 
 ### Operator transition: MCP and hosted refresh (D-100)
 

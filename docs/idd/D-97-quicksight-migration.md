@@ -27,7 +27,7 @@ remediation, and changes to existing fail-closed conversion semantics.
 
 OpenSight already parses QuickSight bundles and converts definitions while
 preserving unsupported constructs. Customers still need to extract those
-definitions and understand the remaining work. The D-95 MCP and governed Ask O
+definitions and understand the remaining work. The IDD D-95 MCP and governed Ask O
 surfaces provide additional entry points over the same importer. Tom selected
 customer-run extraction on 2026-11-24 and ruled the seven sub-decisions on
 2026-11-25 in issue #334.

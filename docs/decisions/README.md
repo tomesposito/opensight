@@ -41,6 +41,15 @@ Files are named `<ID>-<short-slug>.md` (e.g.
 they can be referenced elsewhere: keep the existing `HQ-N` / `D-N`
 numbering for continuity, and cross-reference related decisions by ID.
 
+**IDs are scoped by kind.** The `D-N` number series is shared by both
+directories, so a number alone does not identify a decision. Always
+cite the scoped form — `IDD D-N` or `ITD D-N` — in prose, headings and
+cross-references; a bare `D-N` is not a valid reference when that
+number exists in both directories. Example: IDD D-95 (connectable MCP)
+and ITD D-95 (operator readiness) are different decisions. File paths
+already carry the scope (`docs/idd/…` vs `docs/itd/…`); link text
+should match it.
+
 ## Frontmatter
 
 At minimum, capture:

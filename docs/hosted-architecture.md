@@ -805,7 +805,7 @@ SR0 implementation decision register (issue #81; proposals, no AWS authorization
 | --- | --- | --- |
 | [D-19](itd/D-19-serverless-egress.md) | Egress and real mail | 🚧 IPv6-first validation selected; resource/cost approval and transport proof pending; confirm source scope before pilot |
 | [D-20](itd/D-20-serverless-ingress.md) | Trusted routing and peer | 🚧 Origin trust, prefix and embed contract review |
-| [D-21](itd/D-21-aurora-readiness.md) | Wake and idle behavior | 🚧 Pre-DB abuse cost/access and remaining technical review; D-26 confirms idle embed UX; preserve HQ-7 |
+| [D-21](itd/D-21-aurora-readiness.md) | Wake and idle behavior | ✅ Approved as drafted by the product owner on 2026-12-08 (recorded on #444); D-26 confirms idle embed UX; preserve HQ-7; WAF ACL creation remains the owner's AWS operator step |
 | [D-22](itd/D-22-serverless-object-transfers.md) | Upload and result transfers | 🚧 Detailed transfer implementation contract; D-28 confirms control ceiling/async UX |
 | [D-23](itd/D-23-serverless-state-and-fencing.md) | SQL/admission/claims/artifacts | 🚧 SR2a coordination contract frozen; artifact/integration checkpoints remain |
 | [D-24](itd/D-24-serverless-job-dispatch.md) | Event work and delivery | ✅ SR3 envelope, prearmed recovery, bounded execution and SMTP contract frozen; cloud evidence remains separate |
@@ -971,8 +971,8 @@ with socket access and explicit UTC passed. This validates the existing baseline
 not the proposed hosted behavior. No UI changed, so screenshots/demo media were
 not regenerated for this documentation-only draft. No service was deployed.
 
-- [D-95: bounded AWS/GitHub operator readiness](itd/D-95-operator-readiness.md) — #110/#117/#209/#236, 2026-11-21.
+- [ITD D-95: bounded AWS/GitHub operator readiness](itd/D-95-operator-readiness.md) — #110/#117/#209/#236, 2026-11-21.
 
-- [D-96 — Retry counters and analytics quarantine maintenance](itd/D-96-retry-analytics-maintenance.md): exact additive registered transition with retained cleanup and D-95 sender configuration evidence.
+- [D-96 — Retry counters and analytics quarantine maintenance](itd/D-96-retry-analytics-maintenance.md): exact additive registered transition with retained cleanup and ITD D-95 sender configuration evidence.
 
 - [D-100 — Registered MCP and hosted refresh deployment](itd/D-100-mcp-refresh-maintenance.md): five additive authentication tables, exact discovery routing and retained recovery/cleanup authority.
