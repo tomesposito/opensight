@@ -8,13 +8,14 @@
 >   and serverless readiness) in progress. The phase sections below are the
 >   historical plan as written; current decisions live in `docs/idd/` and
 >   `docs/itd/`, and the hosted contract in `docs/hosted-architecture.md`.
-> - **Last updated:** 2026-12-14
+> - **Last updated:** 2026-12-15
 > - **Name:** OpenSight *(decided 2026-09-26 — see OQ-1)*
 
 ## Changelog
 
 | Date       | Change |
 |------------|--------|
+| 2026-12-15 | [ITD D-105](docs/itd/D-105-release-latency.md) specifies parallel verification, exact-tree reuse, independent marketing releases and automatic follow-through after operator approval. |
 | 2026-12-14 | Issue #474: decision-register cleanup — header no longer heads this document "Draft — Phase 0"; ITD D-21 marked decided (approved 2026-12-08, #444); decision IDs are cited scoped by kind (IDD D-95 vs ITD D-95) per `docs/decisions/README.md`. |
 | 2026-10-11 | Freeze SR4b1 initial pilot activation: promote protected resources, privately create isolated testers and open initial admission only after schema/receipt checks; actual application acceptance gates DNS. |
 | 2026-10-11 | SR4a live edge correction discards nonauthoritative CloudFront viewer-address metadata and uses native UTF-8 byte counting; event viewer IP and private origin authorization remain mandatory. |
@@ -1370,6 +1371,46 @@ AWS watchdog is scheduled fifteen minutes after preparation to stop an unfinishe
 deployment if the twelve-minute CI job disappears; AWS delivery can be delayed.
 It never reopens admission. CI access recovery retains an explicit token-issue-time
 cutoff so it cannot revive pre-recovery AWS sessions.
+
+**SR4c release latency (2026-12-15).** [ITD D-105](docs/itd/D-105-release-latency.md)
+amends ITD D-34, ITD D-77 and ITD D-78 for recurring releases. The full
+repository test command remains the independent verification baseline.
+
+- For application CI, compile shared outputs once per input set. Fan out the
+  complete API file list across four independent Linux ARM64 workers and run
+  the other suites alongside them. Fail on missing coverage or a failed group.
+  Isolate caches by trust, run builds and tests offline after acquisition,
+  and keep the isolated PostgreSQL run, infrastructure checks, audit, runtime
+  startup, demo, site, inventory and signed master artifacts.
+- A two-parent master push may reuse the successful test verdict of the same
+  repository's PR on GitHub's exact merge tree. Verify workflow, triggering
+  event, repository, head, base, parents, tree, successful required jobs and
+  unchanged verification policy from GitHub metadata. Never consume PR bytes
+  in a privileged build. Rebuild on master and attest the exact released
+  source. Ambiguous, stale or missing proof, policy changes, direct commits
+  and manual full builds require fresh tests.
+- A strict diff limited to existing allowlisted marketing content and its
+  documentation, checks or offline tour scripts may use a separate signed
+  master marketing release. Require a delivered content change. Test the site,
+  check source boundaries and verify all packaged paths, hashes and sizes.
+  Changes to routing, asset inventory, workflows, libraries, application,
+  demo or infrastructure require the normal build. Keep a manual full build
+  available. The convenience artifact has no promotion authority.
+- Bind marketing approval to the exact attested manifest, deployed predecessor,
+  private configuration and expiry. The pinned private controller takes the
+  same exclusive operation lock, preserves the application and demo, verifies
+  and backs up old bytes, writes only changed marketing files with HTML last,
+  invalidates and verifies HTTPS content and host separation. Commit the
+  composite pointer conditionally, retaining the runtime source, image,
+  version, compatibility and configuration. Restore and verify prior bytes
+  on failure. Keep the lock for uncertain commits or failed recovery. No
+  runtime drain, invocation changes, SQL, new permissions or infrastructure.
+- After independent operator approval, a single command revalidates the exact
+  request, dispatches at most once and follows the correlated private run
+  through bounded polling and AWS read-back. Restart from the saved receipt
+  without redispatch. Require both expected sources and the current manifest
+  before reporting success. No automatic approval, public AWS access or
+  relaxation of migration, rollback or maintenance requirements.
 
 **SR4c release requests and status (frozen 2026-10-15):** Implement
 [D-78](docs/itd/D-78-release-requests.md). A manual public workflow verifies an
