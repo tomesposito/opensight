@@ -75,7 +75,7 @@ export async function startSelfHostedStack() {
   };
   return stack;
 }
-export async function startHostedStack({ invitationSeconds, aiStub = false, usage = false, entitlements = {} } = {}) {
+export async function startHostedStack({ invitationSeconds, aiStub = false, usage = false, entitlements = {}, seedContent = true, sourceEndpoints } = {}) {
   usage ||= Object.keys(entitlements).length > 0;
   await temporaryRoot().then(p => rm(p, { recursive: true })); // Set SQLite's disk-backed TMPDIR before importing fixtures.
   const [{ Pool }, { PostgresMetadataDatabase }, { realEmbedFixture }, { serverEnvironment }, hosted] = await Promise.all([
@@ -90,12 +90,12 @@ export async function startHostedStack({ invitationSeconds, aiStub = false, usag
   stack.stop = async () => {
     await stack.vite?.close(); await close(stack.api);
     if (stack.api) await hosted.drainHostedServer(stack.api);
-    await stack.fixture?.budgets.shutdown();
+    await stack.fixture?.budgets?.shutdown();
     await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); await pool.end();
   };
   try {
     await pool.query(`CREATE SCHEMA ${schema}`);
-    stack.fixture = await realEmbedFixture(db, 'postgres', origin, 'https://product.example');
+    stack.fixture = await realEmbedFixture(db, 'postgres', origin, 'https://product.example', { seedContent });
     if (aiStub) {
       // The embed fixture's four-slot queue predates multi-tile author previews.
       // Keep execution concurrency and monthly credits unchanged, but admit the
@@ -108,6 +108,7 @@ export async function startHostedStack({ invitationSeconds, aiStub = false, usag
     if (aiStub || usage) { const { initializeUsage } = await import('../../../api/dist/hosted-usage.js'); await initializeUsage(db); }
     stack.api = await hosted.createHostedApiServer({ membershipDatabase: db, tenantDatabase: db, builtinAuth: stack.fixture.auth,
       security: { authenticate: stack.fixture.auth.authenticate }, env: { ...serverEnvironment(stack.fixture),
+        ...(sourceEndpoints ? { OPENSIGHT_SOURCE_ENDPOINTS: JSON.stringify(sourceEndpoints) } : {}),
         ...(aiStub ? { NODE_ENV: 'test', OPENSIGHT_AI_MANAGED: 'stub', OPENSIGHT_AI_TEST_STUB: '1' } : {}),
         ...(aiStub || usage ? { OPENSIGHT_REFERENCE: 'single-node', OPENSIGHT_REFERENCE_LOCATION: 'persona',
           OPENSIGHT_ENTITLEMENTS: JSON.stringify({ defaults: { apiCalls: 10000, storageBytes: 10000000, computeAttempts: 1000, aiCallsPerMonth: 10, aiSpendCapCents: 1000, aiCostCentsPerMillionTokens: 1000, ...entitlements }, tenants: {} }) } : {}),
@@ -119,7 +120,7 @@ export async function startHostedStack({ invitationSeconds, aiStub = false, usag
       const response = await forward(stack.apiTransport + path, method, { host: new URL(origin).host,
         ...(!path.startsWith('/api/auth/') && authorization ? { authorization } : {}),
         'content-type': 'application/json', 'idempotency-key': randomUUID(), ...headers }, body === undefined ? undefined : JSON.stringify(body));
-      return { status: response.status, body: JSON.parse(response.body) };
+      return { status: response.status, headers: response.headers, body: JSON.parse(response.body) };
     };
     return stack;
   } catch (error) { await stack.stop(); throw error; }

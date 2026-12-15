@@ -1,7 +1,7 @@
 # Persona journey tests
 
 These scripts follow the persona and journey briefs in
-`~/workspace/goals/opensight/files/personas-journeys/`. J1–J9 and J11 use real Chromium,
+`~/workspace/goals/opensight/files/personas-journeys/`. J1–J9, J11 and J12 use real Chromium,
 the real Vite app, and local API servers. There are no component mocks or
 `page.setContent` app surfaces. Static site/demo and embed preview checks serve
 the actual built files. J10 drives the real MCP server and hosted API directly,
@@ -16,8 +16,8 @@ Prerequisites:
 - PostgreSQL listening on localhost:5433 with an `opensight` database and a
   user that can create/drop schemas. Each hosted journey uses a random schema
   and drops it during cleanup. The Orders fixture also uses temporary SQLite.
-- For J1–J9 and J11, Chromium at `/opt/meta-chromium/chrome`, or set `OPENSIGHT_CHROMIUM`.
-- For J1–J9 and J11, the existing `playwright-core` installation in
+- For browser journeys, Chromium at `/opt/meta-chromium/chrome`, or set `OPENSIGHT_CHROMIUM`.
+- For browser journeys, the existing `playwright-core` installation in
   `/home/hatch/workspace/tools/screenshots`, or set `OPENSIGHT_SCREENSHOT_TOOLS`
   to its package directory. No new dependencies or browser downloads are needed.
 - `unzip` for J5's exported bundle validation.
@@ -45,12 +45,12 @@ export DATABASE_URL=postgresql://postgres@localhost:5433/opensight
 node packages/web/scripts/persona-journeys/j10-ai-agent-mcp.mjs
 ```
 
-`DATABASE_URL` defaults to the localhost URL above when unset. J10 needs the
+`DATABASE_URL` defaults to the localhost URL above when unset. J10 and J12 need the
 installed `@modelcontextprotocol/sdk` dependency and built
 `packages/mcp-server/dist/index.js`; the root build provides the latter. On
 restricted machines, allow localhost PostgreSQL connections and loopback listeners.
 
-The runner executes J1–J11 sequentially in child processes. It sets the default
+The runner executes J1–J12 sequentially in child processes. It sets the default
 local PostgreSQL URL, disk-backed TMPDIR, and a shared output directory. Only
 localhost network services are permitted. On restricted machines, allow the
 scripts to launch Chromium and bind loopback ports.
@@ -91,6 +91,18 @@ These builds and the suite require no external network access.
 | j9-ideas | Member + Operator | Member submission/isolation, operator review and decline reason, member follow-up, hosted-only local notice |
 | j10-ai-agent-mcp | AI Agent | MCP-level: author_ai identity and scoped resources, regional draft, published metric version, identical CLS denied/missing errors, real BLAZE compute quota, PII field-name stop, managed AI spend cap, human draft review; workspace action history with delegating member identities |
 | j11-notebooks | Author | Local CSV preparation, declared-dataset SQL and source totals, published run view versus scratch draft, data mutation and execution timestamps, calibrated result refusal and oldest-run eviction, hosted unavailable notice |
+| j12-reader-handoff | Author + Reader | One upload, MCP save, author reopen and publish, dashboard sharing and east-only input grant, fresh reader filters and CSV, tenant isolation |
+
+J12 is the release handoff check for #472. Run it with
+`node packages/web/scripts/persona-journeys/j12-reader-handoff.mjs`. An agent saves
+the analysis in an empty workspace. The author opens it from My analyses and
+publishes it. The administrator shares it in Dashboard access. The author uses
+the versioned input-grants API (#459) because the form only grants viewing.
+With both regions selected, the owner sees 60 and a new reader sees 40. West
+returns no rows. East returns 40 and the reader's browser requests the same
+controls from the dashboard exports API, saving `j12-reader-handoff.csv`.
+A second tenant registers a PostgreSQL source schema through the API to create
+same-named assets without a second upload. J4 remains the separate security test.
 
 **Gaps are product findings, not test bugs.** They must state what was expected
 and what the shipped product actually offers. Do not add fake data, bypass a UI
