@@ -1,4 +1,4 @@
-// Real browsers and real local servers. The bridge changes transport only.
+// Real browsers and local servers. Only the pageview SDK uses a test double.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer as httpServer, request as httpRequest } from 'node:http';
@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { createServer } from 'vite';
+import { hostedDemo } from '../../../../ops/serverless/package-sites.mjs';
+import { staticCsp } from '../../../../ops/serverless/static-security-policy.mjs';
 export { navigate } from '../app-navigation.mjs';
 export { default as assert } from 'node:assert/strict';
 export const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -193,19 +195,40 @@ export async function startStaticSite({ embed = false } = {}) {
       execFileSync(process.execPath, [resolve(homedir(), 'workspace/goals/opensight/hidden_files/build-demo-shim.mjs')], { cwd: repo, stdio: 'inherit' });
     }
   }
+  const csp = staticCsp({ appOrigin: origin });
+  // Serve the offline bundles with the same external module split as the hosted demo.
+  const shells = new Map([['/demo/', demo], ['/embed/', preview]]);
   const types = { '.html': 'text/html', '.txt': 'text/plain', '.xml': 'application/xml', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webm': 'video/webm', '.mp4': 'video/mp4' };
   const server = httpServer(async (req, res) => {
+    res.setHeader('Content-Security-Policy', csp);
     try {
       const pathname = decodeURIComponent(new URL(req.url, origin).pathname);
+      if (pathname === '/demo') { res.writeHead(308, { location: '/demo/' }).end(); return; }
+      const shell = shells.get(pathname.replace(/\/app\.js$/, '/'));
+      if (shell) {
+        const { html, script } = hostedDemo(await readFile(shell));
+        const js = pathname.endsWith('.js');
+        res.writeHead(200, { 'content-type': js ? types['.js'] : types['.html'] }).end(js ? script : html);
+        return;
+      }
       const root = resolve(repo, 'site');
-      let path = pathname === '/demo/' || pathname === '/demo' ? demo : pathname === '/embed/' ? preview : resolve(root, `.${pathname}`);
-      if (path !== demo && path !== preview && path !== root && !path.startsWith(root + sep)) { res.writeHead(403).end(); return; }
+      let path = resolve(root, `.${pathname}`);
+      if (path !== root && !path.startsWith(root + sep)) { res.writeHead(403).end(); return; }
       if ((await stat(path)).isDirectory()) path = resolve(path, 'index.html');
       res.writeHead(200, { 'content-type': types[extname(path)] ?? 'application/octet-stream' }); res.end(await readFile(path));
     } catch { res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found'); }
   });
-  return { origin, transport: await listen(server), stop: () => close(server) };
+  return { origin, csp, transport: await listen(server), stop: () => close(server) };
 }
+// Test double for the vendor SDK. Exercise the real queued configuration and
+// before_send filter. The bridge sinks the POST locally, without vendor traffic.
+const pageviewSdk = `(() => {
+  const [[token, config]] = window.posthog._i;
+  if (!config.capture_pageview) return;
+  const event = config.before_send({ event: '$pageview', properties: { token } });
+  if (event) fetch(config.api_host, { method: 'POST', body: JSON.stringify(event) });
+})();`;
+
 export async function routeBridge(context, stack, journey) {
   context.on('page', page => page.on('pageerror', error => journey.pageerrors.push(error.message)));
   await context.routeWebSocket('**/*', socket => {
@@ -216,8 +239,20 @@ export async function routeBridge(context, stack, journey) {
   });
   await context.route(/^https?:/, async route => {
     const req = route.request(), url = new URL(req.url());
-    if (url.origin !== stack.origin) { journey.external.push(url.href); await route.abort(); return; }
     try {
+      if (req.method() === 'GET' && url.href === 'https://us-assets.i.posthog.com/static/array.js') {
+        journey.analytics.arrayJsLoads++;
+        await route.fulfill({ contentType: 'text/javascript', headers: { 'access-control-allow-origin': stack.origin }, body: pageviewSdk });
+        return;
+      }
+      if (req.method() === 'POST' && url.origin === 'https://us.i.posthog.com') {
+        let payload;
+        try { payload = req.postDataJSON(); } catch { /* Count malformed posts without logging their contents. */ }
+        journey.analytics.posts.push({ method: req.method(), host: url.host, event: payload?.event, hasToken: Boolean(payload?.properties?.token) });
+        await route.fulfill({ status: 202, headers: { 'access-control-allow-origin': stack.origin } });
+        return;
+      }
+      if (url.origin !== stack.origin) { journey.external.push(url.href); await route.abort(); return; }
       const api = stack.apiTransport && url.pathname.startsWith('/api/');
       const headers = { ...req.headers() }; delete headers.host; delete headers['content-length'];
       if (api) headers.host = new URL(stack.origin).host;
@@ -263,6 +298,7 @@ export async function writeResults(journey) {
 export async function runJourney(name, persona, run) {
   await mkdir(output, { recursive: true });
   const cleanup = [], j = { journey: name, persona, steps: [], screenshots: [], pageerrors: [], external: [], transportErrors: [], requests: [], pending: new Set(),
+    analytics: { arrayJsLoads: 0, posts: [] },
     cleanup: fn => cleanup.push(fn),
     gap(name, expected, actual) { this.steps.push({ name, status: 'gap', detail: { expected, actual } }); console.log(`GAP ${name}: ${typeof actual === 'string' ? actual : JSON.stringify(actual)}`); },
     async step(name, page, fn) {

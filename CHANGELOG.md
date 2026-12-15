@@ -36,6 +36,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- The static site's Content Security Policy now allows privacy-first PostHog pageviews on marketing and documentation pages. The demo and 404 page remain untracked (#477, #488).
 - Hosted analysis reopen and dashboard queries now fit within the CloudFront regular expression limit with large browser headers and long identifiers (#471, #462).
 - Hosted MCP discovery and the access form preflight now work while the database sleeps. Sign-in, session restore, MCP and embed requests allow more time for the database to wake (#443).
 - A real dataset named `sales` no longer fails draft validation or vanishes when selected in the editor: the bundled sample's identity is confined to its fixture adapter under a sentinel id outside the dataset-id namespace, so any otherwise-valid dataset name — including `sales` — validates, saves and reopens normally (#470).

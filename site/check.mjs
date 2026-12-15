@@ -1,4 +1,4 @@
-// Integrity check for the marketing site (issues #93, #106, #134, #176, #183, #184, #185, #186, #187, #210, #237, #238, #239, #442, #476).
+// Integrity check for the marketing site (issues #93, #106, #134, #176, #183, #184, #185, #186, #187, #210, #237, #238, #239, #442, #476, #477).
 // Usage: node site/check.mjs  (exit 0 = pass)
 // Verifies: every local asset referenced from index.html exists, no external
 // requests beyond allowlisted links, required sections and AEO artifacts present.
@@ -6,7 +6,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { analyticsSnippet, canonicalUrl, manifest, renderDocs } from './build-docs.mjs';
+import { analyticsJs, analyticsTag, canonicalUrl, docsPath, manifest, renderDocs } from './build-docs.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(resolve(root, 'index.html'), 'utf8');
@@ -57,8 +57,8 @@ for (const r of external) {
   );
 }
 
-// 4. No external asset loads (scripts, stylesheets, images, video sources,
-//    posters must all be local) — the site makes zero third-party requests.
+// 4. All asset references in the HTML are local. Section 20 checks the
+//    initializer that loads the approved external pageview SDK.
 const loads = [...html.matchAll(/<(?:script|link|img|video|source)[^>]*?(?:src|href|poster)="([^"]+)"/g)]
   // A canonical link is metadata, not an asset load (issue #183).
   .filter(m => !m[0].includes('rel="canonical"'))
@@ -215,7 +215,7 @@ if (ld) {
     'JSON-LD sameAs must include the GitHub repo');
 }
 
-// 13. Docs are committed, indexable, current and entirely local to load (#185).
+// 13. Docs are committed, indexable, current and use local assets (#185).
 const docsPages = [{ slug: '' }, ...manifest];
 for (const { slug } of docsPages) {
   const name = `docs/${slug ? `${slug}/` : ''}index.html`;
@@ -226,7 +226,7 @@ for (const { slug } of docsPages) {
   check(!/<meta\b[^>]*(?:noindex|nofollow)/i.test(page), `${name}: docs must be indexable`);
   // The analytics snippet (issue #442) is the one script a docs page may
   // carry; anything else script-like is still forbidden.
-  check(!/<(?:script|iframe|object|embed|style)\b/i.test(page.replace(analyticsSnippet, '')),
+  check(!/<(?:script|iframe|object|embed|style)\b/i.test(page.replace(analyticsTag(docsPath(slug)), '')),
     `${name}: scripts and embedded content are not allowed beyond the analytics snippet`);
   check(page.includes(`href="${slug ? '../' : ''}docs.css"`), `${name}: missing relative docs.css`);
   for (const tag of page.matchAll(/<(?:link|img|video|audio|source|input|image)\b[^>]*>/gi)) {
@@ -697,30 +697,21 @@ if (pricingLd) {
     'pricing JSON-LD offers must all be USD Offers');
 }
 
-// 20. Marketing analytics (issue #442): every sitemap page carries exactly
-// one copy of the PostHog pageview snippet, byte-identical to the canonical
-// analyticsSnippet exported by build-docs.mjs (the docs pages get it from
-// the template; the static pages carry the same text). The config is the
-// privacy-first set from the issue: pageviews only, no autocapture, no
-// person profiles, memory persistence, no session recording. This snippet
-// is the site's single allowlisted third-party load (the PostHog array.js
-// bundle); section 4's attribute scan does not see it because it is
-// injected by the inline snippet, so it is verified here instead. The
-// /demo/ app shell is not a sitemap page and must not carry the tag.
-const snippetPages = [
-  'index.html', 'pricing/index.html', 'legal/terms/index.html',
-  'legal/privacy/index.html', 'alternatives/quicksight/index.html',
-  'alternatives/tableau/index.html', 'alternatives/power-bi/index.html',
-  'vs/metabase/index.html', 'vs/superset/index.html',
-  ...docsPages.map(({ slug }) => `docs/${slug ? `${slug}/` : ''}index.html`),
-];
-check(snippetPages.length === publicUrls.length,
-  `analytics coverage must span all ${publicUrls.length} sitemap pages`);
-for (const name of snippetPages) {
+// 20. Only the local initializer loads the PostHog SDK (#442, #477).
+// Every sitemap page uses the same async tag relative to its directory.
+const analyticsScript = /<script\b[^>]*\banalytics\.js\b/i;
+const inlineAnalytics = /window\.posthog|posthog\._i|\bphc_[A-Za-z0-9]+|us-assets\.i\.posthog\.com/i;
+for (const url of publicUrls) {
+  const directory = new URL(url).pathname;
+  const name = directory.slice(1) + 'index.html';
   const page = readArtifact(name);
-  check(page.split(analyticsSnippet).length - 1 === 1,
-    `${name}: exactly one analytics snippet required`);
+  const tag = analyticsTag(directory);
+  check(page.includes(tag) && !analyticsScript.test(page.replace(tag, '')),
+    `${name}: exactly one analytics script tag required`);
+  check(!inlineAnalytics.test(page), `${name}: inline analytics initializer forbidden`);
 }
+const analytics = readArtifact('assets/analytics.js');
+check(analytics === analyticsJs, 'stale assets/analytics.js; run node site/build-docs.mjs');
 for (const marker of [
   "api_host: 'https://us.i.posthog.com'",
   'capture_pageview: true',
@@ -731,19 +722,26 @@ for (const marker of [
   "script.src = 'https://us-assets.i.posthog.com/static/array.js'",
   'script.async = true',
 ]) {
-  check(analyticsSnippet.includes(marker), `analytics snippet missing config: ${marker}`);
+  check(analytics.includes(marker), `analytics snippet missing config: ${marker}`);
 }
-check((analyticsSnippet.match(/phc_[A-Za-z0-9]+/g) ?? []).length === 1,
+check((analytics.match(/phc_[A-Za-z0-9]+/g) ?? []).length === 1,
   'analytics snippet must carry exactly one PostHog project token');
-check(!analyticsSnippet.includes('identify(') && !analyticsSnippet.includes('capture('),
+check(!/\b(?:identify|capture)\s*\(/.test(analytics),
   'analytics snippet must not identify people or capture custom events');
+const notFound = readArtifact('404.html');
+for (const [name, source] of [
+  ['404', notFound],
+  ['demo shell', readArtifact('../packages/web/index.html')],
+  ['demo builder', demoBuilder],
+]) {
+  check(!analyticsScript.test(source) && !inlineAnalytics.test(source), `${name}: analytics forbidden`);
+}
 
 // Issue #476: the branded 404 page. It is the CloudFront custom error
 // response body (wired at deploy time, Tom's step); in the repo it must
 // exist, carry the #237 noindex treatment, stay out of the sitemap, and
 // link only to pages that exist. Its asset and link paths are
 // root-absolute because an error page is served at any URL depth.
-const notFound = readArtifact('404.html');
 check(notFound.includes('<meta name="robots" content="noindex, follow">'),
   '404: page must carry the noindex, follow robots meta (#237 precedent)');
 check(notFound.includes("<h1>This page doesn't exist.</h1>"),

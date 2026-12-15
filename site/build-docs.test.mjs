@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writ
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { analyticsSnippet, buildDocs, canonicalUrl, description, escapeHtml, manifest, renderDocs, renderMarkdown, repoRoot, rewriteLink } from './build-docs.mjs';
+import { analyticsJs, analyticsTag, buildDocs, canonicalUrl, description, docsPath, escapeHtml, manifest, renderDocs, renderMarkdown, repoRoot, rewriteLink } from './build-docs.mjs';
 
 test('docs headings, paragraphs and inline formatting preserve text and make unique anchors', () => {
   const result = renderMarkdown('# Hello & `world`\n\nA **bold** and *italic*\nparagraph with __strong__ and _emphasis_.\n\n## Repeat\n## Repeat\n## Repeat-1');
@@ -146,6 +146,7 @@ test('docs current sources render complete HTML5 pages and an index with all tit
   const pages = renderDocs();
   assert.equal(pages.size, manifest.length + 1);
   const index = pages.get('site/docs/index.html');
+  assert.ok(index.includes('<script src="../assets/analytics.js" async></script>'));
   for (const entry of manifest) {
     const page = pages.get(`site/docs/${entry.slug}/index.html`);
     const doc = renderMarkdown(readFileSync(resolve(repoRoot, entry.source), 'utf8'), entry.source);
@@ -156,8 +157,9 @@ test('docs current sources render complete HTML5 pages and an index with all tit
     assert.match(page, /<footer class="footer">/);
     // The analytics snippet (issue #442) is the one script a docs page may
     // carry; the rendered article and everything else stays script-free.
-    assert.ok(page.includes(analyticsSnippet));
-    assert.ok(!/<script\b|<meta[^>]*noindex/i.test(page.replace(analyticsSnippet, '')));
+    const tag = analyticsTag(docsPath(entry.slug));
+    assert.ok(page.includes(tag));
+    assert.ok(!/<script\b|<meta[^>]*noindex/i.test(page.replace(tag, '')));
     assert.ok(index.includes(escapeHtml(doc.summary)));
     assert.ok(index.includes(`<h2><a href="/docs/${entry.slug}/">${escapeHtml(doc.title)}</a></h2>`));
     assert.ok(page.includes(`<title>${escapeHtml(entry.metaTitle ?? doc.title)} — OpenSight docs</title>`));
@@ -177,8 +179,12 @@ test('docs generation is byte-identical on repeat runs and reacts to source edit
   cpSync(resolve(repoRoot, 'site/index.html'), join(root, 'site/index.html'));
   for (const { source } of manifest) cpSync(resolve(repoRoot, source), join(root, source));
   assert.equal(buildDocs(root), manifest.length + 1);
+  const initializer = join(root, 'site/assets/analytics.js');
+  assert.equal(readFileSync(initializer, 'utf8'), analyticsJs);
+  writeFileSync(initializer, 'stale');
   const first = new Map([...renderDocs(root)].map(([path]) => [path, readFileSync(join(root, path), 'utf8')]));
   assert.equal(buildDocs(root), manifest.length + 1);
+  assert.equal(readFileSync(initializer, 'utf8'), analyticsJs);
   for (const [path, expected] of first) assert.equal(readFileSync(join(root, path), 'utf8'), expected);
   writeFileSync(join(root, 'docs/permissions.md'), '# Changed title\n\nChanged first paragraph.\n');
   buildDocs(root);
@@ -211,21 +217,33 @@ test('site integrity checks catch missing docs, sitemap/canonical drift and exte
   cpSync(resolve(repoRoot, 'site/vs'), join(root, 'site/vs'), { recursive: true });
   cpSync(resolve(repoRoot, 'site/signup'), join(root, 'site/signup'), { recursive: true });
   cpSync(resolve(repoRoot, 'site/legal'), join(root, 'site/legal'), { recursive: true });
-  // Issue #237: check.mjs also verifies the demo builder's noindex injection,
-  // which lives outside site/, so the temp tree needs that one file too.
+  // The demo shell and builder are checked for noindex and analytics exclusions.
   mkdirSync(join(root, 'packages/web/scripts'), { recursive: true });
+  cpSync(resolve(repoRoot, 'packages/web/index.html'), join(root, 'packages/web/index.html'));
   cpSync(resolve(repoRoot, 'packages/web/scripts/build-demo.mjs'),
     join(root, 'packages/web/scripts/build-demo.mjs'));
-  // The existing homepage check only checks asset existence: no media copies needed.
+  // Only the initializer needs real bytes. Stub the media files.
   mkdirSync(join(root, 'site/assets'));
   const home = readFileSync(join(root, 'site/index.html'), 'utf8');
   for (const match of home.matchAll(/(?:src|href|poster)="(assets\/[^"?#]+)(?:[?#][^"]*)?"/g)) {
     writeFileSync(join(root, 'site', match[1]), '');
   }
+  cpSync(resolve(repoRoot, 'site/assets/analytics.js'), join(root, 'site/assets/analytics.js'));
   const run = () => spawnSync(process.execPath, [join(root, 'site/check.mjs')], { encoding: 'utf8' });
   const baseline = run();
   assert.equal(baseline.status, 0, baseline.stderr);
   const cases = [
+    ['index.html', text => text.replace(analyticsTag('/'), ''), /exactly one analytics script tag/],
+    ['pricing/index.html', text => text.replace('analytics.js" async', 'analytics.js" defer'), /exactly one analytics script tag/],
+    ['legal/terms/index.html', text => text + '<script async src="/assets/analytics.js"></script>', /exactly one analytics script tag/],
+    ['vs/superset/index.html', text => text + '<script>' + analyticsJs + '</script>', /inline analytics initializer forbidden/],
+    ['assets/analytics.js', text => text.replace('autocapture: false', 'autocapture: true'), /missing config: autocapture: false/],
+    ['assets/analytics.js', text => text.replace('advanced_disable_flags: true', 'advanced_disable_flags: false'), /stale assets\/analytics.js/],
+    ['assets/analytics.js', text => text + 'phc_duplicate', /exactly one PostHog project token/],
+    ['assets/analytics.js', text => text + 'posthog.identify()', /must not identify/],
+    ['assets/analytics.js', text => text + 'posthog.capture()', /must not identify/],
+    ['404.html', text => text + '<script src="/assets/analytics.js" async></script>', /404: analytics forbidden/],
+    ['../packages/web/index.html', text => text + analyticsTag('/demo/'), /demo shell: analytics forbidden/],
     ['docs/permissions/index.html', () => null, /missing docs\/permissions\/index.html/],
     ['sitemap.xml', text => text.replace(/\s*<url>\s*<loc>https:\/\/getopensight.org\/docs\/permissions\/<\/loc>\s*<\/url>/, ''), /missing public entry point: https:\/\/getopensight.org\/docs\/permissions\//],
     ['docs/permissions/index.html', text => text.replace('rel="canonical"', 'rel="alternate"'), /incorrect canonical URL/],
