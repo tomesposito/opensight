@@ -33,8 +33,8 @@ breaking the static demo, dynamic embedding, or release rollback?
 
 Option 2 preserves reproducibility and the existing owner-approved SES forwarding
 choice. Option 1 permits configuration drift; option 3 exceeds the requested
-sandbox scope. A strict script policy is feasible by externalizing only the hosted
-demo script during packaging. React and ECharts still require inline styles.
+sandbox scope. The hosted demo module and the marketing pageview initializer
+load as same-origin files. React and ECharts still require inline styles.
 Dynamic API/embed behaviors must not inherit the static policy.
 
 ## IMPLICATIONS
@@ -59,11 +59,15 @@ Dynamic API/embed behaviors must not inherit the static policy.
   message requires operator reconciliation, never blind resend. Quarantined and
   oversized messages remain retained and produce named operational errors.
   Reserve one invocation at a time and bound execution/memory/retries.
-- CSP: default-src self; script-src self; style-src self unsafe-inline; img-src
-  self data: blob:; font-src self data:; media-src self blob:; frame-src self;
-  worker-src self blob:; object-src none; base-uri none; form-action self;
-  frame-ancestors self. connect-src adds only private-configured app/artifact
-  origins after URL validation. No wildcard hosts or unsafe-eval.
+- The static CSP defaults to `'self'` for scripts, styles, images, fonts, media,
+  frames, workers, form actions and frame ancestors. Styles also allow
+  `'unsafe-inline'`, images and fonts allow `data:`, and images, media and
+  workers allow `blob:`. Both `object-src` and `base-uri` are `'none'`.
+  `connect-src` allows `'self'` and validated application and artifact origins.
+  For the pageview-only analytics approved in #442, `script-src` also allows
+  `https://us-assets.i.posthog.com` and `connect-src` also allows
+  `https://us.i.posthog.com`. Both hosts are fixed. No inline script permission,
+  wildcard hosts or `unsafe-eval`.
   Preserve HSTS, nosniff, SAMEORIGIN and strict-origin-when-cross-origin.
 - Generic policy generation validates exact route scope and policy length;
   infrastructure attaches it only to frontend-origin behaviors. Existing CSP

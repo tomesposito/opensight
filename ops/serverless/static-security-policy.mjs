@@ -1,3 +1,7 @@
+// Fixed origins for the marketing pageview approved in #442.
+const posthogAssets = 'https://us-assets.i.posthog.com';
+const posthogApi = 'https://us.i.posthog.com';
+
 export function staticCsp({ appOrigin, artifactOrigins = [], transitionScriptHashes = [] }) {
   const origin = value => {
     const url = new URL(value);
@@ -7,8 +11,8 @@ export function staticCsp({ appOrigin, artifactOrigins = [], transitionScriptHas
   };
   if (!Array.isArray(artifactOrigins) || artifactOrigins.length > 4 || !Array.isArray(transitionScriptHashes)
     || transitionScriptHashes.length > 1 || transitionScriptHashes.some(h => !/^sha256-[A-Za-z0-9+/]{43}=$/.test(h))) throw Error('CSP_INPUT_INVALID');
-  const connect = [...new Set([origin(appOrigin), ...artifactOrigins.map(origin)])];
-  const script = ["'self'", ...transitionScriptHashes.map(h => `'${h}'`)];
+  const connect = [...new Set([origin(appOrigin), ...artifactOrigins.map(origin), posthogApi])];
+  const script = ["'self'", posthogAssets, ...transitionScriptHashes.map(h => `'${h}'`)];
   const csp = ["default-src 'self'", `script-src ${script.join(' ')}`, "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' blob:", "frame-src 'self'",
     "worker-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'",

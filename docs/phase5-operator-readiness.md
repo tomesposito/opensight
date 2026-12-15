@@ -54,6 +54,12 @@ and embedding responses keep their own policies. Validate browser authentication
 uploads, queries, marketing and the demo before enforcing it. Inline scripts and
 `eval` are denied. Existing styling still requires inline styles.
 
+The pageview-only analytics approved in #442 use two fixed CSP exceptions.
+The same-origin `/assets/analytics.js` initializer loads the SDK from
+`https://us-assets.i.posthog.com` under `script-src`. The SDK sends pageviews
+to `https://us.i.posthog.com` under `connect-src`. Only sitemap pages load
+the initializer. The demo and 404 page remain untagged.
+
 Hosted packaging externalizes the demo's single executable module as the fixed,
 manifest-bound `marketing/demo/app.js`. The downloadable offline demo remains
 self-contained. During cutover only, the previous hosted module may be admitted

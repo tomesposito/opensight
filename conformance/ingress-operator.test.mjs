@@ -51,6 +51,11 @@ test('SR4a failed-subscription repair refuses live subscriptions, foreign stacks
 test('SR4a ingress plan rejects replacing data, paid plans, caches, unguarded routes and unreviewed DNS', () => {
   assert.equal(MANAGED_SECURITY_HEADERS_POLICY_ID, '67f7725c-6f97-4210-82d7-5512b31e9d03');
   const csp = staticCsp({ appOrigin: 'https://app.opensight.example' });
+  assert.deepEqual(csp.split('; ').filter(rule => /^(script|connect)-src /.test(rule)), [
+    "script-src 'self' https://us-assets.i.posthog.com",
+    "connect-src 'self' https://app.opensight.example https://us.i.posthog.com",
+  ]);
+  assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
   const inputs = { deployment: 'synthetic', image_uri: 'synthetic@sha256:digest', request_function_name: 'synthetic-request', request_function_version: '1', frontend_bucket: 'synthetic-frontend', public_origin: 'https://app.opensight.example', marketing_origin: 'https://opensight.example', frontend_certificate_arn: 'arn:aws:acm:us-east-1:000000000000:certificate/12345678-1234-1234-1234-123456789012', static_content_security_policy: csp, zone_id: 'ZSYNTHETIC', publish_site: false };
   const change = (address, after) => ({ mode: 'managed', address, type: address.split('.')[0], change: { actions: ['create'], after } });
   const securityCode = staticSecurityFunctionCode(csp);

@@ -58,7 +58,16 @@ test('forwarding infrastructure scopes receipt authority and retains private mai
 });
 test('static CSP rejects unreviewed origins and permits only exact bounded connect endpoints',()=>{
   const inputs={appOrigin:'https://app.example.org',artifactOrigins:['https://example.s3.us-east-1.amazonaws.com']};const c=staticCsp(inputs);
-  assert.match(c,/script-src 'self';/);assert.doesNotMatch(c,/unsafe-eval|script-src[^;]*unsafe-inline|https:\/\/\*/);assert.match(c,/object-src 'none'/);
+  assert.equal(c, [
+    "default-src 'self'", "script-src 'self' https://us-assets.i.posthog.com", "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' blob:", "frame-src 'self'",
+    "worker-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'self'",
+    "connect-src 'self' https://app.example.org https://example.s3.us-east-1.amazonaws.com https://us.i.posthog.com",
+  ].join('; '));
+  assert.doesNotMatch(c, /unsafe-eval|script-src[^;]*unsafe-inline|\*/);
+  const maxOrigin = inputs.appOrigin + 'a'.repeat(1783 - c.length);
+  assert.equal(staticCsp({ ...inputs, appOrigin: maxOrigin }).length, 1783);
+  assert.throws(() => staticCsp({ ...inputs, appOrigin: maxOrigin + 'a' }), /CSP_TOO_LONG/);
   for(const origin of ['http://app.example.org','https://user@app.example.org','https://app.example.org/path','https://*.example.org','https://app.example.org:8443'])assert.throws(()=>staticCsp({...inputs,appOrigin:origin}));
   assert.throws(()=>staticCsp({...inputs,transitionScriptHashes:['sha256-injected; unsafe-inline']}));
 });
