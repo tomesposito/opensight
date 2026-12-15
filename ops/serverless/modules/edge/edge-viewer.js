@@ -10,37 +10,37 @@ return['GET'];return;case "metrics":
 if($f === '/api/v1/metrics/promote-calc')
 return['GET', 'PUT', 'POST'];if($f === '/api/v1/metrics')
 return['GET', 'POST'];if(/^\/api\/v1\/metrics\/[\w-]{1,512}(?:\/(?:publish|subscriptions|versions|export))?$/.test($f))
-return !$f.split(/\//)[5] ? ['GET', 'PUT'] : /\/publish$/.test($f) ? ['POST']
+return !$f.split('/')[5] ? ['GET', 'PUT'] : /\/publish$/.test($f) ? ['POST']
 : /\/subscriptions$/.test($f) ? ['GET', 'POST'] : ['GET'];return;case "prep-templates":
 if($f === '/api/v1/prep-templates')
 return['GET', 'POST'];if(/^\/api\/v1\/prep-templates\/[\w-]{1,512}(?:\/(?:publish|datasets|versions|export))?$/.test($f))
-return !$f.split(/\//)[5] ? ['GET', 'PUT'] : /\/(?:publish|datasets)$/.test($f) ? ['POST'] : ['GET'];return;case "metric-subscriptions":
+return !$f.split('/')[5] ? ['GET', 'PUT'] : /\/(?:publish|datasets)$/.test($f) ? ['POST'] : ['GET'];return;case "metric-subscriptions":
 if(/^\/api\/v1\/metric-subscriptions\/[\w-]{1,512}(?:\/preview)?$/.test($f))
-return !$f.split(/\//)[5] ? ['DELETE'] : ['GET'];return;case "metric-unsubscribe":
+return !$f.split('/')[5] ? ['DELETE'] : ['GET'];return;case "metric-unsubscribe":
 if(/^\/api\/v1\/metric-unsubscribe\/[\w-]{1,512}\/[\w-]{1,512}\/[\w-]{1,512}\/[a-f0-9]{64}$/.test($f))
 return['GET', 'POST'];return;case "datasets":
 if($f === '/api/v1/datasets')
 return['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,128}(?:\/(?:lineage|refresh-status|query|refresh))?$/.test($f))
-return !$f.split(/\//)[5] ? ['GET', 'PUT', 'DELETE'] : /\/(?:query|refresh)$/.test($f) ? ['POST'] : ['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,512}\/metrics$/.test($f))
+return !$f.split('/')[5] ? ['GET', 'PUT', 'DELETE'] : /\/(?:query|refresh)$/.test($f) ? ['POST'] : ['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,512}\/metrics$/.test($f))
 return['GET'];return;case "metric-datasets":
 if($f === '/api/v1/metric-datasets')
 return['GET'];return;case "dashboards":
 if(/^\/api\/v1\/dashboards\/[\w-]{1,512}\/versions\/[1-9][0-9]*\/input-grants\/(?:user|group)\/[\w-]{1,512}$/.test($f))
 return['GET', 'PUT', 'DELETE'];if($f === '/api/v1/dashboards'
 || /^\/api\/v1\/dashboards\/[\w-]{1,512}(?:\/(?:question|exports|versions(?:\/[1-9][0-9]*(?:\/visuals\/[\w-]{1,512}\/query)?)?))?$/.test($f))
-return $f.split(/\//)[9] || ($f.split(/\//)[5] && /\/(?:question|exports)$/.test($f)) ? ['POST']
-: !$f.split(/\//)[4] || ($f.split(/\//)[5] && !$f.split(/\//)[6] && /\/versions$/.test($f)) ? ['GET'] : ['GET', 'DELETE'];return;case "analyses":
+return $f.split('/')[9] || ($f.split('/')[5] && /\/(?:question|exports)$/.test($f)) ? ['POST']
+: !$f.split('/')[4] || ($f.split('/')[5] && !$f.split('/')[6] && /\/versions$/.test($f)) ? ['GET'] : ['GET', 'DELETE'];return;case "analyses":
 if($f === '/api/v1/analyses')
 return['GET', 'POST'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}(?:\/publish|\/reopen)?$/.test($f))
-return !$f.split(/\//)[5] ? ['GET', 'PUT', 'DELETE'] : $f.slice(-1) === 'n' ? ['GET'] : ['POST'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}\/(?:sheets\/[\w-]{1,512}\/layouts|calculated-fields)$/.test($f))
+return !$f.split('/')[5] ? ['GET', 'PUT', 'DELETE'] : $f.slice(-1) === 'n' ? ['GET'] : ['POST'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}\/(?:sheets\/[\w-]{1,512}\/layouts|calculated-fields)$/.test($f))
 return['PUT'];if(/^\/api\/v1\/analyses\/[\w-]{1,512}\/(?:sheets\/[\w-]{1,512}\/visuals|filter-groups)(?:\/[\w-]{1,512})?$/.test($f))
-return $f.split(/\//).length % 2 === 0 ? ['POST'] : ['PUT', 'DELETE'];return;case "sources":
+return $f.split('/').length % 2 === 0 ? ['POST'] : ['PUT', 'DELETE'];return;case "sources":
 if($f === '/api/v1/sources')
 return['GET'];if(/^\/api\/v1\/sources\/[\w-]{1,512}$/.test($f))
 return['GET', 'DELETE'];return;case "folders":
 if($f === '/api/v1/folders')
 return['GET'];if(/^\/api\/v1\/folders\/[\w-]{1,512}(?:\/(?:assets|permissions))?$/.test($f))
-return !$f.split(/\//)[5] ? ['GET', 'PUT', 'DELETE'] : /\/assets$/.test($f) ? ['GET'] : ['GET', 'PUT'];return;case "assets":
+return !$f.split('/')[5] ? ['GET', 'PUT', 'DELETE'] : /\/assets$/.test($f) ? ['GET'] : ['GET', 'PUT'];return;case "assets":
 if(/^\/api\/v1\/(?:assets|assets\/(?:analyses|dashboards|datasets))$/.test($f))
 return['GET'];if($f === '/api/v1/assets/search' || /^\/api\/v1\/assets\/[\w-]{1,512}\/[\w-]{1,512}\/(?:move|copy)$/.test($f))
 return['POST'];return;}}function $1() { throw new $m('HOSTED_REQUEST_INVALID', 400); }function $2() { throw new $m('UNTRUSTED_INGRESS', 403); }var $3 = function (v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : $1(); };var $4 = { "host": 1, "authorization": 1, "origin": 1, "content-type": 1, "content-length": 1, "idempotency-key": 1, "if-match": 1, "if-none-match": 1, "if-modified-since": 1, "if-unmodified-since": 1, "range": 1, "limit": 1, "cursor": 1, "mcp-protocol-version": 1, "mcp-session-id": 1, "x-opensight-ingress-key-id": 1, "x-opensight-ingress-secret": 1, "x-opensight-ingress-origin": 1, "x-opensight-ingress-peer": 1, "cloudfront-viewer-address": 1 };var $5 = ['x-user', 'x-user-id', 'x-principal', 'x-groups', 'x-group-ids', 'x-namespace', 'x-namespace-id', 'x-tenant', 'x-tenant-id', 'x-subject', 'x-role', 'x-roles', 'x-capabilities'];function $6($f) {if(typeof $f !== 'string' || $f.length > 4096 || !/^\/[A-Za-z0-9_./-]*$/.test($f) || $f.includes('//') || $f.split('/').some(function (p) { return p === '.' || p === '..'; }))
@@ -71,14 +71,14 @@ $1();if(ref.kind === 'dataset') {if(ref.ownerId !== undefined)
 $1();}else if(ref.kind === 'prepared-dataset') {if(!$n(ref.ownerId))
 $1();}else
 $1();}function $8($g) {var $a = Object.create(null);var $e = 0;for (var _i = 0, _a = Object.keys($3($g)); _i < _a.length; _i++) {var $d = _a[_i];var $l = $3($g[$d]);if($l.multiValue !== undefined)
-$1();var $b = $l.value;var $c = $d.toLowerCase();if(!/^[a-z0-9-]+$/.test($c) || typeof $b !== 'string' || /[\x00-\x1f\x7f]/.test($b) || Object.prototype.hasOwnProperty.call($a, $c))
+$1();var $b = $l.value;var $c = $d.toLowerCase();if(!$c || typeof $b !== 'string' || Object.prototype.hasOwnProperty.call($a, $c))
 $1();if(($4[$c] === 1) && $b.includes(',') && !(['if-modified-since', 'if-unmodified-since'].includes($c) && /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test($b)))
 $1();if($c === 'metric-dataset')
 $7($b);$e += Buffer.byteLength($d) + Buffer.byteLength($b);if($e > 16384)
-$1();$a[$c] = $b;}if($5.some(function (h) { return Object.prototype.hasOwnProperty.call($a, h); }))
+$1();$a[$c] = $b;}if(/[^a-z0-9-]/.test(Object.keys($a).join('')) || /[\x00-\x1f\x7f]/.test(Object.values($a).join('')))
+$1();if($5.some(function (h) { return Object.prototype.hasOwnProperty.call($a, h); }))
 throw new $m('FORGED_PRINCIPAL', 403);if($a.forwarded !== undefined || $a['x-forwarded-host'] !== undefined || $a['transfer-encoding'] !== undefined)
-$1();for (var _b = 0, _c = Object.keys($a); _b < _c.length; _b++) {var $c = _c[_b];if($c.startsWith('x-opensight-ingress-') && !['x-opensight-ingress-key-id', 'x-opensight-ingress-secret', 'x-opensight-ingress-origin', 'x-opensight-ingress-peer'].includes($c))
-$2();}return $a;}function validateViewerRequest($g, $k) {var $9 = $3($g);$6($9.uri);var h = $8($9.headers);if(h.host !== __OPENSIGHT_HOST__ || $9.protocol !== 'https')
+$1();return $a;}function validateViewerRequest($g, $k) {var $9 = $3($g);$6($9.uri);var h = $8($9.headers);if(h.host !== __OPENSIGHT_HOST__ || $9.protocol !== 'https')
 $2();if(Object.keys(h).some(function (k) { return k.startsWith('x-opensight-ingress-') || k === 'cloudfront-viewer-address' || k === 'x-forwarded-for' || k === 'x-forwarded-proto' || k === 'x-forwarded-port'; }))
 $2();if(!['/api/access-requests', '/api/api/access-requests'].includes(String($9.uri)) && h.origin !== undefined && h.origin !== $k)
 $2();if(Object.keys($3($9.querystring)).length)

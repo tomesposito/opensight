@@ -16,3 +16,18 @@ These are dependency and build maintenance changes with no new product behavior.
 Validation uses a clean checkout without generated fixture files, the complete
 root test suite and rebuilt static demo. CI also validates the isolated Postgres
 path, exact runtime packaging, release licenses and artifact manifest.
+
+The CI build job allows 75 minutes for the full offline suite, isolated
+PostgreSQL integration, packaging and image export (#473). GitHub recorded
+35-minute job timeouts during different steps in runs 48488189122,
+48768038947 and 49360007609. Audit and publication retain separate ten-minute
+limits and all checks are required.
+
+The December CI update (#454) pins setup-node v7.2.0 and records the same
+commit in the release inventory. The action remains MIT-licensed. The audit
+continues to use Node 24 and the application dependency tree is unchanged.
+
+The production image includes dependencies installed inside each shipped
+Node workspace after the offline prune (#473). This preserves the versions
+npm selected when two clients need different AWS SDK versions. The runtime
+SBOM includes these nested installations in the release license check.

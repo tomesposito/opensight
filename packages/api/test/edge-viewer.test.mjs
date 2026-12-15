@@ -34,6 +34,7 @@ test('SR4a generated edge boundary is current, within CloudFront size limit and 
 });
 test('D-86 folded edge grammar matches shared routes without per-request regex construction', () => {
   assert.ok(!source.includes('new RegExp'));
+  assert.doesNotMatch(source, /\.split\(\s*\//, 'CloudFront route splits must use literal separators');
   for (const id of ['a', 'a-b_c', 'x'.repeat(128), 'x'.repeat(129), 'x'.repeat(512), 'x'.repeat(513), '', '%2f', '.', 'a/b']) {
     for (const suffix of ['', '/lineage', '/refresh-status', '/query', '/refresh', '/publish', '/calculated-fields', '/filter-groups', '/filter-groups/f', '/sheets/s/layouts', '/sheets/s/visuals', '/sheets/s/visuals/v', '/shares/user/u', '/versions', '/versions/1', '/versions/0', '/versions/1/visuals/v/query', '/versions/1/input-grants/user/u', '/versions/7/input-grants/group/g', '/versions/0/input-grants/user/u', '/versions/1/input-grants/role/r', '/exports', '/export', '/metrics', '/question', '/unknown']) {
       for (const kind of ['analyses', 'dashboards', 'datasets', 'metrics', 'prep-templates', 'metric-subscriptions', 'metric-unsubscribe', 'bundle-imports', 'workspace', 'ai']) {
@@ -64,6 +65,26 @@ test('#347 authenticated browser routes skip unrelated route families without we
     const rejected = structuredClone(e); rejected.request.headers[name] = { value };
     assert.throws(() => validateViewerRequest({ ...rejected.request, protocol: 'https' }, origin));
     assert.equal(isolated.handler(rejected).statusCode, 403);
+  }
+});
+test('#471 analysis reopen handles large header sets with constant regex calls and rejects malformed late fields', () => {
+  const sandbox = vm.createContext({ Buffer: { byteLength: Buffer.byteLength } });
+  vm.runInContext(source.replaceAll('__OPENSIGHT_ORIGIN__', JSON.stringify(origin)).replaceAll('__OPENSIGHT_HOST__', JSON.stringify(host)), sandbox);
+  vm.runInContext('var calls = 0, test = RegExp.prototype.test; RegExp.prototype.test = function(v) { calls++; return test.call(this, v); };', sandbox);
+  const e = frame();
+  e.request.uri = '/api/api/v1/analyses/demo/reopen';
+  e.request.headers.authorization = { value: 'Bearer ' + 'x'.repeat(3000) };
+  assert.equal(sandbox.handler(structuredClone(e)).uri, e.request.uri);
+  const baseline = sandbox.calls;
+  for (let i = 0; i < 30; i++) e.request.headers[`x-synthetic-${i}`] = { value: 'v'.repeat(36) };
+  sandbox.calls = 0;
+  assert.equal(sandbox.handler(structuredClone(e)).uri, e.request.uri);
+  assert.equal(sandbox.calls, baseline);
+  for (const [key, value] of [['', 'x'], ['bad key', 'x'], ['x-last', 'a\rb'], ['x-last', 'a\x7fb'], ['x-opensight-ingress-extra', 'x']]) {
+    const bad = structuredClone(e);
+    bad.request.headers[key] = { value };
+    assert.throws(() => validateViewerRequest({ ...bad.request, protocol: 'https' }, origin));
+    assert.equal(sandbox.handler(bad).statusCode, 403);
   }
 });
 test('edge rejects unsupported paths before reading a large header map', () => {

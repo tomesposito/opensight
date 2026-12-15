@@ -31,7 +31,12 @@ export class InvocationPool implements MetadataPool {
     scope.own(this);
   }
   force = (): void => { this.closed = true; for (const socket of this.sockets) socket.destroy(); };
-  async prepare(): Promise<void> { const client = await this.connect(); client.release(); }
+  private prepared = false;
+  async prepare(): Promise<void> {
+    const client = await this.connect();
+    client.release();
+    this.prepared = true;
+  }
   async connect(): Promise<Client> {
     this.scope.check();
     if (this.closed) throw new MetadataError('METADATA_TRANSACTION_CLOSED', 503);
@@ -43,7 +48,7 @@ export class InvocationPool implements MetadataPool {
       client.on?.('error', () => { if (!released) { this.force(); this.scope.controller.abort(); } });
       if (this.closed || this.scope.signal.aborted) { client.release(new Error('INVOCATION_CANCELLED')); throw new MetadataError('INVOCATION_DEADLINE_EXCEEDED', 503); }
       this.clients.add(client); return client;
-    }, this.connectMs, this.force, 'SQL_CONNECT_TIMEOUT');
+    }, this.prepared ? Math.min(this.connectMs, 3000) : this.connectMs, this.force, 'SQL_CONNECT_TIMEOUT');
     return {
       query: (sql, values) => this.scope.stage(() => client.query(sql, values), 2000, this.force, 'SQL_STATEMENT_TIMEOUT'),
       release: error => {

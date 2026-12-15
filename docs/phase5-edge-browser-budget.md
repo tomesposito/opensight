@@ -17,3 +17,15 @@ dashboard query checks that unrelated route regexes do not execute. Browser
 header fixtures retain byte ceilings, duplicate restrictions and forged-principal
 denial. Deployment additionally requires an actual CloudFront engine probe and
 live browser verification; local execution cannot measure the edge CPU limit.
+
+For analysis reopen (#471), the shared validator checks the character sets of
+all names and values in two scans after bounding their total size. Empty names
+and duplicate fields are still rejected individually. The viewer rejects every
+ingress-prefixed header, so the generated function omits the gateway's separate
+pass over the same keys. The regression test includes thirty extra headers and
+a long authorization value, plus invalid fields at the end of the map.
+
+The route contract uses a literal slash to split path segments. A regular
+expression separator exhausted the CloudFront instruction limit on dashboard
+queries with browser headers. The edge generator accepts this delimiter only
+as the sole argument of a path split and checks route literals separately.

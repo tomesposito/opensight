@@ -23,6 +23,11 @@ export async function edgeSource() {
           const value = field.value;
           ${loop.statement.statements.map(node => node.getText(file)).join('\n')}
         }`);
+        // The viewer rejects *every* ingress-prefixed header. Its stricter
+        // check subsumes the gateway-only allowlist and saves a second pass.
+        const gateway = statement.body.statements.find(node => ts.isForOfStatement(node) && node.expression.getText(file) === 'Object.keys(result)');
+        if (!gateway || !gateway.getText(file).includes("startsWith('x-opensight-ingress-')")) throw Error('EDGE_SOURCE_CHANGED');
+        text = text.replace(gateway.getText(file), '');
       }
       if (statement.name.text === 'validateViewerRequest') {
         const loop = statement.body.statements[1];
@@ -69,7 +74,13 @@ export async function edgeSource() {
       if (!pattern.startsWith('^/api/v1/')) throw Error('EDGE_SOURCE_CHANGED');
       grammar = grammar.replace(node.getText(v1), '/' + pattern.replaceAll('/', '\\/') + '/'); folded++;
     }
-    if (ts.isStringLiteral(node) && node.text.startsWith('/') && !node.text.startsWith('/api/v1/')) throw Error('EDGE_SOURCE_CHANGED');
+    if (ts.isStringLiteral(node) && node.text.startsWith('/') && !node.text.startsWith('/api/v1/')) {
+      // The literal delimiter in path.split('/') is not a route. A regex
+      // separator can exhaust CloudFront's instruction budget on long IDs.
+      const call = node.parent;
+      if (node.text !== '/' || !ts.isCallExpression(call) || call.expression.getText(v1) !== 'path.split'
+        || call.arguments.length !== 1 || call.arguments[0] !== node) throw Error('EDGE_SOURCE_CHANGED');
+    }
     ts.forEachChild(node, visit);
   };
   visit(contract);

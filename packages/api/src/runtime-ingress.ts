@@ -115,13 +115,16 @@ function headers(raw: unknown): Record<string, string> {
   const result: Record<string, string> = Object.create(null) as Record<string, string>; let bytes = 0;
   for (const [key, value] of Object.entries(record(raw))) {
     const name = key.toLowerCase();
-    if (!/^[a-z0-9-]+$/.test(name) || typeof value !== 'string' || /[\x00-\x1f\x7f]/.test(value) || Object.hasOwn(result, name)) invalid();
+    if (!name || typeof value !== 'string' || Object.hasOwn(result, name)) invalid();
     // HTTP-date conditionals contain one comma; they cannot contain a joined pair.
     if (singleton.has(name) && value.includes(',') && !(['if-modified-since', 'if-unmodified-since'].includes(name) && /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value))) invalid();
     if (name === 'metric-dataset') validMetricDataset(value);
     bytes += Buffer.byteLength(key) + Buffer.byteLength(value); if (bytes > 16384) invalid();
     result[name] = value;
   }
+  // Both character checks are independent of field boundaries. Scan once
+  // after enforcing the byte ceiling to bound CloudFront regex work (#471).
+  if (/[^a-z0-9-]/.test(Object.keys(result).join('')) || /[\x00-\x1f\x7f]/.test(Object.values(result).join(''))) invalid();
   if (forgedPrincipalHeaders.some(h => Object.hasOwn(result, h))) throw new MetadataError('FORGED_PRINCIPAL', 403);
   if (result.forwarded !== undefined || result['x-forwarded-host'] !== undefined || result['transfer-encoding'] !== undefined) invalid();
   for (const name of Object.keys(result)) if (name.startsWith('x-opensight-ingress-') && !['x-opensight-ingress-key-id', 'x-opensight-ingress-secret', 'x-opensight-ingress-origin', 'x-opensight-ingress-peer'].includes(name)) denied();
@@ -194,7 +197,7 @@ export function adaptGatewayRequest(raw: unknown, env: NodeJS.ProcessEnv): Runti
   if (['GET', 'HEAD'].includes(method) && body.length || h['content-length'] !== undefined && (!/^\d+$/.test(h['content-length']) || Number(h['content-length']) !== body.length)) invalid();
   routeMethod(path, method);
   const forwarded: Record<string, string> = { host: new URL(config.origin).host, 'content-length': String(body.length) };
-  for (const name of ['authorization', 'content-type', 'origin', 'idempotency-key', 'if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since', 'range', 'accept', 'accept-encoding', 'limit', 'cursor', 'metric-dataset', 'mcp-protocol-version', 'mcp-session-id']) if (h[name] !== undefined) forwarded[name] = h[name];
+  for (const name of ['authorization', 'content-type', 'origin', 'access-control-request-method', 'access-control-request-headers', 'idempotency-key', 'if-match', 'if-none-match', 'if-modified-since', 'if-unmodified-since', 'range', 'accept', 'accept-encoding', 'limit', 'cursor', 'metric-dataset', 'mcp-protocol-version', 'mcp-session-id']) if (h[name] !== undefined) forwarded[name] = h[name];
   if (event.cookies !== undefined) {
     if (h.cookie !== undefined) invalid();
     if (!Array.isArray(event.cookies) || event.cookies.some(c => typeof c !== 'string' || /[\r\n\x00]/.test(c)) || Buffer.byteLength(event.cookies.join('; ')) > 8192) invalid();

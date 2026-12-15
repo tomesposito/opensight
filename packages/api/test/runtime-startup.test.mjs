@@ -185,3 +185,65 @@ test('SR3 startup requires all durable schema markers and never enables a partia
     assert.ok(seen.every(sql => /^(SELECT|SET TRANSACTION READ ONLY)/.test(sql)));
   }
 });
+
+test('#443 public metadata and marketing preflight validate ingress without opening PostgreSQL', async () => {
+  let opened = 0;
+  const runtime = createRuntime(runtimeEnv, { databases() { opened++; throw Error('asleep'); } });
+  for (const doc of ['oauth-authorization-server', 'oauth-protected-resource', 'oauth-protected-resource/api/mcp']) {
+    const e = event('/.well-known/' + doc);
+    const result = await runtime.lambda(e, context);
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.headers['cache-control'], 'no-store');
+    assert.equal(result.headers['referrer-policy'], 'no-referrer');
+    const body = payload(result);
+    if (doc === 'oauth-authorization-server') assert.equal(body.token_endpoint, 'https://opensight.example/api/mcp/oauth/token');
+    else assert.equal(body.resource, 'https://opensight.example/api/mcp');
+    e.headers.origin = 'https://other.example';
+    assert.equal((await runtime.lambda(e, context)).statusCode, 403);
+    delete e.headers.origin;
+    delete e.requestContext.authorizer;
+    assert.notEqual((await runtime.lambda(e, context)).statusCode, 200);
+  }
+  const options = event('/api/access-requests', 'OPTIONS');
+  delete options.headers.authorization;
+  Object.assign(options.headers, { origin: 'https://getopensight.org', 'access-control-request-method': 'POST',
+    'access-control-request-headers': 'content-type' });
+  const result = await runtime.lambda(options, context);
+  assert.equal(result.statusCode, 204);
+  assert.equal(result.headers['access-control-allow-origin'], options.headers.origin);
+  assert.equal(result.headers.vary, 'Origin');
+  for (const [name, value, status] of [['origin', 'https://getopensight.org.example', 403],
+    ['access-control-request-method', 'GET', 400], ['access-control-request-headers', 'content-type, authorization', 400]]) {
+    const bad = structuredClone(options);
+    bad.headers[name] = value;
+    const denied = await runtime.lambda(bad, context);
+    assert.equal(denied.statusCode, status);
+    assert.equal(denied.headers['access-control-allow-origin'], undefined);
+  }
+  assert.equal(opened, 0);
+});
+
+test('#443 first actions wait for wake once, retain the gateway deadline and never dispatch on timeout', async () => {
+  for (const [path, method] of [['/api/api/auth/login', 'POST'], ['/api/api/auth/restore', 'POST'],
+    ['/api/mcp', 'POST'], ['/api/mcp/register', 'POST'], ['/api/mcp/oauth/token', 'POST'],
+    ['/api/access-requests', 'POST'], ['/embed/sessions/example', 'GET'], ['/api/embed/sessions/example/redeem', 'POST']]) {
+    let attempts = 0, dispatches = 0, budget, deadline;
+    const e = event(path, method);
+    e.requestContext.timeEpoch -= 5000;
+    const runtime = createRuntime(runtimeEnv, {
+      databases(scope, _env, ms) {
+        budget = ms; deadline = scope.deadline;
+        return { prepare: async () => { attempts++; throw Object.assign(Error(), { code: 'SQL_CONNECT_TIMEOUT' }); } };
+      },
+      async application() { dispatches++; throw Error(); },
+    });
+    const result = await runtime.lambda(e, context);
+    assert.equal(budget, 18000, path);
+    assert.equal(deadline, e.requestContext.timeEpoch + 25000);
+    assert.equal(result.statusCode, 503);
+    assert.equal(result.headers['retry-after'], '5');
+    assert.deepEqual(payload(result), { errorCode: 'WORKSPACE_STARTING' });
+    assert.equal(attempts, 1);
+    assert.equal(dispatches, 0);
+  }
+});

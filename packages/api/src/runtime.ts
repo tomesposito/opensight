@@ -6,7 +6,7 @@ import { InvocationScope, invocationDeadline, type InvocationContext } from './r
 import { invocationDatabases, type InvocationDatabases } from './runtime-postgres.js';
 import { adaptGatewayRequest, runtimeError, validateLocalRequest, type RuntimeRequest, type RuntimeResponse } from './runtime-ingress.js';
 import { dispatchRuntimeRequest } from './runtime-http-bridge.js';
-import { runtimeReadiness, startupFailure, validateStartup } from './runtime-startup.js';
+import { needsWake, publicMetadata, runtimeReadiness, startupFailure, validateStartup } from './runtime-startup.js';
 
 export interface RuntimeDependencies {
   databases?(scope: InvocationScope, env: NodeJS.ProcessEnv, connectMs: number): InvocationDatabases;
@@ -28,6 +28,7 @@ export function createRuntime(env: () => NodeJS.ProcessEnv = () => process.env, 
     : createBuiltinHostedServer({ membershipDatabase: db.membership, tenantDatabase: db.tenant, env: config, invocation: { signal: scope.signal } }));
   const invoke = async (request: RuntimeRequest, context: InvocationContext, config: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<RuntimeResponse> => {
     const startup = request.path === '/api/startup';
+    let waking = false;
     try {
       if (startup) validateStartup(request);
       // Only the explicit read-only startup wake gets a fresh invocation budget.
@@ -36,11 +37,15 @@ export function createRuntime(env: () => NodeJS.ProcessEnv = () => process.env, 
       signal?.addEventListener('abort', abort, { once: true });
       if (signal?.aborted) abort();
       try { return await scope.run(async scope => {
-        const db = databases(scope, config, startup ? 18000 : 3000);
+        const metadata = publicMetadata(request, config.OPENSIGHT_PUBLIC_ORIGIN!);
+        if (metadata) return metadata;
+        waking = needsWake(request.path);
+        const db = databases(scope, config, startup || waking ? 18000 : 3000);
         // Connection wake time is separate from the 2s readiness statement budget.
         await db.prepare?.();
         await readiness(db, scope, config);
         if (startup) return { statusCode: 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: '{"state":"ready"}' };
+        waking = false;
         const server = await application(db, scope, config);
         scope.own({ close: () => drainHostedServer(server), force: () => server.closeAllConnections() });
         try { return await dispatchRuntimeRequest(server, request, scope.signal); }
@@ -48,6 +53,11 @@ export function createRuntime(env: () => NodeJS.ProcessEnv = () => process.env, 
       }); } finally { signal?.removeEventListener('abort', abort); }
     } catch (error) {
       if (error instanceof MetadataError && ['INVOCATION_CLEANUP_FAILED', 'RUNTIME_QUARANTINED', 'HOSTED_REQUEST_INVALID'].includes(error.code)) return runtimeError(error);
+      // A transient response is safe only before application dispatch.
+      if (waking) {
+        const result = startupFailure(error);
+        if (result.headers['retry-after']) return result;
+      }
       return startup ? startupFailure(error) : runtimeError(error);
     }
   };
