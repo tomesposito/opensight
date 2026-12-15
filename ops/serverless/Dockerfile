@@ -27,12 +27,31 @@ ENV OPENSIGHT_CHROMIUM=/tmp/chromium
 ENV FONTCONFIG_PATH=/tmp/fonts
 ENV LD_LIBRARY_PATH=/tmp/al2023/lib:/var/lang/lib:/lib64:/usr/lib64:/var/runtime:/var/runtime/lib:/var/task:/var/task/lib:/opt/lib
 
-FROM browser AS test
-COPY . .
-RUN --network=none npm test
-RUN --network=none VITE_OPENSIGHT_SERVERLESS=true npm run build --workspace @opensight/web
+# All test workers and the release builder consume the same compiled inputs.
+FROM browser AS compiled
+COPY packages/ packages/
+COPY fixtures/ fixtures/
+COPY docs/api/ docs/api/
+COPY ops/serverless/ci-workspaces.mjs ops/serverless/
+RUN --network=none node ops/serverless/ci-workspaces.mjs prepare
+
+FROM compiled AS prepared
+COPY LICENSE README.md AGENTS.md SOLUTION_DESIGN.md ./
+COPY .github/workflows/ .github/workflows/
+COPY conformance/ conformance/
+COPY docs/ docs/
+COPY ops/serverless/ ops/serverless/
+COPY site/ site/
+
+FROM prepared AS test
+# Standalone builds always test by default. CI gates publication on the separate jobs.
+ARG TEST_SCHEDULE=full
+RUN --network=none if [ "$TEST_SCHEDULE" = full ]; then node ops/serverless/ci-workspaces.mjs all; else test "$TEST_SCHEDULE" = matrix; fi
+WORKDIR /build/packages/web
+RUN --network=none VITE_OPENSIGHT_SERVERLESS=true ../../node_modules/.bin/vite build && VITE_OPENSIGHT_SERVERLESS=true node scripts/build-embed.mjs
+WORKDIR /build
 RUN --network=none node ops/serverless/package.mjs frontend /frontend
-RUN --network=none npm run build:demo --workspace @opensight/web
+RUN --network=none node packages/web/scripts/build-demo.mjs && node packages/web/scripts/build-embed.mjs
 RUN --network=none node site/check.mjs
 RUN --network=none node ops/serverless/package-sites.mjs site packages/web/dist/opensight-demo.html /frontend
 

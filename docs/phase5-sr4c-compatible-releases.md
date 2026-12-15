@@ -4,17 +4,18 @@ Frozen contract, 2026-10-11. Decision: [D-34](itd/D-34-compatible-release-automa
 
 ## Public CI and release
 
-- Pull requests and changes to master run root `npm test`, hosted/demo builds,
-  secret/path checks and offline policy tests. Dependency/tool acquisition is
-  separate from network-disabled build execution. Isolated PostgreSQL integration
-  runs on an internal container network, without AWS or production credentials.
+- [ITD D-105 and the release procedure](phase5-faster-releases.md) define
+  the parallel application suites, exact-tree checks and separate signed
+  marketing path. Root `npm test` remains the independent baseline. Acquisition
+  precedes network-disabled builds. PostgreSQL integration runs on an
+  internal container network without AWS or production credentials.
 - Use fresh standard Linux ARM64 runners, existing Node 24/base-image pins and
   lockfiles. Pin every action by its full reviewed upstream commit and record its
   license. Cache dependencies/build layers with separate PR and trusted scopes.
   Default token permissions are read-only; checkout does not persist credentials.
   Do not run untrusted PR code with `pull_request_target`, privileged
   `workflow_run`, deployment secrets, or an AWS-trusted OIDC identity.
-- A trusted master release builds the image and frontend once. Publish an OCI
+- A trusted master application release builds the image and frontend once. Publish an OCI
   image archive, hosted frontend archive and manifest as public release assets.
   The manifest binds source/workflow/run, target architecture, archive and OCI
   digests, frontend file digests, dependency/base-image pins and compatibility

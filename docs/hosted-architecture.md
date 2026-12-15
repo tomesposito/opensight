@@ -976,3 +976,5 @@ not regenerated for this documentation-only draft. No service was deployed.
 - [D-96 — Retry counters and analytics quarantine maintenance](itd/D-96-retry-analytics-maintenance.md): exact additive registered transition with retained cleanup and ITD D-95 sender configuration evidence.
 
 - [D-100 — Registered MCP and hosted refresh deployment](itd/D-100-mcp-refresh-maintenance.md): five additive authentication tables, exact discovery routing and retained recovery/cleanup authority.
+
+- [ITD D-105 — Shorter verified releases](itd/D-105-release-latency.md) updates SR4c verification, marketing promotion and approved request follow-through.

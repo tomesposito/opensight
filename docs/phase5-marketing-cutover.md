@@ -4,7 +4,11 @@
 The public repository builds artifacts; it receives no AWS trust. The private
 controller remains manual, pinned by full commit and independently approved.
 
-## Release contents
+For recurring content changes, follow the [D-105 release procedure](phase5-faster-releases.md).
+A full release establishes the edge policy and inventory. Subsequent eligible
+marketing updates preserve the application and offline demo.
+
+## Full release contents
 
 The tested container builds the hosted frontend, then the offline demo. It checks
 `site/` and packages its approved public files plus `demo/index.html` under the

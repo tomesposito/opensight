@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseRequest } from '../ops/serverless/release-request-flow.mjs';
+import { promoteApproved, releaseRequest } from '../ops/serverless/release-request-flow.mjs';
 import { requestBody, validateRequest, requestRunName, matchedRun, observedProduction, publicStatus } from '../ops/serverless/release-request-policy.mjs';
 import { configurationFingerprint } from '../ops/serverless/release-safety.mjs';
 
@@ -192,4 +192,25 @@ fs.appendFileSync(p.join(process.env.OPENSIGHT_OPERATOR_DIR,'published.jsonl'),J
     for (const forbidden of ['must-not-appear', 'private-image', config.account, config.operationsBucket, config.privateRepository]) assert.ok(!published.includes(forbidden));
     assert.equal(published.trim().split('\n').length, 2);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('one approved application promotion follows the matching run and rejects duplicate calls', async () => {
+  const { io, receipts, calls } = fixture();
+  await releaseRequest('approve', '12', io);
+  let polls = 0;
+  io.runs = async () => ++polls === 1 ? [] : [run(receipts.get(12))];
+  const result = await promoteApproved('12', io, async () => {}, 3);
+  assert.equal(result.stage, 'deployed');
+  assert.equal(calls.filter(x => x === 'dispatch').length, 1);
+  assert.ok(calls.indexOf('observation') < calls.indexOf('success'));
+  await assert.rejects(promoteApproved('12', io), /DISPATCH_ALREADY_ATTEMPTED/);
+});
+
+test('promotion fails on a failed private run and never reports an observation', async () => {
+  const { io, receipts, calls } = fixture();
+  await releaseRequest('approve', '12', io);
+  io.runs = async () => [run(receipts.get(12), { conclusion: 'failure' })];
+  await assert.rejects(promoteApproved('12', io), /PRIVATE_RELEASE_FAILED/);
+  assert.equal(receipts.get(12).stage, 'failed');
+  assert.ok(!calls.includes('success') && !calls.includes('observation'));
 });

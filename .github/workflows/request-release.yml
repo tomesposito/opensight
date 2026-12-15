@@ -2,6 +2,11 @@ name: Request a production release
 on:
   workflow_dispatch:
     inputs:
+      kind:
+        type: choice
+        options: [application, marketing]
+        default: application
+        description: Select the exact signed build type
       source:
         type: string
         required: true
@@ -31,4 +36,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OPENSIGHT_PUBLIC_REPOSITORY: ${{ github.repository }}
           RELEASE_SOURCE: ${{ inputs.source }}
-        run: node ops/serverless/release-requests.mjs request "$RELEASE_SOURCE"
+          REQUEST_KIND: ${{ inputs.kind }}
+        run: |
+          case "$REQUEST_KIND" in
+            application) node ops/serverless/release-requests.mjs request "$RELEASE_SOURCE" ;;
+            marketing) node ops/serverless/release-requests.mjs request-marketing "$RELEASE_SOURCE" ;;
+            *) exit 1 ;;
+          esac
