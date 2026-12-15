@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { RENDERER_LICENSE_NOTICE } from '@opensight/embedding-sdk/renderer';
 import { assert, button, enrollInBrowser, invitationFrom, launchBrowser, navigate, runJourney, signIn, startHostedStack, startSelfHostedStack } from './harness.mjs';
 
 await runJourney('j2-first-login', 'Workspace Admin', async j => {
@@ -111,29 +112,48 @@ await runJourney('j2-first-login', 'Workspace Admin', async j => {
     const section = selfPage.locator('section[aria-labelledby="renderer-settings-title"]');
     await section.getByRole('heading', { name: 'Chart renderer', exact: true }).waitFor();
     const select = section.getByRole('combobox', { name: 'Renderer', exact: true });
+    const options = () => select.evaluate(el => [...el.options].map(option => option.value));
     await select.waitFor(); assert.equal(await select.inputValue(), 'echarts');
     const save = button(section, 'Save renderer');
-    await select.selectOption('external');
-    assert.equal(await save.isDisabled(), true, 'External choice cannot be saved before the licence acknowledgement');
-    await section.getByRole('checkbox').check();
+    // #467: a workspace that has not saved an external preference is not offered
+    // the choice in the form — no renderer source can be named there yet, so the
+    // preference could never take effect. The HTTP contract below is unchanged.
+    assert.deepEqual(await options(), ['echarts']);
+    assert.equal(await section.getByRole('checkbox').count(), 0);
+    assert.equal(await save.isDisabled(), true, 'Nothing to save while ECharts is the only offered renderer');
+    const put = await selfHosted.request('/api/renderer/config', 'PUT',
+      { renderer: 'external', acknowledgedNotice: RENDERER_LICENSE_NOTICE },
+      selfHosted.tokens.admin, { 'If-Match': '"0"' });
+    assert.equal(put.status, 200); assert.equal(put.body.revision, 1);
+    assert.equal(put.body.config.renderer, 'external');
+    assert.equal(put.body.config.attestation.attestedBy, 'admin');
+    assert.ok(Number.isFinite(Date.parse(put.body.config.attestation.attestedAt)), 'Attestation carries a timestamp');
+    // A workspace with a saved external preference sees it as the current value,
+    // with its attestation, and can switch back to ECharts in the form.
+    await navigate(selfPage, 'sample'); await navigate(selfPage, 'ai-settings');
+    await section.getByRole('heading', { name: 'Chart renderer', exact: true }).waitFor();
+    await select.waitFor(); assert.equal(await select.inputValue(), 'external');
+    assert.deepEqual(await options(), ['echarts', 'external']);
+    assert.ok((await section.innerText()).includes(RENDERER_LICENSE_NOTICE));
+    const attested = section.locator('p').filter({ hasText: /^Attested by admin on / });
+    await attested.waitFor();
+    assert.match(await attested.innerText(), new RegExp(`^Attested by admin on ${put.body.config.attestation.attestedAt.replace(/[.*+?^${'{}'}()|[\]\\]/g, '\\$&')}`));
+    await select.selectOption('echarts');
     assert.equal(await save.isEnabled(), true);
     await save.click();
     await section.getByRole('status').filter({ hasText: 'Renderer preference saved.' }).waitFor();
-    const attested = section.locator('p').filter({ hasText: /^Attested by admin on / });
-    await attested.waitFor();
     const saved = await selfHosted.request('/api/renderer/config');
-    assert.equal(saved.status, 200); assert.equal(saved.body.revision, 1);
-    assert.equal(saved.body.config.renderer, 'external');
-    assert.equal(saved.body.config.attestation.attestedBy, 'admin');
-    assert.ok(Number.isFinite(Date.parse(saved.body.config.attestation.attestedAt)), 'Attestation carries a timestamp');
-    assert.match(await attested.innerText(), new RegExp(`^Attested by admin on ${saved.body.config.attestation.attestedAt.replace(/[.*+?^${'{}'}()|[\]\\]/g, '\\$&')}`));
+    assert.equal(saved.status, 200); assert.equal(saved.body.revision, 2);
+    assert.equal(saved.body.config.renderer, 'echarts');
+    assert.equal(saved.body.config.attestation, null);
+    assert.deepEqual(await options(), ['echarts'], 'Switching back to ECharts hides the external choice again (#467)');
     const history = await selfHosted.request('/api/v1/workspace/action-history');
     assert.equal(history.status, 200);
     const entries = history.body.items.filter(item => item.action === 'renderer.license.attested');
     assert.equal(entries.length, 1);
-    assert.equal(entries[0].actor, 'admin'); assert.equal(entries[0].createdAt, saved.body.config.attestation.attestedAt);
+    assert.equal(entries[0].actor, 'admin'); assert.equal(entries[0].createdAt, put.body.config.attestation.attestedAt);
     assert.equal(entries[0].detail.renderer, 'external'); assert.equal(entries[0].detail.revision, 1);
     assert.match(entries[0].detail.notice, /OEM/);
-    return 'Self-hosted admin picked the external renderer under Admin → AI provider settings → Chart renderer; saving required the licence acknowledgement, and the choice, saving member ID (admin) and acknowledgement time are recorded in the workspace action history.';
+    return 'Self-hosted admin under Admin → AI provider settings → Chart renderer: a fresh workspace is offered ECharts only (#467 — the external choice is hidden until a renderer source can be named); the unchanged API contract saved the external preference with the licence acknowledgement, the reloaded form showed it as the current value with its attestation (member admin and acknowledgement time, also in the workspace action history), and switching back to ECharts in the form saved and hid the choice again.';
   });
 });
