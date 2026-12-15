@@ -6,6 +6,8 @@ import { frontendMetadata } from './frontend-policy.mjs';
 import { ciConfig } from './ci-policy.mjs';
 import { validateManifest, digest } from './release-manifest.mjs';
 import { configurationFingerprint, approveRelease, frontendFiles } from './release-safety.mjs';
+import { checkMarketingApproval, siteArchive, validateMarketing } from './marketing-release.mjs';
+import { promoteMarketing, verifyMarketing } from './marketing-promotion.mjs';
 process.umask(0o077);
 const mode = process.argv[2], root = resolve(process.env.RUNNER_TEMP ?? '/tmp', 'opensight-release');
 mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -57,25 +59,30 @@ function putBytes(targetBucket, key, bytes, options = {}) {
   const path = join(root, randomUUID()); writeFileSync(path, bytes, { mode: 0o600 });
   return aws('s3api', 'put-object', { Bucket: targetBucket, Key: key, ...options }, ['--body', path]);
 }
+const marketing = process.env.OPENSIGHT_RELEASE_KIND === 'marketing';
+if (marketing && !c.marketingOrigin) throw Error('MARKETING_NOT_CONFIGURED');
 const selected = process.env.OPENSIGHT_RELEASE_SOURCE, selectedDigest = process.env.OPENSIGHT_RELEASE_MANIFEST;
 if (!/^[a-f0-9]{40}$/.test(selected ?? '') || !/^[a-f0-9]{64}$/.test(selectedDigest ?? '')) throw Error('RELEASE_SELECTION_INVALID');
+const tag = (marketing ? 'marketing-' : 'build-') + selected;
 const releaseDir = join(root, 'artifacts'); mkdirSync(releaseDir, { recursive: true });
-run('gh', ['release', 'download', `build-${selected}`, '--repo', c.publicRepository, '--dir', releaseDir, '--pattern', 'release.json', '--clobber']);
-const manifestBytes = readFileSync(join(releaseDir, 'release.json')), m = validateManifest(JSON.parse(manifestBytes));
+run('gh', ['release', 'download', tag, '--repo', c.publicRepository, '--dir', releaseDir, '--pattern', 'release.json', '--clobber']);
+const manifestBytes = readFileSync(join(releaseDir, 'release.json')), m = (marketing ? validateMarketing : validateManifest)(JSON.parse(manifestBytes));
 if (digest(manifestBytes) !== selectedDigest || m.source !== selected || m.repository !== c.publicRepository) throw Error('RELEASE_SELECTION_MISMATCH');
-run('gh', ['release', 'download', `build-${selected}`, '--repo', c.publicRepository, '--dir', releaseDir, '--pattern', 'provenance.jsonl', '--clobber']);
+run('gh', ['release', 'download', tag, '--repo', c.publicRepository, '--dir', releaseDir, '--pattern', 'provenance.jsonl', '--clobber']);
 run('gh', ['attestation', 'verify', join(releaseDir, 'release.json'), '--bundle', join(releaseDir, 'provenance.jsonl'), '--repo', c.publicRepository,
   '--signer-workflow', `${c.publicRepository}/.github/workflows/ci.yml`, '--signer-digest', selected,
   '--source-digest', selected, '--source-ref', 'refs/heads/master', '--deny-self-hosted-runners']);
 const currentObject = get(bucket, 'ci/releases/current.json'), current = JSON.parse(currentObject.bytes);
 const approval = JSON.parse(get(bucket, `ci/approvals/${selectedDigest}.json`).bytes);
-approveRelease(approval, m, selectedDigest, configurationDigest, current);
+if (marketing) checkMarketingApproval(approval, m, selectedDigest, configurationDigest, current);
+else approveRelease(approval, m, selectedDigest, configurationDigest, current);
 if (mode === 'preflight') { console.log('RELEASE_PREFLIGHT_VERIFIED'); process.exit(0); }
 if (mode !== 'deploy' || !identity.Arn.includes(`:assumed-role/${c.deployment}-ci-deploy/`)) throw Error('DEPLOY_IDENTITY_REQUIRED');
 for (const [name, expected] of Object.entries(m.artifacts)) {
-  run('gh', ['release', 'download', `build-${selected}`, '--repo', c.publicRepository, '--dir', releaseDir, '--pattern', name, '--clobber']);
+  run('gh', ['release', 'download', tag, '--repo', c.publicRepository, '--dir', releaseDir, '--pattern', name, '--clobber']);
   if (digest(readFileSync(join(releaseDir, name))) !== expected) throw Error('ARTIFACT_DIGEST_MISMATCH');
 }
+const content = marketing ? siteArchive(m, readFileSync(join(releaseDir, 'marketing.tar.gz'))) : undefined;
 const functions = ['request', 'work', 'recovery', 'ingress'].map(n => `${c.deployment}-${n}`);
 const snapshot = functions.map(FunctionName => {
   const f = aws('lambda', 'get-function', { FunctionName }), concurrency = aws('lambda', 'get-function-concurrency', { FunctionName }).ReservedConcurrentExecutions;
@@ -88,7 +95,7 @@ if (oldAlias.FunctionVersion !== current.requestVersion || snapshot.some(f => f.
 const mappings = c.eventMappings.map(UUID => aws('lambda', 'get-event-source-mapping', { UUID }));
 if (mappings.some(m => m.State !== 'Enabled' || !functions.slice(1, 3).some(f => m.FunctionArn.endsWith(':' + f)))) throw Error('MAPPING_DRIFT');
 const lockKey = 'ci/operations/active.json', operationId = randomUUID();
-let record = { version: 1, operationId, run: process.env.GITHUB_RUN_ID, current, target: selectedDigest, phase: 'prepared', snapshot, oldAlias, mappings: c.eventMappings, at: Date.now() };
+let record = { version: 1, ...(marketing ? { kind: 'marketing' } : {}), operationId, run: process.env.GITHUB_RUN_ID, current, target: selectedDigest, phase: 'prepared', snapshot, oldAlias, mappings: c.eventMappings, at: Date.now() };
 let etag = put(lockKey, record, { IfNoneMatch: '*' }).ETag;
 function phase(name) { record = { ...record, phase: name, at: Date.now() }; etag = put(lockKey, record, { IfMatch: etag }).ETag; console.log('RELEASE_PHASE_' + name.toUpperCase()); }
 async function until(check, milliseconds = 120000) {
@@ -127,6 +134,41 @@ function publishFrontend(files, read) {
     putBytes(c.frontendBucket, 'frontend/' + name, bytes, { ...frontendMetadata(name), ServerSideEncryption: 'AES256' });
   }
   aws('cloudfront', 'create-invalidation', { DistributionId: c.distribution, InvalidationBatch: { CallerReference: operationId + '-' + Date.now(), Paths: { Quantity: 1, Items: ['/*'] } } });
+}
+if (marketing) {
+  const origins = { origin: c.publicOrigin, marketingOrigin: c.marketingOrigin };
+  const backupKey = name => 'ci/releases/' + current.id + '/frontend/' + name;
+  await promoteMarketing({ manifest: m, selected: selectedDigest, configuration: configurationDigest, current, content }, {
+    phase,
+    assertBase() {
+      if (get(bucket, 'ci/releases/current.json').meta.ETag !== currentObject.meta.ETag ||
+          digest(get(bucket, 'ci/config/deployment.json').bytes) !== configurationDigest) throw Error('MARKETING_BASE_CHANGED');
+    },
+    approval: () => JSON.parse(get(bucket, 'ci/approvals/' + selectedDigest + '.json').bytes),
+    read: name => get(c.frontendBucket, 'frontend/' + name).bytes,
+    backup: (name, bytes) => putBytes(bucket, backupKey(name), bytes, {
+      ServerSideEncryption: 'aws:kms', SSEKMSKeyId: c.kmsKey, BucketKeyEnabled: true }),
+    restore: name => get(bucket, backupKey(name)).bytes,
+    publish: (names, hashes, read) => publishFrontend(Object.fromEntries(names.map(n => [n, hashes[n]])), read),
+    async verify(files, changes) {
+      for (let attempt = 1; ; attempt++) {
+        try { return await verifyMarketing(origins, files, changes); }
+        catch (error) {
+          if (attempt >= 6 || !['SMOKE_FRONTEND_FAILED','MARKETING_PUBLIC_MISMATCH'].includes(error.message)) throw error;
+          await sleep(5000);
+        }
+      }
+    },
+    record: next => put('ci/releases/' + selectedDigest + '/release.json', next),
+    commit: next => put('ci/releases/current.json', next, { IfMatch: currentObject.meta.ETag }),
+    finish(status) {
+      phase(status);
+      put('ci/operations/' + operationId + '.json', record);
+      aws('s3api','delete-object', { Bucket: bucket, Key: lockKey, IfMatch: etag });
+    },
+  });
+  console.log('MARKETING_DEPLOYMENT_VERIFIED');
+  process.exit(0);
 }
 let changed = false, committed = false, scheduleArmed = false;
 const scheduleName = 'release-' + operationId, scheduleGroup = c.deployment + '-ci-release';
