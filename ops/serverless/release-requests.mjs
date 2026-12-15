@@ -8,7 +8,8 @@ import { privateDirectory } from './operator.mjs';
 import { ciConfig } from './ci-policy.mjs';
 import { digest, validateManifest } from './release-manifest.mjs';
 import { sourcePattern, manifestPattern, validateRequest, observedProduction } from './release-request-policy.mjs';
-import { releaseRequest } from './release-request-flow.mjs';
+import { validateMarketing } from './marketing-release.mjs';
+import { promoteApproved, releaseRequest } from './release-request-flow.mjs';
 
 process.umask(0o077);
 const exec = promisify(execFile), [action, selection] = process.argv.slice(2);
@@ -35,14 +36,14 @@ function privateFile(path) {
   return readFileSync(path);
 }
 try {
-  if (!['request', 'list', 'approve', 'dispatch', 'reconcile', 'observe'].includes(action)) throw Error('REQUEST_COMMAND_INVALID');
-  const operator = !['request', 'list'].includes(action);
+  if (!['request', 'request-marketing', 'list', 'promote', 'approve', 'dispatch', 'reconcile', 'observe'].includes(action)) throw Error('REQUEST_COMMAND_INVALID');
+  const operator = !['request', 'request-marketing', 'list'].includes(action);
   const directory = operator ? privateDirectory(process.env.OPENSIGHT_OPERATOR_DIR) : undefined;
   const configBytes = operator ? privateFile(join(directory, 'ci-config.json')) : undefined;
   const c = operator ? ciConfig(JSON.parse(configBytes)) : undefined;
   const repository = c?.publicRepository ?? process.env.OPENSIGHT_PUBLIC_REPOSITORY;
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? '')) throw Error('PUBLIC_REPOSITORY_REQUIRED');
-  if (['approve', 'dispatch', 'reconcile'].includes(action) && !/^[1-9][0-9]*$/.test(selection ?? '')) throw Error('REQUEST_ID_REQUIRED');
+  if (['promote', 'approve', 'dispatch', 'reconcile'].includes(action) && !/^[1-9][0-9]*$/.test(selection ?? '')) throw Error('REQUEST_ID_REQUIRED');
   const endpoint = `/repos/${repository}`;
   let sequence = 0;
   async function aws(service, command, input, extra = []) {
@@ -72,11 +73,11 @@ try {
   const receiptPath = id => join(directory, `release-request-${id}.json`);
   const io = {
     repository,
-    async verify(source, expected) {
+    async verify(source, expected, marketing = false) {
       if (!sourcePattern.test(source ?? '') || expected !== undefined && !manifestPattern.test(expected)) throw Error('REQUEST_SELECTION_INVALID');
       const dir = join(root, 'release-' + source); mkdirSync(dir, { recursive: true });
-      for (const name of ['release.json', 'provenance.jsonl']) await run(gh, ['release', 'download', 'build-' + source, '--repo', repository, '--pattern', name, '--dir', dir, '--clobber']);
-      const path = join(dir, 'release.json'), bytes = readFileSync(path), manifest = validateManifest(JSON.parse(bytes)), hash = digest(bytes);
+      for (const name of ['release.json', 'provenance.jsonl']) await run(gh, ['release', 'download', (marketing ? 'marketing-' : 'build-') + source, '--repo', repository, '--pattern', name, '--dir', dir, '--clobber']);
+      const path = join(dir, 'release.json'), bytes = readFileSync(path), manifest = (marketing ? validateMarketing : validateManifest)(JSON.parse(bytes)), hash = digest(bytes);
       if (manifest.source !== source || manifest.repository !== repository || expected !== undefined && expected !== hash) throw Error('REQUEST_MANIFEST_CHANGED');
       await run(gh, ['attestation', 'verify', path, '--bundle', join(dir, 'provenance.jsonl'), '--repo', repository,
         '--signer-workflow', repository + '/.github/workflows/ci.yml', '--signer-digest', source, '--source-digest', source,
@@ -100,17 +101,17 @@ try {
     },
     approval: async manifest => (await object(`ci/approvals/${manifest}.json`)).value,
     async approve(request) {
-      await run(process.execPath, [fileURLToPath(new URL('./ci-release-operator.mjs', import.meta.url)), 'approve', request.source],
+      await run(process.execPath, [fileURLToPath(new URL('./ci-release-operator.mjs', import.meta.url)), request.marketing ? 'approve-marketing' : 'approve', request.source],
         { env: { ...process.env, OPENSIGHT_RELEASE_MANIFEST: request.manifest, AWS_MAX_ATTEMPTS: '2' } });
     },
-    async checkDispatcher() {
+    async checkDispatcher(request) {
       const f = await api('GET', `/repos/${c.privateRepository}/contents/.github/workflows/deploy.yml?ref=master`);
       const text = Buffer.from(f.content, 'base64').toString('utf8');
-      if (!text.includes('run-name: release-request ${{ inputs.request }}') || !text.includes('      request:')
+      if ((request.marketing && !text.includes('marketing')) || !text.includes('run-name: release-request ${{ inputs.request }}') || !text.includes('      request:')
         || !text.includes(`/.github/workflows/controller.yml@${c.workflowCommit}`)) throw Error('REQUEST_DISPATCHER_NOT_ACTIVE');
     },
     dispatch: (request, token) => api('POST', `/repos/${c.privateRepository}/actions/workflows/deploy.yml/dispatches`, {
-      ref: 'master', inputs: { mode: 'deploy', role: 'read', source: request.source, manifest: request.manifest, request: token },
+      ref: 'master', inputs: { mode: request.marketing ? 'marketing' : 'deploy', role: 'read', source: request.source, manifest: request.manifest, request: token },
     }),
     async runs(receipt) {
       const result = [], date = encodeURIComponent('>=' + new Date(receipt.attemptedAt - 60000).toISOString());
@@ -170,9 +171,10 @@ try {
       }
     }
     console.log(JSON.stringify({ requests: records, production, informationalOnly: true }, null, 2));
-  } else console.log(JSON.stringify(await releaseRequest(action, selection, io), null, 2));
+  } else console.log(JSON.stringify(await (action === 'promote' ? promoteApproved(selection, io) : releaseRequest(action, selection, io)), null, 2));
 } catch (e) {
-  const allowed = new Set(['REQUEST_COMMAND_INVALID', 'PUBLIC_REPOSITORY_REQUIRED', 'REQUEST_ID_REQUIRED', 'REQUEST_SELECTION_INVALID',
+  const allowed = new Set(['MARKETING_PREDECESSOR_REQUIRED', 'MARKETING_UNCHANGED', 'PRIVATE_RELEASE_FAILED',
+    'RELEASE_RECONCILIATION_PENDING', 'MARKETING_MANIFEST_INVALID', 'REQUEST_COMMAND_INVALID', 'PUBLIC_REPOSITORY_REQUIRED', 'REQUEST_ID_REQUIRED', 'REQUEST_SELECTION_INVALID',
     'REQUEST_INVALID', 'REQUEST_MANIFEST_CHANGED', 'REQUEST_RECEIPT_MISMATCH', 'REQUEST_APPROVAL_REQUIRED', 'DISPATCH_RECEIPT_REQUIRED',
     'DISPATCH_ALREADY_ATTEMPTED', 'DUPLICATE_REQUEST_RUNS', 'REQUEST_RUN_INVALID', 'REQUEST_NOT_CURRENT', 'REQUEST_RUN_SCAN_LIMIT',
     'REQUEST_DISPATCHER_NOT_ACTIVE', 'COMPATIBILITY_REVIEW_REQUIRED', 'RELEASE_APPROVAL_REQUIRED', 'AUTHORITY_CHANGED',

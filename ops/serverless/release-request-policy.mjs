@@ -6,18 +6,18 @@ export function requestSelection(source, manifest) {
   if (!sourcePattern.test(source ?? '') || !manifestPattern.test(manifest ?? '')) throw Error('REQUEST_SELECTION_INVALID');
   return { source, manifest };
 }
-export function requestBody(source, manifest) {
+export function requestBody(source, manifest, marketing = false) {
   return { ref: source, task: 'opensight:request', environment: 'production', auto_merge: false,
     required_contexts: [], production_environment: true, transient_environment: false,
     description: 'Requested; independent operator approval required',
-    payload: { version: 1, kind: 'opensight-release-request', ...requestSelection(source, manifest) } };
+    payload: { version: 1, kind: marketing ? 'opensight-marketing-request' : 'opensight-release-request', ...requestSelection(source, manifest) } };
 }
 export function validateRequest(d, repository) {
   let p; try { p = typeof d?.payload === 'string' ? JSON.parse(d.payload) : d?.payload; } catch { throw Error('REQUEST_INVALID'); }
   if (!Number.isSafeInteger(d?.id) || d.id < 1 || d.task !== 'opensight:request' || d.environment !== 'production'
-    || d.repository_url !== `https://api.github.com/repos/${repository}` || p?.version !== 1 || p.kind !== 'opensight-release-request'
+    || d.repository_url !== `https://api.github.com/repos/${repository}` || p?.version !== 1 || !['opensight-release-request','opensight-marketing-request'].includes(p.kind)
     || Object.keys(p).sort().join() !== 'kind,manifest,source,version' || d.sha !== p.source || d.ref !== p.source) throw Error('REQUEST_INVALID');
-  return { id: d.id, ...requestSelection(p.source, p.manifest) };
+  return { id: d.id, ...(p.kind === 'opensight-marketing-request' ? { marketing: true } : {}), ...requestSelection(p.source, p.manifest) };
 }
 export function requestRunName(token) {
   if (!/^request-[1-9][0-9]*-[a-f0-9-]{36}$/.test(token ?? '')) throw Error('REQUEST_TOKEN_INVALID');
