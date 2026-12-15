@@ -4,14 +4,18 @@
 > technical decisions. It changes as we learn. Every significant decision is recorded here
 > with its options and reasoning, so nobody has to hold the whole design in memory.
 >
-> - **Status:** Draft — Phase 0 (research)
-> - **Last updated:** 2026-10-10
+> - **Status:** Living contract — Phases 0–4 shipped; Phase 5 (hosted correctness
+>   and serverless readiness) in progress. The phase sections below are the
+>   historical plan as written; current decisions live in `docs/idd/` and
+>   `docs/itd/`, and the hosted contract in `docs/hosted-architecture.md`.
+> - **Last updated:** 2026-12-14
 > - **Name:** OpenSight *(decided 2026-09-26 — see OQ-1)*
 
 ## Changelog
 
 | Date       | Change |
 |------------|--------|
+| 2026-12-14 | Issue #474: decision-register cleanup — header no longer heads this document "Draft — Phase 0"; ITD D-21 marked decided (approved 2026-12-08, #444); decision IDs are cited scoped by kind (IDD D-95 vs ITD D-95) per `docs/decisions/README.md`. |
 | 2026-10-11 | Freeze SR4b1 initial pilot activation: promote protected resources, privately create isolated testers and open initial admission only after schema/receipt checks; actual application acceptance gates DNS. |
 | 2026-10-11 | SR4a live edge correction discards nonauthoritative CloudFront viewer-address metadata and uses native UTF-8 byte counting; event viewer IP and private origin authorization remain mandatory. |
 | 2026-10-10 | SR4a SMTP validation specifies a tagged sender/recipient-restricted IAM login, private key derivation outside Terraform, SES sandbox identity verification and a twenty-attempt mail cap. Request, migration and probe remain the three isolated functions; no public ingress is added. |
