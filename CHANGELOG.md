@@ -17,6 +17,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Changed
 
+- The getopensight.org homepage now plays a 28-second Ask O tour. Follow a sales question, check the regional totals, then edit a dashboard draft and find the strongest month. The player has chapter controls, a transcript and a still poster for visitors who prefer reduced motion or data saving (#93, #452).
 - The chart renderer settings form no longer offers the external renderer choice to a workspace that has not saved it: no renderer source can be named in the settings surface yet, so the preference could never take effect. A workspace with a saved external preference still sees it as its current value, with its attestation, and can switch back to ECharts (#467).
 - Published claims now match the product: the homepage governed-metrics card says every view built on a metric shares its definition (and that a measure whose join could fan out is refused with a named error) instead of claiming metrics apply to every dashboard and change everywhere, and the published-dashboard heading no longer claims "Live data" unconditionally. The site's "60 tools" MCP claim was verified true after #462 made the hosted route serve the full generated set (#466).
 - The getopensight.org homepage feature section now leads with Ask O, followed by a governed metrics block; the Blaze engine card moves below visual data prep and embedding, and a new "Built for agents, too" block between "Speaks QuickSight" and the Apache-2.0 band covers the MCP server, API, SDK and CLI (#452).
