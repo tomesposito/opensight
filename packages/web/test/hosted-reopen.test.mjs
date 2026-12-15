@@ -10,7 +10,7 @@ import { createApiClient, ApiError } from '../build/test/api-client.js';
 import { parseRoute, routeHash } from '../build/test/app-navigation.js';
 import { createDraftStore, draftStorageKey } from '../build/test/local-drafts.js';
 import { activeSheet, authorReducer, dataFields, emptyDraft, unresolvedFieldDiagnostics } from '../build/test/authoring.js';
-import { importBundle } from '../build/test/bundle-authoring.js';
+import { importBundle, importedFilterProblem, upgradeLegacyReport, withInheritedParameterFilters } from '../build/test/bundle-authoring.js';
 import { hostedAnalysisInput } from '../build/test/hosted-publish.js';
 import { editOInterpretation, oPlanItems, prepareOPlan } from '../build/test/o-dashboard.js';
 
@@ -126,6 +126,39 @@ test('bundle upload (#482): a native ARN alone cannot bind visuals or calculatio
   const uploaded = importBundle({ members: [{ path: 'analysis/saved.json', resource }] });
   assert.deepEqual(uploaded.calculatedFields, []);
   assert.deepEqual(uploaded.sheets[1].visuals.map(v => v.imported.local), [false, false, false, false]);
+});
+
+test('hosted reopen (#482): import and legacy report rebuild use the prepared schema, even for sample column names', () => {
+  const { record } = savedOverview();
+  const field = { name: 'profit', expression: 'sum({revenue}) * 0.1' };
+  record.definition.calculatedFields.push({ dataSetIdentifier: 'sales_data', ...field });
+  const reopened = embeddedAnalysisDraft(record);
+  assert.deepEqual(reopened.calculatedFields[1], { ...field, role: 'measure' });
+  const legacy = structuredClone(reopened);
+  legacy.bundle.report = legacy.bundle.report.map(({ path, name, messages }) => ({ path, name, messages }));
+  assert.deepEqual(upgradeLegacyReport(legacy).bundle.report, reopened.bundle.report);
+});
+
+test('hosted reopen (#482): the verified declaration binds controls and all-sheet parameter filters', () => {
+  const { record } = savedOverview();
+  const column = { dataSetIdentifier: 'sales_data', columnName: 'region' };
+  record.definition.parameterDeclarations = [{ stringParameterDeclaration: {
+    name: 'Region', parameterValueType: 'SINGLE_VALUED', defaultValues: { staticValues: ['East'] },
+  } }];
+  record.definition.sheets[0].parameterControls = [{ dropdown: {
+    parameterControlId: 'regions', sourceParameterName: 'Region', selectableValues: { linkToDataSetColumn: column },
+  } }];
+  record.definition.filterGroups = [{ filterGroupId: 'regions', status: 'ENABLED', crossDataset: 'SINGLE_DATASET', scopeConfiguration: { allSheets: {} },
+    filters: [{ categoryFilter: { filterId: 'region', column, configuration: {
+      customFilterConfiguration: { parameterName: 'Region', matchOperator: 'EQUALS', nullOption: 'NON_NULLS_ONLY' },
+    } } }],
+  }];
+  const reopened = embeddedAnalysisDraft(record);
+  assert.equal(reopened.sheets[0].controls[0].source.local, true);
+  const updated = authorReducer(reopened, { type: 'add', kind: 'kpi' });
+  const sheet = activeSheet(updated), visual = sheet.visuals[0];
+  assert.equal(importedFilterProblem(updated, sheet, visual), undefined);
+  assert.equal(withInheritedParameterFilters(updated, sheet, visual).filters[0].parameterName, 'Region');
 });
 
 test('hosted My analyses (#471): New analysis action survives an empty local draft store', async t => {

@@ -54,11 +54,16 @@ function grid(sheet: BundleSheet, visuals: (AuthorVisual | SheetObject)[]): Plac
       ? { i: v.id, x, y, w, h } : { i: v.id, x: 0, y: index * 8, w: 6, h: 8 };
   });
 }
-function localBinding(arn: string | undefined, bundle: QsBundle, identifier: string): boolean {
+type HostedBinding = { identifier: string; datasetId: string };
+function localBinding(arn: string | undefined, bundle: QsBundle, identifier: string, hostedBinding?: HostedBinding): boolean {
+  if (hostedBinding) return identifier === hostedBinding.identifier && arn === `opensight:dataset:${hostedBinding.datasetId}`;
   if (bundle.members.some(m => m.resource.resourceType === 'dataset' && m.resource.opensightPrep && arn?.endsWith(`/${m.resource.dataSetId}`))) return false;
   // The reserved identifier selects the configured local dataset explicitly.
   // Otherwise an imported dependency cannot inherit the example ARN's binding.
   return arn === LOCAL_SALES_ARN && (identifier === LOCAL_IDENTIFIER || !bundle.members.some(m => m.resource.resourceType === 'dataset' && m.resource.dataSetId === 'renderable-sales'));
+}
+function localIdentifiers(definition: BundleDefinition, bundle: QsBundle, hostedBinding?: HostedBinding): string[] {
+  return definition.dataSetIdentifierDeclarations.filter(ds => localBinding(ds.dataSetArn, bundle, ds.identifier, hostedBinding)).map(ds => ds.identifier);
 }
 /** A serialized reference line entry is valid only when it carries exactly { value, label, color } in bounds. */
 function serializedReferenceLine(entry: unknown): { value: number; label: string; color: string } | undefined {
@@ -148,7 +153,7 @@ function importTooltipDetail(tooltip: Obj, wellFields: ReadonlyMap<string, strin
   }
   return detail;
 }
-function importVisual(raw: BundleVisual, id: string, definition: BundleDefinition, bundle: QsBundle): AuthorVisual {
+function importVisual(raw: BundleVisual, id: string, definition: BundleDefinition, isLocal: (identifier: string) => boolean): AuthorVisual {
   const [variant, value] = Object.entries(raw)[0]!;
   const body = obj(value);
   let projectedBody = body, validInsight = false;
@@ -450,7 +455,7 @@ function importVisual(raw: BundleVisual, id: string, definition: BundleDefinitio
   if (forecastProblem && issues.length === issuesBeforeNormalize) issues.push(`Forecast configuration: ${forecastProblem}`);
   if (dataSets.length > 1) issues.push('Multiple datasets in one visual are unsupported');
   visual.imported = { visualId: string(body.visualId), variant, dataSets, issues, unmappedFields: [],
-    local: dataSets.length === 1 && localBinding(dataSets[0]!.arn, bundle, dataSets[0]!.identifier),
+    local: dataSets.length === 1 && isLocal(dataSets[0]!.identifier),
     baseline: copy(visual), filterGroups: [],
   };
   return visual;
@@ -473,12 +478,12 @@ function scopeResolved(group: Obj, definition: BundleDefinition): boolean {
   });
 }
 /** Only a single, enabled EQUALS list on one visual can be edited without changing scope semantics. */
-function editableFilter(group: Obj, sheet: AuthorSheet, visual: AuthorVisual, calculations: readonly CalculatedField[]): CategoryFilter | undefined {
+function editableFilter(group: Obj, sheet: AuthorSheet, visual: AuthorVisual, draft: AuthorDraft): CategoryFilter | undefined {
   const scopes = list(obj(obj(group.scopeConfiguration).selectedSheets).sheetVisualScopingConfigurations);
   const scope = obj(scopes[0]), filters = list(group.filters), filter = obj(obj(filters[0]).categoryFilter);
   const config = obj(obj(filter.configuration).filterListConfiguration), column = obj(filter.column);
   if (group.status !== 'ENABLED' || group.crossDataset !== 'SINGLE_DATASET' || filters.length !== 1 || scopes.length !== 1 || scope.scope !== 'SELECTED_VISUALS' || scope.sheetId !== sheet.imported?.sheetId || !equal(scope.visualIds, [visual.imported?.visualId]) || config.matchOperator !== 'EQUALS' || config.nullOption !== 'NON_NULLS_ONLY' || !Array.isArray(config.categoryValues) || !config.categoryValues.every(v => typeof v === 'string' && !v.includes('\0')) || typeof column.columnName !== 'string' || !visual.imported?.dataSets.some(d => d.identifier === column.dataSetIdentifier)) return;
-  if (!dataFields(calculations).some(f => f.name === column.columnName && f.type === 'STRING')) return;
+  if (!dataFields(draft.calculatedFields, draft.dataset).some(f => f.name === column.columnName && f.type === 'STRING')) return;
   return { columnName: column.columnName, values: [...new Set(config.categoryValues as string[])] };
 }
 
@@ -496,7 +501,8 @@ function parameterGroup(group: Obj, parameters: readonly AuthorParameter[], iden
   return importParameterFilter(raw, parameters);
 }
 
-export function importBundle(bundle: QsBundle): AuthorDraft {
+/** Only a server-verified reopen supplies a binding. A bundle cannot grant itself one. */
+export function importBundle(bundle: QsBundle, hostedBinding?: HostedBinding, dataset?: AuthorDataset): AuthorDraft {
   const summary = summarizeQsBundle(bundle);
   const original = copy(bundle), draft = emptyDraft(), sheets: AuthorSheet[] = [], report: ImportResult[] = [];
   let visualIndex = 0, objectIndex = 0;
@@ -515,6 +521,11 @@ export function importBundle(bundle: QsBundle): AuthorDraft {
     if (r.definition.opensightDescription !== undefined) messages.push(analysisDescriptionValid(r.definition.opensightDescription) ? 'Analysis description: editable in Analysis Settings.' : 'Analysis description: unsupported definition retained, read-only.');
     if (r.definition.opensightTheme !== undefined) messages.push(themeValid(r.definition.opensightTheme) ? 'Analysis theme: palette, font and background supported.' : 'Analysis theme: unsupported definition retained, read-only.');
     const d = r.definition, calculationProblems = new Map<string, string>(), addedCalculations = new Set<CalculatedField>();
+    const localIds = localIdentifiers(d, original, hostedBinding);
+    const isLocal = (identifier: string) => localIds.includes(identifier);
+    // Validate native fields against the prepared schema, including names
+    // that would collide with columns in the built-in sample.
+    if (hostedBinding && dataset && isLocal(hostedBinding.identifier)) draft.dataset = dataset;
     for (const key of Object.keys(r)) if (!['resourceType', 'analysisId', 'dashboardId', 'name', 'definition'].includes(key)) messages.push(`${key}: retained, read-only.`);
     for (const key of Object.keys(d)) if (!['dataSetIdentifierDeclarations', 'sheets', 'calculatedFields', 'parameterDeclarations', 'filterGroups', 'opensightTheme'].includes(key)) messages.push(`definition.${key}: retained, read-only.`);
     for (const declaration of d.dataSetIdentifierDeclarations) for (const key of Object.keys(declaration)) if (!['identifier', 'dataSetArn'].includes(key)) messages.push(`Dataset declaration ${declaration.identifier}.${key}: retained, read-only.`);
@@ -532,15 +543,15 @@ export function importBundle(bundle: QsBundle): AuthorDraft {
       const unsupported = unsupportedFunctions(field.expression);
       if (unsupported.length) { const problem = `unsupported functions: ${unsupported.join(', ')}; expression retained verbatim`; calculationProblems.set(field.name, problem); messages.push(`Calculated field ${field.name} (${string(c.dataSetIdentifier)}): ${problem}.`); }
       // Local authored calculations retain the v1 editor/query behavior. Foreign ones are display-only.
-      const local = d.dataSetIdentifierDeclarations.some(ds => ds.identifier === c.dataSetIdentifier && localBinding(ds.dataSetArn, original, ds.identifier));
+      const local = typeof c.dataSetIdentifier === 'string' && isLocal(c.dataSetIdentifier);
       const dimensionUse = (d.sheets ?? []).some(s => (s.visuals ?? []).some(v => {
-        const imported = importVisual(v, 'visual-1', d, original);
+        const imported = importVisual(v, 'visual-1', d, isLocal);
         return imported.dimension === field.name || imported.rows.includes(field.name) || imported.columns.includes(field.name);
       }));
       const categoryFilterUse = (d.filterGroups ?? []).some(g => list(obj(g).filters).some(f => obj(obj(obj(f).categoryFilter).column).columnName === field.name));
       if (dimensionUse || categoryFilterUse) field.role = 'dimension';
       if (local) {
-        const problem = calculationError(field, dataFields(draft.calculatedFields));
+        const problem = calculationError(field, dataFields(draft.calculatedFields, draft.dataset));
         if (!problem) { draft.calculatedFields.push(field); addedCalculations.add(field); }
         else if (!draft.calculatedFields.some(existing => equal(existing, field))) {
           calculationProblems.set(field.name, problem);
@@ -564,7 +575,7 @@ export function importBundle(bundle: QsBundle): AuthorDraft {
     draft.calculatedFields = draft.calculatedFields.filter(field => !addedCalculations.has(field) || !calculationProblems.has(field.name));
     const memberSheetIds = new Map((d.sheets ?? []).map((s, index) => [s.sheetId, `sheet-${sheets.length + index + 1}`]));
     for (const s of d.sheets ?? []) {
-      const id = `sheet-${sheets.length + 1}`, visuals = (s.visuals ?? []).map(v => importVisual(v, `visual-${++visualIndex}`, d, original));
+      const id = `sheet-${sheets.length + 1}`, visuals = (s.visuals ?? []).map(v => importVisual(v, `visual-${++visualIndex}`, d, isLocal));
       const localId = (rawId: string): string => visuals.find(v => v.imported?.visualId === rawId)?.id ?? `unresolved:${rawId}`;
       for (const visual of visuals) if (visual.filterActions) visual.filterActions = visual.filterActions.map(a => ({ ...a, targets: a.targets === 'all' ? 'all' : a.targets.map(localId), mappings: Object.fromEntries(Object.entries(a.mappings).map(([id, field]) => [localId(id), field])) }));
       for (const visual of visuals) if (visual.navigationActions) visual.navigationActions = visual.navigationActions.map(a => ({ ...a, targetSheetId: memberSheetIds.get(a.targetSheetId) ?? `unresolved:${a.targetSheetId}` }));
@@ -574,7 +585,7 @@ export function importBundle(bundle: QsBundle): AuthorDraft {
         ...(layoutSettingsValid(s.opensightLayoutSettings) ? { layoutSettings: { ...s.opensightLayoutSettings } } : {}),
         imported: { ...(objects.length ? { objects: copy(objects) } : {}), memberPath: member.path, sheetId: s.sheetId, name: s.name?.trim() || 'Untitled sheet', layout: copy(layout) } };
       const parameters = draft.parameters.filter(p => p.memberPath === member.path);
-      sheet.controls = importControls(s.parameterControls, parameters, identifier => localBinding(d.dataSetIdentifierDeclarations.find(ds => ds.identifier === identifier)?.dataSetArn, original, identifier), messages, s.sheetId);
+      sheet.controls = importControls(s.parameterControls, parameters, isLocal, messages, s.sheetId);
       sheet.imported!.controls = copy(sheet.controls);
       sheets.push(sheet);
       messages.push(`Sheet ${s.name ?? s.sheetId}: ${visuals.length} visual(s) imported.`);
@@ -583,7 +594,8 @@ export function importBundle(bundle: QsBundle): AuthorDraft {
       for (const v of visuals) {
         const meta = v.imported!;
         for (const name of [v.dimension, ...v.rows, ...v.columns, ...v.measures]) if (name && calculationProblems.has(name)) meta.issues.push(`Calculated field ${name}: ${calculationProblems.get(name)}`);
-        messages.push(`Visual ${meta.visualId} (${meta.variant}): ${meta.local ? 'local sales binding' : `unresolved dataset ${meta.dataSets.map(d => d.arn ?? d.identifier).join(', ') || '(none)'}`}.`);
+        const bindingLabel = hostedBinding ? 'hosted dataset binding' : 'local sales binding';
+        messages.push(`Visual ${meta.visualId} (${meta.variant}): ${meta.local ? bindingLabel : `unresolved dataset ${meta.dataSets.map(d => d.arn ?? d.identifier).join(', ') || '(none)'}`}.`);
         if (v.forecast) messages.push(`Visual ${meta.visualId}: forecast configuration mapped (statistical forecast, ${v.forecast.periodsForward} period(s) forward, ${v.forecast.predictionInterval}% prediction interval).`);
         for (const value of d.filterGroups ?? []) {
           const group = obj(value);
@@ -592,8 +604,8 @@ export function importBundle(bundle: QsBundle): AuthorDraft {
             continue;
           }
           if (!scopeMatches(group, s.sheetId, meta.visualId)) continue;
-          const dynamic = parameterGroup(group, parameters, [...meta.dataSets.map(ds => ds.identifier), ...(meta.local ? d.dataSetIdentifierDeclarations.filter(ds => localBinding(ds.dataSetArn, original, ds.identifier)).map(ds => ds.identifier) : [])]);
-          const filter = dynamic ?? editableFilter(group, sheet, v, draft.calculatedFields);
+          const dynamic = parameterGroup(group, parameters, [...meta.dataSets.map(ds => ds.identifier), ...(meta.local ? localIds : [])]);
+          const filter = dynamic ?? editableFilter(group, sheet, v, draft);
           if (filter && !v.filters.some(f => f.columnName === filter.columnName)) {
             v.filters.push(filter); meta.filterGroups.push({ id: string(group.filterGroupId), columnName: filter.columnName });
             const projected = obj(generatedFilters(sheet, { ...v, filters: [filter] }, meta.dataSets[0]?.identifier ?? '', new Set(), parameters)[0]);
@@ -631,7 +643,7 @@ export function importBundle(bundle: QsBundle): AuthorDraft {
 export function upgradeLegacyReport(draft: AuthorDraft): AuthorDraft {
   const bundle = draft.bundle;
   if (!bundle || !bundle.report.some(r => r.findings === undefined || r.asset === undefined || r.resourceType === undefined || r.coverage === undefined)) return draft;
-  const fresh = importBundle(bundle.original);
+  const fresh = importBundle(bundle.original, bundle.hostedBinding, draft.dataset);
   const report = fresh.bundle!.report.map((result, i) => ({ ...result, messages: [...(bundle.report[i]?.messages ?? result.messages)] }));
   return { ...draft, bundle: { ...bundle, report } };
 }
@@ -967,7 +979,7 @@ export const downloadBundleBytes = (draft: AuthorDraft): Promise<Uint8Array> => 
 export function withInheritedParameterFilters(draft: AuthorDraft, sheet: AuthorSheet, visual: AuthorVisual): AuthorVisual {
   const resource = draft.bundle?.original.members.find(m => m.path === (sheet.imported?.memberPath ?? draft.bundle?.primaryPath))?.resource;
   if (!resource || (resource.resourceType !== 'analysis' && resource.resourceType !== 'dashboard')) return visual;
-  const identifiers = resource.definition.dataSetIdentifierDeclarations.filter(d => localBinding(d.dataSetArn, draft.bundle!.original, d.identifier)).map(d => d.identifier);
+  const identifiers = localIdentifiers(resource.definition, draft.bundle!.original, draft.bundle!.hostedBinding);
   const inherited = (resource.definition.filterGroups ?? []).flatMap(raw => {
     const group = obj(raw);
     if (visual.imported?.filterGroups.some(g => g.id === group.filterGroupId) || !scopeMatches(group, sheet.imported?.sheetId ?? sheet.id, visual.imported?.visualId ?? visual.id)) return [];
@@ -981,9 +993,10 @@ export function withInheritedParameterFilters(draft: AuthorDraft, sheet: AuthorS
 export function importedFilterProblem(draft: AuthorDraft, sheet: AuthorSheet, visual: AuthorVisual): string | undefined {
   const resource = draft.bundle?.original.members.find(m => m.path === (sheet.imported?.memberPath ?? draft.bundle?.primaryPath))?.resource;
   if (!resource || (resource.resourceType !== 'analysis' && resource.resourceType !== 'dashboard')) return;
+  const identifiers = localIdentifiers(resource.definition, draft.bundle!.original, draft.bundle!.hostedBinding);
   const blocked = (resource.definition.filterGroups ?? []).filter(value => {
     const group = obj(value);
-    return group.status !== 'DISABLED' && (!scopeResolved(group, resource.definition) || scopeMatches(group, sheet.imported?.sheetId ?? sheet.id, visual.imported?.visualId ?? visual.id) && !visual.imported?.filterGroups.some(g => g.id === group.filterGroupId) && !parameterGroup(group, sheetParameters(draft, sheet), resource.definition.dataSetIdentifierDeclarations.filter(d => localBinding(d.dataSetArn, draft.bundle!.original, d.identifier)).map(d => d.identifier)));
+    return group.status !== 'DISABLED' && (!scopeResolved(group, resource.definition) || scopeMatches(group, sheet.imported?.sheetId ?? sheet.id, visual.imported?.visualId ?? visual.id) && !visual.imported?.filterGroups.some(g => g.id === group.filterGroupId) && !parameterGroup(group, sheetParameters(draft, sheet), identifiers));
   });
   if (blocked.length) return `Unsupported filter groups: ${blocked.map(g => string(obj(g).filterGroupId)).join(', ')} (display only)`;
 }

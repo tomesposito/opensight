@@ -12,25 +12,28 @@ export interface EmbeddedAnalysisRecord {
   datasetBindings: Record<string, { kind: 'dataset' | 'prepared-dataset'; id: string }>;
   schemas: Record<string, { columns: AuthorDataset['columns'] }>;
 }
+function preparedBinding(record: EmbeddedAnalysisRecord) {
+  const bindings = Object.entries(record.datasetBindings);
+  if (bindings.length !== 1 || bindings[0]![1].kind !== 'prepared-dataset') return;
+  const [identifier, binding] = bindings[0]!;
+  const columns = record.schemas[identifier]?.columns;
+  const declarations = record.definition.dataSetIdentifierDeclarations;
+  if (!columns || declarations.length !== 1 || declarations[0]!.identifier !== identifier) throw new Error('UNRESOLVED_BINDING');
+  // Migrated analyses retain their source ARN. A native ARN must agree with
+  // the server-resolved dataset before import decides which fields are local.
+  const { dataSetArn } = declarations[0]!;
+  if (dataSetArn.startsWith('opensight:dataset:') && dataSetArn !== `opensight:dataset:${binding.id}`) throw new Error('UNRESOLVED_BINDING');
+  return { hostedBinding: { identifier, dataSetArn, datasetId: binding.id }, dataset: { id: binding.id, name: binding.id, columns } };
+}
 export function embeddedAnalysisDraft(record: EmbeddedAnalysisRecord) {
   const resource = { resourceType: 'analysis' as const, analysisId: record.id, name: record.name, definition: record.definition };
-  const draft = importBundle({ members: [{ path: `analysis/${record.id}.json`, resource }] });
-  const bindings = Object.entries(record.datasetBindings);
-  if (bindings.length === 1 && bindings[0]![1].kind === 'prepared-dataset') {
-    const [identifier, binding] = bindings[0]!;
-    const columns = record.schemas[identifier]?.columns;
-    if (!columns) throw new Error('UNRESOLVED_BINDING');
-    // The binding is the authority, not the ARN text: the definition must carry
-    // exactly one declaration, under the server-resolved identifier. A migrated
-    // analysis keeps its source ARN in that declaration (round-trip export);
-    // record the verified triple so draft validation can tie the two together.
-    const declarations = record.definition.dataSetIdentifierDeclarations;
-    if (declarations.length !== 1 || declarations[0]!.identifier !== identifier) throw new Error('UNRESOLVED_BINDING');
-    // A native declaration already names its dataset in the ARN: the server
-    // binding must agree with it, never override it.
-    if (declarations[0]!.dataSetArn.startsWith('opensight:dataset:') && declarations[0]!.dataSetArn !== `opensight:dataset:${binding.id}`) throw new Error('UNRESOLVED_BINDING');
-    draft.dataset = { id: binding.id, name: binding.id, columns };
-    if (draft.bundle) draft.bundle.hostedBinding = { identifier, dataSetArn: declarations[0]!.dataSetArn, datasetId: binding.id };
+  const prepared = preparedBinding(record);
+  const draft = importBundle({ members: [{ path: `analysis/${record.id}.json`, resource }] }, prepared?.hostedBinding, prepared?.dataset);
+  if (prepared && draft.bundle) draft.bundle.hostedBinding = prepared.hostedBinding;
+  // Only migrated definitions still need their source ARN linked after import.
+  if (prepared && !draft.dataset) {
+    const { identifier, datasetId } = prepared.hostedBinding;
+    draft.dataset = prepared.dataset;
     for (const sheet of draft.sheets) for (const visual of sheet.visuals) {
       if (visual.imported?.dataSets.length === 1 && visual.imported.dataSets[0]!.identifier === identifier) {
         visual.imported.local = true;
@@ -38,7 +41,7 @@ export function embeddedAnalysisDraft(record: EmbeddedAnalysisRecord) {
         // Point the import metadata at the resolved dataset so export keeps
         // the original field wells (aggregation, field IDs) until edited.
         // The source ARN survives in the bundle's original declaration.
-        visual.imported.dataSets[0]!.arn = `opensight:dataset:${binding.id}`;
+        visual.imported.dataSets[0]!.arn = `opensight:dataset:${datasetId}`;
       }
     }
   }
