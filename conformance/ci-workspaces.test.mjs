@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { apiGroups, checkPlan } from '../ops/serverless/ci-workspaces.mjs';
 
 test('CI accounts for every workspace and runs every API file exactly once', () => {
@@ -14,4 +14,15 @@ test('CI accounts for every workspace and runs every API file exactly once', () 
   assert.deepEqual(apiGroups(files.reverse()), groups);
   assert.throws(() => apiGroups(files.slice(0, 3)), /COVERAGE/);
   assert.throws(() => apiGroups([...files, files[0]]), /COVERAGE/);
+});
+
+test('CI stops if splitting workspace commands would omit new build or test steps', () => {
+  for (const [path, key] of [['packages/api/', 'build'], ['packages/web/', 'prepare:fixtures'],
+    ['packages/web/', 'build:demo'], ['packages/query-engine/', 'postbuild'], ['packages/cli/', 'pretest'], ['', 'posttest']]) {
+    assert.throws(() => checkPlan(dir => {
+      const scripts = JSON.parse(readFileSync(dir + 'package.json')).scripts;
+      if (dir === path) scripts[key] = 'node new-check.mjs';
+      return scripts;
+    }), /RECIPE_CHANGED/, path + key);
+  }
 });

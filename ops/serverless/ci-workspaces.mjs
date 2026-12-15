@@ -9,22 +9,46 @@ const packages = ['embedding-sdk', 'bundle-parser', 'query-engine', 'o-interpret
   'mcp-server', 'api', 'headless-sdk', 'cli', 'migration-extractor', 'parity', 'headless-sdk-python'];
 const types = new Set(['api', 'bundle-parser', 'embedding-sdk', 'parity', 'query-engine', 'web']);
 const testFiles = dir => readdirSync(dir).filter(name => name.endsWith('.test.mjs')).sort().map(name => dir + '/' + name);
-const script = name => JSON.parse(readFileSync('packages/' + name + '/package.json')).scripts.test;
+const readScripts = path => JSON.parse(readFileSync(path + 'package.json')).scripts;
 const testFlag = name => name === 'web' ? '--test-concurrency=1' : '--test-isolation=none';
 
-export function checkPlan() {
+// These workspace commands have their dependency builds lifted into prepare().
+// Stop when a new build step or npm lifecycle hook would be lost in the split.
+const shared = ['embedding-sdk', 'bundle-parser', 'query-engine', 'o-interpreter'];
+const buildDep = name => 'npm run build --workspace @opensight/' + name;
+const builds = {
+  api: [...shared.map(buildDep), 'npm run build:compiler --workspace @opensight/web', buildDep('mcp-server'),
+    'tsc', 'npm run build:embed --workspace @opensight/web'],
+  cli: [buildDep('bundle-parser'), buildDep('headless-sdk'), 'npm run generate', 'tsc', 'node scripts/build.mjs'],
+  'migration-extractor': [buildDep('bundle-parser'), 'tsc', 'node scripts/build.mjs'],
+  'query-engine': [buildDep('bundle-parser'), 'tsc'],
+  web: ['npm run prepare:fixtures', 'tsc --noEmit', 'vite build', 'npm run build:embed'],
+};
+function checkCommand(name, scripts, key, steps) {
+  if (scripts[key]?.replaceAll('--workspace=', '--workspace ') !== steps.join(' && ') ||
+      scripts['pre' + key] || scripts['post' + key]) throw Error('CI_BUILD_RECIPE_CHANGED_' + name + '_' + key);
+}
+export function checkPlan(load = readScripts) {
   const dirs = readdirSync('packages').filter(name => statSync('packages/' + name).isDirectory()).sort();
   if (dirs.join() !== [...packages].sort().join()) throw Error('CI_WORKSPACE_PLAN_STALE');
   for (const name of packages) {
     if (name === 'headless-sdk-python') continue; // run the workspace command verbatim
+    const scripts = load('packages/' + name + '/');
+    if (Object.hasOwn(builds, name)) checkCommand(name, scripts, 'build', builds[name]);
+    if (name === 'web') {
+      checkCommand(name, scripts, 'prepare:fixtures', [...shared.map(buildDep), 'node scripts/prepare-fixtures.mjs']);
+      checkCommand(name, scripts, 'build:embed', ['node scripts/build-embed.mjs']);
+      checkCommand(name, scripts, 'build:demo', ['npm run prepare:fixtures', 'tsc --noEmit',
+        'node scripts/build-demo.mjs', 'npm run build:embed']);
+    }
     const prepare = name === 'web' ? 'npm run prepare:fixtures && tsc --noEmit'
       : (name === 'cli' ? 'node scripts/generate.mjs --check && ' : '') + 'npm run build';
     const expected = prepare + (types.has(name) ? ' && tsc -p test/tsconfig.json' : '') +
       ' && node --test ' + testFlag(name) + ' test/*.test.mjs';
-    if (script(name) !== expected) throw Error('CI_TEST_RECIPE_CHANGED_' + name);
+    if (scripts.test !== expected || scripts.pretest || scripts.posttest) throw Error('CI_TEST_RECIPE_CHANGED_' + name);
   }
-  const root = JSON.parse(readFileSync('package.json')).scripts.test;
-  if (root !== 'npm run test --workspaces && node --test --test-isolation=none conformance/*.test.mjs site/build-docs.test.mjs site/site-hygiene.test.mjs') {
+  const root = load('');
+  if (root.pretest || root.posttest || root.test !== 'npm run test --workspaces && node --test --test-isolation=none conformance/*.test.mjs site/build-docs.test.mjs site/site-hygiene.test.mjs') {
     throw Error('CI_ROOT_RECIPE_CHANGED');
   }
 }
