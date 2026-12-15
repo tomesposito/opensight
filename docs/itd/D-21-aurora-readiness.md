@@ -1,7 +1,8 @@
 ---
-status: 🚧 Draft
+status: ✅ Confirmed
 owner: Tom Esposito
 date: 2026-10-10
+approved: 2026-12-08 (product owner, recorded on issue #444)
 labels: [itd]
 ---
 
@@ -17,7 +18,7 @@ HTTP deadlines, startup abuse controls, mutation retries and idle browsers.
 
 Latency promises, provisioned concurrency, RDS Proxy or a database heartbeat.
 
-### 🚧 ITD D-21 — How should clients wait for Aurora without keeping it awake?
+### ✅ ITD D-21 — How should clients wait for Aurora without keeping it awake?
 
 #### CONTEXT
 
@@ -34,11 +35,11 @@ without turning an idle page into a database keep-alive?
 
 #### OPTIONS CONSIDERED
 
-1. [WIP] Explicit startup with finite retries; expire protected display locally
-   when no user activity refreshes its authority.
-2. [WIP] Keep polling while content is displayed, accepting the resulting database
+1. ✅ **Explicit startup with finite retries; expire protected display locally
+   when no user activity refreshes its authority.**
+2. Keep polling while content is displayed, accepting the resulting database
    awake cost as an active viewing session.
-3. [WIP] Keep stale content visible without checking current authorization.
+3. Keep stale content visible without checking current authorization.
 
 #### REASONING
 
@@ -48,9 +49,11 @@ reconnects. Tom accepted that product behavior on 2026-10-10 in
 [IDD D-26](../idd/D-26-idle-embed-reconnect.md). Option 2
 preserves passive dashboards but needs an explicit change to the idle requirement
 and estimate. Option 3 violates HQ-7 and is rejected; timer removal alone is not
-a safe serverless adaptation. This technical record remains draft for the other
-startup/abuse controls; the accepted idle-embed product choice does not approve
-WAF costs, an IP allowlist or infrastructure creation.
+a safe serverless adaptation. The product owner approved this record as drafted
+on 2026-12-08 (recorded on issue #444), including the startup/abuse controls
+below; that approval covers the contract and the app-side build, not WAF costs,
+an IP allowlist or infrastructure creation — creating the WAF ACL remains the
+owner's AWS operator step.
 
 #### IMPLICATIONS
 
