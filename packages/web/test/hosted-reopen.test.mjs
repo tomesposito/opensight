@@ -13,6 +13,7 @@ import { activeSheet, authorReducer, dataFields, emptyDraft, unresolvedFieldDiag
 import { importBundle, importedFilterProblem, upgradeLegacyReport, withInheritedParameterFilters } from '../build/test/bundle-authoring.js';
 import { hostedAnalysisInput } from '../build/test/hosted-publish.js';
 import { editOInterpretation, oPlanItems, prepareOPlan } from '../build/test/o-dashboard.js';
+import { revisionSeedProblem } from '../build/test/ORevision.js';
 
 const access = { mode: 'hosted', session: { id: 'u1', namespaceId: 'n1', name: 'User', role: 'author' } };
 
@@ -104,6 +105,7 @@ for (const category of ['pie', 'bar']) {
     assert.deepEqual(visuals.map(v => v.o), activeSheet(added).visuals.map(v => v.o));
     assert.deepEqual(unresolvedFieldDiagnostics(reopened), []);
     assert.deepEqual(reopened.calculatedFields, [{ name: 'O sum revenue', expression: 'sum({revenue})', role: 'measure' }]);
+    for (const visual of visuals) assert.equal(revisionSeedProblem(visual, reopened), undefined, visual.title);
     const savedAgain = hostedAnalysisInput(reopened);
     assert.deepEqual(savedAgain.definition.calculatedFields, record.definition.calculatedFields);
     assert.deepEqual(savedAgain.definition.sheets[1].visuals, record.definition.sheets[1].visuals);

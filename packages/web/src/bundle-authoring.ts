@@ -435,6 +435,10 @@ function importVisual(raw: BundleVisual, id: string, definition: BundleDefinitio
   if (!unrecognized.columnHierarchies.length) delete checkedBody.columnHierarchies;
   const checked = { [variant]: checkedBody };
   const dataSets = [...new Set(references(body))].map(identifier => ({ identifier, arn: definition.dataSetIdentifierDeclarations.find(d => d.identifier === identifier)?.dataSetArn }));
+  const local = dataSets.length === 1 && isLocal(dataSets[0]!.identifier);
+  // MONTH is normally implicit. Ask O compares the explicit grain to the
+  // saved interpretation before it will allow a conversational revision.
+  if (local && dataSets[0]!.arn?.startsWith('opensight:dataset:') && visual.o && dateField?.dateGranularity === 'MONTH') visual.dateGrain = 'MONTH';
   const issues = Object.hasOwn(kinds, variant) ? differences(checked, projectVisual(visual, raw, (definition.calculatedFields ?? []).map(c => ({ name: string(obj(c).name), expression: string(obj(c).expression), role: 'dimension' }))), variant) : [`Unsupported visual type: ${variant}`];
   if (aggregationSortProblem) issues.push(aggregationSortProblem);
   if (columnSortProblem) issues.push(columnSortProblem);
@@ -455,7 +459,7 @@ function importVisual(raw: BundleVisual, id: string, definition: BundleDefinitio
   if (forecastProblem && issues.length === issuesBeforeNormalize) issues.push(`Forecast configuration: ${forecastProblem}`);
   if (dataSets.length > 1) issues.push('Multiple datasets in one visual are unsupported');
   visual.imported = { visualId: string(body.visualId), variant, dataSets, issues, unmappedFields: [],
-    local: dataSets.length === 1 && isLocal(dataSets[0]!.identifier),
+    local,
     baseline: copy(visual), filterGroups: [],
   };
   return visual;
