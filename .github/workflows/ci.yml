@@ -11,6 +11,35 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  plan:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      kind: ${{ steps.route.outputs.kind }}
+      base: ${{ steps.route.outputs.base }}
+      reuse: ${{ steps.route.outputs.reuse }}
+      cache: ${{ steps.route.outputs.cache }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # MIT, v7.2.0
+        with:
+          node-version: 24
+      - name: Check tracked source boundaries
+        run: node ops/serverless/ci-check.mjs
+      - name: Select verification from Git objects and GitHub job records
+        id: route
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_SCOPE: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && 'trusted-arm64' || format('isolated-{0}', github.run_id) }}
+        run: |
+          node ops/serverless/ci-route.mjs
+          echo "cache=$CACHE_SCOPE" >> "$GITHUB_OUTPUT"
   audit:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
@@ -27,7 +56,91 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Audit dependencies (fail on high/critical)
         run: npm run audit
+  marketing:
+    needs: plan
+    if: needs.plan.outputs.kind == 'marketing'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # MIT, v7.2.0
+        with:
+          node-version: 24
+      - name: Check content and assemble the bounded site without runtime or demo
+        env:
+          MARKETING_BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          node site/check.mjs
+          node --test site/*.test.mjs conformance/marketing-cutover.test.mjs conformance/marketing-release.test.mjs
+          node ops/serverless/package-marketing.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: bundle
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        with:
+          name: marketing-${{ github.sha }}
+          path: |
+            release/marketing.tar.gz
+            release/release.json
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  compile:
+    needs: plan
+    if: needs.plan.outputs.kind == 'application'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: ops/serverless/Dockerfile
+          target: compiled
+          platforms: linux/arm64
+          outputs: type=cacheonly
+          cache-from: type=gha,scope=trusted-arm64
+          cache-to: type=gha,mode=max,scope=${{ needs.plan.outputs.cache }}
+  suites:
+    name: Suite ${{ matrix.group }}
+    needs: [plan, compile]
+    if: needs.plan.outputs.reuse == 'false'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [api-1, api-2, api-3, api-4, other]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: ops/serverless/Dockerfile
+          target: prepared
+          platforms: linux/arm64
+          load: true
+          tags: opensight-prepared:ci
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=${{ needs.plan.outputs.cache }}
+      - name: Test compiled workspaces offline
+        run: docker run --rm --network none --entrypoint node opensight-prepared:ci ops/serverless/ci-workspaces.mjs "${{ matrix.group }}"
+      - name: Require Python SDK tests on the runner
+        if: matrix.group == 'other'
+        working-directory: packages/headless-sdk-python
+        run: PYTHONPATH=src python3 -m unittest discover -s test
   build:
+    needs: [plan, compile]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 75
     outputs:
@@ -36,8 +149,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Check tracked source boundaries
-        run: node ops/serverless/ci-check.mjs
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
       - name: Acquire pinned infrastructure tooling and validate mock plans
         env:
@@ -56,19 +167,19 @@ jobs:
             /tmp/opensight-tofu/tofu -chdir="ops/serverless/$root" validate
             /tmp/opensight-tofu/tofu -chdir="ops/serverless/$root" test
           done
-      - name: Test and build offline
+      - name: Build application and demo offline
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
           file: ops/serverless/Dockerfile
+          build-args: TEST_SCHEDULE=matrix
           target: test
           platforms: linux/arm64
           load: true
           tags: opensight-tested:ci
           provenance: false
           sbom: false
-          cache-from: type=gha,scope=trusted-arm64
-          cache-to: type=gha,mode=max,scope=${{ github.event_name == 'pull_request' && format('pr-{0}-arm64', github.event.pull_request.number) || 'trusted-arm64' }}
+          cache-from: type=gha,scope=${{ needs.plan.outputs.cache }}
       - name: PostgreSQL integration on an isolated network
         shell: bash
         run: |
@@ -86,13 +197,14 @@ jobs:
         with:
           context: .
           file: ops/serverless/Dockerfile
+          build-args: TEST_SCHEDULE=matrix
           target: runtime
           platforms: linux/arm64
           load: true
           tags: opensight-runtime:ci
           provenance: false
           sbom: false
-          cache-from: type=gha,scope=trusted-arm64
+          cache-from: type=gha,scope=${{ needs.plan.outputs.cache }}
       - name: Verify exact runtime and export frontend
         shell: bash
         run: |
@@ -129,6 +241,7 @@ jobs:
         with:
           context: .
           file: ops/serverless/Dockerfile
+          build-args: TEST_SCHEDULE=matrix
           target: runtime
           platforms: linux/arm64
           outputs: type=oci,dest=release/runtime.oci.tar,oci-mediatypes=false
@@ -155,9 +268,22 @@ jobs:
         run: |
           docker rm -f opensight-pg 2>/dev/null || true
           docker network rm opensight-ci 2>/dev/null || true
+  verdict:
+    name: Tested merge ${{ github.sha }}
+    needs: [plan, compile, suites, build, audit]
+    if: github.event_name == 'pull_request' && needs.plan.outputs.kind == 'application'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: echo 'All five groups, application build and audit passed.'
   publish:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
-    needs: [build, audit]
+    needs: [plan, audit, compile, suites, build, marketing]
+    if: >-
+      always() && !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/master' &&
+      needs.plan.result == 'success' && needs.audit.result == 'success' &&
+      ((needs.plan.outputs.kind == 'marketing' && needs.marketing.result == 'success') ||
+       (needs.plan.outputs.kind == 'application' && needs.compile.result == 'success' && needs.build.result == 'success' &&
+        (needs.suites.result == 'success' ||
+         (needs.plan.outputs.reuse == 'true' && needs.suites.result == 'skipped' && github.event_name == 'push'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -176,7 +302,7 @@ jobs:
           echo /tmp/gh_2.102.0_linux_amd64/bin >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          artifact-ids: ${{ needs.marketing.outputs.artifact-id || needs.build.outputs.artifact-id }}
           path: release
           merge-multiple: true
       - name: Attest the manifest binding all release bytes
@@ -187,13 +313,18 @@ jobs:
       - name: Publish immutable source release
         env:
           GH_TOKEN: ${{ github.token }}
+          KIND: ${{ needs.plan.outputs.kind }}
           RELEASE_SOURCE: ${{ github.sha }}
           RELEASE_REPO: ${{ github.repository }}
-          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          ARTIFACT_ID: ${{ needs.marketing.outputs.artifact-id || needs.build.outputs.artifact-id }}
           PROVENANCE_BUNDLE: ${{ steps.attestation.outputs.bundle-path }}
         shell: bash
         run: |
           set -euo pipefail
           cp "$PROVENANCE_BUNDLE" release/provenance.jsonl
-          gh release create "build-$RELEASE_SOURCE" release/* --repo "$RELEASE_REPO" --target "$RELEASE_SOURCE" --title "Application build $RELEASE_SOURCE" --notes 'Tested Linux ARM64 runtime, hosted frontend, dependency inventory and attested release manifest. Publishing does not deploy.'
+          if [ "$KIND" = marketing ]; then
+            gh release create "marketing-$RELEASE_SOURCE" release/* --repo "$RELEASE_REPO" --target "$RELEASE_SOURCE" --title "Marketing build $RELEASE_SOURCE" --notes "Attested marketing content for the verified predecessor. Publishing does not deploy."
+          else
+            gh release create "build-$RELEASE_SOURCE" release/* --repo "$RELEASE_REPO" --target "$RELEASE_SOURCE" --title "Application build $RELEASE_SOURCE" --notes 'Tested Linux ARM64 runtime, hosted frontend, dependency inventory and attested release manifest. Publishing does not deploy.'
+          fi
           gh api --method DELETE "repos/$RELEASE_REPO/actions/artifacts/$ARTIFACT_ID"
