@@ -327,7 +327,6 @@ img { max-width: 100%; height: auto; display: block; }
   .tour-controls:not([hidden]) { gap: 5px; padding: 0 4px 4px; }
   .tour-controls button { min-width: 30px; font-size: clamp(.69rem, 3.15vw, .82rem); }
   .tour-controls button:not([data-start]) { min-width: 40px; }
-  .tour-controls [data-start]:nth-last-child(2) { flex: 1.5; }
   .tour-controls svg { width: 18px; height: 18px; }
   .tour-notes { margin: 10px 0 0; }
   .access-form { padding: 20px; }

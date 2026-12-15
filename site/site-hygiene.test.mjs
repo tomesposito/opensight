@@ -115,5 +115,5 @@ test('tour chapters correspond to a written walkthrough that distinguishes the A
   assert.match(transcript, /synthetic orders and simulated AI responses/);
   assert.match(transcript, /demo uses a different sample dataset and runs without generative AI/);
   assert.match(transcript, /East earned \$44,000/);
-  assert.match(transcript, /save the analysis/);
+  assert.match(transcript, /December had the most revenue at \$14,230/);
 });

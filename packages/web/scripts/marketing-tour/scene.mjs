@@ -1,6 +1,6 @@
 // The edit runs in a blank Chromium canvas. Product coordinates are CSS
 // pixels from capture.mjs, at 3x resolution. Every scene is time-addressable.
-export async function install({ files, question, prompt }) {
+export async function install({ files, question, prompt, portrait }) {
   const W = 1920, H = 1080, pictures = {};
   await Promise.all(Object.entries(files).map(async ([name, url]) => {
     const image = new Image();
@@ -9,8 +9,8 @@ export async function install({ files, question, prompt }) {
     pictures[name] = image;
   }));
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = portrait ? H : W;
+  canvas.height = portrait ? W : H;
   const c = canvas.getContext('2d', { alpha: false });
   c.imageSmoothingQuality = 'high';
   const ink = '#0c1c3e', blue = '#215be6';
@@ -72,7 +72,16 @@ export async function install({ files, question, prompt }) {
     c.restore();
   }
 
-  function masthead() {
+  function masthead(t) {
+    if (portrait) {
+      c.drawImage(pictures.brand, 76, 94, 57, 57);
+      label('opensight', 149, 139, 54, 700, ink, -2);
+      label('Sample data  ·  Simulated AI', 1004, 136, 33, 500, '#304b7b', -.4, 'right');
+      label('getopensight.org', H / 2, 1774, 42, 600, ink, -1, 'center');
+      c.fillStyle = '#ffffffbb'; matte(86, 1681, 908, 6, 3); c.fill();
+      c.fillStyle = blue; matte(86, 1681, t / 28 * 908, 6, 3); c.fill();
+      return;
+    }
     c.drawImage(pictures.brand, 95, 76, 58, 58);
     label('opensight', 170, 123, 54, 700, ink, -2);
     label('Sample data  ·  Simulated AI', W - 96, 118, 34, 500, '#304b7b', -.4, 'right');
@@ -89,7 +98,24 @@ export async function install({ files, question, prompt }) {
     c.restore();
   }
 
-  function headline(kicker, lines, t, description = [], size = 104) {
+  function headline(kicker, lines, t, description = [], size = 104, subtitle) {
+    if (portrait) {
+      const intro = out((t + .08) / .48);
+      const font = size * 1.2;
+      const caption = subtitle ?? (description.length === 2 ? description.join(' ') : '');
+      const mid = caption ? 447 : 479;
+      layer(intro, H / 2, mid - 184 + (1 - intro) * 20, 1, 0,
+        () => label(kicker, 0, 0, 34, 700, blue, 3, 'center'));
+      lines.forEach((line, i) => {
+        const u = out((t - i * .065) / .55);
+        const accent = paint(['#125ccf', '#3551e9', '#6040df'], -330, 0, 330, 0);
+        layer(u, H / 2, mid + (i - .22) * font * 1.04 + (1 - u) * 60, 1, 0,
+          () => label(line, 0, 0, font, 700, i ? accent : ink, -.042 * font, 'center'));
+      });
+      if (caption) layer(out((t - .15) / .6), H / 2, 647, 1, 0,
+        () => label(caption, 0, 0, 48, 500, '#334978', -1, 'center'));
+      return;
+    }
     const gap = size * 1.04;
     const start = 561 - (lines.length - 1) * gap / 2 - description.length * 25;
     const enter = out((t + .08) / .48);
@@ -110,7 +136,17 @@ export async function install({ files, question, prompt }) {
   }
 
   // Coordinates inside a shot are preserved for highlights and cursor paths.
+  let camera;
   function card(name, cx, cy, width, crop, { pad = 16, angle = 0, opacity = 1, draw, color = '#fff' } = {}) {
+    if (portrait) {
+      // Recompose the original captures around a lower anchor so the
+      // tall export can keep its typography above the action.
+      const [origin, factor] = camera;
+      cx = H / 2 + (cx - origin) * factor;
+      cy = 1165 + (cy - 580) * factor;
+      width *= factor;
+      pad *= factor;
+    }
     const image = pictures[name];
     const [x, y, w, h] = crop ?? [0, 0, image.width / 3, image.height / 3];
     const scale = width / w;
@@ -163,7 +199,7 @@ export async function install({ files, question, prompt }) {
   }
 
   function ask(t) {
-    headline('SALES LEAD   /   ASK O', ['Which region', 'led in revenue?'], t + .8, [], 83);
+    headline('SALES LEAD   /   ASK O', ['Which region', 'led in revenue?'], t + .8, [], 83, 'Ask in your own words.');
     const u = during(t, .12, 2.92);
     const lift = Math.sin(t * 1.25);
     card('month', 1460 - u * 31, 427 - lift * 24, 670, null, { angle: .095, opacity: .93 });
@@ -177,7 +213,7 @@ export async function install({ files, question, prompt }) {
 
   function answer(t) {
     const check = during(t, 5.92, 6.39);
-    layer(1 - check, -35 * check, 0, 1, 0, () => headline('REGIONAL SALES', ['East leads', 'at $44,000.'], t - 3.26));
+    layer(1 - check, -35 * check, 0, 1, 0, () => headline('REGIONAL SALES', ['East leads', 'at $44,000.'], t - 3.26, [], 104, 'Ask O totals revenue by region.'));
     layer(check, 24 * (1 - check), 0, 1, 0, () => headline('SALES LEAD', ['Check the', 'numbers.'], t - 5.99,
       ['East beat West', 'by $10,330.']));
     const click = 6.73;
@@ -213,7 +249,7 @@ export async function install({ files, question, prompt }) {
   }
 
   function build(t) {
-    headline('ANALYST   /   ASK O', ['Build a sales', 'overview.'], t - 10.8, [], 92);
+    headline('ANALYST   /   ASK O', ['Build a sales', 'overview.'], t - 10.8, [], 92, 'Start a dashboard with one prompt.');
     const click = 11.7, open = out((t - click) / .62);
     const move = during(t, 11, click - .08);
     card(t < click ? 'answer' : 'build', 1277, 508 - 137 * open, 1056, [0, 0, 398, 90], {
@@ -229,7 +265,7 @@ export async function install({ files, question, prompt }) {
 
   function review(t) {
     const dt = t - 14.22;
-    headline('ANALYST', ['Review all', 'four views.'], dt);
+    headline('ANALYST', ['Review all', 'four views.'], dt, [], 104, 'Total, region, month and category.');
     const shots = [
       ['total', 958, 376, 514], ['month', 1534, 375, 535],
       ['region', 958, 753, 532], ['category', 1534, 753, 532],
@@ -265,7 +301,7 @@ export async function install({ files, question, prompt }) {
   }
 
   function accept(t) {
-    headline('ANALYST', ['Add the', 'new sheet.'], t - 20.34);
+    headline('ANALYST', ['Add the', 'new sheet.'], t - 20.34, [], 104, 'Accept the draft when it’s ready.');
     const move = during(t, 20.73, 21.85);
     card('month', 1351, 535, 850, null, { angle: .065 });
     card('breakdown', 1160, 699, 725, null, { angle: -.065 });
@@ -275,42 +311,50 @@ export async function install({ files, question, prompt }) {
     });
   }
 
-  function save(t) {
-    const move = during(t, 23.04, 23.84);
-    const done = out((t - 24.13) / .57);
-    headline('ANALYST', ['Save your', 'analysis.'], t - 22.17);
-    card('editor', 1284, 600 - 17 * move, 1056, [425, 163, 1081, 793], { pad: 13 });
-    const open = out((t - 22.7) / .55);
-    card('editor', 969, 406 - 42 * open, 435, [10, 84, 107, 38], {
-      opacity: open * (1 - done), pad: 14, color: '#f3f6f7',
-      draw: s => pointer(135 - move * 64, 147 - move * 42, s, t - 23.96, open),
-    });
-    card('saved', 1216, 399 - 36 * done, 1000, [8, 150, 220, 21], {
-      opacity: done, pad: 22, color: '#f3f6f7',
-    });
+  function explore(t) {
+    headline('MONTHLY SALES', ['December', 'hit $14,230.'], t - 22.18, [], 100, 'The strongest month of the year.');
+    const zoom = during(t, 22.79, 23.45);
+    const reach = during(t, 23.11, 23.88);
+    const hover = 23.88;
+    if (zoom < 1) card('editor', 1284, 600, 1056, [425, 163, 1081, 793], { pad: 13, opacity: 1 - zoom });
+    // Follow the monthly chart out of its actual position on the sheet.
+    card(t < hover ? 'trend' : 'peak', mix(1547, 1273, zoom), mix(771, 586, zoom),
+      mix(509, 1036, zoom), [4, 0, 513, 354], {
+        opacity: during(t, 22.77, 23.07), pad: 21 * zoom,
+        draw: s => pointer(280 + reach * 192, 220 - reach * 135 + Math.sin(reach * Math.PI) * 30, s,
+          1, during(t, 23.13, 23.38)),
+      });
   }
 
   function finish(t) {
     const dt = t - 25.43;
-    headline('SAVED ANALYSIS', ['Your sales', 'overview.'], dt, ['getopensight.org']);
+    headline('EDITABLE DRAFT', ['Your sales', 'overview.'], dt, ['getopensight.org'], 104, 'Explore the free demo.');
     card('month', 1367, 451 - out(dt / .7) * 8, 853, null, { angle: .042 });
     card('breakdown', 1064, 752 - out(dt / .76) * 30, 674, null, { angle: -.053 });
     card('total', 1579, 799 - out(dt / .8) * 29, 478, null, { angle: .035 });
   }
 
   const cuts = [[0, ask], [3.33, answer], [10.93, build], [14.29, review], [16.94, edit],
-    [20.41, accept], [22.24, save], [25.43, finish], [27.66, ask]];
+    [20.41, accept], [22.24, explore], [25.43, finish], [27.66, ask]];
+  const portraitCameras = new Map([
+    [ask, [1293, .8]], [answer, [1313, .91]], [build, [1277, .84]], [review, [1246, .79]],
+    [edit, [1280, .88]], [accept, [1270, .77]], [explore, [1268, .82]], [finish, [1278, .78]],
+  ]);
   window.drawFrame = (t, png) => {
+    c.save();
+    if (portrait) c.transform(0, 1, -1, 0, H, 0);
     background(t);
+    c.restore();
     cuts.forEach(([start, scene], i) => {
       const next = cuts[i + 1]?.[0] ?? 29;
       if (t < start || t > next + .36) return;
+      camera = portraitCameras.get(scene);
       const incoming = i === 0 ? 1 : out((t - start) / .36);
       const outgoing = during(t, next, next + .3);
       layer(incoming * (1 - outgoing), (1 - incoming) * 155 - outgoing * 106, 0, 1, 0,
         () => scene(i === cuts.length - 1 ? t - 28 : t));
     });
-    masthead();
+    masthead(t);
     return canvas.toDataURL(png ? 'image/png' : 'image/jpeg', .98).split(',')[1];
   };
 }

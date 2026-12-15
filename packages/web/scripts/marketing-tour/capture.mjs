@@ -126,10 +126,26 @@ await runJourney('marketing-tour', 'Ask O and dashboard authoring', async journe
   await park();
   await loaded('.author-card');
   await capture('editor', { x: 0, y: 0, width: 1740, height: 1390 });
-  await button(page, 'Save analysis').click();
+  const month = page.locator('.author-card .visual-card').nth(2);
+  await detail('trend', month);
+  const chart = month.locator('.chart svg');
+  const points = await chart.locator('path').evaluateAll(nodes => nodes.map(n => {
+    const { x, y, width, height } = n.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2, width, height };
+  }).filter(b => b.width > 3 && b.width < 18 && Math.abs(b.width - b.height) < 1).sort((a, b) => a.x - b.x));
+  const end = points.at(-1);
+  assert.ok(end && Math.abs(end.x - frames.trend.x - 472) < 5 && Math.abs(end.y - frames.trend.y - 85) < 5,
+    'Check the final point and update the pointer coordinates if the layout changed');
+  await page.mouse.move(end.x, end.y);
+  await page.waitForTimeout(450);
+  await detail('peak', month);
   await park();
-  const saved = page.getByText('Analysis saved to this hosted workspace.', { exact: true }).first();
-  await saved.waitFor();
-  await capture('saved', { x: 0, y: 0, width: 850, height: 192 });
+  await month.locator('summary').filter({ hasText: 'View data' }).click();
+  const months = await month.locator('tbody tr').evaluateAll(rows => rows.map(r => [...r.cells].map(c => c.textContent)));
+  assert.equal(months.length, 12);
+  const revenue = row => Number(row[1].replaceAll(',', ''));
+  assert.deepEqual(months.at(-1), ['2026-12', '14,230']);
+  assert.ok(months.slice(0, -1).every(row => revenue(row) < revenue(months.at(-1))));
+  assert.equal(months.reduce((total, row) => total + revenue(row), 0), 122770);
   await writeFile(resolve(output, 'shots.json'), JSON.stringify({ frames, question, prompt }, null, 2));
 });
