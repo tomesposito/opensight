@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { approveRelease, configurationFingerprint, frontendFiles } from '../ops/serverless/release-safety.mjs';
 import { gzipSync } from 'node:zlib';
+import { digest } from '../ops/serverless/release-manifest.mjs';
+import { siteArchive, siteFiles } from '../ops/serverless/marketing-release.mjs';
 import { unpack } from '../ops/serverless/extract-frontend.mjs';
 
 test('SR4c approval rejects expiry, changed artifacts/configuration/current release and incompatible bytes', () => {
@@ -34,4 +36,22 @@ test('SR4c archive extraction refuses links, traversal, duplicate, corrupt and e
   assert.equal(unpack(archive([{name:'./index.html'}])).get('index.html').toString(),'x');
   for(const entries of [[{name:'../outside'}],[{name:'link',type:'2'}],[{name:'index.html'},{name:'./index.html'}],[{name:'huge',size:64*1024*1024+1}],[{name:'/absolute'}],[{name:'a',type:'x'}]]) assert.throws(()=>unpack(archive(entries)));
   assert.throws(()=>unpack(Buffer.from('corrupt')));
+});
+
+test('a signed marketing archive must match the entire inventory and exclude runtime and demo files', () => {
+  const entries = siteFiles.map(name => ({ name, content: name }));
+  const bytes = archive(entries);
+  const manifest = data => ({
+    kind: 'marketing', version: 1, source: 'a'.repeat(40), base: 'b'.repeat(40),
+    workflow: '.github/workflows/ci.yml', ref: 'refs/heads/master', runId: '1', repository: 'test/project',
+    files: Object.fromEntries(siteFiles.map(name => [name, digest(name)])),
+    artifacts: { 'marketing.tar.gz': digest(data) },
+  });
+  assert.deepEqual([...siteArchive(manifest(bytes), bytes).keys()], siteFiles);
+  assert.throws(() => siteArchive(manifest(bytes), archive(entries.slice(1))), /ARCHIVE_DIGEST/);
+  for (const invalid of [entries.slice(1), [...entries, { name: 'index.html' }],
+    [...entries, { name: 'marketing/demo/app.js' }], [{ ...entries[0], content: 'wrong' }, ...entries.slice(1)]]) {
+    const data = archive(invalid);
+    assert.throws(() => siteArchive(manifest(data), data), /ARCHIVE_CONTENT/);
+  }
 });
