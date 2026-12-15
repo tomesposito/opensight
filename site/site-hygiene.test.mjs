@@ -88,3 +88,32 @@ test('Built for agents block sits between Speaks QuickSight and Apache-2.0, with
     'agents block is after compatibility and before the open-source band');
   assert.ok(flat.includes('OpenSight ships an MCP server with 60 tools, plus an API, an SDK, and a CLI — all under the same permissions and governance as the app itself. Connect your own AI and it can build dashboards, run analyses, and check numbers inside the rules you set, with every action on the record. No raw warehouse SQL and no hoping it got the metric right.'));
 });
+
+// The #93 tour must work before enhancement and stay still until motion
+// preferences are known. The browser check exercises the decoded media.
+const hero = homepage.match(/<section class="hero">([\s\S]*?)<\/section>/)[1];
+test('tour starts with a first-party poster and native controls, without automatic media loads', () => {
+  const tag = hero.match(/<video\b[^>]*>/)[0];
+  for (const attr of ['controls', 'muted', 'loop', 'playsinline', 'preload="none"', 'poster="assets/hero-poster.jpg"']) {
+    assert.ok(tag.includes(attr), attr);
+  }
+  assert.doesNotMatch(tag, /\bautoplay\b/);
+  assert.match(hero, /class="tour-controls" hidden/);
+  assert.match(hero, /<img src="assets\/hero-poster.jpg" alt="[^"]+"/);
+  assert.doesNotMatch(hero, /<img[^>]+\.gif/);
+  for (const format of ['mp4', 'webm']) {
+    assert.ok(hero.includes('<source src="assets/hero.' + format + '" type="video/' + format + '">'));
+  }
+});
+
+test('tour chapters correspond to a written walkthrough that distinguishes the AI example from the demo', () => {
+  const cues = [...hero.matchAll(/<button type="button" data-start="(\d+)"/g)].map(match => Number(match[1]));
+  assert.deepEqual(cues, [0, 6, 11, 17]);
+  const transcript = hero.match(/<div id="tour-description">([\s\S]*?)<\/div>/)[1];
+  assert.match(hero, /aria-describedby="tour-description"/);
+  assert.equal(transcript.split('<li>').length - 1, cues.length);
+  assert.match(transcript, /synthetic orders and simulated AI responses/);
+  assert.match(transcript, /demo uses a different sample dataset and runs without generative AI/);
+  assert.match(transcript, /East earned \$44,000/);
+  assert.match(transcript, /save the analysis/);
+});
