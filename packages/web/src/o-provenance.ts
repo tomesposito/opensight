@@ -29,13 +29,16 @@ const GRAIN_TITLES: Record<string, string> = { YEAR: 'Yearly', QUARTER: 'Quarter
  * Currency is never inferred from a field name. */
 export function oTitle(i: Interpretation): string {
   const label = oMeasureLabel(i);
+  // Non-SUM aggregations stay visible in the title; SUM is the plain reading.
+  const aggWord = ({ SUM: '', AVG: 'average', COUNT: i.measure === null ? '' : 'count of', MIN: 'lowest', MAX: 'highest', DISTINCT_COUNT: 'distinct' })[i.aggregation];
   let title: string;
   if (!i.dimensions.length) {
-    title = ({ SUM: `Total ${label}`, AVG: `Average ${label}`, COUNT: i.measure === null ? 'Total rows' : `Count of ${label}`, MIN: `Lowest ${label}`, MAX: `Highest ${label}`, DISTINCT_COUNT: `Distinct ${label}` })[i.aggregation];
+    title = i.aggregation === 'SUM' ? `Total ${label}` : i.aggregation === 'COUNT' && i.measure === null ? 'Total rows' : `${capitalize(aggWord)} ${label}`;
   } else if (i.dimensions.length === 1 && i.granularity) {
-    title = `${GRAIN_TITLES[i.granularity]} ${label}`;
+    title = `${GRAIN_TITLES[i.granularity]}${aggWord ? ` ${aggWord}` : ''} ${label}`;
   } else {
-    title = `${capitalize(label)} by ${i.dimensions.map(humanizeField).join(' and ')}`;
+    const head = aggWord === 'count of' ? `Count of ${label}` : aggWord ? `${capitalize(aggWord)} ${label}` : capitalize(label);
+    title = `${head} by ${i.dimensions.map(humanizeField).join(' and ')}`;
   }
   return i.topN === null ? title : `Top ${i.topN} ${title.charAt(0).toLowerCase() + title.slice(1)}`;
 }
