@@ -80,7 +80,7 @@ These builds and the suite require no external network access.
 
 | Script | Persona | Main checks |
 | --- | --- | --- |
-| j1-discover | Evaluator | Homepage, crawler files, demo CTA, real SVG, supported Ask O question |
+| j1-discover | Evaluator | Homepage, crawler files, general demo, tour Orders query and edits, keyboard, reduced motion, phone fallback without video, draft preservation |
 | j2-first-login | Workspace Admin | Browser invitation/password/TOTP enrollment for admin and reader, fresh-code sign-in, reader restrictions, named workspace picker |
 | j3-first-dashboard | Author | CSV upload, calculated field, regional bar totals against CSV, draft reload |
 | j4-reader-daily | Reader AI | Hosted Orders analysis, provider disclosure, reader navigation, available controls and geometry |
