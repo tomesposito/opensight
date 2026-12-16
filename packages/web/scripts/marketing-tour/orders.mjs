@@ -1,7 +1,4 @@
-import { HostedData } from '../../../api/dist/hosted-data.js';
-import { HostedPrep } from '../../../api/dist/hosted-prep.js';
-
-const sales = { // Fictional orders in USD, one per region per month.
+export const ORDER_SALES = { // Fictional orders in USD, one per region per month.
   East:  [1680,2420,2100,2940,3020,3760,3450,4100,4720,5120,4800,5890],
   North: [1900,1100,2600,1450,2030,1510,2790,1780,2200,2760,2520,2940],
   South: [920,1220,1890,720,1570,1930,1120,2030,2290,1760,1820,2250],
@@ -9,8 +6,11 @@ const sales = { // Fictional orders in USD, one per region per month.
 };
 
 export async function seedOrders(fixture) {
+  // Reading the synthetic values in web tests doesn't require a built API.
+  const { HostedData } = await import('../../../api/dist/hosted-data.js');
+  const { HostedPrep } = await import('../../../api/dist/hosted-prep.js');
   const rows = ['region,amount,category,order_date'];
-  for (const [region, amounts] of Object.entries(sales)) {
+  for (const [region, amounts] of Object.entries(ORDER_SALES)) {
     amounts.forEach((amount, i) => {
       const category = ['Software', 'Services', 'Hardware', 'Support', 'Software'][i % 5];
       rows.push([region, amount, category, '2026-' + String(i + 1).padStart(2, '0') + '-01'].join(','));
