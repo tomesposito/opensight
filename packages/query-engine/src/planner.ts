@@ -264,8 +264,6 @@ function insightMeasure(raw: unknown, path: string, binder: ExpressionBinder): I
  */
 function insightFieldWells(visual: Visual, binder: ExpressionBinder, columns: readonly BoundColumn[]): { dimensions: Dimension[]; measures: Measure[] } {
   const { path, body } = visual;
-  keys(body, ['VisualId', 'Title', 'Subtitle', 'InsightConfiguration', 'Actions', 'OpenSightPalette', 'OpenSightFormatting', 'OpenSightReferenceLines'], path);
-  emptyArray(body.Actions, `${path}.Actions`);
   const cp = `${path}.InsightConfiguration`;
   const config = object(body.InsightConfiguration, cp);
   keys(config, ['Computations'], cp);
@@ -463,10 +461,14 @@ const wellKinds: Record<string, string> = {
 };
 function fieldWells(visual: Visual, binder: ExpressionBinder, columns: readonly BoundColumn[]): { dimensions: Dimension[]; measures: Measure[] } {
   const { path, body, kind } = visual;
-  if (kind === 'InsightVisual') return insightFieldWells(visual, binder, columns);
-  if (!Object.hasOwn(wellKinds, kind)) fail('UNSUPPORTED_FEATURE', path, 'unsupported visual kind');
-  keys(body, ['VisualId', 'Title', 'Subtitle', 'ChartConfiguration', 'Actions', 'OpenSightPalette', 'OpenSightFormatting', 'OpenSightReferenceLines'], path);
+  const insight = kind === 'InsightVisual';
+  if (!insight && !Object.hasOwn(wellKinds, kind)) fail('UNSUPPORTED_FEATURE', path, 'unsupported visual kind');
+  keys(body, ['VisualId', 'Title', 'Subtitle', insight ? 'InsightConfiguration' : 'ChartConfiguration', 'Actions',
+    'OpenSightPalette', 'OpenSightFormatting', 'OpenSightReferenceLines', 'OpenSightO'], path);
+  // Ask O revision metadata is opaque to execution. The authoring compiler validates its contents.
+  if (Object.hasOwn(body, 'OpenSightO')) object(body.OpenSightO, `${path}.OpenSightO`);
   emptyArray(body.Actions, `${path}.Actions`);
+  if (insight) return insightFieldWells(visual, binder, columns);
   const cp = `${path}.ChartConfiguration`;
   const config = object(body.ChartConfiguration, cp);
   // These properties affect rendering only; query-affecting properties still fail closed.
