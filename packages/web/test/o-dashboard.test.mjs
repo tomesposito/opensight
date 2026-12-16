@@ -56,6 +56,33 @@ test('#486 removed tiles repack without orphans, and titles cover Top N, counts 
   assert.equal(title('avg revenue by order_date per year'), 'Yearly average revenue');
   assert.equal(title('count rows by region'), 'Rows by region');
 });
+test('#486 build-around packing leads with the reviewed chart; the complementary tiles pack after it', () => {
+  const visuals = [{ id: 'visual-1', kind: 'bar' }, { id: 'visual-2', kind: 'kpi' }, { id: 'visual-3', kind: 'line' }, { id: 'visual-4', kind: 'bar' }];
+  assert.deepEqual(packOTiles(visuals, 0, 'visual-1'), [
+    { i: 'visual-1', x: 0, y: 0, w: 6, h: 8 }, { i: 'visual-2', x: 6, y: 0, w: 3, h: 4 },
+    { i: 'visual-3', x: 0, y: 8, w: 6, h: 8 }, { i: 'visual-4', x: 6, y: 8, w: 6, h: 8 },
+  ]);
+  assert.deepEqual(packOTiles(visuals, 0, 'missing'), packOTiles(visuals));
+});
+test('#486 revisions advance legacy auto titles and carry measure display names to the new helper', () => {
+  const prep = q => prepareOVisual(interpretQuestion(q, dataFields([])).interpretations[0]);
+  let draft = authorReducer(emptyDraft(), { type: 'o-add', ...prep('sum revenue by region') });
+  const id = activeSheet(draft).visuals[0].id;
+  // A sheet saved before #486 carries the long-form auto title; it still advances.
+  activeSheet(draft).visuals[0].title = 'sum of revenue by region';
+  draft = authorReducer(draft, { type: 'o-replace', id, ...prep('sum profit by category') });
+  assert.equal(activeSheet(draft).visuals[0].title, 'Profit by category');
+  // SUM -> AVG changes the helper identifier; the display name follows it.
+  draft = authorReducer(emptyDraft(), { type: 'o-add', ...prep('sum revenue by region') });
+  const id2 = activeSheet(draft).visuals[0].id;
+  assert.deepEqual(activeSheet(draft).visuals[0].formatting.names, { 'O sum revenue': 'Revenue' });
+  const averaged = authorReducer(draft, { type: 'o-replace', id: id2, ...prep('avg revenue by region') });
+  assert.deepEqual(activeSheet(averaged).visuals[0].formatting.names, { 'O avg revenue': 'Revenue' });
+  // A user-customized display name is re-keyed, not dropped.
+  activeSheet(draft).visuals[0].formatting.names = { 'O sum revenue': 'Sales' };
+  const renamed = authorReducer(draft, { type: 'o-replace', id: id2, ...prep('avg revenue by region') });
+  assert.deepEqual(activeSheet(renamed).visuals[0].formatting.names, { 'O avg revenue': 'Sales' });
+});
 test('#196 preparation threads shared helpers, including after their first owner is removed', () => {
   const draft = emptyDraft(), p = prepareOPlan(plan(['sum revenue', 'sum revenue by region']), draft);
   assert.equal(p.tiles[0].prepared.calculatedFields.length, 1); assert.equal(p.tiles[1].prepared.calculatedFields.length, 0);
@@ -98,7 +125,10 @@ test('#196 replace preserves presentation and placement, advances auto title/sta
   const before = structuredClone(draft), p = prepareOVisual(interpretQuestion('sum revenue by order_date per month', dataFields(draft.calculatedFields)).interpretations[0], draft.calculatedFields);
   const history = authorHistoryReducer(createAuthorHistory(draft), { type: 'o-replace', id: old.id, ...p });
   const next = activeSheet(history.draft).visuals[0];
-  for (const key of ['id', 'subtitle', 'subtitleVisible', 'palette', 'referenceLines', 'tooltipVisible', 'labels', 'formatting']) assert.deepEqual(next[key], old[key], key);
+  for (const key of ['id', 'subtitle', 'subtitleVisible', 'palette', 'referenceLines', 'tooltipVisible', 'labels']) assert.deepEqual(next[key], old[key], key);
+  // User formatting survives; the new measure's display name is merged in (#486).
+  assert.equal(next.formatting.legendPosition, 'LEFT');
+  assert.deepEqual(next.formatting.names, { 'O sum revenue': 'Revenue' });
   for (const key of ['kind', 'dimension', 'rows', 'columns', 'measures', 'filters', 'dateGrain', 'donut']) assert.deepEqual(next[key], p.visual[key], key);
   assert.equal(next.title, p.visual.title); assert.deepEqual(next.o, p.visual.o); assert.deepEqual(activeSheet(history.draft).layout, activeSheet(before).layout);
   assert.deepEqual(authorHistoryReducer(history, { type: 'undo' }).draft, before);

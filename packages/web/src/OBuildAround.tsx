@@ -31,7 +31,7 @@ export function OBuildAround({ draft, dispatch, client, base, definitionWarning,
   const reviewedReady = !!plan.tiles[0]?.kept && plan.tiles[0]?.status === 'ok';
   const commit = (newSheet: boolean) => {
     if (!reviewedReady) return;
-    const sheet = activeSheet(draft), items = oPlanItems(plan, draft, newSheet ? 0 : Math.max(0, ...sheet.layout.map(p => p.y + p.h)));
+    const sheet = activeSheet(draft), items = oPlanItems(plan, draft, newSheet ? 0 : Math.max(0, ...sheet.layout.map(p => p.y + p.h)), true);
     if (!items.length) return;
     const action: AuthorAction = { type: 'o-add-many', target: newSheet ? { kind: 'new-sheet', name: plan.sheetTitle } : { kind: 'sheet', sheetId: sheet.id }, items };
     // o-add-many fails closed (returns the draft unchanged) on an invalid
@@ -45,7 +45,7 @@ export function OBuildAround({ draft, dispatch, client, base, definitionWarning,
     onCanvasPreview?.(null); onCommitted();
   };
   useEffect(() => {
-    const items = oPlanItems(plan, draft), calculations = [...draft.calculatedFields, ...items.flatMap(p => p.calculatedFields)];
+    const items = oPlanItems(plan, draft, 0, true), calculations = [...draft.calculatedFields, ...items.flatMap(p => p.calculatedFields)];
     onCanvasPreview?.(<section className="o-staging" aria-label="Proposed sheet">
       <div className="o-staging-banner"><strong>Proposed sheet — "{plan.sheetTitle}" · Not saved yet</strong><div>
         <button className="primary-button" disabled={!items.length || !reviewedReady} onClick={() => commit(true)}>Add as new sheet</button>
@@ -66,6 +66,6 @@ export function OBuildAround({ draft, dispatch, client, base, definitionWarning,
       {t.status !== 'ok' && <p role="status">{t.code}: {t.message}</p>}</li>)}</ol>
     {proposal.omissions.map(o => <p key={o.kind} role="status">Not proposed: {o.kind} — {o.reason}</p>)}
     {tile && tile.interpretation && <><h3>Fix by hand</h3><OSteps interpretation={tile.interpretation} draft={draft} edit={patch => update({ ...plan, tiles: plan.tiles.map((t, i) => i === selected ? { ...t, interpretation: editOInterpretation(tile.interpretation!, patch) } : t) })} /></>}
-    <div><button disabled={!oPlanItems(plan, draft).length || !reviewedReady} onClick={() => commit(true)}>Add as new sheet</button><button onClick={onClose}>Discard proposed sheet</button></div>
+    <div><button disabled={!oPlanItems(plan, draft, 0, true).length || !reviewedReady} onClick={() => commit(true)}>Add as new sheet</button><button onClick={onClose}>Discard proposed sheet</button></div>
   </section>;
 }

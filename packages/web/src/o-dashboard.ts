@@ -33,9 +33,13 @@ export function prepareOPlan(plan: OPlan | StagedPlan, draft: AuthorDraft): Stag
  * row, and the last chart in a row widens to fill any unused width, so no row
  * ends in an orphaned half row. Row height is the tallest tile in the row;
  * placements stay monotonic in plan order, which is the reading order. */
-export function packOTiles(visuals: readonly Pick<AuthorVisual, 'id' | 'kind'>[], bottom = 0): Placement[] {
+export function packOTiles(visuals: readonly Pick<AuthorVisual, 'id' | 'kind'>[], bottom = 0, leadId?: string): Placement[] {
   const size = (kind: string) => kind === 'kpi' ? { w: 3, h: 4 } : kind === 'table' ? { w: 12, h: 8 } : { w: 6, h: 8 };
-  const ordered = [['kpi'], ['bar', 'line', 'pie'], ['table']].flatMap(kinds => visuals.filter(v => kinds.includes(v.kind)));
+  // A build-around proposal leads with its reviewed chart (#485): it stays first
+  // and the complementary tiles pack after it in class order.
+  const lead = leadId ? visuals.find(v => v.id === leadId) : undefined;
+  const rest = lead ? visuals.filter(v => v !== lead) : visuals;
+  const ordered = [...(lead ? [lead] : []), ...[['kpi'], ['bar', 'line', 'pie'], ['table']].flatMap(kinds => rest.filter(v => kinds.includes(v.kind)))];
   const rows: (typeof ordered)[] = [];
   let row: typeof ordered = [], used = 0;
   for (const v of ordered) {
@@ -59,8 +63,8 @@ export function packOTiles(visuals: readonly Pick<AuthorVisual, 'id' | 'kind'>[]
   }
   return result;
 }
-export function oPlanItems(plan: StagedPlan, draft: AuthorDraft, bottom = 0) {
+export function oPlanItems(plan: StagedPlan, draft: AuthorDraft, bottom = 0, leadFirst = false) {
   const ready = prepareOPlan(plan, draft).tiles.flatMap((tile, index) => tile.kept && tile.status === 'ok' && tile.prepared ? [{ ...tile.prepared, visual: { ...tile.prepared.visual, id: `o-plan-${index}` } }] : []);
-  const placements = packOTiles(ready.map(p => p.visual), bottom);
+  const placements = packOTiles(ready.map(p => p.visual), bottom, leadFirst ? ready[0]?.visual.id : undefined);
   return ready.map(p => ({ ...p, placement: placements.find(l => l.i === p.visual.id)! }));
 }

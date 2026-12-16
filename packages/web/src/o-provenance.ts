@@ -23,6 +23,10 @@ export const oMeasureLabel = (i: Interpretation) => i.measure === null ? 'rows' 
  * never exposes the internal "O sum revenue" helper field name (#486). */
 export const oMeasureDisplayName = (i: Interpretation) => capitalize(oMeasureLabel(i));
 const GRAIN_TITLES: Record<string, string> = { YEAR: 'Yearly', QUARTER: 'Quarterly', MONTH: 'Monthly', DAY: 'Daily' };
+/** The pre-#486 title form (the full explanation). Kept so a revision can still
+ * tell an untouched auto-generated title on an older sheet from a user-edited
+ * one: a legacy auto title advances to the new short title, a custom one stays. */
+export const oLegacyTitle = (i: Interpretation) => i.explanation.replace(/^Showing /, '').replace(/\.$/, '');
 /** Short, editable sheet title for a generated visual (#486): "Total revenue",
  * "Monthly revenue", "Revenue by region". The full calculation stays in the
  * interpretation's explanation, which the inspectable details keep showing.
