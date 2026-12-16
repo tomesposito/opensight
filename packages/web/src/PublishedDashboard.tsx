@@ -49,7 +49,8 @@ function PublishedContent({ value, client }: { value: Definition; client: Reader
   const [controlValues, setControlValues] = useState<ControlValues>({});
   const controls = useMemo(() => rawSheet ? readerControls(value.definition, rawSheet) : { bindings: [], messages: [] }, [value, rawSheet]);
   return <>
-    <QSidePanel draft={questionDraft} client={questionClient} dashboardId={value.id} />
+    <QSidePanel draft={questionDraft} client={questionClient} dashboardId={value.id}
+      dashboardContext={JSON.stringify([value.version, sheetId, controlValues])} />
     <div className="dashboard-heading"><h1>{value.name}</h1><span className="phase-badge">Published · Version {value.version}</span></div>
     {value.errors.map((error, i) => <p role="alert" key={i}>{error.errorCode}: {error.message}</p>)}
     <nav className="sheet-tabs" aria-label="Sheets">{preview.sheets.map(s => <button key={s.id} aria-current={s.id === sheetId ? 'page' : undefined} onClick={() => setSheetId(s.id)}>{s.name}</button>)}</nav>
