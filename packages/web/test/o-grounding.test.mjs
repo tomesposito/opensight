@@ -61,7 +61,7 @@ test('aggregation edits recompute fixture results and ADD TO ANALYSIS uses the e
   await ui.change('Aggregation step', 'AVG');
   assert.equal(ui.card().rows[0]['O avg revenue'], 125);
   assert.equal(ui.preview().calculations[0].expression, 'avg({revenue})');
-  assert.equal(ui.preview().visual.title, 'avg of revenue by region');
+  assert.equal(ui.preview().visual.title, 'Average revenue by region');
   await ui.click('ADD TO ANALYSIS');
   validateDraft(ui.draft());
   assert.equal(activeSheet(ui.draft()).visuals[0].measures[0], 'O avg revenue');
@@ -76,7 +76,7 @@ test('filter removal changes prepared filters and results, and removes unused gr
   await ui.click('Remove filter region');
   assert.deepEqual(ui.preview().visual.filters, []);
   assert.equal(ui.card().rows[0]['O sum revenue'], 900);
-  assert.equal(ui.preview().visual.title, 'sum of revenue');
+  assert.equal(ui.preview().visual.title, 'Total revenue');
   assert.doesNotMatch(ui.renderer.root.findAllByProps({ className: 'o-grounding' }).map(n => JSON.stringify(n.props.children)).join(' '), /region/);
 });
 
@@ -131,11 +131,14 @@ test('date granularity edits recompute the existing date query and disappear aft
   await ui.change('Granularity step', 'YEAR');
   assert.equal(ui.preview().visual.dateGrain, 'YEAR');
   assert.equal(ui.card().rows.length, 2);
-  assert.match(ui.preview().visual.title, /\(year\)/);
+  // #486: the title stays short; the full calculation (with the grain) lives in the explanation details.
+  assert.equal(ui.preview().visual.title, 'Revenue by region and order date');
+  assert.match(ui.preview().visual.o.interpretation.explanation, /\(year\)/);
   await ui.click('Remove group-by order_date');
   assert.equal(ui.renderer.root.findAllByProps({ 'aria-label': 'Granularity step' }).length, 0);
   assert.equal(ui.preview().visual.dateGrain, undefined);
-  assert.doesNotMatch(ui.preview().visual.title, /\(year\)/);
+  assert.equal(ui.preview().visual.title, 'Revenue by region');
+  assert.doesNotMatch(ui.preview().visual.o.interpretation.explanation, /\(year\)/);
 });
 
 test('visual edits fail closed for incompatible groupings rather than dropping fields', async t => {
