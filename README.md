@@ -12,8 +12,8 @@ no AWS required.
 
 ![OpenSight tour: dashboard, Ask O, data preparation, and data sources](docs/images/opensight-tour.gif)
 
-*Above: the offline demo — a dashboard, Ask O answering "sum sales by region",
-the analysis editor, data tools, and the Metrics tab's API requirement.*
+*The offline demo shows a dashboard, Ask O comparing regional sales by month,
+the analysis editor, data preparation and data sources.*
 
 ## Run it
 
@@ -353,6 +353,12 @@ gated by role and grounded in the caller's authorized dataset. When credits run
 out, the standard interpreter remains available. See
 [hosted Ask O configuration](docs/issue-190-hosted-generative.md).
 
+For a grouped sum such as “sum revenue by region”, choose two members and select
+**How far ahead?** to subtract the second total from the first. **View rows**
+shows the values behind the answer. If a date field is available,
+**Show the gap by month** checks the monthly sums against both totals and the
+overall difference. [See how follow-ups work](docs/issue-484-gap-notes.md).
+
 Authors with Generative mode enabled can **Build a dashboard** of up to eight
 tiles, review them on a proposed sheet, and commit them in one undoable edit.
 Select a stamped O tile to propose a conversational revision, then replace it
@@ -374,7 +380,7 @@ confirmation in the normal editor. See the [migration guide](docs/migration-extr
 
 ![O answer querying a locally uploaded CSV: North 6 and South 3](docs/images/o-answer.png)
 
-![Hosted reader Ask O with a grounded result and monthly credits, using local synthetic data and a test-only provider](docs/images/ask-o-managed.png)
+![Ask O compares East and West on a local test dashboard. The monthly differences total 10,330 and nine of ten test credits remain.](docs/images/ask-o-managed.png)
 
 ### 👥 Built for teams
 
