@@ -57,6 +57,7 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
   const interpretation = result?.interpretations[selected] ? edited ?? result.interpretations[selected] : undefined;
   const edit = (patch: Partial<Pick<Interpretation, 'aggregation' | 'dimensions' | 'filters' | 'topN' | 'granularity' | 'suggestedVisualType'>>) => {
     if (!interpretation) return;
+    setBuildAround(false); // An answer edit invalidates any staged build-around proposal.
     const next: Interpretation = { ...interpretation, ...patch };
     next.explanation = describeInterpretation(next);
     const fieldsUsed = [...new Set([...(next.measure ? [next.measure] : []), ...next.dimensions, ...next.filters.map(f => f.field)])];
@@ -70,8 +71,9 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
   }, [interpretation, draft.calculatedFields, draft.dataset]);
   const metricsUsed = interpretation?.grounding.metricsUsed;
   const executedDiverged = !!metricsUsed?.length && executedMetrics !== undefined && metricsUsed.some(m => { const ex = executedMetrics.find(x => x.id === m.id); return !ex || ex.version !== m.version || ex.name !== m.name; });
+  const [executedKey, setExecutedKey] = useState('');
   const submit = async () => {
-    const current = ++revision.current; setSelected(0); setEdited(undefined); setAdded(''); setError(''); setAnswer(undefined); setExecutedMetrics(undefined);
+    const current = ++revision.current; setSelected(0); setEdited(undefined); setAdded(''); setError(''); setAnswer(undefined); setExecutedMetrics(undefined); setBuildAround(false); setExecutedKey('');
     if (!generative || !ai.available) { setAnswer({ id: current, schema, result: interpretQuestion(question, oVocabulary(draft.calculatedFields, draft.dataset)) }); return; }
     if (!ai.available || !ai.client) return;
     setPending(true);
@@ -120,15 +122,16 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
         <OSteps interpretation={interpretation} draft={draft} edit={edit} />
         {prepared?.error && <p role="alert">{prepared.error}</p>}
         {prepared?.value && <OResult key={JSON.stringify([access.mode, answer?.id, selected, interpretation])} prepared={prepared.value}
-          interpretation={interpretation} draft={draft} client={previewClient} metrics={executedMetrics} onMetrics={setExecutedMetrics} />}
+          interpretation={interpretation} draft={draft} client={previewClient} metrics={executedMetrics} onMetrics={setExecutedMetrics} onExecuted={() => setExecutedKey(JSON.stringify(interpretation))} />}
         {dispatch && allowed(access, 'build') && <button type="button" className="primary-button" disabled={!prepared?.value} onClick={() => {
           if (!prepared?.value) return;
           dispatch({ type: 'o-add', ...prepared.value }); setAnswer(undefined); setAdded('Added to the active analysis sheet.');
         }}>ADD TO ANALYSIS</button>}
-        {dispatch && allowed(access, 'build') && prepared?.value && !buildAround && <button type="button" disabled={!interpretation} onClick={() => setBuildAround(true)}>Build around this answer</button>}
-        {dispatch && allowed(access, 'build') && buildAround && interpretation && <OBuildAround draft={draft} dispatch={dispatch} client={previewClient} base={interpretation} onCanvasPreview={onCanvasPreview}
+        {dispatch && allowed(access, 'build') && prepared?.value && !buildAround && <button type="button" disabled={!interpretation || executedKey !== JSON.stringify(interpretation)} onClick={() => setBuildAround(true)}>Build around this answer</button>}
+        {dispatch && allowed(access, 'build') && buildAround && interpretation && <OBuildAround key={JSON.stringify(interpretation)} draft={draft} dispatch={dispatch} client={previewClient} base={interpretation} onCanvasPreview={onCanvasPreview}
+          definitionWarning={executedDiverged ? 'A governed metric definition changed between interpretation and execution. The proposal reuses the reviewed interpretation — check the versions above before committing.' : undefined}
           onClose={() => setBuildAround(false)} onCommitted={() => { setBuildAround(false); setAnswer(undefined); setAdded('Built a dashboard around the reviewed answer.'); }} />}
-        {result.interpretations.length > 1 && <div className="o-alternatives"><h3>Did you mean…?</h3><div>{result.interpretations.map((item, index) => <button type="button" key={item.explanation} aria-pressed={index === selected} onClick={() => { setSelected(index); setEdited(undefined); setExecutedMetrics(undefined); }}>{item.explanation}<small>{Math.round(item.confidence * 100)}% grammar match</small></button>)}</div></div>}
+        {result.interpretations.length > 1 && <div className="o-alternatives"><h3>Did you mean…?</h3><div>{result.interpretations.map((item, index) => <button type="button" key={item.explanation} aria-pressed={index === selected} onClick={() => { setSelected(index); setEdited(undefined); setExecutedMetrics(undefined); setBuildAround(false); }}>{item.explanation}<small>{Math.round(item.confidence * 100)}% grammar match</small></button>)}</div></div>}
       </>}
     </div>}
     {added && <p role="status">{added}</p>}
@@ -137,15 +140,15 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
 }
 
 /** Each answer owns its executed rows, including a repeat of the same question. */
-function OResult({ prepared, interpretation, draft, client, metrics, onMetrics }: {
+function OResult({ prepared, interpretation, draft, client, metrics, onMetrics, onExecuted }: {
   prepared: PreparedOVisual; interpretation: Interpretation; draft: AuthorDraft; client?: QueryClient;
-  metrics: AuthorRows['metrics']; onMetrics: (metrics: AuthorRows['metrics']) => void;
+  metrics: AuthorRows['metrics']; onMetrics: (metrics: AuthorRows['metrics']) => void; onExecuted?: () => void;
 }) {
   const [execution, setExecution] = useState<{ client?: QueryClient; rows: AuthorRows['rows'] }>();
   const [attempt, setAttempt] = useState(0);
   return <>
     <div className="o-result"><LiveAuthorVisual key={attempt} visual={prepared.visual} calculations={[...draft.calculatedFields, ...prepared.calculatedFields]}
-      client={client} theme={draft.theme} onExecutedMetrics={onMetrics} onExecutedRows={rows => setExecution({ client, rows })} /></div>
+      client={client} theme={draft.theme} onExecutedMetrics={onMetrics} onExecutedRows={rows => { setExecution({ client, rows }); if (rows) onExecuted?.(); }} /></div>
     <p className="o-source">{client ? `${client.dataset?.name ?? 'Local sales'} API query.` : 'Offline demo: recomputed synthetic sales rows across all regions. No live queries run.'}</p>
     {execution && execution.client === client && execution.rows && <OFollowUp interpretation={interpretation} visual={prepared.visual}
       rows={execution.rows} metrics={metrics} draft={draft} client={client}

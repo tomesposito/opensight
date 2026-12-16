@@ -9,9 +9,11 @@ export interface BuildAroundCandidate { kind: BuildAroundKind; interpretation: I
  * complementary views derived from its (possibly hand-edited) interpretation. */
 export interface BuildAroundProposal { plan: StagedPlan; omissions: BuildAroundOmission[]; warnings: string[]; maxAdditionalCredits: number }
 
+/** Analytical identity only: a different visual type over the same grouping,
+ * aggregation, filters and Top N is the same view, not a complementary one. */
 const sameView = (a: Interpretation, b: Interpretation) =>
   a.measure === b.measure && a.aggregation === b.aggregation && a.granularity === b.granularity
-  && a.suggestedVisualType === b.suggestedVisualType && JSON.stringify(a.dimensions) === JSON.stringify(b.dimensions)
+  && JSON.stringify(a.dimensions) === JSON.stringify(b.dimensions)
   && JSON.stringify(a.filters) === JSON.stringify(b.filters) && a.topN === b.topN;
 
 function candidate(base: Interpretation, patch: Partial<Interpretation>): Interpretation {
@@ -28,6 +30,9 @@ function warningsFor(base: Interpretation, view: Interpretation, fields: readonl
     if (!fields.some(x => x.name === f.field)) warnings.push(`Filter on ${f.field} is not in the current dataset, so this view cannot be built until that filter is removed.`);
     else if (f.operator === 'equals' && view.dimensions.includes(f.field)) warnings.push(`A filter pins ${f.field} to ${f.value}, so the breakdown by ${f.field} would show a single member.`);
   }
+  // Complementary views cannot keep a Top N that belongs to the reviewed
+  // grouping; say so before committing instead of silently broadening scope.
+  if (base.topN !== null && view.topN !== base.topN) warnings.push(`The reviewed chart is limited to the top ${base.topN}; this view covers every member, not just the top ${base.topN}.`);
   return [...new Set(warnings)];
 }
 
@@ -37,7 +42,8 @@ function warningsFor(base: Interpretation, view: Interpretation, fields: readonl
  * never silently broadened. Definitions (measure, aggregation, filters) are the
  * reviewed interpretation's own, so a hand edit is honored exactly. */
 export function proposeBuildAround(base: Interpretation, draft: AuthorDraft): { candidates: BuildAroundCandidate[]; omissions: BuildAroundOmission[] } {
-  const fields = datasetFields(draft.dataset);
+  // Calculated fields are buildable fields too: a filter on one is not missing.
+  const fields = [...datasetFields(draft.dataset), ...draft.calculatedFields.map(c => ({ name: c.name, type: c.role === 'measure' ? 'DECIMAL' : 'STRING' }))];
   const omissions: BuildAroundOmission[] = [], candidates: BuildAroundCandidate[] = [];
   const add = (kind: BuildAroundKind, view: Interpretation) => {
     if (sameView(view, base)) { omissions.push({ kind, reason: 'Same as the reviewed chart, so it is not proposed again.' }); return; }

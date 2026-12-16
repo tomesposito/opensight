@@ -86,4 +86,23 @@ test('#485 duplicate views are omitted, never proposed twice', () => {
   const { candidates, omissions } = proposeBuildAround(b, draft);
   assert.ok(omissions.some(o => o.kind === 'trend' && /Same as the reviewed chart/.test(o.reason)));
   assert.ok(!candidates.some(c => c.kind === 'trend'));
+  // A visual-type change alone is not a new view: a monthly bar chart does
+  // not get a monthly line chart with identical grouping and values.
+  const bar = { ...b, suggestedVisualType: 'bar' };
+  assert.ok(proposeBuildAround(bar, draft).omissions.some(o => o.kind === 'trend'));
+});
+
+test('#485 a Top N reviewed chart flags the broader complementary scope before committing', () => {
+  const draft = emptyDraft(), b = base('sum revenue by region top 1', draft);
+  assert.equal(b.topN, 1);
+  const { candidates } = proposeBuildAround(b, draft);
+  assert.ok(candidates.length > 0);
+  assert.ok(candidates.every(c => c.warnings.some(w => /limited to the top 1; this view covers every member/.test(w))));
+});
+
+test('#485 a filter on a calculated field is not warned as missing from the dataset', () => {
+  const draft = { ...emptyDraft(), calculatedFields: [{ name: 'Sector', role: 'dimension', expression: '{category}' }] };
+  const b = { ...base('sum revenue by region', draft), filters: [{ field: 'Sector', operator: 'equals', value: 'Hardware' }] };
+  const { candidates } = proposeBuildAround(b, draft);
+  assert.ok(!candidates.some(c => c.warnings.some(w => /Sector is not in the current dataset/.test(w))));
 });
