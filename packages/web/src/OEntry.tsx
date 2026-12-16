@@ -2,22 +2,24 @@ import { OMigration } from './OMigration.js';
 import { ORevision } from './ORevision.js';
 import { ODashboardBuilder } from './ODashboardBuilder.js';
 import { OSteps } from './OSteps.js';
+import { OFollowUp } from './OFollowUp.js';
 import { useAccess, allowed, useAI } from './access.js';
 import { useMemo, useState, useRef, useEffect, type Dispatch, type ReactNode } from 'react';
 import { describeInterpretation, interpretQuestion, type Interpretation, type InterpretationResult } from '@opensight/o-interpreter';
 import { activeSheet, type AuthorAction, type AuthorDraft } from './authoring.js';
-import { prepareOVisual, oVocabulary } from './o-authoring.js';
+import { prepareOVisual, oVocabulary, type PreparedOVisual } from './o-authoring.js';
 import { LiveAuthorVisual } from './LiveAuthorVisual.js';
 import type { AuthorRows, QueryClient } from './author-query.js';
 import { OModeNotice } from './OModeNotice.js';
 
-interface OEntryProps { draft: AuthorDraft; dispatch?: Dispatch<AuthorAction>; client?: QueryClient; dashboardId?: string; renderBar?: (bar: ReactNode) => ReactNode; onCanvasPreview?: (node: ReactNode) => void; onRevisionPreview?: (id?: string) => void }
+interface OEntryProps { draft: AuthorDraft; dispatch?: Dispatch<AuthorAction>; client?: QueryClient; dashboardId?: string; dashboardContext?: string; renderBar?: (bar: ReactNode) => ReactNode; onCanvasPreview?: (node: ReactNode) => void; onRevisionPreview?: (id?: string) => void }
 export function OEntry(props: OEntryProps) {
   const access = useAccess();
   if (access.mode !== 'local' && !allowed(access, 'ai')) return <>{props.renderBar?.(null)}</>;
-  return <OEntryContent {...props} />;
+  const { session } = access;
+  return <OEntryContent key={JSON.stringify([access.mode, session?.tenantId, session?.namespaceId, session?.id, session?.role, props.dashboardId])} {...props} />;
 }
-function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, onCanvasPreview, onRevisionPreview }: OEntryProps) {
+function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashboardContext, onCanvasPreview, onRevisionPreview }: OEntryProps) {
   const access = useAccess();
   const sheet = activeSheet(draft), selectedVisual = sheet.visuals.find(v => v.id === sheet.selectedId);
   const ai = useAI();
@@ -31,7 +33,7 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, onCanv
     return client.queryO(query, dashboardId, signal);
   } } : undefined, [access.mode, client, dashboardId, draft.dataset]);
   const [question, setQuestion] = useState('');
-  const [answer, setAnswer] = useState<{ result: InterpretationResult; schema: string; generated?: boolean }>();
+  const [answer, setAnswer] = useState<{ id: number; result: InterpretationResult; schema: string; generated?: boolean }>();
   const [selected, setSelected] = useState(0);
   const [edited, setEdited] = useState<Interpretation>();
   const [added, setAdded] = useState('');
@@ -39,8 +41,8 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, onCanv
   // names these once a result is displayed; the interpretation-time versions stay visible
   // separately when they differ (a publication landed between interpretation and execution).
   const [executedMetrics, setExecutedMetrics] = useState<AuthorRows['metrics']>();
-  const schema = JSON.stringify([draft.calculatedFields, draft.dataset]);
-  useEffect(() => { revision.current++; setPending(false); setError(''); setEdited(undefined); setExecutedMetrics(undefined); }, [schema, generative]);
+  const schema = JSON.stringify([draft.calculatedFields, draft.dataset, dashboardContext]);
+  useEffect(() => { revision.current++; setPending(false); setError(''); setAnswer(undefined); setEdited(undefined); setExecutedMetrics(undefined); }, [schema, generative]);
   const result = answer?.schema === schema ? answer.result : undefined;
   const interpretation = result?.interpretations[selected] ? edited ?? result.interpretations[selected] : undefined;
   const edit = (patch: Partial<Pick<Interpretation, 'aggregation' | 'dimensions' | 'filters' | 'topN' | 'granularity' | 'suggestedVisualType'>>) => {
@@ -60,12 +62,12 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, onCanv
   const executedDiverged = !!metricsUsed?.length && executedMetrics !== undefined && metricsUsed.some(m => { const ex = executedMetrics.find(x => x.id === m.id); return !ex || ex.version !== m.version || ex.name !== m.name; });
   const submit = async () => {
     const current = ++revision.current; setSelected(0); setEdited(undefined); setAdded(''); setError(''); setAnswer(undefined); setExecutedMetrics(undefined);
-    if (!generative || !ai.available) { setAnswer({ schema, result: interpretQuestion(question, oVocabulary(draft.calculatedFields, draft.dataset)) }); return; }
+    if (!generative || !ai.available) { setAnswer({ id: current, schema, result: interpretQuestion(question, oVocabulary(draft.calculatedFields, draft.dataset)) }); return; }
     if (!ai.available || !ai.client) return;
     setPending(true);
     try {
       const result = await ai.client.generateO({ question, calculatedFields: draft.calculatedFields, ...(dashboardId ? { dashboardId } : ai.mode && draft.dataset ? { datasetId: draft.dataset.id } : {}) });
-      if (current === revision.current) setAnswer({ schema, result, generated: true });
+      if (current === revision.current) setAnswer({ id: current, schema, result, generated: true });
     } catch (e) { if (current === revision.current) setError(e instanceof Error ? e.message : String(e)); }
     finally { if (current === revision.current) setPending(false); void ai.refresh(); }
   };
@@ -107,8 +109,8 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, onCanv
         {interpretation.grounding.unmatchedTerms.length > 0 && <p className="o-grounding">Not understood: {interpretation.grounding.unmatchedTerms.join(', ')}</p>}
         <OSteps interpretation={interpretation} draft={draft} edit={edit} />
         {prepared?.error && <p role="alert">{prepared.error}</p>}
-        {prepared?.value && <div className="o-result"><LiveAuthorVisual visual={prepared.value.visual} calculations={[...draft.calculatedFields, ...prepared.value.calculatedFields]} client={previewClient} theme={draft.theme} onExecutedMetrics={metrics => setExecutedMetrics(metrics)} /></div>}
-        <p className="o-source">{client ? `${client.dataset?.name ?? 'Local sales'} API query.` : 'Offline demo: recomputed synthetic sales rows across all regions. No live queries run.'}</p>
+        {prepared?.value && <OResult key={JSON.stringify([answer?.id, selected, interpretation])} prepared={prepared.value}
+          interpretation={interpretation} draft={draft} client={previewClient} metrics={executedMetrics} onMetrics={setExecutedMetrics} />}
         {dispatch && allowed(access, 'build') && <button type="button" className="primary-button" disabled={!prepared?.value} onClick={() => {
           if (!prepared?.value) return;
           dispatch({ type: 'o-add', ...prepared.value }); setAnswer(undefined); setAdded('Added to the active analysis sheet.');
@@ -118,5 +120,20 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, onCanv
     </div>}
     {added && <p role="status">{added}</p>}
     </section>
+  </>;
+}
+
+/** Each answer owns its executed rows, including a repeat of the same question. */
+function OResult({ prepared, interpretation, draft, client, metrics, onMetrics }: {
+  prepared: PreparedOVisual; interpretation: Interpretation; draft: AuthorDraft; client?: QueryClient;
+  metrics: AuthorRows['metrics']; onMetrics: (metrics: AuthorRows['metrics']) => void;
+}) {
+  const [execution, setExecution] = useState<{ client?: QueryClient; rows: AuthorRows['rows'] }>();
+  return <>
+    <div className="o-result"><LiveAuthorVisual visual={prepared.visual} calculations={[...draft.calculatedFields, ...prepared.calculatedFields]}
+      client={client} theme={draft.theme} onExecutedMetrics={onMetrics} onExecutedRows={rows => setExecution({ client, rows })} /></div>
+    <p className="o-source">{client ? `${client.dataset?.name ?? 'Local sales'} API query.` : 'Offline demo: recomputed synthetic sales rows across all regions. No live queries run.'}</p>
+    {execution && execution.client === client && execution.rows && <OFollowUp interpretation={interpretation} visual={prepared.visual}
+      rows={execution.rows} metrics={metrics} draft={draft} client={client} />}
   </>;
 }
