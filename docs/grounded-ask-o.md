@@ -144,6 +144,22 @@ refund credits. Re-ask and a delivered revision each use one credit. BYO has no
 OpenSight credit charge. Provider tokens still count toward managed daily spend,
 even when the result fails grammar validation.
 
+## Build around a checked answer (#485)
+
+A successful author answer offers **Build around this answer** — no second
+prompt. The reviewed chart becomes the first tile of a staged proposal, reused
+exactly as checked (grouping, aggregation, metric revision, filters, visual
+choice), and complementary views are derived locally from its edited
+interpretation: the same measure as an ungrouped total, a monthly trend over
+the dataset's date field, and a breakdown by the first other categorical
+field. Views the schema cannot support are omitted with a reason; a filter
+that pins a proposed breakdown to one member is flagged before committing,
+never silently dropped. Because the proposals are derived locally, the
+maximum additional credit cost is 0 and is stated before anything is
+committed. The staged sheet reuses the #196 preview, tile edits, discard and
+single-Undo commit; discarding leaves the original answer untouched. Readers
+never see the action.
+
 Select a stamped Ask O tile in Ask mode to **Revise this tile**. A follow-up
 produces a live preview, editable steps and a Was/Now description. **Replace**
 changes the definition while preserving placement, subtitle, formatting,

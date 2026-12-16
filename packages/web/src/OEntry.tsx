@@ -1,6 +1,7 @@
 import { OMigration } from './OMigration.js';
 import { ORevision } from './ORevision.js';
 import { ODashboardBuilder } from './ODashboardBuilder.js';
+import { OBuildAround } from './OBuildAround.js';
 import { OSteps } from './OSteps.js';
 import { OFollowUp } from './OFollowUp.js';
 import { useAccess, allowed, useAI } from './access.js';
@@ -41,6 +42,7 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
     return client.queryO(query, dashboardId, signal);
   } } : undefined, [access.mode, client, dashboardId, draft.dataset]);
   const [question, setQuestion] = useState('');
+  const [buildAround, setBuildAround] = useState(false);
   const [answer, setAnswer] = useState<{ id: number; result: InterpretationResult; schema: string; generated?: boolean }>();
   const [selected, setSelected] = useState(0);
   const [edited, setEdited] = useState<Interpretation>();
@@ -50,7 +52,7 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
   // separately when they differ (a publication landed between interpretation and execution).
   const [executedMetrics, setExecutedMetrics] = useState<AuthorRows['metrics']>();
   const schema = JSON.stringify([draft.calculatedFields, draft.dataset, dashboardContext]);
-  useEffect(() => { revision.current++; setPending(false); setError(''); setAnswer(undefined); setEdited(undefined); setExecutedMetrics(undefined); }, [schema, generative]);
+  useEffect(() => { revision.current++; setPending(false); setError(''); setAnswer(undefined); setEdited(undefined); setExecutedMetrics(undefined); setBuildAround(false); }, [schema, generative]);
   const result = answer?.schema === schema ? answer.result : undefined;
   const interpretation = result?.interpretations[selected] ? edited ?? result.interpretations[selected] : undefined;
   const edit = (patch: Partial<Pick<Interpretation, 'aggregation' | 'dimensions' | 'filters' | 'topN' | 'granularity' | 'suggestedVisualType'>>) => {
@@ -102,7 +104,7 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
     {mode === 'build' && dispatch && <ODashboardBuilder draft={draft} dispatch={dispatch} client={previewClient} ai={ai} onCanvasPreview={onCanvasPreview} onUnavailable={() => { setExtensionsUnavailable(true); setMode('ask'); setError('Ask O dashboard generation is not configured on this server.'); }} />}
     {pending && <p role="status">Asking configured provider…</p>}{error && <p role="alert">{error}</p>}
     {mode === 'ask' && result && <div className="o-answer">
-      <div className="o-answer-actions"><strong>Interpreted question</strong><button type="button" onClick={() => setAnswer(undefined)}>Close answer</button></div>
+      <div className="o-answer-actions"><strong>Interpreted question</strong><button type="button" onClick={() => { setAnswer(undefined); setBuildAround(false); }}>Close answer</button></div>
       {result.errors.map(e => <p key={e.code} role="status" className="o-diagnostic">{e.code}: {e.message}</p>)}
       {interpretation && <>
         <p className="o-explanation">{interpretation.explanation} <span>Confidence {Math.round(interpretation.confidence * 100)}% ({edited ? 'original grammar match; steps edited' : 'grammar match'})</span></p>
@@ -123,6 +125,9 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
           if (!prepared?.value) return;
           dispatch({ type: 'o-add', ...prepared.value }); setAnswer(undefined); setAdded('Added to the active analysis sheet.');
         }}>ADD TO ANALYSIS</button>}
+        {dispatch && allowed(access, 'build') && prepared?.value && !buildAround && <button type="button" disabled={!interpretation} onClick={() => setBuildAround(true)}>Build around this answer</button>}
+        {dispatch && allowed(access, 'build') && buildAround && interpretation && <OBuildAround draft={draft} dispatch={dispatch} client={previewClient} base={interpretation} onCanvasPreview={onCanvasPreview}
+          onClose={() => setBuildAround(false)} onCommitted={() => { setBuildAround(false); setAnswer(undefined); setAdded('Built a dashboard around the reviewed answer.'); }} />}
         {result.interpretations.length > 1 && <div className="o-alternatives"><h3>Did you mean…?</h3><div>{result.interpretations.map((item, index) => <button type="button" key={item.explanation} aria-pressed={index === selected} onClick={() => { setSelected(index); setEdited(undefined); setExecutedMetrics(undefined); }}>{item.explanation}<small>{Math.round(item.confidence * 100)}% grammar match</small></button>)}</div></div>}
       </>}
     </div>}
