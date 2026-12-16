@@ -147,6 +147,26 @@ test('#484 a restricted reader only gets the members returned by the scoped quer
   assert.equal(ui.calls[0].dashboardId, 'published');
 });
 
+test('#484 Top N chooses members without truncating their monthly series', async t => {
+  const ui = await reader(t, { queryResult: query => executeFixtureQuery(query) });
+  await ui.ask('sum revenue by region in 2025 top 2');
+  await ui.click('How far ahead?');
+  await ui.click('Show the gap by month');
+  assert.match(text(ui.panel()), /reconciles/);
+  const [base, next] = ui.calls;
+  assert.deepEqual(next.query.filters, [base.query.filters[0], { columnName: 'region', values: ['East', 'West'] }]);
+  assert.equal(ui.panel().findByProps({ 'aria-label': 'Monthly differences' }).findAllByType('tbody')[0].children.length, 3);
+});
+
+test('#484 date groups, multiple groups and incomplete base sums offer no comparison', async t => {
+  const ui = await reader(t, { queryResult: query => response(query, [grouped[0], { region: 'West', value: null }]) });
+  for (const question of ['sum revenue per month', 'sum revenue by region and order_date table', 'sum revenue by region']) {
+    await ui.ask(question);
+    assert.equal(ui.button('How far ahead?'), undefined);
+  }
+  assert.match(text(ui.root), /grouped result is incomplete/);
+});
+
 test('#484 selections, edits, repeat submissions and dashboard changes invalidate comparisons', async t => {
   const ui = await reader(t, { queryResult: query => response(query, grouped.slice(0, 3)) });
   await ui.ask('sum revenue by region in 2026');
@@ -186,6 +206,26 @@ test('#484 a new question cancels the breakdown and ignores a late result', asyn
   assert.equal(ui.gap(), '');
   assert.equal(ui.button('How far ahead?'), undefined);
   assert.equal(ui.root.findAllByType(LiveAuthorVisual).length, 1);
+});
+
+test('#484 after access narrows, Start over reauthorizes the base query before offering member choices', async t => {
+  let restricted = false;
+  const ui = await reader(t, { queryResult(query, rows) {
+    return response(query, restricted ? rows.filter(r => r.region === 'East') : rows);
+  } });
+  await ui.ask();
+  await ui.click('How far ahead?');
+  restricted = true;
+  await ui.click('Show the gap by month');
+  assert.equal(ui.panel().findAllByType('select').length, 0);
+  assert.equal(ui.gap(), '');
+  await ui.click('Start over');
+  assert.equal(ui.calls.length, 3);
+  assert.deepEqual(ui.calls[2].query, ui.calls[0].query);
+  assert.equal(ui.calls[2].dashboardId, 'published');
+  assert.equal(ui.button('How far ahead?'), undefined);
+  assert.match(text(ui.root), /at least two members/);
+  assert.doesNotMatch(text(ui.root), /West/);
 });
 
 for (const problem of ['denied', 'empty', 'incomplete', 'changed totals']) test(`#484 ${problem} monthly result prompts a fresh question without a stale gap`, async t => {

@@ -129,11 +129,13 @@ function OResult({ prepared, interpretation, draft, client, metrics, onMetrics }
   metrics: AuthorRows['metrics']; onMetrics: (metrics: AuthorRows['metrics']) => void;
 }) {
   const [execution, setExecution] = useState<{ client?: QueryClient; rows: AuthorRows['rows'] }>();
+  const [attempt, setAttempt] = useState(0);
   return <>
-    <div className="o-result"><LiveAuthorVisual visual={prepared.visual} calculations={[...draft.calculatedFields, ...prepared.calculatedFields]}
+    <div className="o-result"><LiveAuthorVisual key={attempt} visual={prepared.visual} calculations={[...draft.calculatedFields, ...prepared.calculatedFields]}
       client={client} theme={draft.theme} onExecutedMetrics={onMetrics} onExecutedRows={rows => setExecution({ client, rows })} /></div>
     <p className="o-source">{client ? `${client.dataset?.name ?? 'Local sales'} API query.` : 'Offline demo: recomputed synthetic sales rows across all regions. No live queries run.'}</p>
     {execution && execution.client === client && execution.rows && <OFollowUp interpretation={interpretation} visual={prepared.visual}
-      rows={execution.rows} metrics={metrics} draft={draft} client={client} />}
+      rows={execution.rows} metrics={metrics} draft={draft} client={client}
+      onRetry={() => { setExecution(undefined); setAttempt(n => n + 1); }} />}
   </>;
 }

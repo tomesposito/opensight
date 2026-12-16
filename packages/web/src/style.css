@@ -1448,7 +1448,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
 .o-followup-members label { flex: 1 1 144px; }
 .o-followup-gap { line-height: 1.6; font-variant-numeric: tabular-nums; }
 .o-followup-gap strong { font-size: 16px; }
-.o-followup-rows { overflow: auto; max-height: 320px; }
+.o-followup-rows { overflow: auto; max-height: 400px; }
 .o-followup-rows table { font: inherit; }
 .o-followup-rows :is(th, td) { padding: 6px 4px; background: transparent; color: inherit; border-bottom: 1px solid var(--chrome-border, #c3cfe0); }
 .o-followup-rows :is(th:not(:first-child), td) { text-align: right; }
