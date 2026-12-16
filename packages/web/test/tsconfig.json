@@ -26,6 +26,7 @@
     "../src/api-client.ts",
     "../src/api-preview.ts",
     "../src/definition-converter.ts",
+    "../src/analysis-validation.ts",
     "../src/authoring.ts",
     "../src/local-drafts.ts",
     "../src/visual-export.ts",
