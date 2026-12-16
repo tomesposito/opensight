@@ -15,9 +15,17 @@ import { OModeNotice } from './OModeNotice.js';
 interface OEntryProps { draft: AuthorDraft; dispatch?: Dispatch<AuthorAction>; client?: QueryClient; dashboardId?: string; dashboardContext?: string; renderBar?: (bar: ReactNode) => ReactNode; onCanvasPreview?: (node: ReactNode) => void; onRevisionPreview?: (id?: string) => void }
 export function OEntry(props: OEntryProps) {
   const access = useAccess();
-  if (access.mode !== 'local' && !allowed(access, 'ai')) return <>{props.renderBar?.(null)}</>;
   const { session } = access;
-  return <OEntryContent key={JSON.stringify([access.mode, session?.tenantId, session?.namespaceId, session?.id, session?.role, props.dashboardId])} {...props} />;
+  const scope = JSON.stringify([access.mode, session?.tenantId, session?.namespaceId, session?.id, session?.role]);
+  const [owner, setOwner] = useState({ scope, mode: access.mode, generation: 0 });
+  if (scope !== owner.scope) {
+    // A local question can be re-executed through the hosted client on sign-in.
+    // Never carry a hosted question over to a different principal.
+    const signingIn = owner.mode === 'local' && access.mode === 'hosted';
+    setOwner({ scope, mode: access.mode, generation: signingIn ? owner.generation : owner.generation + 1 });
+  }
+  if (access.mode !== 'local' && !allowed(access, 'ai')) return <>{props.renderBar?.(null)}</>;
+  return <OEntryContent key={JSON.stringify([owner.generation, props.dashboardId])} {...props} />;
 }
 function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashboardContext, onCanvasPreview, onRevisionPreview }: OEntryProps) {
   const access = useAccess();
@@ -109,7 +117,7 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
         {interpretation.grounding.unmatchedTerms.length > 0 && <p className="o-grounding">Not understood: {interpretation.grounding.unmatchedTerms.join(', ')}</p>}
         <OSteps interpretation={interpretation} draft={draft} edit={edit} />
         {prepared?.error && <p role="alert">{prepared.error}</p>}
-        {prepared?.value && <OResult key={JSON.stringify([answer?.id, selected, interpretation])} prepared={prepared.value}
+        {prepared?.value && <OResult key={JSON.stringify([access.mode, answer?.id, selected, interpretation])} prepared={prepared.value}
           interpretation={interpretation} draft={draft} client={previewClient} metrics={executedMetrics} onMetrics={setExecutedMetrics} />}
         {dispatch && allowed(access, 'build') && <button type="button" className="primary-button" disabled={!prepared?.value} onClick={() => {
           if (!prepared?.value) return;
