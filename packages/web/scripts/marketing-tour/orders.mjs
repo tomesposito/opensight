@@ -5,16 +5,22 @@ export const ORDER_SALES = { // Fictional orders in USD, one per region per mont
   West:  [1240,2230,2820,2610,2410,2790,3260,2700,3180,3380,3900,3150],
 };
 
+// The demo consumes the prepared rows. The hosted capture uploads the same
+// values under the original "amount" heading to exercise the prep rename.
+export const orderRows = Object.entries(ORDER_SALES).flatMap(([region, amounts]) =>
+  amounts.map((revenue, i) => ({
+    region, revenue,
+    category: ['Software', 'Services', 'Hardware', 'Support', 'Software'][i % 5],
+    order_date: '2026-' + String(i + 1).padStart(2, '0') + '-01',
+  })));
+
 export async function seedOrders(fixture) {
   // Reading the synthetic values in web tests doesn't require a built API.
   const { HostedData } = await import('../../../api/dist/hosted-data.js');
   const { HostedPrep } = await import('../../../api/dist/hosted-prep.js');
   const rows = ['region,amount,category,order_date'];
-  for (const [region, amounts] of Object.entries(ORDER_SALES)) {
-    amounts.forEach((amount, i) => {
-      const category = ['Software', 'Services', 'Hardware', 'Support', 'Software'][i % 5];
-      rows.push([region, amount, category, '2026-' + String(i + 1).padStart(2, '0') + '-01'].join(','));
-    });
+  for (const { region, revenue, category, order_date } of orderRows) {
+    rows.push([region, revenue, category, order_date].join(','));
   }
   const source = await fixture.sources.upload(await fixture.context(), {
     config: { format: 'csv' }, base64: Buffer.from(rows.join('\n') + '\n').toString('base64'),

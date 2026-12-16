@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseQsBundle, parseSyntheticAnalysis } from '@opensight/bundle-parser';
+import { orderRows } from './marketing-tour/orders.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pins = JSON.parse(await readFile(new URL('./fixture-pins.json', import.meta.url), 'utf8'));
@@ -93,6 +94,7 @@ function placement(layouts, id, source) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const fixtures = await prepareFixtures();
+  await writeFile(resolve(here, '../src/tour-orders.generated.json'), JSON.stringify(orderRows));
   await writeFile(resolve(here, '../src/fixtures.generated.json'), `${JSON.stringify(fixtures, null, 2)}\n`);
   console.log(`Prepared ${fixtures.length} pinned fixture dashboards (no queries or source connections).`);
 }
