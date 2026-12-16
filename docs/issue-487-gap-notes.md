@@ -20,7 +20,10 @@ AI dashboard generation and publishing require a hosted workspace.
 J1 checked the keyboard path with reduced motion and a 320-pixel phone
 layout with both video sources blocked. East led with 44,000, followed by
 West at 33,670, North at 25,580 and South at 19,520. A category pie chart
-showed Software at 50,820. Reset and exit preserved a saved analysis.
+showed Software at 50,820. A saved analysis and a data preparation draft
+remained unchanged through opening, editing, resetting and leaving the
+sample. Adding a path segment or question to the sample hash opened
+the “Page not found” screen.
 Only the homepage sent a pageview to the local test double. The general
 demo still returned East 500 and West 400.
 

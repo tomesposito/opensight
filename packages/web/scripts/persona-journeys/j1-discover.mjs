@@ -17,7 +17,10 @@ async function tryTourQuestion(j, stack, page, phone) {
     }
   });
   if (phone) {
-    // Save a real analysis before returning to the homepage as a repeat visitor.
+    // Exercise both local editors before returning as a repeat visitor.
+    await page.goto(stack.origin + '/demo/#/data/preparation');
+    await page.getByLabel('Dataset name', { exact: true }).fill('Existing dataset');
+    await page.waitForFunction(() => localStorage.getItem('opensight-prep-draft')?.includes('Existing dataset'));
     await page.goto(stack.origin + '/demo/#/analyses/author');
     await page.getByLabel('Analysis title', { exact: true }).fill('Existing analysis');
     await button(page, 'Save draft').click();
@@ -40,12 +43,17 @@ async function tryTourQuestion(j, stack, page, phone) {
     assert.ok(await link.isVisible());
   });
   const before = await storage(page);
+  if (phone) {
+    assert.match(before['opensight-prep-draft'], /Existing dataset/);
+    assert.match(before['opensight.author.drafts.v1.demo'], /Existing analysis/);
+  }
   await j.step('try-question-' + device, page, async () => {
     if (phone) await link.click(); else await page.keyboard.press('Enter');
     await input.waitFor();
     assert.equal(page.url(), stack.origin + '/demo/#/sample/tour-orders');
     assert.equal(await input.inputValue(), 'revenue by region');
     assert.equal(await page.locator('.o-answer').count(), 0);
+    assert.deepEqual(await storage(page), before);
     const copy = await page.locator('main').innerText();
     assert.match(copy, /Orders tour sample/);
     assert.match(copy, /built-in interpreter runs locally without AI or credits/);
@@ -66,6 +74,7 @@ async function tryTourQuestion(j, stack, page, phone) {
     await view.press('Enter');
     assert.deepEqual(await tableRows(page), [['Hardware', '20,020'], ['Services', '31,820'], ['Software', '50,820'], ['Support', '20,110']]);
     assert.equal(page.url(), stack.origin + '/demo/#/sample/tour-orders');
+    assert.deepEqual(await storage(page), before);
   });
   await j.step('reset-and-leave-' + device, page, async () => {
     await button(page, 'Reset sample').press('Enter');
@@ -79,8 +88,9 @@ async function tryTourQuestion(j, stack, page, phone) {
     assert.equal(j.analytics.arrayJsLoads - loads, 1);
     assert.equal(j.analytics.posts.length - posts, 1, 'Only the homepage sends a pageview');
   });
-  if (!phone) await j.step('fixed-sample-selector', null, async () => {
-    await page.goto(stack.origin + '/demo/#/sample/tour-orders/extra');
+  await j.step(phone ? 'reject-question-in-hash' : 'fixed-sample-selector', null, async () => {
+    const suffix = phone ? '?question=ignored' : '/extra';
+    await page.goto(stack.origin + '/demo/#/sample/tour-orders' + suffix);
     await page.getByRole('heading', { name: 'Page not found' }).waitFor();
     assert.equal(await input.count(), 0);
     assert.deepEqual(await storage(page), before);
