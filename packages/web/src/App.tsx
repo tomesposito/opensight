@@ -11,6 +11,7 @@ import { createApiClient } from './api-client.js';
 import { SessionGate } from './SessionGate.js';
 import { OperatorUsers } from './OperatorUsers.js';
 import { Application } from './Application.js';
+import { TourOrdersSample } from './TourOrdersSample.js';
 import type { Fixture } from './model.js';
 import generated from './fixtures.generated.json' with { type: 'json' };
 
@@ -30,20 +31,22 @@ function StandaloneApp() {
   const [mcp] = useState(() => mcpAuthorization(window.location.search));
   useEffect(() => { if (mcp) window.history.replaceState(null, '', window.location.pathname + window.location.hash); }, [mcp]);
   const [invite, setInvite] = useState(() => invitationToken(window.location.hash));
-  const [operator, setOperator] = useState(() => window.location.hash);
+  const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
-    const changed = () => { setInvite(invitationToken(window.location.hash)); setOperator(window.location.hash); };
+    const changed = () => { setInvite(invitationToken(window.location.hash)); setHash(window.location.hash); };
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);
   }, []);
-  const signupToken = /^#signup=([A-Za-z0-9_-]{43})$/.exec(operator)?.[1];
+  // Keep the tour outside the author workspace and its device-local draft store.
+  if (offline && hash === '#/sample/tour-orders') return <SessionGate offline client={api}><TourOrdersSample /></SessionGate>;
+  const signupToken = /^#signup=([A-Za-z0-9_-]{43})$/.exec(hash)?.[1];
   if (!offline && signupToken) return <SignupVerification token={signupToken} baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
-  const operatorTenant = /^#operator-tenant\/([A-Za-z0-9_-]+)$/.exec(operator);
-  if (!offline && operator === '#operator-signups') return <OperatorSignups baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
-  if (!offline && operator === '#operator-tenants') return <OperatorTenants baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
+  const operatorTenant = /^#operator-tenant\/([A-Za-z0-9_-]+)$/.exec(hash);
+  if (!offline && hash === '#operator-signups') return <OperatorSignups baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
+  if (!offline && hash === '#operator-tenants') return <OperatorTenants baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
   if (!offline && operatorTenant) return <OperatorTenant key={operatorTenant[1]} tenantId={operatorTenant[1]!} baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
-  if (!offline && operator === '#operator-ideas') return <OperatorIdeas baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
-  if (!offline && operator === '#operator-users') return <OperatorUsers baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
+  if (!offline && hash === '#operator-ideas') return <OperatorIdeas baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
+  if (!offline && hash === '#operator-users') return <OperatorUsers baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
   const invitation = invite ? { token: invite, onAccepted: () => { window.history.replaceState(null, '', window.location.pathname + window.location.search); setInvite(undefined); } } : undefined;
   return <SessionGate offline={offline} client={api} invitation={invitation}>{mcp ? <McpConsent client={api} authorization={mcp} /> : <Application api={api} fixtures={fixtures} />}</SessionGate>;
 }
