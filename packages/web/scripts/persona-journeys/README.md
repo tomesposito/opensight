@@ -1,7 +1,7 @@
 # Persona journey tests
 
 These scripts follow the persona and journey briefs in
-`~/workspace/goals/opensight/files/personas-journeys/`. J1–J9, J11 and J12 use real Chromium,
+`~/workspace/goals/opensight/files/personas-journeys/`. J1–J9 and J11–J13 use real Chromium,
 the real Vite app, and local API servers. There are no component mocks or
 `page.setContent` app surfaces. Static site/demo and embed preview checks serve
 the actual built files. J10 drives the real MCP server and hosted API directly,
@@ -50,7 +50,7 @@ installed `@modelcontextprotocol/sdk` dependency and built
 `packages/mcp-server/dist/index.js`; the root build provides the latter. On
 restricted machines, allow localhost PostgreSQL connections and loopback listeners.
 
-The runner executes J1–J12 sequentially in child processes. It sets the default
+The runner executes J1–J13 sequentially in child processes. It sets the default
 local PostgreSQL URL, disk-backed TMPDIR, and a shared output directory. Only
 localhost network services are permitted. On restricted machines, allow the
 scripts to launch Chromium and bind loopback ports.
@@ -92,6 +92,17 @@ These builds and the suite require no external network access.
 | j10-ai-agent-mcp | AI Agent | MCP-level: author_ai identity and scoped resources, regional draft, published metric version, identical CLS denied/missing errors, real BLAZE compute quota, PII field-name stop, managed AI spend cap, human draft review; workspace action history with delegating member identities |
 | j11-notebooks | Author | Local CSV preparation, declared-dataset SQL and source totals, published run view versus scratch draft, data mutation and execution timestamps, calibrated result refusal and oldest-run eviction, hosted unavailable notice |
 | j12-reader-handoff | Author + Reader | One upload, MCP save, author reopen and publish, dashboard sharing and east-only input grant, fresh reader filters and CSV, tenant isolation |
+| j13-ask-o-reopen | Author | Save and reopen edited and unchanged Ask O proposals in fresh hosted sessions, checking all four charts and their revenue totals |
+
+Run J13 with `node packages/web/scripts/persona-journeys/j13-ask-o-reopen.mjs`.
+It uses the test AI provider and the marketing tour's Orders preparation, which
+renames `amount` to `revenue`. The author changes the category chart to a pie on
+the first pass and keeps the proposed bar on the second. Each pass saves the
+analysis, closes the browser context, signs in again and opens the saved revision
+from My analyses. The Sales overview sheet must render four charts with 122,770
+in total and 44,000 for East. The report is `j13-ask-o-reopen.json` (#482).
+The save steps record the server planner's unsupported `opensightO` metadata
+diagnostics separately. J13 checks editor rendering. It does not publish a dashboard.
 
 J12 is the release handoff check for #472. Run it with
 `node packages/web/scripts/persona-journeys/j12-reader-handoff.mjs`. An agent saves
