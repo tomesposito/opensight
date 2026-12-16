@@ -50,6 +50,7 @@ export async function prepareFixtures(root = resolve(here, '../../../fixtures'))
   if (csv[0].join(',') !== 'order_id,order_date,region,category,revenue,profit') throw new Error('Unexpected pinned sales CSV header');
   const rows = csv.slice(1).map(row => Object.fromEntries(csv[0].map((name, i) => [name, row[i] === '' ? null : ['order_id', 'revenue', 'profit'].includes(name) ? Number(row[i]) : row[i]])));
   await writeFile(resolve(here, '../src/sales.generated.json'), JSON.stringify({ rows, metadata: { dataSet: json('renderable-sales/describe-data-set.response.json'), dataSource: json('renderable-sales/describe-data-source.response.json'), localData: local } }));
+  await writeFile(resolve(here, '../src/tour-orders.generated.json'), JSON.stringify(orderRows));
   const used = new Set();
   const synthetic = {
     id: sales.AnalysisId, name: sales.Name,
@@ -94,7 +95,6 @@ function placement(layouts, id, source) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const fixtures = await prepareFixtures();
-  await writeFile(resolve(here, '../src/tour-orders.generated.json'), JSON.stringify(orderRows));
   await writeFile(resolve(here, '../src/fixtures.generated.json'), `${JSON.stringify(fixtures, null, 2)}\n`);
   console.log(`Prepared ${fixtures.length} pinned fixture dashboards (no queries or source connections).`);
 }
