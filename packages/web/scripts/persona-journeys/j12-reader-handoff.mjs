@@ -376,6 +376,7 @@ async function askOHandoff(j, stack, freshPage, uploader, unsharedMember) {
   });
 
   const viewer = await freshPage(reader.token);
+  await viewer.setViewportSize({ width: 1440, height: 1550 });
   await j.step('ask-o-reader-overview', viewer, async () => {
     await viewer.goto(stack.origin);
     const opened = await observe(viewer, path, () => viewer.getByRole('link', { name, exact: true }).click());
@@ -405,6 +406,7 @@ async function askOHandoff(j, stack, freshPage, uploader, unsharedMember) {
     const cards = viewer.locator('.dashboard-grid .visual-card');
     await viewer.waitForFunction(() => document.querySelectorAll('.dashboard-grid .chart svg').length === 4);
     assert.deepEqual(await cards.locator('.chart-kind').allTextContents(), kinds);
+    assert.match(await cards.first().locator('.chart svg').textContent(), /45/);
     for (const [i, rows] of expected.entries()) {
       const card = cards.nth(i), summary = card.locator('summary').filter({ hasText: 'View data' });
       await summary.click();
