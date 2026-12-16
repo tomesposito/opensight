@@ -99,12 +99,7 @@ await runJourney('j13-ask-o-reopen', 'Author', async j => {
       assert.equal(response.status(), 201);
       const { AnalysisId, Errors } = await response.json();
       await editor.getByText('Analysis saved to this hosted workspace.', { exact: true }).first().waitFor();
-      // The server planner reports opensightO provenance as unsupported for
-      // execution. Keep those diagnostics visible alongside editor results.
-      for (const error of Errors) {
-        assert.equal(error.errorCode, 'ANALYSIS_VISUAL_NOT_EXECUTABLE');
-        assert.match(error.message, /\.opensightO: unrecognized execution property$/);
-      }
+      assert.deepEqual(Errors, []);
       const input = response.request().postDataJSON();
       assert.equal(AnalysisId, input.analysisId);
       assert.deepEqual(input.definition.calculatedFields, [calculation]);

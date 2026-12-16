@@ -47,10 +47,18 @@ async function assets(member, expected) {
   assert.equal(nextCursor, null);
   assert.deepEqual(items.map(({ kind, id, name }) => [kind, id, name]), expected);
 }
-async function prepare(member, datasetId, input) {
+async function prepare(member, datasetId, input, name = datasetName) {
   good(await member.request(`/api/datasets/${datasetId}/prep`, 'PUT', {
-    name: datasetName, pipeline: { version: 1, input, steps: [] }, expectedVersion: 0,
+    name, pipeline: { version: 1, input, steps: [] }, expectedVersion: 0,
   }));
+}
+async function grantEast(member, path, sourceId, columns) {
+  const before = await member.request(path);
+  assert.equal(good(before).status, 'INPUT_NOT_GRANTED');
+  const input = { sourceId, columns, predicate: { column: 'region', operator: 'eq', value: 'east' } };
+  const granted = await member.request(path, 'PUT', { inputs: [input] }, { 'If-Match': before.headers.etag });
+  assert.equal(good(granted).status, 'GRANTED');
+  assert.equal(good(await member.request(path)).status, 'GRANTED');
 }
 async function observe(page, path, action) {
   const [response] = await Promise.all([
@@ -80,7 +88,7 @@ async function hidden(member, path, method, body) {
 }
 
 await runJourney('j12-reader-handoff', 'Author + Reader', async j => {
-  const stack = await startHostedStack({ seedContent: false, sourceEndpoints: endpoints });
+  const stack = await startHostedStack({ seedContent: false, sourceEndpoints: endpoints, aiStub: true });
   j.cleanup(stack.stop);
   const f = stack.fixture;
   let owner, foreignOwner, author, foreign, reader, sourceId, otherDashboard, draft;
@@ -200,7 +208,8 @@ await runJourney('j12-reader-handoff', 'Author + Reader', async j => {
 
   // Only the administrator has the Dashboard access form. The publisher
   // retains the author role throughout and grants the input separately.
-  const admin = await freshPage((await f.login()).token);
+  const administrator = await signIn(stack, f);
+  const admin = await freshPage(administrator.token);
   await j.step('admin-shares-dashboard', admin, async () => {
     await admin.goto(stack.origin);
     await open(admin);
@@ -217,12 +226,7 @@ await runJourney('j12-reader-handoff', 'Author + Reader', async j => {
     return 'Dashboard access UI granted viewer. The reader can open the definition but the query still returns 403 DASHBOARD_DATASET_ACCESS_DENIED.';
   });
   await j.step('author-grants-east-input', null, async () => {
-    const before = await author.request(grantPath);
-    assert.equal(good(before).status, 'INPUT_NOT_GRANTED');
-    const input = { sourceId, columns: ['region', 'amount'], predicate: { column: 'region', operator: 'eq', value: 'east' } };
-    const granted = await author.request(grantPath, 'PUT', { inputs: [input] }, { 'If-Match': before.headers.etag });
-    assert.equal(good(granted).status, 'GRANTED');
-    assert.equal(good(await author.request(grantPath)).status, 'GRANTED');
+    await grantEast(author, grantPath, sourceId, ['region', 'amount']);
     return 'The sharing form has no input grant. The author used the hosted v1 input-grants API (#459) for this version, allowing region and amount on east rows only.';
   });
 
@@ -282,4 +286,132 @@ await runJourney('j12-reader-handoff', 'Author + Reader', async j => {
     await writeFile(resolve(output, file), download.csv);
     return { via: 'Reader browser POST to the dashboard exports API', file, controlValues: east.controlValues, csv: download.csv };
   });
+
+  for (const previous of [editor, admin, page]) await previous.context().close();
+  await askOHandoff(j, stack, freshPage, administrator, owner);
 });
+
+// The administrator can generate and share a proposal. The original sales
+// author stays in the same workspace with no grant to this second dashboard.
+async function askOHandoff(j, stack, freshPage, uploader, unsharedMember) {
+  const f = stack.fixture, name = 'Orders overview', sheet = 'Sales overview';
+  const columns = ['region', 'revenue', 'category', 'order_date'];
+  const csv = [columns.join(','), 'east,10,Hardware,2026-01-08', 'west,20,Support,2026-03-04',
+    'east,30,Services,2026-02-12', 'east,5,Hardware,2026-02-20'].join('\n') + '\n';
+  const source = good(await uploader.request('/api/uploads', 'POST', { ...upload(), base64: Buffer.from(csv).toString('base64') }), 201);
+  assert.equal(source.rowCount, 4);
+  const publisher = await signIn(stack, f);
+  await prepare(publisher, 'orders', source.id, 'Orders');
+  const editor = await freshPage(publisher.token);
+  await editor.setViewportSize({ width: 1740, height: 1550 });
+  const kinds = ['kpi', 'bar', 'line', 'bar'];
+  await j.step('ask-o-build-overview', editor, async () => {
+    await editor.goto(stack.origin + '/#/data');
+    await button(editor, 'Orders').click();
+    await button(editor, 'Generate analysis').click();
+    await button(editor, 'Assign revenue').waitFor();
+    await editor.getByLabel('Analysis title', { exact: true }).fill(name);
+    await editor.getByRole('button', { name: /^Ask a question about / }).click();
+    const panel = editor.locator('.q-side-panel');
+    await panel.getByRole('switch', { name: 'Generative mode' }).check();
+    await button(panel, 'Build a dashboard').click();
+    await panel.getByLabel('Dashboard prompt').fill('Build a sales overview');
+    const plan = await observe(editor, '/api/o/plan', () => button(panel, 'Build dashboard').click());
+    assert.equal(plan.status(), 200);
+    assert.equal((await plan.json()).delivered, 4);
+    await editor.waitForFunction(() => document.querySelectorAll('.o-staging-grid .chart svg').length === 4, undefined, { timeout: 90000 });
+    await button(editor, 'Add as new sheet').click();
+    await button(editor, 'Close Ask O').click();
+    await editor.getByRole('tab', { name: sheet, selected: true }).waitFor();
+    await editor.waitForFunction(() => document.querySelectorAll('.author-card .chart svg').length === 4, undefined, { timeout: 90000 });
+    assert.deepEqual(await editor.locator('.author-card .chart-kind').allTextContents(), kinds);
+    assert.match(await editor.locator('.author-card .chart svg').first().textContent(), /65/);
+    return { provider: 'test stub', kinds, total: 65 };
+  });
+
+  let published, analysisId, bodies;
+  await j.step('ask-o-publish-unchanged', editor, async () => {
+    const [save, publish] = await Promise.all([
+      editor.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`${api}/analyses`)),
+      editor.waitForResponse(r => r.url().endsWith('/publish')),
+      button(editor, 'PUBLISH').click(),
+    ]);
+    assert.equal(save.status(), 201);
+    const saved = await save.json();
+    assert.deepEqual(saved.Errors, []);
+    analysisId = saved.AnalysisId;
+    const definition = save.request().postDataJSON().definition;
+    bodies = definition.sheets.find(s => s.name === sheet).visuals.map(v => Object.values(v)[0]);
+    assert.deepEqual(bodies.map(b => b.opensightO.interpretation.suggestedVisualType), kinds);
+    assert.ok(bodies.every(b => b.opensightO.question.length > 0));
+    assert.ok(publish.url().endsWith(`${api}/analyses/${analysisId}/publish`));
+    assert.equal(publish.request().headers()['if-match'], save.headers().etag);
+    published = await publish.json();
+    assert.equal(publish.status(), 201, JSON.stringify(published));
+    assert.equal(published.Version, 1);
+    assert.deepEqual(published.Errors, []);
+    await editor.locator('.toolbar-notice').filter({ hasText: `Published “${name}” · version 1` }).waitFor();
+    return { analysisId, dashboardId: published.DashboardId, version: published.Version, diagnostics: published.Errors };
+  });
+
+  const path = `${api}/dashboards/${published.DashboardId}`, version = `${path}/versions/${published.Version}`;
+  const queries = bodies.map(b => `${version}/visuals/${b.visualId}/query`);
+  const reader = await signIn(stack, f.reader);
+  await j.step('ask-o-share-east-only', null, async () => {
+    await hidden(reader, path);
+    const current = await publisher.request(path);
+    good(current);
+    const shared = await publisher.request(`${path}/shares/user/${reader.session.id}`, 'PUT', { role: 'viewer' }, { 'If-Match': current.headers.etag });
+    assert.equal(good(shared).Role, 'viewer');
+    const denied = await reader.request(queries[0], 'POST', {});
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.errorCode, 'DASHBOARD_DATASET_ACCESS_DENIED');
+    await grantEast(publisher, `${version}/input-grants/user/${reader.session.id}`, source.id, columns);
+    const other = await signIn(stack, unsharedMember);
+    assert.equal(other.session.tenantId, reader.session.tenantId);
+    await hidden(other, path);
+    await hidden(other, version);
+    for (const query of queries) await hidden(other, query, 'POST', {});
+    return 'Viewer needs a separate east-only input grant. An unshared member gets 404 for the dashboard, version and all four queries.';
+  });
+
+  const viewer = await freshPage(reader.token);
+  await j.step('ask-o-reader-overview', viewer, async () => {
+    await viewer.goto(stack.origin);
+    const opened = await observe(viewer, path, () => viewer.getByRole('link', { name, exact: true }).click());
+    assert.equal(opened.status(), 200);
+    const dashboard = await opened.json();
+    assert.equal(dashboard.DashboardId, published.DashboardId);
+    assert.equal(dashboard.SourceAnalysisId, analysisId);
+    assert.equal(dashboard.Version, published.Version);
+    assert.deepEqual(dashboard.Errors, []);
+    const visuals = dashboard.Definition.Sheets.find(s => s.Name === sheet).Visuals;
+    assert.deepEqual(visuals.map(v => Object.values(v)[0].OpenSightO), bodies.map(b => b.opensightO));
+    const [results] = await Promise.all([
+      Promise.all(queries.map(query => viewer.waitForResponse(r => r.url().endsWith(query), { timeout: 90000 }))),
+      button(viewer, sheet).click(),
+    ]);
+    const expected = [
+      [{ 'O sum revenue': 45 }],
+      [{ region: 'east', 'O sum revenue': 45 }],
+      [{ month: '2026-01', 'O sum revenue': 10 }, { month: '2026-02', 'O sum revenue': 35 }],
+      [{ category: 'Hardware', 'O sum revenue': 15 }, { category: 'Services', 'O sum revenue': 30 }],
+    ];
+    for (const [i, result] of results.entries()) {
+      const body = await result.json();
+      assert.equal(result.status(), 200, JSON.stringify(body));
+      assert.deepEqual(body.rows, expected[i]);
+    }
+    const cards = viewer.locator('.dashboard-grid .visual-card');
+    await viewer.waitForFunction(() => document.querySelectorAll('.dashboard-grid .chart svg').length === 4);
+    assert.deepEqual(await cards.locator('.chart-kind').allTextContents(), kinds);
+    for (const [i, rows] of expected.entries()) {
+      const card = cards.nth(i), summary = card.locator('summary').filter({ hasText: 'View data' });
+      await summary.click();
+      const displayed = await card.locator('tbody tr').evaluateAll(trs => trs.map(row => [...row.cells].map(cell => cell.textContent)));
+      assert.deepEqual(displayed, rows.map(row => Object.values(row).map(String)));
+      await summary.click();
+    }
+    return { dashboardId: dashboard.DashboardId, version: dashboard.Version, kinds, rows: expected };
+  });
+}

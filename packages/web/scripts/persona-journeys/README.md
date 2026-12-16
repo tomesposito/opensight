@@ -91,7 +91,7 @@ These builds and the suite require no external network access.
 | j9-ideas | Member + Operator | Member submission/isolation, operator review and decline reason, member follow-up, hosted-only local notice |
 | j10-ai-agent-mcp | AI Agent | MCP-level: author_ai identity and scoped resources, regional draft, published metric version, identical CLS denied/missing errors, real BLAZE compute quota, PII field-name stop, managed AI spend cap, human draft review; workspace action history with delegating member identities |
 | j11-notebooks | Author | Local CSV preparation, declared-dataset SQL and source totals, published run view versus scratch draft, data mutation and execution timestamps, calibrated result refusal and oldest-run eviction, hosted unavailable notice |
-| j12-reader-handoff | Author + Reader | One upload, MCP save, author reopen and publish, dashboard sharing and east-only input grant, fresh reader filters and CSV, tenant isolation |
+| j12-reader-handoff | Author + Reader | MCP save, author reopen and publish, dashboard sharing and east-only input grants, reader filters and CSV, tenant isolation, unchanged Ask O proposal through reader queries |
 | j13-ask-o-reopen | Author | Save and reopen edited and unchanged Ask O proposals in fresh hosted sessions, checking all four charts and their revenue totals |
 
 Run J13 with `node packages/web/scripts/persona-journeys/j13-ask-o-reopen.mjs`.
@@ -101,8 +101,8 @@ the first pass and keeps the proposed bar on the second. Each pass saves the
 analysis, closes the browser context, signs in again and opens the saved revision
 from My analyses. The Sales overview sheet must render four charts with 122,770
 in total and 44,000 for East. The report is `j13-ask-o-reopen.json` (#482).
-The save steps record the server planner's unsupported `opensightO` metadata
-diagnostics separately. J13 checks editor rendering. It does not publish a dashboard.
+Both saves must have empty planner diagnostics. J13 checks editor rendering.
+J12 covers publication and reader queries.
 
 J12 is the release handoff check for #472. Run it with
 `node packages/web/scripts/persona-journeys/j12-reader-handoff.mjs`. An agent saves
@@ -114,6 +114,14 @@ returns no rows. East returns 40 and the reader's browser requests the same
 controls from the dashboard exports API, saving `j12-reader-handoff.csv`.
 A second tenant registers a PostgreSQL source schema through the API to create
 same-named assets without a second upload. J4 remains the separate security test.
+
+J12 then uses a separate Orders upload for the Ask O handoff (#483). The
+administrator asks the test provider to build a sales overview and publishes
+the four proposed charts unchanged. The reader receives viewer access and
+an east-only input grant for version 1 through the hosted API. The reader's
+browser checks 45 of 65 in total, east 45, January 10, February 35, Hardware 15
+and Services 30. The original sales author receives 404 for the unshared
+dashboard, its version and each visual query.
 
 **Gaps are product findings, not test bugs.** They must state what was expected
 and what the shipped product actually offers. Do not add fake data, bypass a UI
