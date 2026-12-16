@@ -36,6 +36,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Ask O’s default sales overview now publishes without execution diagnostics. Readers see the total, regional breakdown, monthly trend and category breakdown for the rows they can access (#483).
 - Reopening a saved hosted analysis now keeps Ask O’s calculated fields and chart edits. All four revenue visuals in Sales overview render again and can still be revised with Ask O (#482).
 - The static site's Content Security Policy now allows privacy-first PostHog pageviews on marketing and documentation pages. The demo and 404 page remain untracked (#477, #488).
 - Hosted analysis reopen and dashboard queries now fit within the CloudFront regular expression limit with large browser headers and long identifiers (#471, #462).

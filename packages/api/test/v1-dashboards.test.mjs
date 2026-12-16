@@ -576,7 +576,7 @@ test('v1 dashboards: hosted embed/report legacy paths cannot reinterpret a publi
   await assert.rejects(jobs.authorize(context, { kind: 'report', dashboardId: id }), e => e.code === 'JOB_DATASET_UNSUPPORTED');
 });
 
-async function inputGrantFixture(t, { ai = false, controlled = false, env = {} } = {}) {
+async function inputGrantFixture(t, { ai = false, controlled = false, env = {}, analysis = input('analysis', true) } = {}) {
   const f = await hosted(t, env), reader = await readerMember(f), userId = reader.identity.userId;
   if (ai) await put(f, 'user', userId, { name: 'Reader', role: 'reader_ai' });
   await f.renew();
@@ -584,18 +584,41 @@ async function inputGrantFixture(t, { ai = false, controlled = false, env = {} }
   await f.renew();
   good(await f.request('/api/datasets/sales/prep', { method: 'PUT', body: { name: 'Sales', pipeline: { version: 1, input: sourceId, steps: [] }, expectedVersion: 0 } }));
   await f.renew();
-  const analysis = input('analysis', true);
   if (controlled) {
     const d = controlledInput().definition;
     analysis.definition.filterGroups = d.filterGroups;
     analysis.definition.sheets[0].filterControls = d.sheets[0].filterControls;
   }
   good(await f.request(analyses, { method: 'POST', body: analysis }), 201);
-  const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}`, version = `${path}/versions/1`;
+  const id = good(await publish(f, analysis.analysisId), 201).body.DashboardId, path = `${dashboards}/${id}`, version = `${path}/versions/1`;
   const grant = `${version}/input-grants/user/${userId}`, share = `${path}/shares/user/${userId}`;
   const east = { sourceId, columns: ['region', 'amount'], predicate: { column: 'region', operator: 'eq', value: 'east' } };
   return { ...f, id, reader, userId, sourceId, path, version, grant, share, east };
 }
+
+test('#483 hosted reader plans the stored Ask O visual using only the granted rows', async t => {
+  const analysis = input('ask-o', true);
+  const provenance = {
+    question: 'Sum amount',
+    interpretation: {
+      measure: 'amount', aggregation: 'SUM', dimensions: [], granularity: null, filters: [], topN: null,
+      suggestedVisualType: 'kpi', confidence: 1, explanation: 'Showing total amount.',
+      grounding: { fieldsUsed: ['amount'], synonymsMatched: [], unmatchedTerms: [] },
+    },
+  };
+  analysis.definition.sheets[0].visuals[0].kpiVisual.opensightO = provenance;
+  const f = await inputGrantFixture(t, { analysis });
+  const query = `${f.version}/visuals/total/query`, token = (await f.reader.login()).token;
+  const read = () => f.call(query, { token, method: 'POST', body: {} });
+  error(await read(), 404, 'RESOURCE_NOT_FOUND');
+  good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
+  const published = good(await f.call(f.version, { token })).body;
+  assert.deepEqual(published.Errors, []);
+  assert.deepEqual(published.Definition.Sheets[0].Visuals[0].KPIVisual.OpenSightO, provenance);
+  error(await read(), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+  good(await f.request(f.grant, { method: 'PUT', headers: at(2), body: { inputs: [f.east] } }));
+  assert.deepEqual(good(await read()).body.rows, [{ value: 40 }]);
+});
 
 test('Issue 459 HTTP: private pre-share diagnostics, validated versioned promotion, revocation and safe write retries', async t => {
   const f = await inputGrantFixture(t);

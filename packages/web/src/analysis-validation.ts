@@ -209,12 +209,17 @@ export function validateAnalysisDefinition(raw: unknown, schemas: ReadonlyMap<st
     }
     validateReferences(sheet.parameterControls, `${p}.parameterControls`); validateReferences(sheet.filterControls, `${p}.filterControls`);
     for (const [j, v] of array(sheet.visuals ?? [], `${p}.visuals`).entries()) {
-      const vp = `${p}.visuals[${j}]`, ids = new Set<string>(); validateReferences(v, vp, ids);
+      const vp = `${p}.visuals[${j}]`, ids = new Set<string>();
+      const [kind, value] = Object.entries(analysisObject(v, vp))[0]!, bodyPath = `${vp}.${kind}`;
+      // Ask O's revision history has its own filter operators. Keep it out of
+      // execution binding, but validate the complete visual in normalizeVisual.
+      const { opensightO: _provenance, ...execution } = analysisObject(value, bodyPath);
+      validateReferences(execution, bodyPath, ids);
       const fields = new Set<string>();
-      walk(v, vp, (o, at) => {
+      walk(execution, bodyPath, (o, at) => {
         if ('fieldId' in o && (at.includes('.fieldWells.') || at.includes('.insightConfiguration.'))) unique(fields, text(o.fieldId, `${at}.fieldId`), `${at}.fieldId`);
       });
-      walk(v, vp, (o, at) => {
+      walk(execution, bodyPath, (o, at) => {
         if ('selectedFields' in o) array(o.selectedFields, `${at}.selectedFields`).forEach((id, i) => { if (!fields.has(String(id))) analysisFail('UNRESOLVED_BINDING', `${at}.selectedFields[${i}]`, 'Unknown visual field'); });
         if ('fieldId' in o && !fields.has(String(o.fieldId))) analysisFail('UNRESOLVED_BINDING', `${at}.fieldId`, 'Unknown visual field');
         if ('expression' in o) {

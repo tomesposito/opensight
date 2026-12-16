@@ -236,6 +236,35 @@ function insightRequest(computations, visualId = 'insight-1') {
   return r;
 }
 
+for (const [kind, makeRequest] of [
+  ['chart', () => request('revenue-trend')],
+  ['insight', () => insightRequest([anomalyComputation()])],
+]) {
+  test(`#483 prepared ${kind} ignores Ask O provenance and rejects invalid or unknown members`, () => {
+    const r = makeRequest(), visual = body(r);
+    const columns = [{ name: 'order_date', type: 'DATETIME' }, { name: 'revenue', type: 'DECIMAL' }, { name: 'region', type: 'STRING' }];
+    const plan = () => planPreparedVisual(columns, r.analysis, r.visualId, r.localData.dataSetArn);
+    const baseline = plan();
+    for (const invalid of [null, [], false, 1, 'question', undefined]) {
+      visual.OpenSightO = invalid;
+      assert.throws(plan, { code: 'INVALID_INPUT', path: /\.OpenSightO$/ });
+    }
+    // Even a conflicting filter in the author's revision history cannot affect the query.
+    visual.OpenSightO = {
+      question: 'Sum revenue by month in West',
+      interpretation: {
+        measure: 'revenue', aggregation: 'SUM', dimensions: ['order_date'], granularity: 'MONTH',
+        filters: [{ field: 'region', operator: 'equals', value: 'West' }], topN: null,
+        suggestedVisualType: 'line', confidence: 1, explanation: 'Showing monthly revenue in West.',
+        grounding: { fieldsUsed: ['order_date', 'revenue', 'region'], synonymsMatched: [], unmatchedTerms: [] },
+      },
+    };
+    assert.deepEqual(plan(), baseline);
+    visual.FutureQuery = {};
+    assert.throws(plan, { code: 'UNSUPPORTED_FEATURE', message: /\.FutureQuery: unrecognized execution property$/ });
+  });
+}
+
 test('issue #257: a forecast insight plans its bound time series', () => {
   const baseline = planVisual(request('revenue-trend'));
   const r = insightRequest([{ Forecast: { ComputationId: 'fc', Name: 'Projection', Time: insightDateField(), Value: insightValueField(), ForecastProperties: { PeriodsForward: 3, PredictionInterval: 90, Seasonality: 'CUSTOM', CustomSeasonalityValue: 12 } } }]);

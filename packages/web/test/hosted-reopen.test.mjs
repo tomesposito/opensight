@@ -12,6 +12,7 @@ import { createDraftStore, draftStorageKey } from '../build/test/local-drafts.js
 import { activeSheet, authorReducer, dataFields, emptyDraft, unresolvedFieldDiagnostics } from '../build/test/authoring.js';
 import { importBundle, importedFilterProblem, upgradeLegacyReport, withInheritedParameterFilters } from '../build/test/bundle-authoring.js';
 import { hostedAnalysisInput } from '../build/test/hosted-publish.js';
+import { validateAnalysisDefinition } from '../build/test/analysis-validation.js';
 import { editOInterpretation, oPlanItems, prepareOPlan } from '../build/test/o-dashboard.js';
 import { revisionSeedProblem } from '../build/test/ORevision.js';
 
@@ -94,6 +95,35 @@ function savedOverview(editCategory = false) {
   assert.deepEqual(record.definition.calculatedFields, [{ dataSetIdentifier: 'sales_data', name: 'O sum revenue', expression: 'sum({revenue})' }]);
   return { added, record };
 }
+
+test('hosted publish (#483): the unchanged Ask O overview is executable and retains every revision seed', () => {
+  const { added, record } = savedOverview();
+  const checked = validateAnalysisDefinition(record.definition, new Map(Object.entries(record.schemas)));
+  assert.deepEqual(checked.Errors, []);
+  const visuals = checked.definition.sheets[1].visuals;
+  assert.deepEqual(visuals.map(v => Object.keys(v)[0]), ['kpiVisual', 'barChartVisual', 'lineChartVisual', 'barChartVisual']);
+  assert.deepEqual(visuals.map(v => Object.values(v)[0].opensightO), activeSheet(added).visuals.map(v => v.o));
+  const reopened = embeddedAnalysisDraft({ ...record, definition: checked.definition });
+  for (const visual of reopened.sheets[1].visuals) assert.equal(revisionSeedProblem(visual, reopened), undefined);
+});
+
+test('hosted publish (#483): invalid provenance and unknown execution properties still block the affected visual', () => {
+  const { record } = savedOverview();
+  const visuals = record.definition.sheets[1].visuals;
+  visuals[0].kpiVisual.opensightO.interpretation.confidence = 'high';
+  visuals[1].barChartVisual.futureQuery = {};
+  const { Errors } = validateAnalysisDefinition(record.definition, new Map(Object.entries(record.schemas)));
+  assert.deepEqual(Errors.map(e => e.errorCode), ['ANALYSIS_VISUAL_NOT_EXECUTABLE', 'ANALYSIS_VISUAL_NOT_EXECUTABLE']);
+  assert.match(Errors[0].message, /invalid Ask O provenance/);
+  assert.match(Errors[1].message, /futureQuery: unsupported property/);
+});
+
+test('hosted publish (#483): Ask O revision filters are metadata, independent of execution filters', () => {
+  const { record } = savedOverview();
+  const visual = record.definition.sheets[1].visuals[0].kpiVisual;
+  visual.opensightO.interpretation.filters = [{ field: 'region', operator: 'equals', value: 'East' }];
+  assert.deepEqual(validateAnalysisDefinition(record.definition, new Map(Object.entries(record.schemas))).Errors, []);
+});
 
 for (const category of ['pie', 'bar']) {
   test(`hosted reopen (#482): Ask O keeps the shared calculation and revision steps with a ${category} category chart`, () => {
