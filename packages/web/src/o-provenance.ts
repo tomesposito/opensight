@@ -14,7 +14,31 @@ export function validOProvenance(value: unknown): value is OProvenance {
   const g = i.grounding;
   return object(g) && keys(g, ['fieldsUsed', 'synonymsMatched', 'unmatchedTerms', 'metricsUsed']) && strings(g.fieldsUsed) && strings(g.unmatchedTerms) && Array.isArray(g.synonymsMatched) && g.synonymsMatched.every(s => object(s) && keys(s, ['term', 'field']) && typeof s.term === 'string' && typeof s.field === 'string') && (g.metricsUsed === undefined || Array.isArray(g.metricsUsed) && g.metricsUsed.every(m => object(m) && keys(m, ['id', 'name', 'version']) && typeof m.id === 'string' && typeof m.name === 'string' && Number.isSafeInteger(m.version) && Number(m.version) > 0));
 }
-export const oTitle = (i: Interpretation) => i.explanation.replace(/^Showing /, '').replace(/\.$/, '');
+const humanizeField = (name: string) => name.replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** Short display label for the measure itself ("revenue", "rows" for a row count).
+ * Presentation only: field identifiers, formulas and provenance never change. */
+export const oMeasureLabel = (i: Interpretation) => i.measure === null ? 'rows' : humanizeField(i.measure);
+/** Capitalized measure label for series/legend display ("Revenue"), so a chart
+ * never exposes the internal "O sum revenue" helper field name (#486). */
+export const oMeasureDisplayName = (i: Interpretation) => capitalize(oMeasureLabel(i));
+const GRAIN_TITLES: Record<string, string> = { YEAR: 'Yearly', QUARTER: 'Quarterly', MONTH: 'Monthly', DAY: 'Daily' };
+/** Short, editable sheet title for a generated visual (#486): "Total revenue",
+ * "Monthly revenue", "Revenue by region". The full calculation stays in the
+ * interpretation's explanation, which the inspectable details keep showing.
+ * Currency is never inferred from a field name. */
+export function oTitle(i: Interpretation): string {
+  const label = oMeasureLabel(i);
+  let title: string;
+  if (!i.dimensions.length) {
+    title = ({ SUM: `Total ${label}`, AVG: `Average ${label}`, COUNT: i.measure === null ? 'Total rows' : `Count of ${label}`, MIN: `Lowest ${label}`, MAX: `Highest ${label}`, DISTINCT_COUNT: `Distinct ${label}` })[i.aggregation];
+  } else if (i.dimensions.length === 1 && i.granularity) {
+    title = `${GRAIN_TITLES[i.granularity]} ${label}`;
+  } else {
+    title = `${capitalize(label)} by ${i.dimensions.map(humanizeField).join(' and ')}`;
+  }
+  return i.topN === null ? title : `Top ${i.topN} ${title.charAt(0).toLowerCase() + title.slice(1)}`;
+}
 /** Canonical seed describes the final edited steps, so a later follow-up cannot revert them. */
 export function oQuestion(i: Interpretation): string {
   const quote = (s: string) => s.includes('"') ? `'${s}'` : `"${s}"`;
