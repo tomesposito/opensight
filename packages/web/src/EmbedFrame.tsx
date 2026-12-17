@@ -50,7 +50,7 @@ export function EmbedFrame({ state, appearance = defaultEmbedBrand, assets = {},
   const brandingRemoved = embedBrandingRemoved(appearance);
   const frame = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (onHeight && frame.current) return observeEmbedHeight([...frame.current.children], onHeight);
+    if (onHeight && frame.current) return observeEmbedHeight(frame.current, onHeight);
   }, [onHeight, state, header, brandingRemoved]);
   return <main ref={frame} className={`embed-frame ${palette} ${font} ${layout}`} aria-label={embedTitle(appearance)}>
     {header !== 'hidden' && <header className="embed-brand" aria-disabled={header === 'disabled' || undefined}>{logo && <img src={logo} alt="" width="32" height="32" />}<span>{appearance.productName}</span><span className="embed-view-label">{viewLabel}</span></header>}

@@ -21,9 +21,8 @@ for (const fullApp of [false, true]) {
     await page.setViewportSize({ width: 1200, height: 900 });
     await page.setContent(`<style>${css}</style>${html}`);
     await page.evaluate(new Function(`
-      const frame = document.querySelector('.embed-frame');
       window.heights = [];
-      window.stopReporting = (${observeEmbedHeight})(frame ? [...frame.children] : [document.querySelector('#app')], h => heights.push(h));
+      window.stopReporting = (${observeEmbedHeight})(document.querySelector('.embed-frame, #app'), h => heights.push(h));
     `));
     const read = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.heights)))));
     const [initial] = await read();
@@ -32,6 +31,7 @@ for (const fullApp of [false, true]) {
     assert.deepEqual(await read(), [initial, initial + 1000]);
     await page.setViewportSize({ width: 1200, height: initial + 1000 });
     assert.deepEqual(await read(), [initial, initial + 1000], 'applying the height must not echo it');
+    assert.equal(await page.evaluate(() => document.scrollingElement.scrollHeight - innerHeight), 0, 'reported height must include outer padding');
     await page.evaluate(() => { document.querySelector('#result').style.height = '100px'; });
     assert.deepEqual(await read(), [initial, initial + 1000, initial]);
     await page.evaluate(() => {
@@ -50,8 +50,8 @@ test('#489 without ResizeObserver, initial layout, fallback checks and resize sh
     requestAnimationFrame(fn) { initial = fn; return 1; }, cancelAnimationFrame() { initial = undefined; },
     setInterval(fn) { poll = fn; return 2; }, clearInterval() { poll = undefined; },
   });
-  const box = { ownerDocument: { defaultView: view }, getBoundingClientRect: () => ({ height }) };
-  const stop = observeEmbedHeight([box], value => heights.push(value));
+  const box = { ownerDocument: { defaultView: view }, classList: { contains: () => false }, getBoundingClientRect: () => ({ height }) };
+  const stop = observeEmbedHeight(box, value => heights.push(value));
   initial(); poll();
   height = 123.25; poll();
   view.dispatchEvent(new Event('resize'));

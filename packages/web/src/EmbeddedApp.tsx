@@ -34,7 +34,7 @@ export function EmbeddedApp({ shell, bootstrap }: { shell: EmbedShell; bootstrap
   }, [shell, bootstrap]);
   useEffect(() => {
     if (state === 'ready' && appRef.current && transportRef.current) {
-      return observeEmbedHeight([appRef.current], transportRef.current.events.height);
+      return observeEmbedHeight(appRef.current, transportRef.current.events.height);
     }
   }, [state, application]);
   // A modal dialog left open inside the hidden application would make the sibling Connect button inert; close dialogs whenever the app is not shown.
