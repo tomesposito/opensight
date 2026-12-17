@@ -145,6 +145,41 @@ test('#340 SDK addresses actions to the ready generation and rejects malformed c
   await handle.refresh(); handle.sendAction(payload); assert.equal(d.messages.length, 2);
 });
 
+test('#489 session height requires the ready frame, exact origin, current binding and numeric payload only', async t => {
+  const d = dom(), heights = [], other = 'https://other.example';
+  const handle = await createSessionEmbeddingClient({ allowedEmbedOrigins: [origin, other], getEmbedUrl: async () => issued() })
+    .mount(d.container, { autoResize: true, onHeight: h => heights.push(h) });
+  t.after(handle.destroy);
+  d.loaded();
+  const data = { ...d.messages[0].data, type: 'opensight:height', payload: { height: 480 } };
+  const event = { origin, source: handle.iframe.contentWindow, data };
+  const status = name => d.emit({ ...event, data: { ...d.messages.at(-1).data, type: 'opensight:session', event: name } });
+  d.emit(event);
+  status('ready');
+  d.emit({ ...event, origin: other });
+  d.emit({ ...event, source: {} });
+  for (const change of [{ version: 1 }, { channelId: 'wrong' }, { sessionId: 'wrong' }, { extra: true },
+    ...[null, 480, {}, { height: '480' }, { height: -1 }, { height: NaN }, { height: Infinity },
+      { height: 480, values: {} }].map(payload => ({ payload }))]) {
+    d.emit({ ...event, data: { ...data, ...change } });
+  }
+  status('connectionRequired');
+  d.emit(event);
+  assert.deepEqual(heights, []);
+  assert.equal(handle.iframe.style.height, '100%');
+  status('ready');
+  d.emit(event);
+  const late = { ...event, data: { ...data, payload: { height: 800 } } };
+  status('authorizationRevoked');
+  d.emit(late);
+  await handle.refresh();
+  d.loaded();
+  status('ready');
+  d.emit(late);
+  assert.deepEqual(heights, [480]);
+  assert.equal(handle.iframe.style.height, '480px');
+});
+
 test('#340 registration is snapshotted per mount and unknown, partial or enlarged custom payloads are dropped', async t => {
   const d = dom(), received = [], action = { id: 'open', label: 'Open record', columns: ['region', 'account'] };
   const client = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => issued() });
