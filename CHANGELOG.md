@@ -26,6 +26,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Developers can use the local embed sandbox to issue registered and anonymous dashboard sessions, watch SDK events and send host actions (#491).
 - Hosts can select a saved tenant appearance for each registered or anonymous embed at session issuance or SDK mount. Each session uses the selected theme, logo and favicon (#490).
 - Dashboard and full-app embeds report content height through `onHeight`. Hosts can turn on `autoResize` to fit the iframe as content changes and avoid a second scrollbar (#489).
 - **Try this question** beside the homepage tour opens Ask O with “revenue by region” ready to run on the same sample Orders. Check the totals in View data, change the chart or group by category, then reset or leave the sample. Queries run in the browser without an account or AI credits, and saved drafts stay untouched (#487).
