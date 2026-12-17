@@ -145,6 +145,25 @@ test('#340 SDK addresses actions to the ready generation and rejects malformed c
   await handle.refresh(); handle.sendAction(payload); assert.equal(d.messages.length, 2);
 });
 
+test('#489 session onHeight and autoResize are independent per mount', async t => {
+  const client = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => issued() });
+  for (const options of [{}, { autoResize: false }, { autoResize: true }]) {
+    const d = dom(), heights = [];
+    const handle = await client.mount(d.container, { ...options, onHeight: h => heights.push(h), onDataEvent: () => assert.fail('unexpected data event') });
+    t.after(handle.destroy);
+    d.loaded();
+    const init = d.messages[0].data, frame = { origin, source: handle.iframe.contentWindow };
+    d.emit({ ...frame, data: { ...init, type: 'opensight:session', event: 'ready' } });
+    assert.equal(handle.iframe.style.height, '100%');
+    for (const height of [640, 900, 0]) {
+      d.emit({ ...frame, data: { ...init, type: 'opensight:height', payload: { height } } });
+      assert.equal(handle.iframe.style.height, options.autoResize ? `${height}px` : '100%');
+    }
+    assert.deepEqual(heights, [640, 900, 0]);
+    assert.equal(handle.iframe.style.width, '100%');
+  }
+});
+
 test('#489 session height requires the ready frame, exact origin, current binding and numeric payload only', async t => {
   const d = dom(), heights = [], other = 'https://other.example';
   const handle = await createSessionEmbeddingClient({ allowedEmbedOrigins: [origin, other], getEmbedUrl: async () => issued() })
