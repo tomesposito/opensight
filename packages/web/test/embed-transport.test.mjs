@@ -85,6 +85,26 @@ test('H6 iframe hides on backgrounding and requires fresh status on resume; save
   transport.saved(); assert.equal(states.at(-1), 'saved'); assert.equal(b.events.at(-1).data.event, 'saved'); await assert.rejects(transport.request('content')); transport.destroy();
 });
 
+for (const fullApp of [undefined, { landingRoute: '/dashboards' }]) {
+  test(`#489 ${fullApp ? 'full app' : 'dashboard'} sends only changed heights to the bound parent while live`, async t => {
+    const b = browser(), expiresAt = Date.now() + 900000, init = event(b);
+    const transport = startEmbedTransport({ sessionId: id, allowedDomains: [parentOrigin], fullApp }, bootstrap, () => {}, async t => t.ready(), b.view,
+      async url => Response.json(url.endsWith('/redeem') ? { credential, expiresAt } : { expiresAt }));
+    t.after(() => transport.destroy());
+    const report = transport.events.height;
+    report(420);
+    b.emit(init); await settle();
+    for (const height of [420, 420, NaN, Infinity, -1, '500', 580, 0]) report(height);
+    b.visibility('hidden'); report(250);
+    b.visibility('visible'); await settle();
+    report(0); report(250);
+    transport.saved(); report(300);
+    assert.deepEqual(b.events.filter(e => e.data.type === 'opensight:height'), [420, 580, 0, 250].map(height => ({
+      target: parentOrigin, data: { ...init.data, type: 'opensight:height', payload: { height } },
+    })));
+  });
+}
+
 test('#340 frame emits projected data on its live channel only', async t => {
   const b = browser(), expiresAt = Date.now() + 900000, init = event(b);
   const transport = startEmbedTransport({ sessionId: id, allowedDomains: [parentOrigin] }, bootstrap, () => {}, async t => t.ready(), b.view,

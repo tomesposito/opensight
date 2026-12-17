@@ -1,4 +1,4 @@
-import { isCustomActions, isDataMessage, isHostAction, type EmbedCustomAction, type EmbedHostAction, type EmbedDataEvent } from './events.js';
+import { isCustomActions, isDataMessage, isHeightMessage, isHostAction, type EmbedCustomAction, type EmbedHostAction, type EmbedDataEvent } from './events.js';
 import { isSurfaceDeclaration, type SurfaceDeclaration } from './surface.js';
 import { EmbeddingError } from './index.js';
 
@@ -17,12 +17,15 @@ export interface GenerateEmbedUrlForAnonymousUser {
 }
 export interface SessionEmbedUrl { Surface?: SurfaceDeclaration; sessionId: string; EmbedUrl: string; bootstrapExpiresAt: string; SessionLifetimeInMinutes: number; configRevision: number }
 export interface SessionCallbacks {
+  onHeight?: (height: number) => void;
   onDataEvent?: (event: EmbedDataEvent) => void;
   onReady?: () => void; onSessionExpired?: () => void; onAuthorizationRevoked?: () => void;
   onConnectionRequired?: () => void;
   onSaved?: () => void; onError?: (error: EmbeddingError) => void;
 }
 export interface SessionMountOptions extends SessionCallbacks {
+  /** Fit the iframe to the reported content height in CSS pixels. Defaults to false. */
+  autoResize?: boolean;
   customActions?: EmbedCustomAction[];
   surface?: SurfaceDeclaration;
 }
@@ -39,7 +42,7 @@ function exactOrigin(raw: string): string {
   if (url.origin !== raw || url.username || url.password || (!/^[a-z0-9.-]+$/i.test(url.hostname) && !/^\[[a-f0-9:]+\]$/i.test(url.hostname)) || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) throw new EmbeddingError('INVALID_ORIGIN', 'Expected an exact HTTPS origin');
   return raw;
 }
-/** v2 transport is intentionally separate from the unchanged Phase 3c client. */
+/** v2 transport is intentionally separate from the Phase 3c client. */
 export function createSessionEmbeddingClient(options: SessionEmbeddingOptions) {
   if (!options.allowedEmbedOrigins.length || options.allowedEmbedOrigins.length > 64) throw new EmbeddingError('INVALID_ORIGIN', 'Configure trusted embed origins');
   const origins = options.allowedEmbedOrigins.map(exactOrigin);
@@ -77,6 +80,13 @@ export function createSessionEmbeddingClient(options: SessionEmbeddingOptions) {
         if (destroyed || !active || !iframe.contentWindow || event.source !== iframe.contentWindow || event.origin !== active.origin || !event.data || typeof event.data !== 'object') return;
         if (isDataMessage(event.data, active.id, active.channelId, customActions)) {
           if (ready && !terminal) callbacks.onDataEvent?.(event.data.payload);
+          return;
+        }
+        if (isHeightMessage(event.data, active.id, active.channelId)) {
+          if (!ready || terminal) return;
+          const { height } = event.data.payload;
+          if (callbacks.autoResize === true) iframe.style.height = `${height}px`;
+          callbacks.onHeight?.(height);
           return;
         }
         const data = event.data as Record<string, unknown>;

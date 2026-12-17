@@ -353,9 +353,9 @@ the existing hosted handlers for every presentation.
 v2 SDK entry point. The trusted application supplies exact embed origins and a
 callback to its own authenticated backend; the SDK does not receive the backend's
 API credential. `mount(container, options)` accepts lifecycle callbacks,
-`onDataEvent`, `surface` and `customActions`. It returns
+`onHeight`, `autoResize`, `onDataEvent`, `surface` and `customActions`. It returns
 `{iframe, refresh, sendAction, destroy}`.
-The v1 `createEmbeddingClient` exports and TTL validation are unchanged.
+The v1 `createEmbeddingClient` keeps its existing signed URLs and TTL validation.
 
 The iframe removes its fragment immediately, accepts one versioned initialization
 message from its actual parent at an allowed origin, and redeems through
@@ -395,6 +395,41 @@ Application code does not log bodies, Authorization headers or credentials. Any
 operator-installed proxy/telemetry must also exclude them; do not enable request
 body capture on redemption. V1 still uses its existing bearer query URL and needs
 its documented proxy query redaction.
+
+## Responsive iframe height (#489)
+
+For a dashboard or full-app session, set `autoResize: true` to let the host
+page scroll through the entire embed. The SDK sets the iframe height in CSS
+pixels as the content grows or shrinks. The width stays at `100%`.
+
+```ts
+const view = await client.mount(container, {
+  autoResize: true,
+  onHeight(height) {
+    console.log('Embed height in CSS pixels', height);
+  },
+});
+```
+
+Both options are independent. With `autoResize` omitted or false, the iframe
+keeps its default `height: 100%`. Use `onHeight(height: number)` alone to
+manage the layout yourself. A ready frame reports its initial height and
+then only changes caused by rendering or resizing. Reporting pauses while
+a session is idle and stops when it ends.
+
+The v2 message is `{ version: 2, type: 'opensight:height', sessionId, channelId, payload: { height } }`.
+The SDK checks the sending iframe, its exact origin and the current session
+and channel before applying the height or calling `onHeight`. Height is a
+finite, non-negative number. The payload contains no credentials or content
+data. Only `onHeight` receives the number. The SDK keeps these layout
+updates separate from `onDataEvent`.
+
+For signed v1 dashboards and visuals, pass the same options as the third
+argument to `embedDashboard(container, request, options)` or
+`embedVisual(container, request, options)`. These frames send
+`{ version: 1, type: 'opensight:height', dashboardId, visualId, height }`.
+The SDK verifies the iframe, API origin and resource IDs. For a dashboard,
+`visualId` is `undefined`.
 
 ## Host actions and data events (#340)
 

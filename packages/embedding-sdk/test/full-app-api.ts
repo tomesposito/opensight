@@ -18,7 +18,9 @@ const client = createSessionEmbeddingClient({
   allowedEmbedOrigins: ['https://embed.example'],
   getEmbedUrl: (signal, requested) => issueThroughBackend({ ...registered, Surface: requested }, signal),
 });
-void client.mount(document.createElement('div'), { surface, onReady() {} });
+void client.mount(document.createElement('div'), { surface, onReady() {}, autoResize: true, onHeight(height) { height.toFixed(); } });
+// @ts-expect-error Resizing is a boolean mount option.
+void client.mount(document.createElement('div'), { autoResize: 'true' });
 // @ts-expect-error Session tags belong to backend issuance.
 void client.mount(document.createElement('div'), { SessionTags: registered.SessionTags });
 // @ts-expect-error A boolean does not express one of the three surface states.

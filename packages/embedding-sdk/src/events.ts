@@ -77,6 +77,19 @@ export function isDataMessage(value: unknown, sessionId: string, channelId: stri
     && value.type === 'opensight:data' && value.sessionId === sessionId && value.channelId === channelId && isEmbedDataEvent(value.payload, customActions);
 }
 
+const isHeight = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+export function isHeightMessage(value: unknown, sessionId: string, channelId: string): value is { payload: { height: number } } {
+  return record(value) && exact(value, 'version', 'type', 'sessionId', 'channelId', 'payload') && value.version === 2
+    && value.type === 'opensight:height' && value.sessionId === sessionId && value.channelId === channelId
+    && record(value.payload) && exact(value.payload, 'height') && isHeight(value.payload.height);
+}
+
+export function isSnapshotHeightMessage(value: unknown, dashboardId: string, visualId?: string): value is { height: number } {
+  return record(value) && exact(value, 'version', 'type', 'dashboardId', 'visualId', 'height') && value.version === 1
+    && value.type === 'opensight:height' && value.dashboardId === dashboardId && value.visualId === visualId && isHeight(value.height);
+}
+
 export type EmbedHostAction =
   | { type: 'setFilter'; filterId: string; values: (string | number)[] }
   | { type: 'navigate'; path: string }
