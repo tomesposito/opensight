@@ -38,6 +38,7 @@
     "../src/VisualSkeleton.tsx",
     "../src/ControlInput.tsx",
     "../src/fixture-query.ts",
+    "../src/tour-orders.ts",
     "../src/AutomationNotice.tsx",
     "../src/SecurityNotice.tsx",
     "../src/OrganizationNotice.tsx",

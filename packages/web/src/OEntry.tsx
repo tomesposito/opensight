@@ -13,7 +13,7 @@ import { LiveAuthorVisual } from './LiveAuthorVisual.js';
 import type { AuthorRows, QueryClient } from './author-query.js';
 import { OModeNotice } from './OModeNotice.js';
 
-interface OEntryProps { draft: AuthorDraft; dispatch?: Dispatch<AuthorAction>; client?: QueryClient; dashboardId?: string; dashboardContext?: string; renderBar?: (bar: ReactNode) => ReactNode; onCanvasPreview?: (node: ReactNode) => void; onRevisionPreview?: (id?: string) => void }
+interface OEntryProps { draft: AuthorDraft; initialQuestion?: string; dispatch?: Dispatch<AuthorAction>; client?: QueryClient; dashboardId?: string; dashboardContext?: string; renderBar?: (bar: ReactNode) => ReactNode; onCanvasPreview?: (node: ReactNode) => void; onRevisionPreview?: (id?: string) => void }
 export function OEntry(props: OEntryProps) {
   const access = useAccess();
   const { session } = access;
@@ -28,9 +28,10 @@ export function OEntry(props: OEntryProps) {
   if (access.mode !== 'local' && !allowed(access, 'ai')) return <>{props.renderBar?.(null)}</>;
   return <OEntryContent key={JSON.stringify([owner.generation, props.dashboardId])} {...props} />;
 }
-function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashboardContext, onCanvasPreview, onRevisionPreview }: OEntryProps) {
+function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBar, dashboardId, dashboardContext, onCanvasPreview, onRevisionPreview }: OEntryProps) {
   const access = useAccess();
   const sheet = activeSheet(draft), selectedVisual = sheet.visuals.find(v => v.id === sheet.selectedId);
+  const offlineSample = access.mode === 'demo' && client?.dataset;
   const ai = useAI();
   const [mode, setMode] = useState<'ask' | 'build'>('ask'), [extensionsUnavailable, setExtensionsUnavailable] = useState(false);
   const [generative, setGenerative] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState('');
@@ -41,7 +42,7 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
     if (!client.queryO) return Promise.reject(new Error('SECURITY_AI_REQUIRED: Hosted O endpoint required.'));
     return client.queryO(query, dashboardId, signal);
   } } : undefined, [access.mode, client, dashboardId, draft.dataset]);
-  const [question, setQuestion] = useState('');
+  const [question, setQuestion] = useState(initialQuestion);
   const [buildAround, setBuildAround] = useState(false);
   const [answer, setAnswer] = useState<{ id: number; result: InterpretationResult; schema: string; generated?: boolean }>();
   const [selected, setSelected] = useState(0);
@@ -92,22 +93,28 @@ function OEntryContent({ draft, dispatch, client, renderBar, dashboardId, dashbo
       {renderBar && <span className="o-mark" aria-hidden="true">O</span>}
       <label htmlFor="o-question">Ask a question</label>
       <input id="o-question" type="search" maxLength={2000} value={question} placeholder={renderBar ? `Ask a question about ${draft.dataset?.name ?? 'Local sales'}` : 'Sum of revenue by region'} onChange={e => { revision.current++; setPending(false); setError(''); setQuestion(e.target.value); setAnswer(undefined); setEdited(undefined); setAdded(''); setExecutedMetrics(undefined); }} />
-      <button type="button" disabled={pending} onClick={() => void submit()}>Ask</button>
+      <button type="button" autoFocus={!!initialQuestion} disabled={pending} onClick={() => void submit()}>Ask</button>
     </form>;
   return <>
     {renderBar?.(bar)}
     <section className={`o-entry${renderBar ? ' o-entry-toolbar' : ''}`} aria-label="Ask a question">
     {dispatch && allowed(access, 'build') && !extensionsUnavailable && (generative && ai.available || mode === 'build') && <div className="o-mode-tabs" role="group" aria-label="Ask O mode"><button aria-pressed={mode === 'ask'} onClick={() => setMode('ask')}>Ask a question</button><button aria-pressed={mode === 'build'} disabled={!ai.available} onClick={() => setMode('build')}>Build a dashboard</button></div>}
     {mode === 'ask' && !renderBar && bar}
-    <span className="o-local-label">{(result ? answer?.generated : generative && ai.available) ? 'AI interpretation · Review before use' : ai.state === 'credit-limit' ? 'Standard interpreter · No AI' : 'Local deterministic interpreter · No AI'}</span>
-    <OModeNotice available={ai.available} state={ai.state} mode={ai.mode} credits={ai.credits} checked={generative} onChange={value => { revision.current++; setGenerative(value); if (!value) setMode('ask'); setAnswer(undefined); setError(''); }} />
+    {offlineSample
+      ? <span className="o-local-label">The built-in interpreter runs locally without AI or credits.</span>
+      : <>
+        <span className="o-local-label">{(result ? answer?.generated : generative && ai.available) ? 'AI interpretation · Review before use' : ai.state === 'credit-limit' ? 'Standard interpreter · No AI' : 'Local deterministic interpreter · No AI'}</span>
+        <OModeNotice available={ai.available} state={ai.state} mode={ai.mode} credits={ai.credits} checked={generative} onChange={value => { revision.current++; setGenerative(value); if (!value) setMode('ask'); setAnswer(undefined); setError(''); }} />
+      </>}
     {mode === 'ask' && !generative && dispatch && allowed(access, 'build') && <OMigration draft={draft} />}
     {mode === 'ask' && dispatch && allowed(access, 'build') && generative && !extensionsUnavailable && (ai.available || ai.state === 'credit-limit') && selectedVisual && <ORevision visual={selectedVisual} draft={draft} dispatch={dispatch} client={previewClient} ai={ai} onPreview={onRevisionPreview} onUnavailable={() => { setExtensionsUnavailable(true); setError('Ask O tile revision is not configured on this server.'); }} />}
     {mode === 'build' && dispatch && <ODashboardBuilder draft={draft} dispatch={dispatch} client={previewClient} ai={ai} onCanvasPreview={onCanvasPreview} onUnavailable={() => { setExtensionsUnavailable(true); setMode('ask'); setError('Ask O dashboard generation is not configured on this server.'); }} />}
     {pending && <p role="status">Asking configured provider…</p>}{error && <p role="alert">{error}</p>}
     {mode === 'ask' && result && <div className="o-answer">
       <div className="o-answer-actions"><strong>Interpreted question</strong><button type="button" onClick={() => { setAnswer(undefined); setBuildAround(false); }}>Close answer</button></div>
-      {result.errors.map(e => <p key={e.code} role="status" className="o-diagnostic">{e.code}: {e.message}</p>)}
+      {result.errors.map(e => <p key={e.code} role="status" className="o-diagnostic">{offlineSample && e.code === 'AMBIGUOUS_QUESTION'
+        ? 'Several interpretations fit. Change the aggregation or review the alternatives below.'
+        : `${e.code}: ${e.message}`}</p>)}
       {interpretation && <>
         <p className="o-explanation">{interpretation.explanation} <span>Confidence {Math.round(interpretation.confidence * 100)}% ({edited ? 'original grammar match; steps edited' : 'grammar match'})</span></p>
         <p className="o-grounding">Grounded in: {interpretation.grounding.fieldsUsed.length ? interpretation.grounding.fieldsUsed.join(', ') : 'row count'}</p>
@@ -146,10 +153,17 @@ function OResult({ prepared, interpretation, draft, client, metrics, onMetrics, 
 }) {
   const [execution, setExecution] = useState<{ client?: QueryClient; rows: AuthorRows['rows'] }>();
   const [attempt, setAttempt] = useState(0);
+  const offlineSample = useAccess().mode === 'demo' && client?.dataset;
+  const chart = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // On short screens bring the chart and View data into reach after Ask.
+    if (offlineSample && execution?.rows) chart.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }, [offlineSample, execution]);
   return <>
-    <div className="o-result"><LiveAuthorVisual key={attempt} visual={prepared.visual} calculations={[...draft.calculatedFields, ...prepared.calculatedFields]}
+    <div className="o-result" ref={chart}><LiveAuthorVisual key={attempt} visual={prepared.visual} calculations={[...draft.calculatedFields, ...prepared.calculatedFields]}
       client={client} theme={draft.theme} onExecutedMetrics={onMetrics} onExecutedRows={rows => { setExecution({ client, rows }); if (rows) onExecuted?.(); }} /></div>
-    <p className="o-source">{client ? `${client.dataset?.name ?? 'Local sales'} API query.` : 'Offline demo: recomputed synthetic sales rows across all regions. No live queries run.'}</p>
+    <p className="o-source">{offlineSample ? `Offline demo · Local query on synthetic ${offlineSample.name} rows.`
+      : client ? `${client.dataset?.name ?? 'Local sales'} API query.` : 'Offline demo: recomputed synthetic sales rows across all regions. No live queries run.'}</p>
     {execution && execution.client === client && execution.rows && <OFollowUp interpretation={interpretation} visual={prepared.visual}
       rows={execution.rows} metrics={metrics} draft={draft} client={client}
       onRetry={() => { setExecution(undefined); setAttempt(n => n + 1); }} />}

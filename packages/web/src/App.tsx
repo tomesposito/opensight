@@ -11,6 +11,7 @@ import { createApiClient } from './api-client.js';
 import { SessionGate } from './SessionGate.js';
 import { OperatorUsers } from './OperatorUsers.js';
 import { Application } from './Application.js';
+import { TourOrdersSample } from './TourOrdersSample.js';
 import type { Fixture } from './model.js';
 import generated from './fixtures.generated.json' with { type: 'json' };
 
@@ -36,6 +37,8 @@ function StandaloneApp() {
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);
   }, []);
+  // Keep the tour outside the author workspace and its device-local draft store.
+  if (offline && operator === '#/sample/tour-orders') return <SessionGate offline client={api}><TourOrdersSample /></SessionGate>;
   const signupToken = /^#signup=([A-Za-z0-9_-]{43})$/.exec(operator)?.[1];
   if (!offline && signupToken) return <SignupVerification token={signupToken} baseUrl={import.meta.env?.VITE_OPENSIGHT_API_URL} />;
   const operatorTenant = /^#operator-tenant\/([A-Za-z0-9_-]+)$/.exec(operator);

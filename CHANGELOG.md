@@ -26,6 +26,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- **Try this question** beside the homepage tour opens Ask O with “revenue by region” ready to run on the same sample Orders. Check the totals in View data, change the chart or group by category, then reset or leave the sample. Queries run in the browser without an account or AI credits, and saved drafts stay untouched (#487).
 - Ask O authors can build a dashboard around an answer they have already checked: the reviewed chart is reused once, exactly as edited, with a total, a monthly trend and a category breakdown proposed from its definitions where the dataset supports them — unsupported views are omitted with a reason, the maximum additional credit cost (0, since proposals are derived locally) is shown before committing, and discard leaves the original answer untouched (#485).
 - Ask O readers can compare two members of a grouped sum, inspect the returned rows and check how monthly differences add up to the overall gap. Follow-ups stay in the current session and use the reader’s dashboard access (#484).
 - A new release check follows an agent-saved analysis from one upload through publication and sharing. It verifies that a reader restricted to east sees and downloads 40 of the owner's 60, and that same-named assets stay separate across workspaces (#472).
