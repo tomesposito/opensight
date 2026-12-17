@@ -15,7 +15,9 @@ html:has(.embed-frame), body:has(.embed-frame) { margin: 0; background: #f7f9fc;
 .embed-compact .embed-brand { min-height: calc(48px + 3 * var(--embed-space, 4px)); padding: var(--embed-inset, 12px 20px); }
 .embed-compact .embed-state { padding: var(--embed-inset, 24px 20px); }
 .embed-compact .embed-notices { padding: var(--embed-inset, 12px 20px); }
-.embed-content { flex: 1; padding: var(--embed-inset, 24px); }
+/* Spare viewport space belongs to margins so shorter content can report its natural height. */
+.embed-content { flex: none; margin-bottom: auto; padding: var(--embed-inset, 24px); }
+.embed-state-empty { flex: none; margin-block: auto; }
 .embed-preview { font-family: system-ui, sans-serif; background: #f4f7fc; color: #1b2740; min-height: 100vh; padding: 32px 40px; }
 .embed-preview-head { max-width: 1320px; margin: 0 auto 24px; }
 .embed-preview-eyebrow { color: #4c607b; font-size: 12px; text-transform: uppercase; letter-spacing: .1em; font-weight: 700; margin: 0 0 8px; }

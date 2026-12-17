@@ -23,7 +23,8 @@ function EmbeddedDashboard({ data }: { data: EmbedData }) {
     return () => window.clearTimeout(timer);
   }, [data]);
   if (expired) return <EmbedFrame state="expired" />;
-  return <EmbedFrame state={data.visuals.length ? 'ready' : 'empty'} title={data.title}>
+  return <EmbedFrame state={data.visuals.length ? 'ready' : 'empty'} title={data.title}
+    onHeight={height => window.parent.postMessage({ version: 1, type: 'opensight:height', dashboardId: data.dashboardId, visualId: data.visualId, height }, data.parentOrigin)}>
     <RendererContext.Provider value={data.renderer}><div className="dashboard-grid">{data.visuals.map(visual => <VisualCard key={visual.id} visual={visual} />)}</div></RendererContext.Provider>
   </EmbedFrame>;
 }

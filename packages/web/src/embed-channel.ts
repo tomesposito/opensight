@@ -6,6 +6,7 @@ import type { EmbedShell } from './embed-transport.js';
 /** One parent, exact origin and nonce for the lifetime of this frame. */
 export function createEmbedChannel(shell: EmbedShell, view: Window, live: () => boolean) {
   let binding: { parentOrigin: string; channelId: string } | undefined;
+  let lastHeight: number | undefined;
   let customActions: EmbedCustomAction[] = [];
   const listeners = new Set<(action: EmbedHostAction) => void>();
   return {
@@ -46,6 +47,11 @@ export function createEmbedChannel(shell: EmbedShell, view: Window, live: () => 
     },
     status(event: string) {
       if (binding) view.parent.postMessage({ version: 2, type: 'opensight:session', sessionId: shell.sessionId, channelId: binding.channelId, event }, binding.parentOrigin);
+    },
+    height(height: number) {
+      if (!binding || !live() || !Number.isFinite(height) || height < 0 || height === lastHeight) return;
+      lastHeight = height;
+      view.parent.postMessage({ version: 2, type: 'opensight:height', sessionId: shell.sessionId, channelId: binding.channelId, payload: { height } }, binding.parentOrigin);
     },
     emit(payload: EmbedDataEvent) {
       if (binding && live() && isEmbedDataEvent(payload, customActions)) view.parent.postMessage({ version: 2, type: 'opensight:data', sessionId: shell.sessionId, channelId: binding.channelId, payload }, binding.parentOrigin);
