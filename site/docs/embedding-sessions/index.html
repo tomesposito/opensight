@@ -88,11 +88,41 @@ revision binds the appearance at issuance. The browser maps validated values to
 frame-scoped CSS variables and uses the same colors and local fonts in the chart
 compiler. Existing preset-only sessions keep their styling. See the
 <a href="/docs/embedding/#design-tokens-339">configuration values and replacement example</a>.</p>
-<p>Configure the tenant through the admin API. Session requests, SDK mount options
-and parent messages provide no styling channel. An appearance update requires
-a fresh session under the new configuration revision. Surface ceilings, feature
-flags and membership checks continue to apply. All queries use the existing
-planner with the viewer&#39;s row and column permissions.</p>
+<h3 id="per-embed-appearance-presets-490">Per-embed appearance presets (#490)</h3>
+<p>Tenant administrators can save up to eight complete appearances in the optional
+<code>appearance.presets</code> array through <code>PUT /api/embedding/config</code>. Each entry needs
+a unique, case-sensitive plain-text <code>name</code> of 1–40 characters. The remaining
+fields follow the base appearance rules, including tenant-owned logo and favicon
+checks and optional design tokens. Presets cannot contain other presets.</p>
+<p>For example, a tenant can keep its default appearance and include this array
+as <code>appearance.presets</code> in the configuration replacement.</p>
+<pre><code class="language-json">[
+  {
+    &quot;name&quot;: &quot;Partner&quot;,
+    &quot;palette&quot;: &quot;plum&quot;,
+    &quot;font&quot;: &quot;sans&quot;,
+    &quot;layout&quot;: &quot;compact&quot;,
+    &quot;productName&quot;: &quot;Atlas&quot;,
+    &quot;iframeTitle&quot;: &quot;Atlas report&quot;,
+    &quot;logoAssetId&quot;: null,
+    &quot;faviconAssetId&quot;: null,
+    &quot;tokens&quot;: { &quot;accent&quot;: &quot;#552255&quot;, &quot;radius&quot;: 4 }
+  }
+]
+</code></pre>
+<p>Both registered and anonymous H6 requests can select a saved appearance with
+<code>&quot;AppearancePreset&quot;: &quot;Partner&quot;</code>. Omit the field to use the tenant&#39;s base
+appearance. An unknown name or a non-string value returns HTTP 422
+<code>EMBED_APPEARANCE_PRESET_UNKNOWN</code>. The server binds the name and complete
+appearance to the signed grant. The frame receives only the selected appearance
+and links to its logo and favicon, if configured.</p>
+<p>Each session check resolves the name again. Removing the preset or changing
+any of its fields revokes the session with HTTP 401 <code>EMBED_SESSION_REVOKED</code>.
+The existing configuration revision checks still apply to all sessions,
+including those using the base appearance. Renewal requests the original name
+against the current configuration. Surface limits and data permissions are
+unchanged. Issuance and mount accept only a preset name for styling, and
+parent messages cannot change the appearance.</p>
 <h2 id="issuance-contracts">Issuance contracts</h2>
 <p>These are native OpenSight endpoints with the selected compatible request shapes,
 not an AWS protocol or ARN adapter. Resource references use
@@ -159,8 +189,8 @@ operator&#39;s tenant allowlist. Omitting it uses the static list. Wildcards,
 normalization tricks and same-origin parent/embed deployments are refused. A
 separate iframe origin is required to preserve the credential boundary.</p>
 <p>The response includes <code>sessionId</code>, <code>EmbedUrl</code>, <code>bootstrapExpiresAt</code>,
-<code>SessionLifetimeInMinutes</code> and <code>configRevision</code>. If the request includes
-<code>Surface</code>, the response also echoes the accepted declaration. <code>EmbedUrl</code> is
+<code>SessionLifetimeInMinutes</code> and <code>configRevision</code>. It echoes the accepted
+<code>Surface</code> and <code>AppearancePreset</code> when supplied. <code>EmbedUrl</code> is
 <code>https://embed.example/embed/sessions/{id}#bootstrap=...</code>; the fragment never enters
 the HTTP URL or Referer. Unknown fields and unresolved subjects fail closed.</p>
 <p><code>DELETE /api/embedding/sessions/{id}</code> revokes the grant for its issuer or a current
@@ -292,30 +322,33 @@ settings. Pass the declaration through the host&#39;s authenticated backend to t
 issuance endpoint, alongside the backend-selected subject and experience.</p>
 <pre><code class="language-ts">const client = createSessionEmbeddingClient({
   allowedEmbedOrigins: [&#39;https://embed.example&#39;],
-  async getEmbedUrl(signal, surface) {
+  async getEmbedUrl(signal, surface, appearancePreset) {
     const response = await fetch(&#39;/product/embed-session&#39;, {
       method: &#39;POST&#39;,
       headers: { &#39;Content-Type&#39;: &#39;application/json&#39; },
-      body: JSON.stringify({ surface }),
+      body: JSON.stringify({ surface, appearancePreset }),
       signal,
     });
     if (!response.ok) throw new Error(&#39;Session issuance failed&#39;);
     return response.json();
   },
 });
-await client.mount(portal, { surface: { actions: { authoring: &#39;hidden&#39; } } });
+await client.mount(portal, { appearancePreset: &#39;Partner&#39;, surface: { actions: { authoring: &#39;hidden&#39; } } });
 await client.mount(internalTool, { surface: { actions: { authoring: &#39;visible&#39; } } });
 </code></pre>
-<p>For these two mounts, use the same registered author and enable both
+<p>Save the <code>Partner</code> preset above for the portal. The internal tool uses the
+base appearance. For these two mounts, use the same registered author and enable both
 <code>features.registeredDashboards</code> and <code>features.authoring</code>. The tenant ceiling
 must allow <code>full-app</code> and the <code>authoring</code> action. The product backend sends each
-mount&#39;s declaration with its own H2 credential and returns the issuance response
+mount&#39;s <code>surface</code> as <code>Surface</code> and its optional <code>appearancePreset</code> as
+<code>AppearancePreset</code> with its own H2 credential and returns the issuance response
 to the SDK. This example requests 15 minutes and also sets the account menu and
 header states. It requires <code>maxSessionSeconds</code> of at least 900 and a ceiling
 that includes <code>menus.account</code> and <code>chrome.header</code>.</p>
 <pre><code class="language-json">{
   &quot;ExperienceConfiguration&quot;: { &quot;FullApp&quot;: { &quot;InitialPath&quot;: &quot;/dashboards&quot; } },
   &quot;SessionLifetimeInMinutes&quot;: 15,
+  &quot;AppearancePreset&quot;: &quot;Partner&quot;,
   &quot;Surface&quot;: {
     &quot;actions&quot;: { &quot;authoring&quot;: &quot;hidden&quot; },
     &quot;menus&quot;: { &quot;account&quot;: &quot;disabled&quot; },
@@ -360,9 +393,15 @@ the existing hosted handlers for every presentation.</p>
 v2 SDK entry point. The trusted application supplies exact embed origins and a
 callback to its own authenticated backend; the SDK does not receive the backend&#39;s
 API credential. <code>mount(container, options)</code> accepts lifecycle callbacks,
-<code>onHeight</code>, <code>autoResize</code>, <code>onDataEvent</code>, <code>surface</code> and <code>customActions</code>. It returns
+<code>onHeight</code>, <code>autoResize</code>, <code>onDataEvent</code>, <code>surface</code>, <code>appearancePreset</code> and <code>customActions</code>. It returns
 <code>{iframe, refresh, sendAction, destroy}</code>.
 The v1 <code>createEmbeddingClient</code> keeps its existing signed URLs and TTL validation.</p>
+<p>The SDK passes the mount&#39;s <code>appearancePreset</code> as the third argument to
+<code>getEmbedUrl(signal, surface, appearancePreset)</code> on initial load and refresh.
+An empty or blank name, a non-string value or a name longer than 40 characters
+raises <code>EMBED_APPEARANCE_PRESET_INVALID</code> before issuance. If the returned
+<code>AppearancePreset</code> is missing or differs from the requested name, the SDK raises
+<code>EMBED_APPEARANCE_PRESET_MISMATCH</code> before assigning the iframe URL.</p>
 <p>The iframe removes its fragment immediately, accepts one versioned initialization
 message from its actual parent at an allowed origin, and redeems through
 <code>POST /api/embed/sessions/{id}/redeem</code>. Redemption atomically consumes a durable
@@ -483,7 +522,7 @@ The SDK checks a custom event&#39;s ID and exact column set against its own moun
 snapshot. The frame accepts commands only from the bound parent while the
 session has a valid display lease. Host actions cannot wake an idle embed.</p>
 <h2 id="branding-removal-341-d-102-q7">Branding removal (#341, D-102 Q7)</h2>
-<p>A session whose tenant appearance supplies its own product name and logo renders
+<p>A session whose selected appearance supplies its own product name and logo renders
 its frames with no OpenSight name, logo or notice strings: the frame footer is
 omitted and a default iframe title falls back to the tenant&#39;s product name.
 Tenants with partial or no branding of their own keep the notices exactly as

@@ -41,11 +41,47 @@ frame-scoped CSS variables and uses the same colors and local fonts in the chart
 compiler. Existing preset-only sessions keep their styling. See the
 [configuration values and replacement example](embedding-config.md#design-tokens-339).
 
-Configure the tenant through the admin API. Session requests, SDK mount options
-and parent messages provide no styling channel. An appearance update requires
-a fresh session under the new configuration revision. Surface ceilings, feature
-flags and membership checks continue to apply. All queries use the existing
-planner with the viewer's row and column permissions.
+### Per-embed appearance presets (#490)
+
+Tenant administrators can save up to eight complete appearances in the optional
+`appearance.presets` array through `PUT /api/embedding/config`. Each entry needs
+a unique, case-sensitive plain-text `name` of 1–40 characters. The remaining
+fields follow the base appearance rules, including tenant-owned logo and favicon
+checks and optional design tokens. Presets cannot contain other presets.
+
+For example, a tenant can keep its default appearance and include this array
+as `appearance.presets` in the configuration replacement.
+
+```json
+[
+  {
+    "name": "Partner",
+    "palette": "plum",
+    "font": "sans",
+    "layout": "compact",
+    "productName": "Atlas",
+    "iframeTitle": "Atlas report",
+    "logoAssetId": null,
+    "faviconAssetId": null,
+    "tokens": { "accent": "#552255", "radius": 4 }
+  }
+]
+```
+
+Both registered and anonymous H6 requests can select a saved appearance with
+`"AppearancePreset": "Partner"`. Omit the field to use the tenant's base
+appearance. An unknown name or a non-string value returns HTTP 422
+`EMBED_APPEARANCE_PRESET_UNKNOWN`. The server binds the name and complete
+appearance to the signed grant. The frame receives only the selected appearance
+and links to its logo and favicon, if configured.
+
+Each session check resolves the name again. Removing the preset or changing
+any of its fields revokes the session with HTTP 401 `EMBED_SESSION_REVOKED`.
+The existing configuration revision checks still apply to all sessions,
+including those using the base appearance. Renewal requests the original name
+against the current configuration. Surface limits and data permissions are
+unchanged. Issuance and mount accept only a preset name for styling, and
+parent messages cannot change the appearance.
 
 ## Issuance contracts
 
@@ -121,8 +157,8 @@ normalization tricks and same-origin parent/embed deployments are refused. A
 separate iframe origin is required to preserve the credential boundary.
 
 The response includes `sessionId`, `EmbedUrl`, `bootstrapExpiresAt`,
-`SessionLifetimeInMinutes` and `configRevision`. If the request includes
-`Surface`, the response also echoes the accepted declaration. `EmbedUrl` is
+`SessionLifetimeInMinutes` and `configRevision`. It echoes the accepted
+`Surface` and `AppearancePreset` when supplied. `EmbedUrl` is
 `https://embed.example/embed/sessions/{id}#bootstrap=...`; the fragment never enters
 the HTTP URL or Referer. Unknown fields and unresolved subjects fail closed.
 
@@ -281,25 +317,27 @@ issuance endpoint, alongside the backend-selected subject and experience.
 ```ts
 const client = createSessionEmbeddingClient({
   allowedEmbedOrigins: ['https://embed.example'],
-  async getEmbedUrl(signal, surface) {
+  async getEmbedUrl(signal, surface, appearancePreset) {
     const response = await fetch('/product/embed-session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ surface }),
+      body: JSON.stringify({ surface, appearancePreset }),
       signal,
     });
     if (!response.ok) throw new Error('Session issuance failed');
     return response.json();
   },
 });
-await client.mount(portal, { surface: { actions: { authoring: 'hidden' } } });
+await client.mount(portal, { appearancePreset: 'Partner', surface: { actions: { authoring: 'hidden' } } });
 await client.mount(internalTool, { surface: { actions: { authoring: 'visible' } } });
 ```
 
-For these two mounts, use the same registered author and enable both
+Save the `Partner` preset above for the portal. The internal tool uses the
+base appearance. For these two mounts, use the same registered author and enable both
 `features.registeredDashboards` and `features.authoring`. The tenant ceiling
 must allow `full-app` and the `authoring` action. The product backend sends each
-mount's declaration with its own H2 credential and returns the issuance response
+mount's `surface` as `Surface` and its optional `appearancePreset` as
+`AppearancePreset` with its own H2 credential and returns the issuance response
 to the SDK. This example requests 15 minutes and also sets the account menu and
 header states. It requires `maxSessionSeconds` of at least 900 and a ceiling
 that includes `menus.account` and `chrome.header`.
@@ -308,6 +346,7 @@ that includes `menus.account` and `chrome.header`.
 {
   "ExperienceConfiguration": { "FullApp": { "InitialPath": "/dashboards" } },
   "SessionLifetimeInMinutes": 15,
+  "AppearancePreset": "Partner",
   "Surface": {
     "actions": { "authoring": "hidden" },
     "menus": { "account": "disabled" },
@@ -353,9 +392,16 @@ the existing hosted handlers for every presentation.
 v2 SDK entry point. The trusted application supplies exact embed origins and a
 callback to its own authenticated backend; the SDK does not receive the backend's
 API credential. `mount(container, options)` accepts lifecycle callbacks,
-`onHeight`, `autoResize`, `onDataEvent`, `surface` and `customActions`. It returns
+`onHeight`, `autoResize`, `onDataEvent`, `surface`, `appearancePreset` and `customActions`. It returns
 `{iframe, refresh, sendAction, destroy}`.
 The v1 `createEmbeddingClient` keeps its existing signed URLs and TTL validation.
+
+The SDK passes the mount's `appearancePreset` as the third argument to
+`getEmbedUrl(signal, surface, appearancePreset)` on initial load and refresh.
+An empty or blank name, a non-string value or a name longer than 40 characters
+raises `EMBED_APPEARANCE_PRESET_INVALID` before issuance. If the returned
+`AppearancePreset` is missing or differs from the requested name, the SDK raises
+`EMBED_APPEARANCE_PRESET_MISMATCH` before assigning the iframe URL.
 
 The iframe removes its fragment immediately, accepts one versioned initialization
 message from its actual parent at an allowed origin, and redeems through
@@ -494,7 +540,7 @@ session has a valid display lease. Host actions cannot wake an idle embed.
 
 ## Branding removal (#341, D-102 Q7)
 
-A session whose tenant appearance supplies its own product name and logo renders
+A session whose selected appearance supplies its own product name and logo renders
 its frames with no OpenSight name, logo or notice strings: the frame footer is
 omitted and a default iframe title falls back to the tenant's product name.
 Tenants with partial or no branding of their own keep the notices exactly as
