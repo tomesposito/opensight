@@ -99,6 +99,43 @@ test('v2 refuses malformed declarations and URLs issued without the requested pr
   assert.deepEqual(d.frames, []); assert.equal(d.listeners.size, 0);
 });
 
+test('#490 mounts pass a stable preset name as the third issuance argument, outside frame messages', async t => {
+  const a = dom(), b = dom(), received = [];
+  const client = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async (signal, surface, appearancePreset) => {
+    assert.ok(signal instanceof AbortSignal);
+    received.push([surface, appearancePreset]);
+    return { ...issued(), Surface: surface, AppearancePreset: appearancePreset };
+  } });
+  const options = { appearancePreset: 'Partner' }, surface = { chrome: { header: 'hidden' } };
+  const first = await client.mount(a.container, options);
+  t.after(() => first.destroy());
+  options.appearancePreset = 'A'.repeat(40);
+  const second = await client.mount(b.container, { ...options, surface });
+  t.after(() => second.destroy());
+  await first.refresh(); a.loaded();
+  assert.deepEqual(received, [[undefined, 'Partner'], [surface, options.appearancePreset], [undefined, 'Partner']]);
+  assert.deepEqual(Object.keys(a.messages[0].data).sort(), ['channelId', 'sessionId', 'type', 'version']);
+});
+
+test('#490 invalid preset names fail before issuance and unacknowledged presets never set the iframe URL', async () => {
+  const d = dom();
+  let calls = 0;
+  const client = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => { calls++; return issued(); } });
+  for (const appearancePreset of ['', '   ', 'a'.repeat(41), null, 1, ['Partner'], { name: 'Partner' }]) {
+    await assert.rejects(client.mount(d.container, { appearancePreset }), { code: 'EMBED_APPEARANCE_PRESET_INVALID' });
+  }
+  assert.equal(calls, 0);
+  const wrong = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => ({ ...issued(), AppearancePreset: 'partner' }) });
+  const { createElement } = d.container.ownerDocument;
+  for (const issuer of [client, wrong]) {
+    const iframe = createElement();
+    d.container.ownerDocument.createElement = () => iframe;
+    await assert.rejects(issuer.mount(d.container, { appearancePreset: 'Partner' }), { code: 'EMBED_APPEARANCE_PRESET_MISMATCH' });
+    assert.equal(iframe.src, undefined);
+    assert.deepEqual(d.frames, []); assert.equal(d.listeners.size, 0);
+  }
+});
+
 test('#340 callbacks receive strict data events only on the ready, bound channel', async t => {
   const d = dom(), received = [];
   const handle = await createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => issued() })
