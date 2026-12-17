@@ -55,9 +55,11 @@
 <h1 id="h5-embedding-configuration-and-appearance-25">H5: embedding configuration and appearance (#25)</h1>
 <p>H5 adds durable tenant configuration and an offline appearance preview.
 <a href="/docs/embedding-sessions/">H6 (#26)</a> now supplies hosted sessions under the recorded
-HQ-5/HQ-6/HQ-7/HQ-12 decisions. Phase 3c v1 remains separate and unchanged:
-registered dashboard/visual snapshots, 60–900 second TTL, default 300 seconds,
-existing signatures, SDK, authorization and exact-origin checks.</p>
+HQ-5/HQ-6/HQ-7/HQ-12 decisions. Phase 3c v1 registered dashboard and visual
+snapshots retain their existing signatures, authorization, exact-origin checks
+and 60–900 second TTL (default 300 seconds). Both SDK clients support
+<a href="/docs/embedding-sessions/#responsive-iframe-height-489">responsive iframe height</a>
+as a host option without a tenant configuration change.</p>
 <p>For self-hosted workspace and embed charts, see <a href="https://github.com/tomesposito/opensight/blob/master/docs/tenant-renderer.md">Tenant chart renderer</a> (#412).</p>
 <h2 id="resources-and-concurrency">Resources and concurrency</h2>
 <p><code>GET /api/embedding/config</code> and <code>PUT /api/embedding/config</code> require an active H2
