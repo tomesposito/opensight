@@ -18,10 +18,13 @@ for (const [entry, filename] of [['embed.html', 'opensight-embed.html'], ['embed
   const fullApp = entry === 'embed-app.html';
   const result = await build({
     root, configFile: false, base: './',
-    // The fixed frame shares visual-card styles with the app. Its console uses
-    // EmbeddedAuthor, so standalone editor and navigation roots never mount.
+    // Keep the fixed session shell within the gateway limit at 64 origins.
+    // It shares visual cards, but uses EmbeddedAuthor and never mounts these app screens.
     css: entry === 'embed-session.html' ? { lightningcss: {
-      unusedSymbols: ['author-workspace', 'author-layout', 'global-search', 'command-palette'],
+      unusedSymbols: [
+        'author-workspace', 'author-layout', 'global-search', 'command-palette',
+        'data-prep', 'data-sources', 'notebooks-page', 'admin-settings', 'operator-provisioning', 'operator-tenants',
+      ],
     } } : undefined,
     build: {
       write: false, cssCodeSplit: false, modulePreload: false,
