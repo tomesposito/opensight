@@ -1,0 +1,41 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: #f2f5f8; color: #172b40; font: 12px/1.4 Arial, "Helvetica Neue", Helvetica, sans-serif; }
+header { background: #142e48; color: white; padding: 12px 16px; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 16px; }
+h2 { font-size: 13px; }
+header p { margin-top: 4px; color: #dbe8f5; }
+main { display: grid; grid-template-columns: 300px minmax(0, 1fr); align-items: start; gap: 12px; padding: 12px; }
+form, section { background: white; border: 1px solid #cbd6e1; padding: 12px; }
+.workspace, form, fieldset, section { display: grid; gap: 12px; min-width: 0; }
+fieldset { margin: 0; padding: 0; border: none; gap: 8px; }
+main p { color: #465c72; }
+label { display: grid; gap: 4px; min-width: 0; }
+input, textarea, select, button { font: inherit; color: inherit; min-width: 0; border: 1px solid #899eb2; border-radius: 3px; background: white; padding: 5px 8px; }
+textarea { resize: vertical; }
+button { cursor: pointer; background: #f3f7fb; font-weight: bold; }
+button.primary { background: #09669c; border-color: #09669c; color: white; }
+button:enabled:hover { border-color: #09669c; box-shadow: inset 0 0 0 1px #09669c; }
+:disabled:not(fieldset) { background: #eef2f6; color: #56697c; border-color: #cbd6e1; cursor: default; }
+:focus-visible { outline: 2px solid #126fac; outline-offset: 1px; }
+.bar, .buttons { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.actions { grid-template-columns: 1fr 1.4fr auto 1.4fr auto auto; align-items: end; }
+[role="alert"] { color: #912c20; background: #fff1ee; padding: 8px 12px; border-left: 3px solid #ab3529; }
+[role="status"] { font-weight: bold; color: #09669c; }
+.frame { height: clamp(320px, 45vh, 720px); border: 1px solid #cbd6e1; }
+.frame:empty { display: grid; place-items: center; background: #f8fafc; color: #465c72; }
+.frame:empty::before { content: "Mount a session to load the dashboard."; }
+iframe { display: block; }
+.log { height: 168px; overflow: auto; padding: 8px; font-variant-numeric: tabular-nums; white-space: pre-wrap; overflow-wrap: anywhere; color: #475c71; background: #f3f7fb; }
+.log div { padding: 2px 4px; }
+[data-direction="in"] { color: #00634f; }
+[data-direction="out"] { color: #094d91; }
+@media (max-width: 1120px) {
+  .actions { grid-template-columns: 1fr 1fr auto; }
+}
+@media (max-width: 800px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  .actions { grid-template-columns: minmax(0, 1fr); }
+}
