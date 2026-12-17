@@ -8,14 +8,19 @@ export type ExperienceConfiguration = { Dashboard: { InitialDashboardId: string 
   | { QSearchBar: { InitialTopicId: string } } | { QuickSightConsole: { InitialPath?: string } }
   | { FullApp: { InitialPath: FullAppLandingRoute } };
 export interface GenerateEmbedUrlForRegisteredUser {
+  AppearancePreset?: string;
   Surface?: SurfaceDeclaration; UserArn?: string; ExperienceConfiguration: ExperienceConfiguration; SessionLifetimeInMinutes?: number; AllowedDomains?: string[];
   SessionTags?: { Key: string; Value: string }[];
 }
 export interface GenerateEmbedUrlForAnonymousUser {
+  AppearancePreset?: string;
   Surface?: SurfaceDeclaration; Namespace: string; AuthorizedResourceArns: string[]; ExperienceConfiguration: Exclude<ExperienceConfiguration, { FullApp: unknown }>;
   SessionLifetimeInMinutes?: number; SessionTags?: { Key: string; Value: string }[]; AllowedDomains?: string[];
 }
-export interface SessionEmbedUrl { Surface?: SurfaceDeclaration; sessionId: string; EmbedUrl: string; bootstrapExpiresAt: string; SessionLifetimeInMinutes: number; configRevision: number }
+export interface SessionEmbedUrl {
+  Surface?: SurfaceDeclaration; AppearancePreset?: string;
+  sessionId: string; EmbedUrl: string; bootstrapExpiresAt: string; SessionLifetimeInMinutes: number; configRevision: number;
+}
 export interface SessionCallbacks {
   onHeight?: (height: number) => void;
   onDataEvent?: (event: EmbedDataEvent) => void;
@@ -28,12 +33,14 @@ export interface SessionMountOptions extends SessionCallbacks {
   autoResize?: boolean;
   customActions?: EmbedCustomAction[];
   surface?: SurfaceDeclaration;
+  /** Case-sensitive name of a saved tenant appearance preset. */
+  appearancePreset?: string;
 }
 export interface SessionEmbeddingOptions {
   /** Trusted application configuration, never inferred from a returned URL. */
   allowedEmbedOrigins: readonly string[];
   /** Calls your product backend. Broad API credentials do not belong in this SDK. */
-  getEmbedUrl: (signal: AbortSignal, surface?: SurfaceDeclaration) => Promise<SessionEmbedUrl>;
+  getEmbedUrl: (signal: AbortSignal, surface?: SurfaceDeclaration, appearancePreset?: string) => Promise<SessionEmbedUrl>;
   title?: string;
 }
 function exactOrigin(raw: string): string {
@@ -49,6 +56,10 @@ export function createSessionEmbeddingClient(options: SessionEmbeddingOptions) {
   return {
     async mount(container: HTMLElement, callbacks: SessionMountOptions = {}) {
       if (callbacks.surface !== undefined && !isSurfaceDeclaration(callbacks.surface)) throw new EmbeddingError('EMBED_SURFACE_INVALID', 'Invalid embed surface');
+      const { appearancePreset } = callbacks;
+      if (appearancePreset !== undefined && (typeof appearancePreset !== 'string' || !appearancePreset.trim() || appearancePreset.length > 40)) {
+        throw new EmbeddingError('EMBED_APPEARANCE_PRESET_INVALID', 'Invalid appearance preset name');
+      }
       if (callbacks.customActions !== undefined && !isCustomActions(callbacks.customActions)) throw new EmbeddingError('EMBED_CUSTOM_ACTION_INVALID', 'Invalid custom actions');
       const customActions = structuredClone(callbacks.customActions ?? []);
       const surface = structuredClone(callbacks.surface);
@@ -111,8 +122,11 @@ export function createSessionEmbeddingClient(options: SessionEmbeddingOptions) {
         if (destroyed) throw new EmbeddingError('EMBED_DESTROYED', 'The embed has been destroyed');
         ready = false; terminal = false;
         const current = ++generation; controller?.abort(); controller = new AbortController(); active = undefined; clear();
-        const result = await options.getEmbedUrl(controller.signal, structuredClone(surface));
+        const result = await options.getEmbedUrl(controller.signal, structuredClone(surface), appearancePreset);
         if (destroyed || generation !== current) return;
+        if (appearancePreset !== undefined && result.AppearancePreset !== appearancePreset) {
+          throw new EmbeddingError('EMBED_APPEARANCE_PRESET_MISMATCH', 'The issued session did not acknowledge the requested appearance preset');
+        }
         if (surface) {
           // An older host callback might ignore its second argument. Refuse to
           // display that session unless issuance acknowledged the requested states.

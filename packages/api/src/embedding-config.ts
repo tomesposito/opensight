@@ -12,10 +12,13 @@ export const embedConfigFields = ['enabled', 'allowedParentOrigins', 'embedOrigi
 const appearanceFields = ['palette', 'font', 'layout', 'productName', 'iframeTitle', 'logoAssetId', 'faviconAssetId', 'tokens'] as const;
 const featureNames = ['registeredDashboards', 'registeredVisuals', 'parameterControls', 'filtering', 'anonymous', 'authoring', 'export', 'download', 'persistentReaderState'] as const;
 type Features = Record<typeof featureNames[number], boolean>;
-export interface EmbedAppearance {
+export interface ResolvedEmbedAppearance {
   tokens?: EmbedDesignTokens;
   palette: 'navy' | 'teal' | 'plum'; font: 'system' | 'sans'; layout: 'comfortable' | 'compact';
   productName: string; iframeTitle: string; logoAssetId: string | null; faviconAssetId: string | null;
+}
+export interface EmbedAppearance extends ResolvedEmbedAppearance {
+  presets?: (ResolvedEmbedAppearance & { name: string })[];
 }
 const experienceNames = ['dashboard', 'visual', 'q', 'console', 'full-app'] as const;
 export interface SurfaceCeiling {
@@ -85,6 +88,16 @@ function assetId(raw: unknown, kind: Asset['kind'], tenantId: string, policy: Em
   if (!asset || asset.tenantId !== tenantId || asset.kind !== kind) fail('EMBED_ASSET_UNAVAILABLE', 422);
   return raw as string;
 }
+function validateAppearance(a: Record<string, unknown>, tenantId: string, policy: EmbedPolicy): ResolvedEmbedAppearance {
+  const appearance: ResolvedEmbedAppearance = { palette: selection(a.palette, ['navy', 'teal', 'plum']), font: selection(a.font, ['system', 'sans']),
+    layout: selection(a.layout, ['comfortable', 'compact']), productName: text(a.productName, 80), iframeTitle: text(a.iframeTitle, 160),
+    logoAssetId: assetId(a.logoAssetId, 'logo', tenantId, policy), faviconAssetId: assetId(a.faviconAssetId, 'favicon', tenantId, policy) };
+  if (Object.hasOwn(a, 'tokens')) {
+    if (!isEmbedDesignTokens(a.tokens)) fail('EMBED_DESIGN_TOKENS_INVALID');
+    appearance.tokens = { ...a.tokens };
+  }
+  return appearance;
+}
 export function validateEmbedConfig(raw: unknown, tenantId: string, policy: EmbedPolicy): TenantEmbedConfig {
   const input = fields(raw, embedConfigFields);
   if (typeof input.enabled !== 'boolean') fail();
@@ -95,13 +108,17 @@ export function validateEmbedConfig(raw: unknown, tenantId: string, policy: Embe
   const maximum = input.maxSessionSeconds === null ? null : seconds(input.maxSessionSeconds);
   if (maximum !== null && (!tenant || maximum > tenant.maxSessionSeconds)) fail('EMBED_SESSION_LIMIT_EXCEEDED');
   if (input.enabled && (!parents.length || originId === null || maximum === null)) fail('EMBEDDING_NOT_CONFIGURED', 503);
-  const a = fields(input.appearance, appearanceFields);
-  const appearance: EmbedAppearance = { palette: selection(a.palette, ['navy', 'teal', 'plum']), font: selection(a.font, ['system', 'sans']),
-    layout: selection(a.layout, ['comfortable', 'compact']), productName: text(a.productName, 80), iframeTitle: text(a.iframeTitle, 160),
-    logoAssetId: assetId(a.logoAssetId, 'logo', tenantId, policy), faviconAssetId: assetId(a.faviconAssetId, 'favicon', tenantId, policy) };
-  if (Object.hasOwn(a, 'tokens')) {
-    if (!isEmbedDesignTokens(a.tokens)) fail('EMBED_DESIGN_TOKENS_INVALID');
-    appearance.tokens = { ...a.tokens };
+  const a = fields(input.appearance, [...appearanceFields, 'presets']);
+  const appearance: EmbedAppearance = validateAppearance(a, tenantId, policy);
+  if (Object.hasOwn(a, 'presets')) {
+    if (!Array.isArray(a.presets) || a.presets.length > 8) fail();
+    const names = new Set<string>();
+    appearance.presets = Array.from(a.presets, entry => {
+      const preset = fields(entry, ['name', ...appearanceFields]), name = text(preset.name, 40);
+      if (names.has(name)) fail();
+      names.add(name);
+      return { name, ...validateAppearance(preset, tenantId, policy) };
+    });
   }
   const flags = fields(input.features), features = {} as Features;
   if (Object.keys(flags).some(k => !featureNames.includes(k as typeof featureNames[number]))) fail('EMBED_FEATURE_UNSUPPORTED');

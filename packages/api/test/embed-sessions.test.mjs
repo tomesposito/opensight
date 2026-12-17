@@ -106,6 +106,82 @@ test('#339 fixed and full-app shells receive tenant tokens through the revision-
   await assert.rejects(f.issue(request({ appearance: { tokens } })));
 });
 
+test('#490 a registered session and its renewal serve only the selected appearance and PNGs', async t => {
+  const assets = ['logo', 'favicon', 'atlas-logo', 'atlas-icon'].map(id => ({
+    id, kind: id.endsWith('logo') ? 'logo' : 'favicon', pngBase64: largePng(),
+  }));
+  const f = await sessionFixture(t, undefined, assets);
+  const base = { ...f.config.appearance, logoAssetId: 'logo', faviconAssetId: 'favicon' };
+  const atlas = { palette: 'plum', font: 'sans', layout: 'compact', productName: 'Atlas', iframeTitle: 'Atlas report',
+    logoAssetId: 'atlas-logo', faviconAssetId: 'atlas-icon', tokens: { radius: 0, accent: '#552255' } };
+  await f.embedding.put(await f.context(), { ...f.config, appearance: { ...base, presets: [{ name: 'Partner', ...atlas }] } }, 1);
+  const plain = await f.issue(), plainShell = await f.sessions.shell(plain.sessionId);
+  assert.equal(Object.hasOwn(plain, 'AppearancePreset'), false);
+  assert.deepEqual(plainShell.appearance, base);
+  assert.deepEqual(Object.keys(plainShell.assets).sort(), ['favicon', 'logo']);
+  await assert.rejects(f.sessions.asset(plain.sessionId, 'atlas-logo'), { code: 'EMBED_ASSET_NOT_FOUND', status: 404 });
+
+  const issued = await f.issue(request({ AppearancePreset: 'Partner', Surface: { chrome: { header: 'visible' } } }));
+  assert.equal(issued.AppearancePreset, 'Partner');
+  assert.equal(issued.Surface.chrome.header, 'visible');
+  const shell = await f.sessions.shell(issued.sessionId);
+  assert.deepEqual(shell.appearance, atlas);
+  assert.deepEqual(shell.assets, { 'atlas-logo': `/embed/sessions/${issued.sessionId}/assets/atlas-logo`,
+    'atlas-icon': `/embed/sessions/${issued.sessionId}/assets/atlas-icon` });
+  const checkAssets = async () => {
+    for (const { id, pngBase64 } of assets) {
+      if (id.startsWith('atlas-')) assert.deepEqual(await f.sessions.asset(issued.sessionId, id), Buffer.from(pngBase64, 'base64'));
+      else await assert.rejects(f.sessions.asset(issued.sessionId, id), { code: 'EMBED_ASSET_NOT_FOUND', status: 404 });
+    }
+  };
+  await checkAssets();
+  await f.redeem(issued);
+  await checkAssets();
+  const renewed = await f.sessions.renew(await f.context(), issued.sessionId);
+  assert.equal(renewed.AppearancePreset, 'Partner');
+  assert.deepEqual((await f.sessions.shell(renewed.sessionId)).appearance, atlas);
+});
+
+test('#490 anonymous and registered issuance require an exact tenant preset name', async t => {
+  const f = await sessionFixture(t), appearance = { ...f.config.appearance, palette: 'teal' };
+  const anonymous = { Namespace: 'virtual', AuthorizedResourceArns: [f.arn('dashboard', 'dashboard')] };
+  const unknown = { code: 'EMBED_APPEARANCE_PRESET_UNKNOWN', status: 422 };
+  await assert.rejects(f.issue(request({ AppearancePreset: 'Partner' })), unknown);
+  await f.embedding.put(await f.context(), { ...f.config, appearance: { ...f.config.appearance, presets: [{ name: 'Partner', ...appearance }] } }, 1);
+  for (const AppearancePreset of ['partner', 'Unknown', '', 1, null, ['Partner'], { name: 'Partner' }]) {
+    await assert.rejects(f.issue(request({ AppearancePreset })), unknown);
+    await assert.rejects(f.issue(request({ ...anonymous, AppearancePreset }), true), unknown);
+  }
+  const issued = await f.issue(request({ ...anonymous, AppearancePreset: 'Partner' }), true);
+  assert.equal(issued.AppearancePreset, 'Partner');
+  assert.deepEqual((await f.sessions.shell(issued.sessionId)).appearance, appearance);
+  const active = await f.redeem(issued);
+  assert.equal((await f.sessions.verify(issued.sessionId, active.credential)).session.anonymous, true);
+});
+
+test('#490 session checks revoke changed or removed presets independently of configuration revisions', async t => {
+  const f = await sessionFixture(t), preset = { ...f.config.appearance, name: 'Partner', tokens: { radius: 8 } };
+  const config = { ...f.config, appearance: { ...f.config.appearance, presets: [preset] } };
+  await f.embedding.put(await f.context(), config, 1);
+  const body = request({ AppearancePreset: 'Partner' }), pending = await f.issue(body), issued = await f.issue(body);
+  const active = await f.redeem(issued), plain = await f.issue(), base = { ...f.config.appearance, productName: 'New base' };
+  // Bypass the usual PUT revision bump to isolate the snapshot comparison.
+  const replace = presets => f.db.transaction(c => c.query('UPDATE h5_embedding_config SET body = ? WHERE tenant_id = ?',
+    [JSON.stringify({ ...config, appearance: { ...base, presets } }), f.tenant.tenantId]));
+  await replace([{ ...base, name: 'Other' }, preset]);
+  assert.deepEqual((await f.sessions.shell(plain.sessionId)).appearance, base);
+  assert.deepEqual((await f.sessions.shell(pending.sessionId)).appearance.tokens, { radius: 8 });
+  const revoked = { code: 'EMBED_SESSION_REVOKED', status: 401 };
+  for (const presets of [[{ ...preset, tokens: { radius: 9 } }], []]) {
+    await replace(presets);
+    await assert.rejects(f.sessions.shell(pending.sessionId), revoked);
+    await assert.rejects(f.redeem(pending), revoked);
+    await assert.rejects(f.sessions.verify(issued.sessionId, active.credential), revoked);
+    await assert.rejects(f.sessions.asset(issued.sessionId, 'logo'), revoked);
+    assert.deepEqual((await f.sessions.shell(plain.sessionId)).appearance, base);
+  }
+});
+
 async function editStoredGrant(f, id, change) {
   await f.db.transaction(async c => {
     const [row] = await c.query('SELECT grant_body FROM h6_sessions WHERE session_id = ?', [id]);

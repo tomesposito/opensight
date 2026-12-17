@@ -71,6 +71,37 @@ test('H5 strict configuration, feature capabilities and operator lifetime ceilin
   assert.equal(validateEmbedConfig(defaultEmbedConfig(), 'no-policy', embeddingPolicy({}, origin)).enabled, false);
 });
 
+test('#490 appearance presets round-trip through tenant config with case-sensitive names', async t => {
+  const f = await fixture(t), call = await serving(t, f), body = config();
+  assert.equal(Object.hasOwn(body.appearance, 'presets'), false);
+  body.appearance.presets = [
+    { ...body.appearance, name: 'Atlas', palette: 'plum', logoAssetId: 'logo', faviconAssetId: 'favicon', tokens: { radius: 0, accent: '#904580' } },
+    { ...body.appearance, name: 'atlas', productName: 'Équipe Atlas', font: 'sans', layout: 'compact' },
+    ...Array.from({ length: 6 }, (_, i) => ({ ...body.appearance, name: 'A'.repeat(39) + i })),
+  ];
+  const saved = await call(undefined, { method: 'PUT', body, headers: { 'if-match': '"0"' } });
+  assert.equal(saved.status, 200); assert.deepEqual(saved.body.config, body);
+  const fresh = await f.login();
+  const read = await call(undefined, { headers: { authorization: `Bearer ${fresh.token}` } });
+  assert.equal(read.status, 200); assert.deepEqual(read.body.config, body);
+});
+
+test('#490 presets require unique plain labels and complete validated appearances', () => {
+  const policy = parsePolicy(policyInput()), body = config(), preset = { ...body.appearance, name: 'Atlas' };
+  const validate = presets => validateEmbedConfig({ ...body, appearance: { ...body.appearance, presets } }, 'tenant-one', policy);
+  assert.deepEqual(validate([]).appearance.presets, []);
+  for (const presets of [null, {}, [null], [preset, preset], Array.from({ length: 9 }, (_, i) => ({ ...preset, name: String(i) })),
+    [body.appearance], [{ name: 'Atlas' }], [{ ...preset, presets: [] }], [{ ...preset, css: 'display:none' }],
+    [{ ...preset, palette: 'unknown' }], [{ ...preset, iframeTitle: '<script>' }],
+    ...[42, '', '  ', 'a'.repeat(41), '<Atlas>', 'url(logo)'].map(name => [{ ...preset, name }])]) {
+    assert.throws(() => validate(presets), { code: 'EMBED_CONFIG_INVALID', status: 422 });
+  }
+  for (const logoAssetId of ['missing', 'favicon']) {
+    assert.throws(() => validate([{ ...preset, logoAssetId }]), { code: 'EMBED_ASSET_UNAVAILABLE', status: 422 });
+  }
+  assert.throws(() => validate([{ ...preset, tokens: { radius: 25 } }]), { code: 'EMBED_DESIGN_TOKENS_INVALID', status: 422 });
+});
+
 test('#339 token replacements validate the whole request before changing revisions, sessions or audit events', async t => {
   const f = await fixture(t), call = await serving(t, f);
   const tokens = { surface: '#fffAF1', text: '#302b25', accent: '#814527', chartPaletteSeed: '#ae633b', fontFamily: 'serif', radius: 0, density: 'compact' };
