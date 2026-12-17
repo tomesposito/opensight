@@ -6,7 +6,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { hasCapability } from '@opensight/query-engine';
 import { digest, equal } from './auth-crypto.js';
 import { embedOrigin } from './embedding.js';
-import { defaultEmbedConfig, validateEmbedConfig, type EmbedPolicy, type TenantEmbedConfig } from './embedding-config.js';
+import { defaultEmbedConfig, validateEmbedConfig, type EmbedPolicy, type ResolvedEmbedAppearance, type TenantEmbedConfig } from './embedding-config.js';
 import { MetadataError, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
 import { identifier, object } from './metadata-resources.js';
 import { type TenantContext, TenantMetadata, type Revisions } from './metadata.js';
@@ -19,6 +19,7 @@ export type EmbedExperience = { kind: 'dashboard' | 'visual'; dashboardId: strin
 export type EmbedInteractionFeatures = Pick<TenantEmbedConfig['features'], 'filtering' | 'parameterControls'>;
 export interface SessionGrant {
   surface?: EmbedSurface;
+  appearancePreset?: { name: string; appearance: ResolvedEmbedAppearance };
   appFeatures?: AppFeatures;
   interactionFeatures?: EmbedInteractionFeatures;
   tenantId: string; namespaceId: string; issuerId: string; userId: string; anonymous: boolean;
@@ -68,6 +69,12 @@ export async function activateEmbedKey(database: Database, key: EmbedKey): Promi
 function boundedString(value: unknown, max = 256): string {
   if (typeof value !== 'string' || !value.length || value.length > max || /[\x00-\x1f]/.test(value)) embedFailure();
   return value;
+}
+function resolveAppearancePreset(config: TenantEmbedConfig, requested: unknown) {
+  const preset = config.appearance.presets?.find(p => p.name === requested);
+  if (!preset) return undefined;
+  const { name, ...appearance } = preset;
+  return { name, appearance };
 }
 function sessionTags(raw: unknown): Record<string, string> {
   const tags: Record<string, string> = Object.create(null) as Record<string, string>;
@@ -176,6 +183,10 @@ export class EmbedSessions {
     const surface = resolveEmbedSurface(current.config, g.experience, user.role, g.request.Surface);
     // Pre-337 grants have neither field. New grants must match the bound profile.
     if ((g.surface !== undefined || g.request.Surface !== undefined) && !isDeepStrictEqual(g.surface, surface)) embedFailure('EMBED_SESSION_REVOKED', 401);
+    if (g.appearancePreset !== undefined || g.request.AppearancePreset !== undefined) {
+      const preset = resolveAppearancePreset(current.config, g.request.AppearancePreset);
+      if (!preset || !isDeepStrictEqual(g.appearancePreset, preset)) embedFailure('EMBED_SESSION_REVOKED', 401);
+    }
     // Authority comes from current validated config, including grants issued before #335.
     return { ...g, surface, ...(g.experience.kind === 'full-app' ? { appFeatures: { authoring: current.config.features.authoring, registeredDashboards: current.config.features.registeredDashboards } } : {}), interactionFeatures: { filtering: current.config.features.filtering, parameterControls: current.config.features.parameterControls } };
   }
@@ -215,8 +226,8 @@ export class EmbedSessions {
   async issue(context: TenantContext, raw: unknown, anonymous = false) {
     this.metadata.assertContext(context); this.configured();
     const input = object(structuredClone(raw), anonymous
-      ? ['Namespace', 'AuthorizedResourceArns', 'ExperienceConfiguration', 'SessionLifetimeInMinutes', 'SessionTags', 'AllowedDomains', 'Surface']
-      : ['UserArn', 'ExperienceConfiguration', 'SessionLifetimeInMinutes', 'SessionTags', 'AllowedDomains', 'Surface']);
+      ? ['Namespace', 'AuthorizedResourceArns', 'ExperienceConfiguration', 'SessionLifetimeInMinutes', 'SessionTags', 'AllowedDomains', 'Surface', 'AppearancePreset']
+      : ['UserArn', 'ExperienceConfiguration', 'SessionLifetimeInMinutes', 'SessionTags', 'AllowedDomains', 'Surface', 'AppearancePreset']);
     const experience = parseExperience(input.ExperienceConfiguration);
     if (anonymous && experience.kind === 'full-app') embedFailure('EMBED_FEATURE_UNSUPPORTED', 422);
     const minutes = input.SessionLifetimeInMinutes === undefined ? 600 : input.SessionLifetimeInMinutes;
@@ -251,6 +262,9 @@ export class EmbedSessions {
         origin: this.policy.origins.get(current.config.embedOriginId!)!, configRevision: current.revision, revisions: current.revisions, durationMinutes: Number(minutes), request: input };
       if (domains.includes(grant.origin)) embedFailure('EMBED_ORIGIN_DENIED', 403);
       this.features(current.config, grant);
+      if (Object.hasOwn(input, 'AppearancePreset')) {
+        grant.appearancePreset = resolveAppearancePreset(current.config, input.AppearancePreset) ?? embedFailure('EMBED_APPEARANCE_PRESET_UNKNOWN', 422);
+      }
       return { ...grant, surface: resolveEmbedSurface(current.config, experience, user.role, input.Surface) };
     });
     await this.authorize(await this.context(snapshot), snapshot);
@@ -269,14 +283,21 @@ export class EmbedSessions {
     });
     return { sessionId: id, EmbedUrl: `${snapshot.origin}/embed/sessions/${id}#bootstrap=${bootstrap}`, bootstrapExpiresAt: new Date(bootstrapExpiresAt).toISOString(),
       SessionLifetimeInMinutes: snapshot.durationMinutes, configRevision: snapshot.configRevision,
-      ...(input.Surface === undefined ? {} : { Surface: input.Surface }) };
+      ...(input.Surface === undefined ? {} : { Surface: input.Surface }),
+      ...(snapshot.appearancePreset ? { AppearancePreset: snapshot.appearancePreset.name } : {}) };
+  }
+  private async sessionAppearance(c: SqlConnection, grant: SessionGrant): Promise<ResolvedEmbedAppearance> {
+    if (grant.appearancePreset) return grant.appearancePreset.appearance;
+    // The tenant's preset list belongs to the configuration API only.
+    const { presets, ...base } = (await this.configuration(c, grant)).config.appearance;
+    return base;
   }
   async shell(id: string) {
     return this.database.transaction(async c => {
       const row = await this.load(c, id), grant = await this.check(c, row);
       if (Number(row.redeemed)) embedFailure('EMBED_BOOTSTRAP_REPLAY', 401);
       if (Number(row.bootstrap_expires_at) <= this.clock()) embedFailure('EMBED_BOOTSTRAP_EXPIRED', 401);
-      const config = (await this.configuration(c, grant)).config;
+      const appearance = await this.sessionAppearance(c, grant);
       // #400: only the appearance-selected images travel with the shell. Every
       // registered asset may be 64 KiB before base64 and fixed shells are
       // served uncompressed under a 2 MiB envelope, so shipping the tenant's
@@ -286,11 +307,11 @@ export class EmbedSessions {
       // largest supported assets overflow the gateway's uncompressed wire
       // bound when gzip is unavailable. The shell carries per-session asset
       // URLs and the route below serves the bytes separately.
-      const selected = [config.appearance.logoAssetId, config.appearance.faviconAssetId].filter(id => id !== null);
+      const selected = [appearance.logoAssetId, appearance.faviconAssetId].filter(id => id !== null);
       // #450: allowedDomains is returned for the route's CSP header only and
       // is stripped before serialization — the payload carries the compact
       // origin filter instead, so the exact list crosses the wire once.
-      return { sessionId: id, surface: grant.surface, allowedDomains: grant.allowedDomains, allowedDomainFilter: embedOriginFilter(grant.allowedDomains), appearance: config.appearance,
+      return { sessionId: id, surface: grant.surface, allowedDomains: grant.allowedDomains, allowedDomainFilter: embedOriginFilter(grant.allowedDomains), appearance,
         ...(grant.experience.kind === 'full-app' ? { fullApp: { landingRoute: grant.experience.landingRoute } } : {}),
         assets: Object.fromEntries(selected.flatMap(assetId => { const asset = this.policy.assets.get(assetId); return asset && asset.tenantId === grant.tenantId ? [[assetId, `/embed/sessions/${id}/assets/${assetId}`]] : []; })) };
     });
@@ -318,8 +339,8 @@ export class EmbedSessions {
   async asset(id: string, assetId: string): Promise<Buffer> {
     return this.database.transaction(async c => {
       const grant = await this.assetGrant(c, id);
-      const config = (await this.configuration(c, grant)).config;
-      const selected = [config.appearance.logoAssetId, config.appearance.faviconAssetId].filter(selectedId => selectedId !== null);
+      const appearance = await this.sessionAppearance(c, grant);
+      const selected = [appearance.logoAssetId, appearance.faviconAssetId].filter(selectedId => selectedId !== null);
       const asset = selected.includes(assetId) ? this.policy.assets.get(assetId) : undefined;
       if (!asset || asset.tenantId !== grant.tenantId) embedFailure('EMBED_ASSET_NOT_FOUND', 404);
       return Buffer.from(asset.dataUrl.slice('data:image/png;base64,'.length), 'base64');
