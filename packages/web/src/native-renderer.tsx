@@ -41,7 +41,7 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
           const label = s.format(s.values[i]!);
           const fits = horizontal || textWidth(label, size) <= box.width;
           return <g key={i}>
-            <rect {...box} rx={model.stacked || kind === 'bar100' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
+            <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
             {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
               <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
                 stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
@@ -184,6 +184,7 @@ export function NativePlot({ compiled, chart: prepared, width, height }: NativeV
   const active = model.tooltip && index !== null && index < categories.length ? index : null;
   const Plot = plots[model.kind] ?? Cartesian;
   const message = state === 'unavailable' ? 'Needs data' : state === 'empty' ? 'No results'
+    : model.kind === 'histogram' && !categories.length ? 'No samples'
     : width < 180 || height < 150 ? 'Enlarge chart' : null;
   return <div style={{ width, height, position: 'relative', background: theme.surface, fontFamily: theme.font,
     fontSize: theme.size, fontVariantNumeric: 'tabular-nums' }}>

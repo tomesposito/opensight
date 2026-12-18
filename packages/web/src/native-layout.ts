@@ -111,7 +111,8 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const { theme: { size }, categories, series, model, legend } = chart;
   const percent = model.kind === 'bar100';
   const stacked = model.stacked || percent;
-  const barCount = model.kind === 'combo' || chart.waterfall ? 1 : model.kind === 'bar' || percent ? series.length : 0;
+  const histogram = model.kind === 'histogram';
+  const barCount = model.kind === 'combo' || histogram || chart.waterfall ? 1 : model.kind === 'bar' || percent ? series.length : 0;
   const bars = barCount > 0, horizontal = model.horizontal;
   const data = chart.waterfall ? [chart.waterfall] : barIntervals(series.map(s => s.values), stacked);
   const values = data.flatMap(group => group.flatMap(p => p ? [p.base, p.tip] : []));
@@ -124,7 +125,7 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const scale = valueScale(percent ? [100] : values, horizontal ? leftMargin : bottom, horizontal ? right : top,
     percent ? (span < 180 ? 2 : 4) : Math.max(2, Math.floor(span / (horizontal ? 70 : 34))));
   const formatTick = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 }).format;
-  const ticks = scale.ticks.map(value => ({ text: formatTick(value) + (percent ? '%' : ''), pos: scale.at(value), value }));
+  const ticks = scale.ticks.filter(n => !histogram || Number.isInteger(n)).map(value => ({ text: formatTick(value) + (percent ? '%' : ''), pos: scale.at(value), value }));
   const left = horizontal ? leftMargin : Math.max(...ticks.map(t => textWidth(t.text, size))) + 14;
   const bands = categoryScale(categories.length, horizontal ? top : left, horizontal ? bottom : right, bars);
   const labels = horizontal
@@ -133,8 +134,8 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
     : axisLabels(categories, bands.map(b => b.center), left - 8, width - 2, size);
 
   const groups = stacked ? 1 : Math.max(1, barCount);
-  const band = (horizontal ? bottom - top : right - left) / categories.length;
-  const slot = Math.min(62, band * (1 - (model.formatting?.barCategoryGap ?? 35) / 100) / groups);
+  const band = (horizontal ? bottom - top : right - left) / Math.max(1, categories.length);
+  const slot = histogram ? band : Math.min(62, band * (1 - (model.formatting?.barCategoryGap ?? 35) / 100) / groups);
   const thickness = Math.max(0, slot - (groups > 1 ? Math.min(3, slot * 0.1) : 0));
   function bar(i: number, j: number, base: number, tip: number) {
     const center = bands[i]!.center + ((stacked ? 0 : j) + 0.5 - groups / 2) * slot;

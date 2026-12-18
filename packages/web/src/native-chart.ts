@@ -30,11 +30,28 @@ function waterfallBars(option: CompiledVisual['option']) {
   });
 }
 
+function axisCategories(option: CompiledVisual['option'], count: number) {
+  const axis = option.xAxis;
+  if (!axis || Array.isArray(axis) || axis.type !== 'category' || !Array.isArray(axis.data)
+    || axis.data.length !== count || !axis.data.every(label => typeof label === 'string')) {
+    throw new Error('Expected category labels for the compiled series');
+  }
+  return axis.data;
+}
+
+interface NativeSeries {
+  name: string;
+  color: string;
+  values: (number | null)[];
+  format: (value: number) => string;
+}
+
 function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   const d = dimensions.length, m = measures.length;
   switch (kind) {
     case 'bar': case 'line': case 'area': case 'bar100': return d === 1 && m >= 1;
     case 'waterfall': case 'pie': case 'funnel': return d === 1 && m === 1;
+    case 'histogram': return d <= 1 && m === 1;
     case 'combo': return d === 1 && m >= 2;
     case 'gauge': return d === 0 && m === 1;
     default: return false;
@@ -67,7 +84,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   };
   const offset = model.dimensions.length + (model.breakdown ? 1 : 0);
   let categories = table.rows.map(([value]) => !offset ? '' : typeof value === 'number' ? number.format(value) : String(value ?? '(null)'));
-  const series = model.measures.map((field, index) => {
+  const series: NativeSeries[] = model.measures.map((field, index) => {
     const metric = formatting?.metricFormats?.[field.column];
     const decimals = metric?.decimalPlaces ?? formatting?.decimalPlaces;
     const format = new Intl.NumberFormat('en-US', {
@@ -83,6 +100,11 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
       }),
     };
   });
+  if (kind === 'histogram') {
+    const counts = seriesData(option, 'bar').map(finite);
+    categories = axisCategories(option, counts.length);
+    series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
+  }
   const waterfall = kind === 'waterfall' ? waterfallBars(option) : undefined;
   if (waterfall) {
     categories = waterfall.map(bar => bar.name);

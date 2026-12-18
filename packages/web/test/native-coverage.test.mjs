@@ -104,3 +104,19 @@ test('waterfall breakdowns take their synthetic subtotal bands from the compiled
   assert.deepEqual(chart.categories, ['A', 'Y', 'B']);
   assert.deepEqual(chart.waterfall.map(p => [p.base, p.tip]), [[0, 10], [10, 30], [0, 30]]);
 });
+
+coverage('histogram', />Frequency<.*<rect[^>]+rx="0" fill="#157f88"/);
+test('histogram uses compiled frequencies and contiguous equal-width bands, including empty bins', () => {
+  const source = input('histogram', [1, 1, 10, null].map(a => ({ a })));
+  config(source).fieldWells.histogramAggregatedFieldWells.opensightSample = [];
+  config(source).opensightBins = 3;
+  const chart = prepare(source);
+  assert.deepEqual(chart.categories, ['1–4', '4–7', '7–10']);
+  assert.deepEqual(chart.series[0].values, [2, 0, 1]);
+  const layout = cartesianLayout(chart, 600, 250);
+  const a = layout.bar(0, 0, 0, 2), b = layout.bar(1, 0, 0, 0);
+  assert.equal(a.width, b.width);
+  assert.ok(Math.abs(a.x + a.width - b.x) < 1e-9);
+  assert.ok(layout.ticks.every(t => Number.isInteger(t.value)));
+  assert.match(render({ ...source, rows: [{ a: null }] }), /No samples/);
+});
