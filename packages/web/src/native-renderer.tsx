@@ -123,9 +123,15 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
   </div>;
 }
 
+interface NativeVisualProps {
+  compiled: CompiledVisual;
+  /** Reuse the chart prepared when the renderer checked coverage. */
+  chart?: NativeChart;
+}
+
 /** Fixed-size surface, also usable in an SVG smoke test without a browser. */
-export function NativePlot({ compiled, width, height }: { compiled: CompiledVisual; width: number; height: number }) {
-  const chart = useMemo(() => nativeChart(compiled), [compiled]);
+export function NativePlot({ compiled, chart: prepared, width, height }: NativeVisualProps & { width: number; height: number }) {
+  const chart = useMemo(() => prepared ?? nativeChart(compiled), [compiled, prepared]);
   const { theme, model, categories, state } = chart;
   const [index, highlight] = useState<number | null>(null);
   const active = model.tooltip && index !== null && index < categories.length ? index : null;
@@ -149,7 +155,7 @@ export function NativePlot({ compiled, width, height }: { compiled: CompiledVisu
 }
 
 /** Measure the chart host before paint, then reflow when it resizes. */
-export function NativeVisual({ compiled }: { compiled: CompiledVisual }) {
+export function NativeVisual(props: NativeVisualProps) {
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
@@ -164,6 +170,6 @@ export function NativeVisual({ compiled }: { compiled: CompiledVisual }) {
     return () => observer.disconnect();
   }, []);
   return <div className="chart" ref={host}>
-    {size.width > 0 && size.height > 0 && <NativePlot key={compiled.model.id} compiled={compiled} {...size} />}
+    {size.width > 0 && size.height > 0 && <NativePlot key={props.compiled.model.id} {...props} {...size} />}
   </div>;
 }

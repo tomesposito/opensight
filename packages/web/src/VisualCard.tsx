@@ -12,6 +12,7 @@ import type { Cell, FixtureVisual } from './model.js';
 import type { QueryResponse } from './api-client.js';
 
 export type RowGroupToggle = (path: Cell[], collapsed: boolean) => void;
+const rendererLabels = { echarts: 'ECharts', native: 'Native', external: 'External' };
 
 function DataTable({ compiled, interaction, onRowGroupToggle, onResultSelect }: { compiled: CompiledVisual<unknown>; onResultSelect?: SelectResult; interaction?: VisualInteraction; onRowGroupToggle?: RowGroupToggle }) {
   const { model, table } = compiled, f = model.formatting;
@@ -75,9 +76,8 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
   const theme = visual.theme ?? LIGHT_THEME;
   const renderer = useRenderer();
   const authoring = useContext(AuthoringContext);
-  // Interaction counts as row selection for renderer choice (#437): the
-  // external chart discards both callbacks, so a card with either one must
-  // compile through the delegating path and report ECharts as its renderer.
+  // Only ECharts handles selection. Include both callbacks in the renderer
+  // choice so the authoring indicator reflects the fallback (#437).
   const selectRows = !!onResultSelect || !!interaction;
   const result = useMemo(() => {
     try { return { ...renderer.compile({ ...visual, selectRows }), error: undefined }; }
@@ -93,7 +93,7 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
       </div>
       {actionMenu}
       {compiled && <span className="chart-kind">{compiled.model.kind}</span>}
-      {authoring && compiled && rendererUsed && <span className="renderer-indicator">Renderer: {rendererUsed === 'external' ? 'External' : 'ECharts'}</span>}
+      {authoring && compiled && rendererUsed && <span className="renderer-indicator">Renderer: {rendererLabels[rendererUsed]}</span>}
     </header>
     {actionNote && <p className="visual-action-problem" role="status">{actionNote}</p>}
     {error && <div className="visual-error" role="alert"><strong>Unable to render</strong><p>{error}</p></div>}
