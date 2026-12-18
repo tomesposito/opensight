@@ -7,6 +7,7 @@ import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
 import { boxLayout, cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, mapLayout, radarLayout, sankeyLayout, scatterLayout, treemapLayout, worldPaths, worldProjection } from '../build/test/native-layout.js';
+import { DARK_THEME } from '../build/test/themes.js';
 import { dim, input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -26,6 +27,9 @@ function coverage(kind, mark) {
     assert.equal(result.rendererUsed, 'native');
     assert.equal(nativeChart(result.compiled).model.kind, kind);
     assert.match(render(source), mark);
+    const narrow = render({ ...source, theme: DARK_THEME }, 220, 170);
+    assert.ok(narrow.includes(DARK_THEME.surface));
+    assert.equal(resolveRenderer('native').compile({ ...source, selectRows: true }).rendererUsed, 'echarts');
     assert.match(render({ ...source, rows: [] }), /No results/);
     assert.match(render({ ...source, rows: null }), /Needs data/);
     for (const excluded of [{ facet: {} }, { forecast: { enabled: true } }, { referenceLines: [{}] },
@@ -255,4 +259,21 @@ test('point map projects latitude north, longitude east and fits sized points at
   const { points } = mapLayout(chart, 412, 232);
   assert.deepEqual(points, [{ cx: 206, cy: 116, r: 3 }, { cx: 386, cy: 26, r: 8 }, { cx: 26, cy: 206, r: 25 }]);
   assert.doesNotMatch(render(source), /<image|href=/);
+});
+
+test('native uses compiler axis formatters as a fallback boundary', () => {
+  const source = input('waterfall');
+  source.definition.waterfallChartVisual.opensightFormatting = {
+    metricFormats: { a: { style: 'currency', currency: 'USD', decimalPlaces: 2 } },
+  };
+  const compiled = compileVisual(source);
+  assert.equal(compiled.option.yAxis.axisLabel.formatter(7), '$7.00');
+  assert.throws(() => nativeChart(compiled), /does not support/);
+  assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
+});
+
+test('word cloud and narrative insights stay outside chart coverage', () => {
+  for (const kind of ['wordCloud', 'insight']) {
+    assert.throws(() => prepare(input(kind)), /does not support/);
+  }
 });
