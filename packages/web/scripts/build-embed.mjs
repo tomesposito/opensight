@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
@@ -13,20 +13,23 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = new URL('../dist/', import.meta.url);
 const assetDirectory = 'embed-app-assets';
 const maxAssetBytes = 1024 * 1024;
+// Neither fixed embed mounts the editor, data prep, operator console or
+// onboarding. Include their standalone child selectors as well as the roots
+// so new app styles don't consume the gateway budget for the chart renderer.
+const appCss = await readFile(new URL('../src/style.css', import.meta.url), 'utf8');
+const appOnly = new Set(Array.from(appCss.matchAll(/\.((?:prep|operator|connector|notebook|notebooks|first-run|dataset-picker|create-analysis|author|sheet|property|properties|action-panel)-[\w-]+)/g), m => m[1]));
 await mkdir(dist, { recursive: true });
 for (const [entry, filename] of [['embed.html', 'opensight-embed.html'], ['embed-session.html', 'opensight-embed-session.html'], ['embed-preview.html', 'opensight-embed-preview.html'], ['embed-app.html', 'opensight-embed-app.html']]) {
   const fullApp = entry === 'embed-app.html';
   const result = await build({
     root, configFile: false, base: './',
     // Keep the fixed session shell within the gateway limit at 64 origins.
-    // It shares visual cards, but uses EmbeddedAuthor and never mounts these app screens.
-    css: entry === 'embed-session.html' ? { lightningcss: {
+    css: entry === 'embed-session.html' || entry === 'embed.html' ? { lightningcss: {
       unusedSymbols: [
-        'author-workspace', 'author-layout', 'global-search', 'command-palette',
-        'data-prep', 'data-sources', 'notebooks-page', 'admin-settings', 'operator-provisioning', 'operator-tenants',
+        ...appOnly, 'global-search', 'command-palette',
+        'data-prep', 'data-sources', 'admin-settings',
         'analysis-file-dialog', 'analysis-settings-dialog', 'calculation-dialog', 'create-analysis-dialog', 'shortcuts-dialog',
         'author-menu', 'dataset-picker-table', 'local-drafts', 'q-side-panel', 'o-bar', 'o-followup', 'o-steps',
-        'prep-step-editor', 'prep-node', 'prep-preview', 'connector-details', 'connector-submit',
       ],
     } } : undefined,
     build: {
