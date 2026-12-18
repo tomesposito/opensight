@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
 import { nativeChart, percent, type NativeChart } from './native-chart.js';
-import { cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, scatterLayout, textWidth, treemapLayout } from './native-layout.js';
+import { boxLayout, cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, scatterLayout, textWidth, treemapLayout } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -14,8 +14,8 @@ interface PlotProps {
 function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
   const { theme: { text, surface, size }, model, legend, series } = chart;
   const { horizontal, kind } = model;
-  const { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at, showLabels } =
-    useMemo(() => cartesianLayout(chart, width, height), [chart, width, height]);
+  const layout = useMemo(() => cartesianLayout(chart, width, height), [chart, width, height]);
+  const { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at, showLabels } = layout;
   const keys = legendLayout(legend.map(s => s.name), width, size);
   const guide = active === null ? undefined : bands[active];
   return <>
@@ -33,7 +33,12 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
     {guide && barCount < series.length && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
       stroke={text} strokeOpacity="0.35" strokeDasharray="3 3" />}
-    {series.map((s, j) => {
+    {kind === 'box' ? boxLayout(chart, layout).map(({ i, whiskers, median, ...box }) =>
+      <g key={i} stroke={series[0]!.color} strokeWidth="1.5" opacity={active === null || active === i ? 1 : 0.55}>
+        <path d={whiskers} fill="none" />
+        <rect {...box} fill={series[0]!.color} fillOpacity="0.2" />
+        <line x1={box.x} x2={box.x + box.width} y1={median} y2={median} strokeWidth="3" />
+      </g>) : series.map((s, j) => {
       if (j < barCount) return <g key={j}>
         {data[j]!.map((p, i) => {
           if (!p) return null;

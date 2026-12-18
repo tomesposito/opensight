@@ -79,7 +79,7 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   switch (kind) {
     case 'bar': case 'line': case 'area': case 'bar100': return d === 1 && m >= 1;
     case 'waterfall': case 'pie': case 'funnel': return d === 1 && m === 1;
-    case 'treemap': return d >= 1 && m === 1;
+    case 'box': case 'treemap': return d >= 1 && m === 1;
     case 'heatmap': return d === 2 && m === 1;
     case 'scatter': return d <= 1 && m >= 2 && m <= 3;
     case 'histogram': return d <= 1 && m === 1;
@@ -115,7 +115,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   };
   const offset = model.dimensions.length + (model.breakdown ? 1 : 0);
   let categories = table.rows.map(([value]) => !offset ? '' : typeof value === 'number' ? number.format(value) : String(value ?? '(null)'));
-  const series: NativeSeries[] = model.measures.map((field, index) => {
+  let series: NativeSeries[] = model.measures.map((field, index) => {
     const metric = formatting?.metricFormats?.[field.column];
     const decimals = metric?.decimalPlaces ?? formatting?.decimalPlaces;
     const format = new Intl.NumberFormat('en-US', {
@@ -135,6 +135,19 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     const counts = seriesData(option, 'bar').map(finite);
     categories = axisCategories(option, counts.length);
     series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
+  }
+  if (kind === 'box') {
+    // Transpose the compiler's five-number summaries into tooltip rows.
+    // A group without observations is five '-' sentinels, never five zeros.
+    const summaries = seriesData(option, 'boxplot').map(datum => {
+      if (!Array.isArray(datum) || datum.length !== 5) throw new Error('Expected five-number summary');
+      return datum.every(n => n === '-') ? null : datum.map(finite);
+    });
+    categories = axisCategories(option, summaries.length);
+    const measure = series[0]!;
+    series = ['Min', 'Q1', 'Median', 'Q3', 'Max'].map((name, i) => ({
+      ...measure, name, values: summaries.map(summary => summary?.[i] ?? null),
+    }));
   }
   const tree = kind === 'treemap' ? treeData(option) : undefined;
   if (tree) {
@@ -173,7 +186,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
-  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, legend: model.legend && !waterfall ? legend : [], color };
+  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
 }
 
 export type NativeChart = ReturnType<typeof nativeChart>;

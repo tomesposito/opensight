@@ -6,7 +6,7 @@ import { compileVisual } from '../build/test/compiler.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
-import { cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, scatterLayout, treemapLayout } from '../build/test/native-layout.js';
+import { boxLayout, cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, scatterLayout, treemapLayout } from '../build/test/native-layout.js';
 import { dim, input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -169,4 +169,23 @@ test('treemap slices nested levels proportionally and skips zero-area leaves', (
   assert.deepEqual(leaves.map(l => l.group), [0, 0, 1]);
   assert.match(render(source), />A \/ Y</);
   assert.match(render(input('treemap', [{ group: 'Z', a: 0 }])), /No positive values/);
+});
+
+coverage('box', /<path d="M[^"]+V[^"]+".*<rect[^>]+fill-opacity="0.2".*<line[^>]+stroke-width="3"/);
+test('box positions the compiler quartiles and leaves an all-null group empty', () => {
+  const source = input('box', [0, 2, 3, 10, null].map((a, i) => ({ group: i === 4 ? 'B' : 'A', sample: i, a })));
+  config(source).fieldWells.boxPlotAggregatedFieldWells.groupBy.push(dim('sample'));
+  const compiled = compileVisual(source);
+  assert.deepEqual(compiled.option.series[0].data[0], [0, 1.5, 2.5, 4.75, 10]);
+  // Changing a compiled statistic must win over the still-available samples.
+  compiled.option.series[0].data[0][2] = 3;
+  const chart = nativeChart(compiled);
+  assert.deepEqual(chart.categories, ['A', 'B']);
+  assert.deepEqual(chart.series[2].values, [3, null]);
+  const layout = cartesianLayout(chart, 480, 240);
+  const boxes = boxLayout(chart, layout);
+  assert.equal(boxes.length, 1);
+  assert.equal(boxes[0].median, layout.at(3));
+  assert.equal(boxes[0].y, layout.at(4.75));
+  assert.equal(boxes[0].height, layout.at(1.5) - layout.at(4.75));
 });

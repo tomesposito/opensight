@@ -113,10 +113,10 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const stacked = model.stacked || percent;
   const histogram = model.kind === 'histogram';
   const barCount = model.kind === 'combo' || histogram || chart.waterfall ? 1 : model.kind === 'bar' || percent ? series.length : 0;
-  const bars = barCount > 0, horizontal = model.horizontal;
+  const bars = model.kind === 'box' || barCount > 0, horizontal = model.horizontal;
   const data = chart.waterfall ? [chart.waterfall] : barIntervals(series.map(s => s.values), stacked);
   const values = data.flatMap(group => group.flatMap(p => p ? [p.base, p.tip] : []));
-  const showLabels = model.labels && !stacked;
+  const showLabels = model.labels && !stacked && model.kind !== 'box';
   const top = (legend.length ? size + 20 : 0) + (showLabels ? size + 10 : size);
   const bottom = height - size - 14;
   const leftMargin = horizontal ? Math.min(width * 0.33, categories.reduce((w, c) => Math.max(w, textWidth(c, size)), 0) + 14) : 0;
@@ -269,4 +269,16 @@ export function treemapLayout(nodes: TreeNode[], width: number, height: number) 
   }
   slice(nodes, 0, 0, width, height, width >= height);
   return leaves;
+}
+
+export function boxLayout(chart: NativeChart, layout: ReturnType<typeof cartesianLayout>) {
+  return layout.bands.flatMap(({ center, from, to }, i) => {
+    const stats = chart.series.map(s => s.values[i]);
+    if (stats.some(n => n == null)) return [];
+    const y = (j: number) => layout.at(stats[j]!);
+    const half = Math.min(32, (to - from) * 0.3);
+    const cap = (v: number) => `M${center - half / 2},${v}h${half}`;
+    const whiskers = `${cap(y(0))}M${center},${y(0)}V${y(1)}M${center},${y(3)}V${y(4)}${cap(y(4))}`;
+    return [{ i, whiskers, x: center - half, y: y(3), width: half * 2, height: y(1) - y(3), median: y(2) }];
+  });
 }
