@@ -338,7 +338,7 @@ The [embedding service](../packages/api/src/embedding.ts),
 | Surface | Current behavior |
 | --- | --- |
 | `POST /dashboards/{id}/embed-url` (also `/api/dashboards/...`) | Authenticated caller only; body `{parentOrigin, visualId?, expiresInSeconds?}`; TTL 60–900 whole seconds, default 300; response `{url, expiresAt}` |
-| `GET /embed/dashboards/{id}?token=...` | HMAC-SHA256 signed bearer URL; namespace/user, dashboard/optional visual, exact parent origin, issue/expiry times and nonce; token is not encrypted and is not a general API credential |
+| `GET /embed/dashboards/{id}?token=...` | Single-use HMAC-SHA256 signed bearer URL for a namespace, user, dashboard, optional visual and exact parent origin. The signed claims include issue and expiry times and a random nonce. Anyone holding the URL can read its claims. It grants no general API access. |
 | Server configuration | One trusted public origin and parent-origin allowlist for the process; signing secret from `OPENSIGHT_EMBED_SECRET`; no caller-selected host or client signer |
 | Authorization | Current membership and folder/asset grants rechecked on load, viewer query security applied, expiry and asset grants rechecked after asynchronous rendering |
 | Browser boundary | Credentialed CORS only for issuance; exact origins, CSP `frame-ancestors`, script nonce, `no-store`, `no-referrer`; URL removed from frame history after load |
@@ -346,9 +346,11 @@ The [embedding service](../packages/api/src/embedding.ts),
 | Authentication hook | `getAuthorization` plus `onAuthenticationRequired`; OIDC/SAML/exchange are not implemented; `ssoNotConfigured` is an explicit stub |
 
 This renders a snapshot of supported visuals using the namespace's sales binding.
-It has no persistent interactive data session; refresh generates and loads a new
-URL. Expiry replaces the view, but cannot erase data already received. The nonce
-does not make a v1 URL single-use. Current SDK validation requires the returned
+The API stores a hash of the signed nonce and its expiry at issuance. The first
+valid GET atomically deletes that record before rendering. Concurrent or later
+replays receive the same `401 INVALID_EMBED_TOKEN` as expired URLs (#492).
+The SDK's `refresh()` obtains a fresh URL for each snapshot. Expiry replaces the
+view, but cannot erase data already received. Current SDK validation requires the returned
 origin to equal `apiOrigin` and the v1 token shape; custom origins or a new token
 format need an explicit SDK upgrade. The iframe title includes OpenSight and the
 renderer has fixed presentation. There is no tenant branding/custom-domain API.

@@ -3,7 +3,7 @@
 H6 implements the recorded HQ-5/HQ-6/HQ-7/HQ-12 decisions. Registered dashboard,
 visual, Q search and authoring experiences, and anonymous dashboard/visual sessions
 use the hosted tenant stack. The H5 configuration API and Phase 3c v1 signed URL
-API remain available with their existing semantics. No AWS adapter, infrastructure
+API remain available. No AWS adapter, infrastructure
 or deployment is supplied. The static demo is still an offline fixture.
 
 ## Configuration and keys
@@ -30,7 +30,8 @@ from `@opensight/api/metadata` after validating that a key is configured. Rotati
 retires the previous version immediately, invalidating its bootstraps and sessions.
 Start serving nodes with the new environment; stale nodes cannot issue or validate
 retired keys, and retired IDs cannot be reused. No key material is stored in SQL.
-Do not grant tenant SQL roles access to `h6_keys` or `h6_sessions`.
+Keep `h6_keys`, `h6_sessions` and the v1 `h6_embed_urls` table private to the
+operator SQL role.
 
 ### Tenant design tokens (#339, D-102 Q5)
 
@@ -394,7 +395,11 @@ callback to its own authenticated backend; the SDK does not receive the backend'
 API credential. `mount(container, options)` accepts lifecycle callbacks,
 `onHeight`, `autoResize`, `onDataEvent`, `surface`, `appearancePreset` and `customActions`. It returns
 `{iframe, refresh, sendAction, destroy}`.
-The v1 `createEmbeddingClient` keeps its existing signed URLs and TTL validation.
+
+The v1 `createEmbeddingClient` keeps its signed URL format and 60–900 second
+TTL. Each URL loads one snapshot. Reusing it returns the same
+`401 INVALID_EMBED_TOKEN` as an expired URL. Call `refresh()` for a fresh URL
+or request one from the issuer for each manual iframe load (#492).
 
 The SDK passes the mount's `appearancePreset` as the third argument to
 `getEmbedUrl(signal, surface, appearancePreset)` on initial load and refresh.

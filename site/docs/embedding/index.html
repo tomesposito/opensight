@@ -56,8 +56,9 @@
 <p>H5 adds durable tenant configuration and an offline appearance preview.
 <a href="/docs/embedding-sessions/">H6 (#26)</a> now supplies hosted sessions under the recorded
 HQ-5/HQ-6/HQ-7/HQ-12 decisions. Phase 3c v1 registered dashboard and visual
-snapshots retain their existing signatures, authorization, exact-origin checks
-and 60–900 second TTL (default 300 seconds). Both SDK clients support
+snapshots use single-use signed URLs with the existing authorization,
+exact-origin checks and 60–900 second TTL (default 300 seconds). The v1 SDK
+requests a fresh URL on <code>refresh()</code>. Both SDK clients support
 <a href="/docs/embedding-sessions/#responsive-iframe-height-489">responsive iframe height</a>
 as a host option without a tenant configuration change.</p>
 <p>For self-hosted workspace and embed charts, see <a href="https://github.com/tomesposito/opensight/blob/master/docs/tenant-renderer.md">Tenant chart renderer</a> (#412).</p>
