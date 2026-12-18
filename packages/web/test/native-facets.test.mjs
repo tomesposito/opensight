@@ -190,3 +190,77 @@ test('unsupported kinds and incomplete panel data cannot render a partial native
   compiled.option.series.at(-1).data.pop();
   assert.throws(() => nativeChart(compiled), /datum per panel row/);
 });
+
+for (const kind of ['bar', 'bar100', 'line', 'area', 'combo', 'pie']) {
+  test('native ' + kind + ' accepts small multiples and matches compiled panels and values', () => {
+    const source = faceted(kind);
+    const { rendererUsed, compiled } = resolveRenderer('native').compile(source);
+    assert.equal(rendererUsed, 'native');
+    const { panels } = nativeChart(compiled);
+    assert.equal(panels.length, 2);
+    assert.deepEqual(panels.map(p => p.title), compiled.option.title.map(t => t.text));
+    assert.equal(render(source).match(/data-panel=/g).length, panels.length);
+    for (const [index, { title, chart }] of panels.entries()) {
+      const rows = compiled.table.rows.filter(row => row[1] === title);
+      assert.deepEqual(chart.categories, rows.map(row => row[0]));
+      assert.deepEqual(chart.series.map(s => s.name), compiled.table.columns.slice(2));
+      for (const [j, series] of chart.series.entries()) {
+        const values = compiled.option.series[index * chart.series.length + j].data;
+        assert.deepEqual(series.values, kind === 'pie' ? values.map(d => d.value) : values);
+        if (kind !== 'bar100') assert.deepEqual(series.values, rows.map(row => row[2 + j]));
+      }
+    }
+    assert.equal(resolveRenderer('native').compile({ ...source, selectRows: true }).rendererUsed, 'echarts');
+    assert.match(render({ ...source, rows: [] }), /No results/);
+    assert.match(render({ ...source, rows: null }), /Needs data/);
+  });
+}
+
+test('each cartesian panel derives ticks from its own data, with the fixed 0–100 percent exception', () => {
+  for (const kind of ['bar', 'line', 'area', 'combo', 'bar100']) {
+    const source = faceted(kind);
+    if (kind === 'bar' || kind === 'bar100') config(source).orientation = 'HORIZONTAL';
+    const { panels } = nativeChart(compileVisual(source));
+    const [low, high] = panels.map(({ chart }) => cartesianLayout(chart, 350, 240).ticks.at(-1).value);
+    if (kind === 'bar100') assert.deepEqual([low, high], [100, 100]);
+    else assert.ok(low >= 30 && low < 100 && high >= 2000, kind);
+  }
+});
+
+test('pie shares are local to each panel and zero-sum panels have their own empty message', () => {
+  const svg = render(faceted('pie', data.map(row => row.region === 'East' ? { ...row, a: 0 } : row)));
+  assert.match(svg, />25%<.*>75%<.*>East<.*>No positive values</);
+});
+
+test('compiler sort and limit run exactly once before grid truncation and shared legend selection', () => {
+  const rows = [...data, { group: 'D', region: 'North', a: 100 }, { group: 'B', region: 'South', a: 1 }];
+  const source = faceted('pie', rows);
+  config(source).sortConfiguration = { smallMultiplesSort: [{ fieldSort: { fieldId: 'region', direction: 'ASC' } }],
+    smallMultiplesLimitConfiguration: { itemsLimit: 2, otherCategories: 'INCLUDE' } };
+  const { panels } = nativeChart(compileVisual(source));
+  assert.deepEqual(panels.map(p => p.title), ['East', 'North', 'Other']);
+  assert.deepEqual(panels[2].chart.categories, ['B', 'A']);
+  assert.deepEqual(panels[2].chart.series[0].values, [31, 10]);
+  config(source).opensightMultiplesOptions = { visibleRows: 1, visibleColumns: 1 };
+  const compiled = compileVisual(source);
+  const warnings = [...compiled.model.warnings];
+  const limited = nativeChart(compiled);
+  assert.deepEqual(limited.panels.map(p => p.title), ['East']);
+  assert.deepEqual(limited.legend.map(s => s.name), ['B', 'C']);
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(compiled.model.warnings, warnings);
+});
+
+test('native honors the 20-panel ceiling and preserves typed facet keys and exact numeric labels', () => {
+  const rows = [null, '(null)', 1000, '1000', ...Array.from({ length: 17 }, (_, i) => i)]
+    .map((region, i) => ({ region, group: 12345, a: i }));
+  for (const kind of ['bar', 'area']) {
+    const compiled = compileVisual(faceted(kind, rows));
+    const { panels } = nativeChart(compiled);
+    assert.equal(panels.length, 20);
+    assert.equal(compiled.model.warnings.filter(w => w.includes('20-panel limit')).length, 1);
+    assert.deepEqual(panels.map(p => p.title), compiled.option.title.map(t => t.text));
+    assert.deepEqual(panels.map(p => p.chart.categories), compiled.option.xAxis.map(axis => axis.data));
+    assert.deepEqual(panels.map(p => p.chart.series[0].values[0]), rows.slice(0, 20).map(r => r.a));
+  }
+});
