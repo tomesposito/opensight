@@ -1,4 +1,5 @@
 import type { CompiledVisual } from './compiler.js';
+import { countryNames } from './geo/world.js';
 import { LIGHT_THEME } from './themes.js';
 
 // Match displayCell's precision without pulling the compiler into this bundle.
@@ -95,7 +96,7 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   const d = dimensions.length, m = measures.length;
   switch (kind) {
     case 'bar': case 'line': case 'area': case 'bar100': return d === 1 && m >= 1;
-    case 'waterfall': case 'pie': case 'funnel': return d === 1 && m === 1;
+    case 'filledMap': case 'waterfall': case 'pie': case 'funnel': return d === 1 && m === 1;
     case 'box': case 'treemap': return d >= 1 && m === 1;
     case 'radar': return (d === 1 || d === 2) && m >= 1;
     case 'sankey': case 'heatmap': return d === 2 && m === 1;
@@ -154,6 +155,10 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     categories = axisCategories(option, counts.length);
     series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
   }
+  const countries = kind === 'filledMap' ? new Map(categories.map((name, i) => {
+    if (!countryNames.has(name)) throw new Error('Expected a country on the bundled map');
+    return [name, i];
+  })) : undefined;
   const sankey = kind === 'sankey' ? sankeyData(option) : undefined;
   if (sankey) {
     categories = sankey.links.map(l => `${sankey.nodes[l.source]} → ${sankey.nodes[l.target]}`);
@@ -225,7 +230,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
-  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, radar, sankey, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
+  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
 }
 
 export type NativeChart = ReturnType<typeof nativeChart>;

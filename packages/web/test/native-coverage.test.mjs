@@ -6,7 +6,7 @@ import { compileVisual } from '../build/test/compiler.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
-import { boxLayout, cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, radarLayout, sankeyLayout, scatterLayout, treemapLayout } from '../build/test/native-layout.js';
+import { boxLayout, cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, radarLayout, sankeyLayout, scatterLayout, treemapLayout, worldPaths, worldProjection } from '../build/test/native-layout.js';
 import { dim, input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -225,4 +225,19 @@ test('sankey sums pairs, takes longest depth and stacks ribbons at a common flow
   assert.equal(links[2].height, 3 * links[1].height);
   assert.ok(Math.abs(c.inY - c.y - c.height) < 1e-9);
   assert.ok(Math.abs(a.outY - a.y - a.height) < 1e-9);
+});
+
+coverage('filledMap', /<path d="M[^"]+Z" data-country="France" fill="#157f88"/);
+test('filled map preserves islands and holes, centers the overview and distinguishes missing data', () => {
+  const paths = worldPaths();
+  assert.ok(paths.find(p => p.name === 'Kyrgyzstan').path.includes('ZM'));
+  assert.ok(paths.find(p => p.name === 'Japan').path.includes('ZM'));
+  assert.deepEqual(worldProjection(362, 202, 20), { x: 181, y: 111, scale: 1 });
+  const source = input('filledMap', [{ group: 'Japan', a: 0 }, { group: 'France', a: null }]);
+  const svg = render(source);
+  assert.match(svg, /fill-rule="evenodd"/);
+  assert.match(svg, /data-country="Japan" fill="#157f88" fill-opacity="0.14"/);
+  assert.match(svg, /data-country="France" fill-opacity="0.08"|data-country="France" fill="[^"]+" fill-opacity="0.08"/);
+  assert.equal(svg.match(/data-country=/g).length, paths.length);
+  assert.doesNotMatch(svg, /<image|href=/);
 });

@@ -1,3 +1,4 @@
+import { world } from './geo/world.js';
 import type { NativeChart, TreeNode } from './native-chart.js';
 
 /** SVG geometry in CSS pixels. No DOM measurements or renderer state here. */
@@ -354,4 +355,20 @@ export function sankeyLayout(graph: NonNullable<NativeChart['sankey']>, width: n
     return { path, source, target, height: h };
   });
   return { nodes, links, bar, step };
+}
+
+/** Keep paths in geographic coordinates. The enclosing SVG transform projects
+ * every vertex at once, including islands and interior rings (even-odd fill). */
+export function worldPaths() {
+  return world.features.map(({ properties, geometry }) => {
+    const rings = geometry.type === 'Polygon' ? geometry.coordinates as number[][][]
+      : (geometry.coordinates as number[][][][]).flat();
+    return { name: properties.name, path: rings.map(r => 'M' + r.join('L') + 'Z').join('') };
+  });
+}
+
+export function worldProjection(width: number, height: number, top: number, pad = 1) {
+  const scale = Math.min((width - 2 * pad) / 360, (height - top - 2 * pad) / 180);
+  const x = width / 2, y = (height + top) / 2;
+  return { x, y, scale };
 }
