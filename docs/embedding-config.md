@@ -3,8 +3,9 @@
 H5 adds durable tenant configuration and an offline appearance preview.
 [H6 (#26)](embed-sessions.md) now supplies hosted sessions under the recorded
 HQ-5/HQ-6/HQ-7/HQ-12 decisions. Phase 3c v1 registered dashboard and visual
-snapshots retain their existing signatures, authorization, exact-origin checks
-and 60–900 second TTL (default 300 seconds). Both SDK clients support
+snapshots use single-use signed URLs with the existing authorization,
+exact-origin checks and 60–900 second TTL (default 300 seconds). The v1 SDK
+requests a fresh URL on `refresh()`. Both SDK clients support
 [responsive iframe height](embed-sessions.md#responsive-iframe-height-489)
 as a host option without a tenant configuration change.
 

@@ -56,7 +56,7 @@
 <p>H6 implements the recorded HQ-5/HQ-6/HQ-7/HQ-12 decisions. Registered dashboard,
 visual, Q search and authoring experiences, and anonymous dashboard/visual sessions
 use the hosted tenant stack. The H5 configuration API and Phase 3c v1 signed URL
-API remain available with their existing semantics. No AWS adapter, infrastructure
+API remain available. No AWS adapter, infrastructure
 or deployment is supplied. The static demo is still an offline fixture.</p>
 <h2 id="configuration-and-keys">Configuration and keys</h2>
 <p>Configure H2–H5 first. H5 <code>enabled</code>, exact parent allowlists, canonical
@@ -80,7 +80,8 @@ from <code>@opensight/api/metadata</code> after validating that a key is configu
 retires the previous version immediately, invalidating its bootstraps and sessions.
 Start serving nodes with the new environment; stale nodes cannot issue or validate
 retired keys, and retired IDs cannot be reused. No key material is stored in SQL.
-Do not grant tenant SQL roles access to <code>h6_keys</code> or <code>h6_sessions</code>.</p>
+Keep <code>h6_keys</code>, <code>h6_sessions</code> and the v1 <code>h6_embed_urls</code> table private to the
+operator SQL role.</p>
 <h3 id="tenant-design-tokens-339-d-102-q5">Tenant design tokens (#339, D-102 Q5)</h3>
 <p>Fixed dashboard, visual, Q and console frames and registered full-app sessions
 read <code>appearance.tokens</code> from the API-served shell. The session&#39;s configuration
@@ -394,8 +395,11 @@ v2 SDK entry point. The trusted application supplies exact embed origins and a
 callback to its own authenticated backend; the SDK does not receive the backend&#39;s
 API credential. <code>mount(container, options)</code> accepts lifecycle callbacks,
 <code>onHeight</code>, <code>autoResize</code>, <code>onDataEvent</code>, <code>surface</code>, <code>appearancePreset</code> and <code>customActions</code>. It returns
-<code>{iframe, refresh, sendAction, destroy}</code>.
-The v1 <code>createEmbeddingClient</code> keeps its existing signed URLs and TTL validation.</p>
+<code>{iframe, refresh, sendAction, destroy}</code>.</p>
+<p>The v1 <code>createEmbeddingClient</code> keeps its signed URL format and 60–900 second
+TTL. Each URL loads one snapshot. Reusing it returns the same
+<code>401 INVALID_EMBED_TOKEN</code> as an expired URL. Call <code>refresh()</code> for a fresh URL
+or request one from the issuer for each manual iframe load (#492).</p>
 <p>The SDK passes the mount&#39;s <code>appearancePreset</code> as the third argument to
 <code>getEmbedUrl(signal, surface, appearancePreset)</code> on initial load and refresh.
 An empty or blank name, a non-string value or a name longer than 40 characters

@@ -429,14 +429,17 @@ test('v1 dashboards local authenticated: grants and frozen versions survive rest
   assert.equal(claims(signed).expiresAt - claims(signed).issuedAt, 300);
   const render = async value => { const u = new URL(value); return f.request(u.pathname + u.search); };
   assert.match(good(await render(signed)).body, /Published analysis/); assert.match(good(await render(latest)).body, /Second/);
+  const pendingPinned = good(await request(url, { method: 'POST', body: { ...body, version: 1 } })).body.url;
+  const pendingLatest = good(await request(url, { method: 'POST', body })).body.url;
   const share = `${dashboards}/${id}/shares/group/readers`;
   good(await request(share, { method: 'PUT', body: { role: 'viewer' }, headers: at(2) }, 'admin'));
   good(await request(`${dashboards}/${id}`, {}, 'reader'));
   good(await request(share, {}, 'author')); // D-58: a build-capable co-owner manages grants.
   await f.restart(); good(await request(share, {}, 'admin')); good(await request(`${dashboards}/${id}`, {}, 'reader'));
+  error(await render(signed), 401, 'INVALID_EMBED_TOKEN'); error(await render(latest), 401, 'INVALID_EMBED_TOKEN');
   assert.equal((await request(`/dashboards/${id}/definition`)).body.Name, 'Second');
   good(await request(`${dashboards}/${id}/versions/1`, { method: 'DELETE', headers: at(2) }));
-  error(await render(signed), 404, 'RESOURCE_NOT_FOUND'); good(await render(latest));
+  error(await render(pendingPinned), 404, 'RESOURCE_NOT_FOUND'); good(await render(pendingLatest));
   const state = JSON.parse(await readFile(join(f.directory, 'security.json'), 'utf8'));
   assert.deepEqual(state.assets.find(a => a.kind === 'dashboard').dashboard.versions.map(v => v.version), [2]);
 });
