@@ -24,7 +24,7 @@ import { invitationRoute } from './invitations.js';
 import { askLocalQuestion, generativeRoute } from './o-generative.js';
 import { AISettings, aiFromEnvironment, type AIOptions } from './ai-settings.js';
 import { oRoute } from './o-routes.js';
-import { EmbeddingService, type EmbeddingOptions } from './embedding.js';
+import { EmbeddingService, localEmbedUrls, type EmbeddingOptions } from './embedding.js';
 import { sharingRoute } from './sharing.js';
 import { OrganizationService } from './organization.js';
 import { namespaceRoute, scopePath } from './namespace-routes.js';
@@ -177,7 +177,8 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
     return new LocalDashboards(analyses, scopedStore, scopedSales, prepRoutes, identity, recheck, organization, root, !!options.security?.storePath);
   };
   const renderers = security && !options.hostedUsage && process.env.OPENSIGHT_MODE !== 'hosted' ? await TenantRenderers.open(security, options.security?.storePath) : undefined;
-  const embedding = organization ? new EmbeddingService(options.embedding, organization, dashboardBackend, analytics, renderers) : undefined;
+  const localUrls = options.embedding && !options.hostedUsage ? await localEmbedUrls(options.security?.storePath) : undefined;
+  const embedding = organization ? new EmbeddingService(options.embedding, organization, options.hostedUsage?.db ?? localUrls, dashboardBackend, analytics, renderers) : undefined;
   const v1 = new V1Routes(undefined, process.env, { analytics, auditDatabase: renderers?.db });
   const server = createServer((request, response) => {
     void (async () => {
@@ -416,7 +417,7 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
     });
   });
   server.once('listening', () => scheduler.start());
-  server.once('close', () => { v1.close(); void renderers?.db.close(); scheduler.stop(); void scheduler.idle().then(async () => { await analytics.close(); await localTracking?.close(); await connectorRoutes.close(); }); });
+  server.once('close', () => { v1.close(); void localUrls?.close(); void renderers?.db.close(); scheduler.stop(); void scheduler.idle().then(async () => { await analytics.close(); await localTracking?.close(); await connectorRoutes.close(); }); });
   return server;
 }
 

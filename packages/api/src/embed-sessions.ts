@@ -5,7 +5,7 @@ import { resolveEmbedSurface } from './embed-surface.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import { hasCapability } from '@opensight/query-engine';
 import { digest, equal } from './auth-crypto.js';
-import { embedOrigin } from './embedding.js';
+import { embedOrigin, initializeEmbedUrls } from './embedding.js';
 import { defaultEmbedConfig, validateEmbedConfig, type EmbedPolicy, type ResolvedEmbedAppearance, type TenantEmbedConfig } from './embedding-config.js';
 import { MetadataError, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
 import { identifier, object } from './metadata-resources.js';
@@ -44,6 +44,7 @@ export function embedSessionKey(env: NodeJS.ProcessEnv): EmbedKey | undefined {
 }
 export async function initializeEmbedSessions(database: Database): Promise<void> {
   await database.transaction(async c => {
+    await initializeEmbedUrls(c);
     await c.query('CREATE TABLE IF NOT EXISTS h6_keys (key_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, active INTEGER NOT NULL)');
     await c.query(`CREATE TABLE IF NOT EXISTS h6_sessions (
       session_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, issuer_id TEXT NOT NULL,

@@ -2,11 +2,14 @@ import type { TenantRenderers } from './renderer-config.js';
 import { disabledAnalytics } from './analytics.js';
 import { describeDashboard, dashboardVersion, type DashboardBackend } from './dashboard-model.js';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { compileVisual } from '@opensight/web/compiler';
 import { method, routeId, send } from './automation-routes.js';
+import { digest } from './auth-crypto.js';
 import { isObject } from './mapping.js';
+import { SqliteMetadataDatabase, type Database, type SqlConnection } from './metadata-db.js';
 import type { OrganizationService } from './organization.js';
 import { readBody, RequestError, SecurityError, type SalesQuery } from './query.js';
 import { id, invalid, record } from './schedule.js';
@@ -21,6 +24,20 @@ export interface EmbeddingOptions {
 interface Claims extends Identity {
   version: 1; audience: 'opensight-embed'; dashboardId: string; visualId?: string; dashboardVersion?: number;
   parentOrigin: string; issuedAt: number; expiresAt: number; nonce: string;
+}
+/** Only outstanding v1 URLs need a row. The existing signed 128-bit nonce is
+ * the token ID, so neither the wire format nor the SDK needs to change. */
+export async function initializeEmbedUrls(c: SqlConnection): Promise<void> {
+  await c.query('CREATE TABLE IF NOT EXISTS h6_embed_urls (nonce_hash TEXT PRIMARY KEY, expires_at BIGINT NOT NULL)');
+  await c.query('CREATE INDEX IF NOT EXISTS h6_embed_urls_expiry ON h6_embed_urls (expires_at)');
+}
+export async function localEmbedUrls(storePath?: string): Promise<Database> {
+  if (storePath) await mkdir(dirname(storePath), { recursive: true, mode: 0o700 });
+  const db = new SqliteMetadataDatabase(storePath ? storePath + '.embed.sqlite' : ':memory:');
+  try {
+    await db.transaction(initializeEmbedUrls);
+    return db;
+  } catch (error) { await db.close(); throw error; }
 }
 export function embedOrigin(raw: unknown): string {
   if (typeof raw !== 'string') invalid('$.origin', 'expected an origin');
@@ -55,7 +72,7 @@ function dashboardVisuals(definition: unknown) {
 export class EmbeddingService {
   private readonly secret: string | undefined;
   private readonly options: EmbeddingOptions | undefined;
-  constructor(options: EmbeddingOptions | undefined, private readonly organization: OrganizationService, private readonly dashboards?: (identity: Identity) => DashboardBackend, private readonly analytics = disabledAnalytics, private readonly renderers?: Pick<TenantRenderers, 'preference'>) {
+  constructor(options: EmbeddingOptions | undefined, private readonly organization: OrganizationService, private readonly database: Database | undefined, private readonly dashboards?: (identity: Identity) => DashboardBackend, private readonly analytics = disabledAnalytics, private readonly renderers?: Pick<TenantRenderers, 'preference'>) {
     // There is deliberately no constructor option, default key, or client-side signer.
     this.secret = process.env.OPENSIGHT_EMBED_SECRET;
     if (options) {
@@ -63,9 +80,9 @@ export class EmbeddingService {
       this.options = { origin: embedOrigin(options.origin), allowedParentOrigins: options.allowedParentOrigins.map(embedOrigin) };
     }
   }
-  private configured(): { options: EmbeddingOptions; secret: string } {
-    if (!this.options || !this.secret || Buffer.byteLength(this.secret) < 32) unavailable();
-    return { options: this.options, secret: this.secret };
+  private configured() {
+    if (!this.options || !this.database || !this.secret || Buffer.byteLength(this.secret) < 32) unavailable();
+    return { options: this.options, secret: this.secret, database: this.database };
   }
   private sign(payload: string): Buffer { return createHmac('sha256', this.configured().secret).update(`OpenSight:embed:v1:${payload}`).digest(); }
   private token(claims: Claims): string {
@@ -116,7 +133,7 @@ export class EmbeddingService {
     if (!match) return false;
     method(request, response, ['POST']);
     if (query) throw new RequestError(400, 'Query parameters are not supported');
-    const { options } = this.configured();
+    const { options, database } = this.configured();
     const dashboardId = routeId(match[1]!);
     const body = record(await readBody(request), ['parentOrigin', 'visualId', 'expiresInSeconds', 'version']);
     const parentOrigin = embedOrigin(body.parentOrigin);
@@ -133,6 +150,10 @@ export class EmbeddingService {
     const claims: Claims = { version: 1, audience: 'opensight-embed', ...identity, dashboardId, ...(dashboard.Version === undefined ? {} : { dashboardVersion: Number(dashboard.Version) }), ...(visualId === undefined ? {} : { visualId }), parentOrigin, issuedAt, expiresAt, nonce: randomBytes(16).toString('hex') };
     const url = new URL(`/embed/dashboards/${dashboardId}`, options.origin);
     url.searchParams.set('token', this.token(claims));
+    await database.transaction(async c => {
+      await c.query('DELETE FROM h6_embed_urls WHERE expires_at <= ?', [issuedAt]);
+      await c.query('INSERT INTO h6_embed_urls (nonce_hash, expires_at) VALUES (?, ?)', [digest(claims.nonce), expiresAt]);
+    });
     send(response, 200, { url: url.href, expiresAt: new Date(expiresAt * 1000).toISOString() });
     return true;
   }
@@ -152,6 +173,12 @@ export class EmbeddingService {
     if ([...params.keys()].length !== 1 || !params.has('token')) invalidToken();
     const dashboardId = routeId(match[1]!), token = params.get('token')!;
     const claims = this.verify(token, dashboardId);
+    // Spend once before any rendering work. A missing row (including a lost
+    // store) fails closed. The post-render verification below never spends again.
+    const consumed = await this.configured().database.transaction(c => c.query(
+      'DELETE FROM h6_embed_urls WHERE nonce_hash = ? AND expires_at = ? AND expires_at > ? RETURNING nonce_hash',
+      [digest(claims.nonce), claims.expiresAt, Math.floor(Date.now() / 1000)]));
+    if (!consumed.length) invalidToken();
     const dashboard = this.definition(claims, dashboardId, claims.dashboardVersion);
     const visuals = dashboardVisuals(dashboard.Definition).filter(v => claims.visualId === undefined || v.id === claims.visualId);
     if (claims.visualId !== undefined && !visuals.length) throw new RequestError(404, 'Visual not found');

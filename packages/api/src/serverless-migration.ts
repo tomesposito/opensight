@@ -4,6 +4,7 @@ import { initializeIdeas } from './ideas.js';
 import { initializeAnalytics } from './analytics-store.js';
 import { MetadataError, type Database, type SqlConnection } from './metadata-db.js';
 import { initializeAuth } from './auth-schema.js';
+import { initializeEmbedUrls } from './embedding.js';
 import { ensureMetricKind, ensureTenantNaming, ensureRetainedGenerations } from './metadata-schema.js';
 import { migrateRuntime } from './runtime-migration.js';
 import { deploymentId } from './runtime-startup.js';
@@ -28,7 +29,7 @@ const durableTables = [...coordinationTables, ...manifestTables, ...dispatchTabl
 // h8_audit_schema rides along for ownership/backup/restore inventory, but stays out of
 // baseTables on purpose: the existing-database foreign check must accept deployed
 // databases that predate the marker (the owner migration adds it).
-const additiveTables = ['h1_retained_generations', 'h2_refresh_tokens', ...mcpTables, ...aiReceiptTables, 'h8_compute_receipts', 'h8_egress_reservations', 'h8_monthly_usage', 'h2_login_selections', 'h8_ai_warnings', 'analytics_events', 'analytics_settings', 'h8_access_requests', 'h8_ideas'];
+const additiveTables = ['h1_retained_generations', 'h2_refresh_tokens', ...mcpTables, ...aiReceiptTables, 'h6_embed_urls', 'h8_compute_receipts', 'h8_egress_reservations', 'h8_monthly_usage', 'h2_login_selections', 'h8_ai_warnings', 'analytics_events', 'analytics_settings', 'h8_access_requests', 'h8_ideas'];
 export const serverlessTables = [...baseTables, ...additiveTables, 'h8_audit_schema', ...durableTables];
 export async function grantServerlessRuntime(c: SqlConnection, env: NodeJS.ProcessEnv): Promise<void> {
   const schema = String((await c.query('SELECT current_schema() AS schema'))[0]?.schema);
@@ -91,6 +92,7 @@ export async function migrateServerless(database: Database, env: NodeJS.ProcessE
     await ensureTenantNaming(c, dialect);
     await ensureRetainedGenerations(c, dialect);
     await initializeAuth(nested, dialect);
+    await initializeEmbedUrls(c);
     await migrateCoordination(nested, deployment, entitlements, 'frozen', dialect);
     await migrateManifests(nested, deployment, 'frozen', dialect);
     await migrateDispatch(nested, deployment, 'frozen', dialect);
