@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Self-hosted administrators can choose **Native SVG** for bar, line, area, pie and donut charts in dashboards and embeds. ECharts remains the default and handles unsupported configurations and row selection per visual (#493).
 - Developers can use the local embed sandbox to issue registered and anonymous dashboard sessions, watch SDK events and send host actions (#491).
 - Hosts can select a saved tenant appearance for each registered or anonymous embed at session issuance or SDK mount. Each session uses the selected theme, logo and favicon (#490).
 - Dashboard and full-app embeds report content height through `onHeight`. Hosts can turn on `autoResize` to fit the iframe as content changes and avoid a second scrollbar (#489).
