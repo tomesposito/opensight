@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
 import { nativeChart, percent, type NativeChart } from './native-chart.js';
-import { cartesianLayout, fitText, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, scatterLayout, textWidth } from './native-layout.js';
+import { cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, scatterLayout, textWidth } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -80,6 +80,39 @@ function hit({ chart, highlight }: PlotProps, index: number) {
   return chart.model.tooltip ? {
     'data-hit': index, onPointerEnter: () => highlight(index), onPointerLeave: () => highlight(null),
   } : {};
+}
+
+function ColorKey({ chart, width, scale }: { chart: NativeChart; width: number; scale: ReturnType<typeof colorScale> }) {
+  if (!chart.model.legend) return null;
+  const { size } = chart.theme, measure = chart.series[0]!;
+  const step = Math.min(8, width / 50);
+  return <g transform={`translate(${width / 2} ${size / 2 + 2})`}>
+    {Array.from({ length: 16 }, (_, i) => <rect key={i} x={(i - 8) * step} y={-4} width={step + 0.2} height="8"
+      fill={measure.color} fillOpacity={scale.opacity(scale.min + (scale.max - scale.min) * i / 15)} />)}
+    <text x={-8 * step - 6} textAnchor="end">{measure.format(scale.min)}</text>
+    <text x={8 * step + 6}>{measure.format(scale.max)}</text>
+  </g>;
+}
+
+function Heatmap(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { theme: { text, surface, size }, series } = chart;
+  const measure = series[0]!, scale = colorScale(measure.values);
+  const { left, rows, columns, cells } = heatmapLayout(chart, width, height);
+  return <>
+    <ColorKey {...{ chart, width, scale }} />
+    {columns.map(c => <text key={c.index} x={c.x} y={height - size / 2} textAnchor="middle">{c.text}</text>)}
+    {rows.map((r, i) => <text key={i} x={left - 7} y={r.y} textAnchor="end">{r.text}</text>)}
+    {cells.map(({ i, value, x, y, width: w, height: h }) => {
+      const label = measure.format(value);
+      return <g key={i} {...hit(props, i)}>
+        <rect x={x} y={y} width={w} height={h} fill={measure.color} fillOpacity={scale.opacity(value)}
+          stroke={active === i ? text : surface} />
+        {h >= size + 6 && w >= textWidth(label, size) + 8 &&
+          <text x={x + w / 2} y={y + h / 2} textAnchor="middle" stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
+      </g>;
+    })}
+  </>;
 }
 
 function Scatter(props: PlotProps) {
@@ -193,7 +226,7 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
 }
 
 const plots: Partial<Record<NativeChart['model']['kind'], (props: PlotProps) => React.ReactNode>> = {
-  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter,
+  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap,
 };
 
 interface NativeVisualProps {

@@ -220,3 +220,33 @@ export function scatterLayout(chart: NativeChart, width: number, height: number)
   const points = observations.map(p => ({ ...p, cx: x.at(p.x), cy: y.at(p.y) }));
   return { x, y, points, left, right, top, bottom, pad, labels };
 }
+
+/** Match the compiler's zero-inclusive visual map. A faint tint distinguishes
+ * the minimum from an empty cell or country. */
+export function colorScale(values: (number | null)[]) {
+  let min = 0, max = 1;
+  for (const n of values) if (n !== null) {
+    min = Math.min(min, n);
+    max = Math.max(max, n);
+  }
+  return { min, max, opacity: (n: number) => 0.14 + 0.86 * (n - min) / (max - min) };
+}
+
+export function heatmapLayout(chart: NativeChart, width: number, height: number) {
+  // The compiler puts the first well on X, the second on Y, ascending from the bottom.
+  const pairs = chart.heatmap!, { size } = chart.theme;
+  const xs = [...new Set(pairs.map(p => p[0]))], ys = [...new Set(pairs.map(p => p[1]))];
+  const left = Math.min(width * 0.32, Math.max(0, ...ys.map(s => textWidth(s, size))) + 10);
+  const bottom = height - size - 10, top = chart.model.legend ? size + 12 : 0;
+  const w = (width - left) / xs.length, h = (bottom - top) / ys.length;
+  const x = new Map(xs.map((name, i) => [name, left + i * w]));
+  const y = new Map(ys.map((name, i) => [name, bottom - (i + 1) * h]));
+  const columns = axisLabels(xs, xs.map(s => x.get(s)! + w / 2), left, width, size);
+  const rows = ys.flatMap((name, i) => i % Math.ceil((size + 4) / h) ? []
+    : [{ text: fitText(name, left - 8, size), y: y.get(name)! + h / 2 }]);
+  const cells = pairs.flatMap(([a, b], i) => {
+    const value = chart.series[0]!.values[i];
+    return value == null ? [] : [{ i, value, x: x.get(a)!, y: y.get(b)!, width: w, height: h }];
+  });
+  return { left, rows, columns, cells };
+}

@@ -6,7 +6,7 @@ import { compileVisual } from '../build/test/compiler.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
-import { cartesianLayout, funnelLayout, gaugeLayout, scatterLayout } from '../build/test/native-layout.js';
+import { cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, scatterLayout } from '../build/test/native-layout.js';
 import { dim, input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -137,4 +137,21 @@ test('scatter uses independent scales, shared group colors, square-root sizes an
   assert.ok(points[1].cx > x.at(0) && points[1].cy > y.at(0));
   wells.category = [];
   assert.deepEqual(prepare(source).series[0].values, [-2, 5, null]);
+});
+
+coverage('heatmap', /<rect[^>]+fill-opacity="[^"]+"[^>]*><\/rect><text[^>]*>10</);
+test('heatmap keeps the compiled axis order, leaves nulls blank and scales signed values', () => {
+  const source = input('heatmap', [
+    { group: 'A', column: 'X', a: -5 }, { group: 'B', column: 'X', a: 5 },
+    { group: 'A', column: 'Y', a: 0 }, { group: 'B', column: 'Y', a: null },
+  ]);
+  const chart = prepare(source);
+  const { cells } = heatmapLayout(chart, 500, 240);
+  assert.equal(cells.length, 3);
+  assert.equal(cells[0].y, cells[1].y);
+  assert.ok(cells[0].x < cells[1].x && cells[0].y > cells[2].y);
+  assert.equal(cells[0].x, cells[2].x);
+  const scale = colorScale(chart.series[0].values);
+  assert.ok(scale.opacity(-5) < scale.opacity(0) && scale.opacity(0) < scale.opacity(5));
+  assert.equal(scale.opacity(5), 1);
 });
