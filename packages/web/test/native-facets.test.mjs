@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { NativePlot } from '../build/test/native-renderer.js';
 import { compileVisual } from '../build/test/compiler.js';
 import { nativeChart } from '../build/test/native-chart.js';
-import { facetCell, facetPanels } from '../build/test/native-layout.js';
+import { cartesianLayout, facetCell, facetPanels, pieLayout } from '../build/test/native-layout.js';
 import { facetLayout } from '../build/test/facet-layout.js';
 import { dim, measure, input } from './extra-input.mjs';
 
@@ -121,4 +121,41 @@ test('pie panels use the same category colors and one legend even with missing s
   const svg = render(source);
   assert.equal(svg.match(/>B<\/text>/g).length, 1);
   assert.equal(svg.match(/<path d="M[^"]+A/g).length, 3);
+});
+
+test('small panels thin category labels, then hide labels without reversing the axes', () => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({ group: 'Category ' + i, region: 'Region', a: i * 10000 }));
+  const source = faceted('bar', rows);
+  config(source).dataLabels = { visibility: 'VISIBLE' };
+  for (const orientation of ['VERTICAL', 'HORIZONTAL']) {
+    config(source).orientation = orientation;
+    const panel = nativeChart(compileVisual(source)).panels[0].chart;
+    const narrow = cartesianLayout(panel, 160, 100);
+    assert.ok(narrow.labels.length > 0 && narrow.labels.length < rows.length);
+    const tiny = cartesianLayout(panel, 45, 24);
+    assert.deepEqual(tiny.labels, []);
+    assert.equal(tiny.showLabels, false);
+    assert.ok(tiny.ticks.every(tick => !tick.text));
+    assert.ok(tiny.top < tiny.bottom && tiny.left < tiny.right);
+    assert.ok(tiny.bands.every(b => b.to > b.from));
+  }
+});
+
+test('tiny cells keep the marks and suppress overflowing text and pie label lists', () => {
+  const rows = data.map(row => ({ ...row, a: 1234567890, region: row.region.repeat(20) }));
+  for (const kind of ['bar', 'line', 'pie']) {
+    const source = faceted(kind, rows, { visibleRows: 5, visibleColumns: 4, gutter: true });
+    config(source).dataLabels = { visibility: 'VISIBLE' };
+    const svg = render(source, 240, 160);
+    assert.equal(svg.match(/data-panel=/g).length, 2);
+    assert.match(svg, /data-hit="1"/);
+    assert.doesNotMatch(svg, /1,234,567,890|>50%<|>West|>East/);
+    if (kind === 'pie') {
+      const panel = nativeChart(compileVisual(source)).panels[0].chart;
+      const tiny = pieLayout(panel, 50, 20);
+      assert.deepEqual(tiny.labels, []);
+      assert.ok(tiny.radius > 0 && tiny.radius <= 10 && tiny.lineHeight >= 0);
+      assert.equal(pieLayout(panel, 300, 240).labels.length, 2);
+    }
+  }
 });

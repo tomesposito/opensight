@@ -31,8 +31,8 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
     {ticks.map(({ value, text: label, pos }) => <g key={value}>
       <line {...(horizontal ? { x1: pos, x2: pos, y1: top, y2: bottom } : { x1: left, x2: right, y1: pos, y2: pos })}
         stroke={text} strokeOpacity={value === 0 ? 0.28 : 0.1} shapeRendering="crispEdges" />
-      <text x={horizontal ? pos : left - 10} y={horizontal ? bottom + size + 5 : pos}
-        textAnchor={horizontal ? 'middle' : 'end'} opacity="0.72">{label}</text>
+      {label && <text x={horizontal ? pos : left - 10} y={horizontal ? bottom + size + 5 : pos}
+        textAnchor={horizontal ? 'middle' : 'end'} opacity="0.72">{label}</text>}
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
@@ -49,7 +49,9 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
           if (!p) return null;
           const box = bar(i, j, p.base, p.tip);
           const label = s.format(s.values[i]!);
-          const fits = horizontal || textWidth(label, size) <= box.width;
+          const fits = horizontal
+            ? box.height >= size && box.x + box.width + 6 + textWidth(label, size) <= width
+            : textWidth(label, size) <= box.width;
           return <g key={i}>
             <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
             {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
@@ -62,7 +64,13 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
         })}
       </g>;
 
-      const points = s.values.map((value, i) => value === null ? null : { x: bands[i]!.center, y: at(value), i, value });
+      const points = s.values.map((value, i) => {
+        if (value === null) return null;
+        const { center: x, from, to } = bands[i]!;
+        const label = showLabels ? s.format(value) : '';
+        const space = 2 * Math.min(x, width - x, (to - from) / 2);
+        return { x, y: at(value), i, label: textWidth(label, size) + 2 <= space ? label : '' };
+      });
       return <g key={j}>
         {runs(points).map(segment => {
           const first = segment[0]!, last = segment.at(-1)!;
@@ -73,7 +81,7 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
             {segment.map(p => <g key={p.i}>
               {(segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
                 fill={s.color} stroke={surface} strokeWidth="1.5" />}
-              {showLabels && <text x={p.x} y={p.y - size - 2} textAnchor="middle">{s.format(p.value)}</text>}
+              {p.label && <text x={p.x} y={p.y - size - 2} textAnchor="middle">{p.label}</text>}
             </g>)}
           </g>;
         })}
@@ -283,12 +291,13 @@ function Pie(props: PlotProps) {
   const measure = series[0]!;
   const { x, y, radius, labels, lineHeight } = pieLayout(chart, width, height);
   const { total, slices } = pieSlices(measure.values.map(v => v ?? 0), radius, hole);
-  if (!total) return <text x={width / 2} y={height / 2} textAnchor="middle">No positive values</text>;
+  if (!total) return height >= size && width >= size
+    ? <text x={width / 2} y={height / 2} textAnchor="middle">{fitText('No positive values', width, size)}</text> : null;
   return <>
     <g transform={`translate(${x} ${y})`}>
       {slices.map(({ path, index }) => <path key={index} d={path} fill={color(index)}
         stroke={surface} strokeWidth="2" opacity={active === null || active === index ? 1 : 0.5} {...hit(props, index)} />)}
-      {hole * radius > 32 && <g textAnchor="middle">
+      {hole * radius > Math.max(32, size * 2) && <g textAnchor="middle">
         <text y={-size} opacity="0.72">Total</text>
         <text y={size * 0.95} fontSize={size * 1.8} fontWeight="600">{fitText(measure.format(total), 1.85 * hole * radius, size * 1.8)}</text>
       </g>}

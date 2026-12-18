@@ -166,22 +166,36 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const bars = model.kind === 'box' || barCount > 0, horizontal = model.horizontal;
   const data = chart.waterfall ? [chart.waterfall] : barIntervals(series.map(s => s.values), stacked);
   const values = data.flatMap(group => group.flatMap(p => p ? [p.base, p.tip] : []));
-  const showLabels = model.labels && !stacked && model.kind !== 'box';
-  const top = (legend.length ? size + 20 : 0) + (showLabels ? size + 10 : size);
-  const bottom = height - size - 14;
-  const leftMargin = horizontal ? Math.min(width * 0.33, categories.reduce((w, c) => Math.max(w, textWidth(c, size)), 0) + 14) : 0;
-  const right = width - (horizontal ? (showLabels ? 48 : 24) : bars ? 6 : 22);
+  // Small cells can be shorter than the normal axis margins. Give the marks
+  // the available space instead of reversing an axis or losing the hit bands.
+  const header = legend.length ? size + 20 : 0;
+  const compact = width < size * 8 || height - header < size * 3 + 24;
+  const pad = Math.min(5, width / 8, height / 8);
+  const showLabels = !compact && model.labels && !stacked && model.kind !== 'box';
+  const top = compact ? pad : header + (showLabels ? size + 10 : size);
+  const bottom = compact ? height - pad : height - size - 14;
+  const leftMargin = compact ? pad : horizontal ? Math.min(width * 0.33, categories.reduce((w, c) => Math.max(w, textWidth(c, size)), 0) + 14) : 0;
+  const right = width - (compact ? pad : horizontal ? (showLabels ? Math.min(48, width / 3) : 24) : bars ? 6 : 22);
   const span = horizontal ? right - leftMargin : bottom - top;
   const scale = valueScale(percent ? [100] : values, horizontal ? leftMargin : bottom, horizontal ? right : top,
     percent ? (span < 180 ? 2 : 4) : Math.max(2, Math.floor(span / (horizontal ? 70 : 34))));
   const formatTick = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 }).format;
   const ticks = scale.ticks.filter(n => !histogram || Number.isInteger(n)).map(value => ({ text: formatTick(value) + (percent ? '%' : ''), pos: scale.at(value), value }));
-  const left = horizontal ? leftMargin : Math.max(...ticks.map(t => textWidth(t.text, size))) + 14;
+  const tickWidth = Math.max(...ticks.map(t => textWidth(t.text, size)));
+  const hideTicks = compact || (!horizontal && tickWidth + 14 > width / 2);
+  const left = horizontal ? leftMargin : hideTicks ? pad : tickWidth + 14;
+  let edge = 0;
+  for (const tick of ticks) {
+    const half = horizontal ? textWidth(tick.text, size) / 2 : size / 2;
+    const center = horizontal ? tick.pos : height - tick.pos;
+    if (hideTicks || center - half < edge || center + half > (horizontal ? width : height)) tick.text = '';
+    else edge = center + half + 4;
+  }
   const bands = categoryScale(categories.length, horizontal ? top : left, horizontal ? bottom : right, bars);
-  const labels = horizontal
+  const labels = compact ? [] : horizontal
     ? categories.flatMap((label, i) => i % Math.max(1, Math.ceil((size + 5) * categories.length / (bottom - top))) ? []
       : [{ index: i, x: left - 10, text: fitText(label, left - 12, size) }])
-    : axisLabels(categories, bands.map(b => b.center), left - 8, width - 2, size);
+    : axisLabels(categories, bands.map(b => b.center), Math.max(2, left - 8), width - 2, size);
 
   const groups = stacked ? 1 : Math.max(1, barCount);
   const band = (horizontal ? bottom - top : right - left) / Math.max(1, categories.length);
@@ -212,10 +226,11 @@ export function legendLayout(names: string[], width: number, size: number) {
 /** Place the keyed labels beside a wide pie, beneath a narrow one. */
 export function pieLayout(chart: NativeChart, width: number, height: number) {
   const { model, legend, categories, theme: { size } } = chart;
-  const rows = legend.length || model.labels ? categories.length : 0;
   const side = width >= 420;
-  const lineHeight = Math.min(38, (height - (side ? 24 : 124)) / Math.max(1, rows));
   const listWidth = side ? Math.min(275, width * 0.51) : width;
+  const labelWidth = listWidth - (model.labels ? 6 * size + 20 : 20);
+  const lineHeight = Math.max(0, Math.min(38, (height - (side ? 24 : 124)) / Math.max(1, categories.length)));
+  const rows = (legend.length || model.labels) && labelWidth >= size && lineHeight >= size + 4 ? categories.length : 0;
   const plotWidth = side && rows ? width - listWidth - 20 : width;
   const plotHeight = side ? height : height - rows * lineHeight;
   const radius = Math.min(plotWidth, plotHeight) * 0.43;
@@ -224,7 +239,7 @@ export function pieLayout(chart: NativeChart, width: number, height: number) {
   const top = side ? (height - rows * lineHeight) / 2 : plotHeight;
   const labels = categories.slice(0, rows).map((name, i) => ({
     x: width - listWidth, y: top + (i + 0.5) * lineHeight,
-    text: fitText(name, listWidth - (model.labels ? 6 * size + 20 : 20), size),
+    text: fitText(name, labelWidth, size),
   }));
   return { x, y, radius, labels, lineHeight };
 }
