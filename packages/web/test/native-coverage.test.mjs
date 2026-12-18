@@ -6,7 +6,7 @@ import { compileVisual } from '../build/test/compiler.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
-import { boxLayout, cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, radarLayout, scatterLayout, treemapLayout } from '../build/test/native-layout.js';
+import { boxLayout, cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, radarLayout, sankeyLayout, scatterLayout, treemapLayout } from '../build/test/native-layout.js';
 import { dim, input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -206,4 +206,23 @@ test('radar scales each signed axis independently and splits color series at nul
   assert.match(polygons[0].path, /Z$/);
   assert.equal(polygons[1].path.match(/L/g).length, 1);
   assert.match(render(source), /<path[^>]+stroke="#e5a046"[^>]+fill="none"/);
+});
+
+coverage('sankey', /<path d="M[^"]+C[^"]+v[^"]+C[^"]+Z".*<rect[^>]+fill="#157f88"/);
+test('sankey sums pairs, takes longest depth and stacks ribbons at a common flow scale', () => {
+  const source = input('sankey', [
+    { group: 'B', column: 'C', a: 6 }, { group: 'A', column: 'C', a: 2 },
+    { group: 'A', column: 'B', a: 2 }, { group: 'A', column: 'B', a: 4 },
+    { group: 'D', column: 'C', a: 1 },
+  ]);
+  const chart = prepare(source);
+  assert.deepEqual(chart.series[0].values, [6, 2, 6, 1]);
+  const { nodes, links } = sankeyLayout(chart.sankey, 480, 240);
+  const [b, c, a, d] = nodes;
+  assert.deepEqual([a.depth, b.depth, c.depth, d.depth], [0, 1, 2, 0]);
+  assert.ok(a.y + a.height < d.y);
+  assert.equal(links[0].height, b.height);
+  assert.equal(links[2].height, 3 * links[1].height);
+  assert.ok(Math.abs(c.inY - c.y - c.height) < 1e-9);
+  assert.ok(Math.abs(a.outY - a.y - a.height) < 1e-9);
 });

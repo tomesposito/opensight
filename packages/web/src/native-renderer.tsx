@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
 import { nativeChart, percent, type NativeChart } from './native-chart.js';
-import { boxLayout, cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, radarLayout, runs, scatterLayout, textWidth, treemapLayout } from './native-layout.js';
+import { boxLayout, cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -102,6 +102,29 @@ function ColorKey({ chart, width, scale }: { chart: NativeChart; width: number; 
     <text x={-8 * step - 6} textAnchor="end">{measure.format(scale.min)}</text>
     <text x={8 * step + 6}>{measure.format(scale.max)}</text>
   </g>;
+}
+
+function Sankey(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { theme: { size, surface }, color, model } = chart;
+  const { nodes, links, bar, step } = useMemo(() =>
+    sankeyLayout(chart.sankey!, width, height), [chart, width, height]);
+  return <>
+    {links.map(({ path, source }, i) => <path key={i} d={path} fill={color(source)}
+      fillOpacity={active === i ? 0.7 : 0.32} {...hit(props, i)} />)}
+    {nodes.map(node => {
+      const end = node.x + bar + step > width + 0.1;
+      return <g key={node.i}>
+        <rect x={node.x} y={node.y} width={bar} height={node.height} fill={color(node.i)}>
+          {model.tooltip && <title>{node.name} · {chart.series[0]!.format(Math.max(node.input, node.output))}</title>}
+        </rect>
+        {node.height >= size && <text x={node.x + (end ? -5 : bar + 5)} y={node.y + node.height / 2}
+          stroke={surface} strokeWidth="3" paintOrder="stroke" textAnchor={end ? 'end' : 'start'} pointerEvents="none">
+          {fitText(node.name, (step - bar) / 2 - 8, size)}
+        </text>}
+      </g>;
+    })}
+  </>;
 }
 
 function Radar(props: PlotProps) {
@@ -278,7 +301,7 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
 }
 
 const plots: Partial<Record<NativeChart['model']['kind'], (props: PlotProps) => React.ReactNode>> = {
-  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap, treemap: Treemap, radar: Radar,
+  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap, treemap: Treemap, radar: Radar, sankey: Sankey,
 };
 
 interface NativeVisualProps {

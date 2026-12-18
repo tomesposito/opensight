@@ -306,3 +306,52 @@ export function radarLayout(chart: NativeChart, width: number, height: number) {
   });
   return { axes, polygons, cx, cy };
 }
+
+/** Longest-path depth on the compiler's DAG. A single pixel scale across
+ * columns keeps both ends of each ribbon and all node heights comparable. */
+export function sankeyLayout(graph: NonNullable<NativeChart['sankey']>, width: number, height: number) {
+  const nodes = graph.nodes.map((name, i) => ({
+    name, i, depth: 0, degree: 0, next: [] as number[],
+    input: 0, output: 0, x: 0, y: 0, height: 0, inY: 0, outY: 0,
+  }));
+  for (const { source, target, value } of graph.links) {
+    const a = nodes[source]!, b = nodes[target]!;
+    a.next.push(target);
+    a.output += value;
+    b.input += value;
+    b.degree++;
+  }
+  const queue = nodes.filter(n => !n.degree);
+  for (const node of queue) for (const i of node.next) {
+    const child = nodes[i]!;
+    child.depth = Math.max(child.depth, node.depth + 1);
+    if (!--child.degree) queue.push(child);
+  }
+  const columns: (typeof nodes)[] = [];
+  for (const node of nodes) (columns[node.depth] ??= []).push(node);
+  const bar = Math.min(14, width / (columns.length * 3));
+  const step = (width - bar) / Math.max(1, columns.length - 1);
+  const gap = Math.min(14, height / (2 * Math.max(1, ...columns.map(c => c.length))));
+  const flow = (node: typeof nodes[number]) => Math.max(node.input, node.output);
+  const totals = columns.map(column => column.reduce((sum, node) => sum + flow(node), 0));
+  const scale = Math.min(...columns.map((col, i) => totals[i] ? (height - gap * (col.length - 1)) / totals[i]! : Infinity));
+  columns.forEach((column, i) => {
+    let y = (height - totals[i]! * scale - gap * (column.length - 1)) / 2;
+    for (const node of column) {
+      node.x = i * step;
+      node.y = node.inY = node.outY = y;
+      node.height = flow(node) * scale;
+      y += node.height + gap;
+    }
+  });
+  const links = graph.links.map(({ source, target, value }) => {
+    const a = nodes[source]!, b = nodes[target]!;
+    const x = a.x + bar, u = b.x, mid = (x + u) / 2, y = a.outY, v = b.inY;
+    const h = value * scale;
+    a.outY += h;
+    b.inY += h;
+    const path = `M${x},${y}C${mid},${y} ${mid},${v} ${u},${v}v${h}C${mid},${v+h} ${mid},${y+h} ${x},${y+h}Z`;
+    return { path, source, target, height: h };
+  });
+  return { nodes, links, bar, step };
+}

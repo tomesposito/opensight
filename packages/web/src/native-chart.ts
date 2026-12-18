@@ -67,6 +67,23 @@ function treeData(option: CompiledVisual['option']) {
   return { nodes, labels, values };
 }
 
+function sankeyData(option: CompiledVisual['option']) {
+  const nodes = seriesData(option, 'sankey').map(node => {
+    const name = (node as { name?: unknown }).name;
+    if (typeof name !== 'string') throw new Error('Expected a flow node');
+    return name;
+  });
+  const graph = Array.isArray(option.series) ? option.series[0] : undefined;
+  if (graph?.type !== 'sankey' || !graph.links) throw new Error('Expected compiled flows');
+  // Keep numeric identities and the compiler's summed duplicate pairs.
+  const links = graph.links.map(link => {
+    const source = finite(link.source), target = finite(link.target);
+    if (nodes[source] === undefined || nodes[target] === undefined) throw new Error('Invalid flow endpoint');
+    return { source, target, value: finite(link.value) };
+  });
+  return { nodes, links };
+}
+
 interface NativeSeries {
   name: string;
   color: string;
@@ -81,7 +98,7 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
     case 'waterfall': case 'pie': case 'funnel': return d === 1 && m === 1;
     case 'box': case 'treemap': return d >= 1 && m === 1;
     case 'radar': return (d === 1 || d === 2) && m >= 1;
-    case 'heatmap': return d === 2 && m === 1;
+    case 'sankey': case 'heatmap': return d === 2 && m === 1;
     case 'scatter': return d <= 1 && m >= 2 && m <= 3;
     case 'histogram': return d <= 1 && m === 1;
     case 'combo': return d === 1 && m >= 2;
@@ -136,6 +153,11 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     const counts = seriesData(option, 'bar').map(finite);
     categories = axisCategories(option, counts.length);
     series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
+  }
+  const sankey = kind === 'sankey' ? sankeyData(option) : undefined;
+  if (sankey) {
+    categories = sankey.links.map(l => `${sankey.nodes[l.source]} → ${sankey.nodes[l.target]}`);
+    series[0]!.values = sankey.links.map(l => l.value);
   }
   const radar = kind === 'radar' && !Array.isArray(option.radar) ? option.radar?.indicator?.map(axis => ({
     name: String(axis.name), min: finite(axis.min), max: finite(axis.max),
@@ -203,7 +225,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
-  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, radar, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
+  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, radar, sankey, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
 }
 
 export type NativeChart = ReturnType<typeof nativeChart>;
