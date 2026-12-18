@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
 import { nativeChart, type NativeChart } from './native-chart.js';
-import { cartesianLayout, fitText, funnelLayout, legendLayout, pieLayout, pieSlices, runs, textWidth } from './native-layout.js';
+import { cartesianLayout, fitText, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, textWidth } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -100,6 +100,25 @@ function Funnel(props: PlotProps) {
   })}</>;
 }
 
+function Gauge(props: PlotProps) {
+  const { chart: { model, series, theme: { text, size } }, width, height } = props;
+  const measure = series[0]!, value = measure.values[0] ?? null;
+  const { gaugeMin, gaugeMax } = model;
+  const { x, y, radius, track, fill } = gaugeLayout(value, gaugeMin, gaugeMax, width, height, size);
+  const label = value === null ? 'No value' : measure.format(value);
+  const font = Math.min(size * 2.2, size * radius * 1.5 / textWidth(label, size));
+  return <g transform={`translate(${x} ${y})`} textAnchor="middle" {...hit(props, 0)}>
+    <g fill="none" strokeWidth={radius * 0.16}>
+      <path d={track} stroke={text} opacity="0.12" />
+      {fill && <path d={fill} stroke={measure.color} />}
+    </g>
+    <text fontSize={font} fontWeight="600" y={-radius * 0.23}>{label}</text>
+    {[-1, 1].map(side => <text key={side} x={side * radius} y={size * 1.4}>
+      {fitText(measure.format(side < 0 ? gaugeMin : gaugeMax), width - radius * 2, size)}
+    </text>)}
+  </g>;
+}
+
 function Pie(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { categories, series, color, theme: { surface, size }, hole, model } = chart;
@@ -147,7 +166,7 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
 }
 
 const plots: Partial<Record<NativeChart['model']['kind'], (props: PlotProps) => React.ReactNode>> = {
-  pie: Pie, funnel: Funnel,
+  pie: Pie, funnel: Funnel, gauge: Gauge,
 };
 
 interface NativeVisualProps {

@@ -6,7 +6,7 @@ import { compileVisual } from '../build/test/compiler.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
-import { funnelLayout } from '../build/test/native-layout.js';
+import { funnelLayout, gaugeLayout } from '../build/test/native-layout.js';
 import { input } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -44,4 +44,19 @@ test('funnel centers stages without reordering increases and labels their value 
   assert.deepEqual(stages.map(s => s.share), [0.25, 0.75]);
   assert.equal(funnelLayout([0], 100, 80)[0].share, 0);
   assert.match(render(input('funnel')), /10 · 33.3%/);
+});
+
+coverage('gauge', /<path d="M[^"]+A[^"]+" stroke="#157f88"/);
+test('gauge takes a dimensionless aggregate, clamps progress and retains the actual value', () => {
+  const source = input('gauge', [{ a: 120 }]);
+  config(source).opensightGauge = { min: -50, max: 50 };
+  const layout = n => gaugeLayout(n, -50, 50, 400, 240, 12);
+  assert.equal(layout(0).fraction, 0.5);
+  assert.equal(layout(-70).fill, null);
+  assert.equal(layout(120).fill, layout(120).track);
+  assert.deepEqual(prepare(source).series[0].values, [120]);
+  assert.match(render(source), />120<.*>-50<.*>50</);
+  const empty = render(input('gauge', [{ a: null }]));
+  assert.match(empty, />No value</);
+  assert.equal(empty.match(/<path/g).length, 1);
 });

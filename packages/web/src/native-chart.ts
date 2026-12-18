@@ -9,6 +9,7 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   switch (kind) {
     case 'bar': case 'line': case 'area': return d === 1 && m >= 1;
     case 'pie': case 'funnel': return d === 1 && m === 1;
+    case 'gauge': return d === 0 && m === 1;
     default: return false;
   }
 }
@@ -38,7 +39,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     size: formatting?.fontSize ?? 12,
   };
   const offset = model.dimensions.length;
-  const categories = table.rows.map(([value]) => typeof value === 'number' ? number.format(value) : String(value ?? '(null)'));
+  const categories = table.rows.map(([value]) => !offset ? '' : typeof value === 'number' ? number.format(value) : String(value ?? '(null)'));
   const series = model.measures.map((field, index) => {
     const metric = formatting?.metricFormats?.[field.column];
     const decimals = metric?.decimalPlaces ?? formatting?.decimalPlaces;
