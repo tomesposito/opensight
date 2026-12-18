@@ -6,7 +6,7 @@ import { compileVisual } from '../build/test/compiler.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
-import { cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, scatterLayout } from '../build/test/native-layout.js';
+import { cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, scatterLayout, treemapLayout } from '../build/test/native-layout.js';
 import { dim, input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -154,4 +154,19 @@ test('heatmap keeps the compiled axis order, leaves nulls blank and scales signe
   const scale = colorScale(chart.series[0].values);
   assert.ok(scale.opacity(-5) < scale.opacity(0) && scale.opacity(0) < scale.opacity(5));
   assert.equal(scale.opacity(5), 1);
+});
+
+coverage('treemap', /<rect[^>]+fill="#157f88".*<text[^>]+>A<.*<rect[^>]+fill="#e5a046"/);
+test('treemap slices nested levels proportionally and skips zero-area leaves', () => {
+  const source = input('treemap', [
+    { group: 'A', sub: 'X', a: 1 }, { group: 'A', sub: 'Y', a: 3 },
+    { group: 'B', sub: 'X', a: 4 }, { group: 'B', sub: 'Z', a: 0 },
+  ]);
+  config(source).fieldWells.treeMapAggregatedFieldWells.groups.push(dim('sub'));
+  const chart = prepare(source);
+  const leaves = treemapLayout(chart.tree.nodes, 400, 200);
+  assert.deepEqual(leaves.map(l => [l.x, l.y, l.width, l.height]), [[0, 0, 200, 50], [0, 50, 200, 150], [200, 0, 200, 200]]);
+  assert.deepEqual(leaves.map(l => l.group), [0, 0, 1]);
+  assert.match(render(source), />A \/ Y</);
+  assert.match(render(input('treemap', [{ group: 'Z', a: 0 }])), /No positive values/);
 });

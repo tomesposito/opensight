@@ -39,6 +39,34 @@ function axisCategories(option: CompiledVisual['option'], count: number) {
   return axis.data;
 }
 
+export interface TreeNode {
+  value: number;
+  children?: TreeNode[];
+  index?: number;
+}
+
+function treeData(option: CompiledVisual['option']) {
+  const labels: string[] = [], values: number[] = [];
+  // Walk the compiler's tree so duplicate display paths have one winning leaf.
+  function visit(items: unknown[], path: string[]): TreeNode[] {
+    return items.map(item => {
+      const { name, children, value } = item as Record<string, unknown>;
+      if (typeof name !== 'string') throw new Error('Expected treemap label');
+      const names = [...path, name];
+      if (Array.isArray(children)) {
+        const nodes = visit(children, names);
+        return { children: nodes, value: finite(nodes.reduce((sum, node) => sum + node.value, 0)) };
+      }
+      const index = labels.length;
+      labels.push(names.join(' / '));
+      values.push(finite(value));
+      return { index, value: values[index]! };
+    });
+  }
+  const nodes = visit(seriesData(option, 'treemap'), []);
+  return { nodes, labels, values };
+}
+
 interface NativeSeries {
   name: string;
   color: string;
@@ -51,6 +79,7 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   switch (kind) {
     case 'bar': case 'line': case 'area': case 'bar100': return d === 1 && m >= 1;
     case 'waterfall': case 'pie': case 'funnel': return d === 1 && m === 1;
+    case 'treemap': return d >= 1 && m === 1;
     case 'heatmap': return d === 2 && m === 1;
     case 'scatter': return d <= 1 && m >= 2 && m <= 3;
     case 'histogram': return d <= 1 && m === 1;
@@ -107,6 +136,11 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     categories = axisCategories(option, counts.length);
     series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
   }
+  const tree = kind === 'treemap' ? treeData(option) : undefined;
+  if (tree) {
+    categories = tree.labels;
+    series[0]!.values = tree.values;
+  }
   const heatmap = kind === 'heatmap' ? table.rows.map(([row, column]) =>
     [String(row ?? '(null)'), String(column ?? '(null)')] as const) : undefined;
   if (heatmap) categories = heatmap.map(pair => pair.join(' · '));
@@ -139,7 +173,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
-  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, legend: model.legend && !waterfall ? legend : [], color };
+  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, legend: model.legend && !waterfall ? legend : [], color };
 }
 
 export type NativeChart = ReturnType<typeof nativeChart>;

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
 import { nativeChart, percent, type NativeChart } from './native-chart.js';
-import { cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, scatterLayout, textWidth } from './native-layout.js';
+import { cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, scatterLayout, textWidth, treemapLayout } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -92,6 +92,23 @@ function ColorKey({ chart, width, scale }: { chart: NativeChart; width: number; 
     <text x={-8 * step - 6} textAnchor="end">{measure.format(scale.min)}</text>
     <text x={8 * step + 6}>{measure.format(scale.max)}</text>
   </g>;
+}
+
+function Treemap(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { theme: { surface, size }, categories, color, tree, series } = chart;
+  const leaves = treemapLayout(tree!.nodes, width, height);
+  if (!leaves.length) return <text x={width / 2} y={height / 2} textAnchor="middle">No positive values</text>;
+  return <>{leaves.map(({ index, group, ...box }) => {
+    const label = fitText(categories[index]!, box.width - 14, size);
+    const value = series[0]!.format(series[0]!.values[index]!);
+    return <g key={index} {...hit(props, index)}>
+      <rect {...box} fill={color(group)} fillOpacity={active === index ? 0.86 : 0.48} stroke={surface} strokeWidth="2" />
+      {box.height > size + 10 && <text x={box.x + 7} y={box.y + size} fontWeight="600">{label}</text>}
+      {box.height > 3 * size && textWidth(value, size) < box.width - 14 &&
+        <text x={box.x + 7} y={box.y + 2.4 * size}>{value}</text>}
+    </g>;
+  })}</>;
 }
 
 function Heatmap(props: PlotProps) {
@@ -226,7 +243,7 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
 }
 
 const plots: Partial<Record<NativeChart['model']['kind'], (props: PlotProps) => React.ReactNode>> = {
-  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap,
+  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap, treemap: Treemap,
 };
 
 interface NativeVisualProps {

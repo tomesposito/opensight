@@ -1,4 +1,4 @@
-import type { NativeChart } from './native-chart.js';
+import type { NativeChart, TreeNode } from './native-chart.js';
 
 /** SVG geometry in CSS pixels. No DOM measurements or renderer state here. */
 export function valueScale(values: number[], start: number, end: number, intervals: number) {
@@ -249,4 +249,24 @@ export function heatmapLayout(chart: NativeChart, width: number, height: number)
     return value == null ? [] : [{ i, value, x: x.get(a)!, y: y.get(b)!, width: w, height: h }];
   });
   return { left, rows, columns, cells };
+}
+
+/** Slice and dice. Siblings partition their parent, alternating axes by depth. */
+export function treemapLayout(nodes: TreeNode[], width: number, height: number) {
+  const leaves: { index: number; group: number; x: number; y: number; width: number; height: number }[] = [];
+  function slice(items: TreeNode[], x: number, y: number, w: number, h: number, vertical: boolean, group?: number) {
+    const total = items.reduce((sum, node) => sum + node.value, 0);
+    let cursor = 0;
+    items.forEach((node, i) => {
+      if (!node.value) return;
+      const length = node.value / total * (vertical ? w : h);
+      const left = vertical ? x + cursor : x, top = vertical ? y : y + cursor;
+      const cw = vertical ? length : w, ch = vertical ? h : length;
+      if (node.children) slice(node.children, left, top, cw, ch, !vertical, group ?? i);
+      else leaves.push({ index: node.index!, group: group ?? i, x: left, y: top, width: cw, height: ch });
+      cursor += length;
+    });
+  }
+  slice(nodes, 0, 0, width, height, width >= height);
+  return leaves;
 }
