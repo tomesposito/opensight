@@ -196,7 +196,7 @@ export function funnelLayout(values: number[], width: number, height: number) {
 /** Left to right across a semicircle. Only the ink is clamped to the range. */
 export function gaugeLayout(value: number | null, min: number, max: number, width: number, height: number, size: number) {
   const radius = Math.min(width * 0.36, (height - size * 2.5) * 0.88);
-  const x = width / 2, y = (height + radius - size * 2.5) / 2;
+  const x = width / 2, y = (height + radius * 1.08 - size * 2.5) / 2;
   const fraction = value === null ? 0 : Math.max(0, Math.min(1, (value - min) / (max - min)));
   const arc = (angle: number) => `M${-radius},0A${radius},${radius} 0 0 1 ${-radius * Math.cos(angle)},${-radius * Math.sin(angle)}`;
   return { x, y, radius, track: arc(Math.PI), fill: fraction ? arc(fraction * Math.PI) : null, fraction };

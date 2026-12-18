@@ -51,6 +51,8 @@ test('gauge takes a dimensionless aggregate, clamps progress and retains the act
   const source = input('gauge', [{ a: 120 }]);
   config(source).opensightGauge = { min: -50, max: 50 };
   const layout = n => gaugeLayout(n, -50, 50, 400, 240, 12);
+  const wide = gaugeLayout(50, 0, 100, 540, 198, 12);
+  assert.ok(wide.y - 1.08 * wide.radius >= 0, 'the entire stroke fits above the ticks');
   assert.equal(layout(0).fraction, 0.5);
   assert.equal(layout(-70).fill, null);
   assert.equal(layout(120).fill, layout(120).track);
