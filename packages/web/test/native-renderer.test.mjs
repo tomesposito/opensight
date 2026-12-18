@@ -108,7 +108,7 @@ test('native chart respects the compiler donut radius and refuses unsupported co
   input.definition.PieChartVisual.ChartConfiguration.DonutOptions = { ArcOptions: { ArcThickness: 'MEDIUM' } };
   const compiled = compileVisual(input);
   assert.equal(nativeChart(compiled).hole, 0.6);
-  for (const override of [{ facet: {} }, { forecast: { enabled: true } }, { tooltipDetail: { type: 'detailed' } }]) {
+  for (const override of [{ facet: {}, referenceLines: [{}] }, { forecast: { enabled: true } }, { tooltipDetail: { type: 'detailed' } }]) {
     assert.throws(() => nativeChart({ ...compiled, model: { ...compiled.model, ...override } }), /does not support/);
   }
   assert.throws(() => nativeChart(compileVisual(sample('KPIVisual'))), /does not support/);

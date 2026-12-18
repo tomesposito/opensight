@@ -6,7 +6,7 @@ import { compareCells } from './cell-sort.js';
 /** Visual kinds that render a Small multiples facet as a grid of per-facet panels. */
 export const FACETED_KINDS: readonly VisualKind[] = ['bar', 'bar100', 'line', 'area', 'combo', 'pie'] as const;
 
-export interface FacetGroup { value: Cell; rows: Row[] }
+export interface FacetGroup<T = Row> { value: Cell; rows: T[] }
 
 /** Limit ordered groups before layout caps. The compiler supplies the
  * row merge so field bindings and category totals are shared by every renderer,
@@ -23,8 +23,8 @@ export function applyFacetLimit(
 }
 
 /** Group rows by the facet cell, preserving first appearance unless sorted. */
-export function groupRowsByFacet(rows: Row[], facet: Field, cell: (row: Row, field: Field) => Cell, sort?: VisualModel['facetSort']): FacetGroup[] {
-  const groups: FacetGroup[] = [];
+export function groupRowsByFacet<T>(rows: T[], facet: Field, cell: (row: T, field: Field) => Cell, sort?: VisualModel['facetSort']): FacetGroup<T>[] {
+  const groups: FacetGroup<T>[] = [];
   const seen = new Map<string, number>();
   for (const row of rows) {
     const value = cell(row, facet);
@@ -36,8 +36,8 @@ export function groupRowsByFacet(rows: Row[], facet: Field, cell: (row: Row, fie
   return sort ? groups.sort((a, b) => compareCells(a.value, b.value, sort.direction)) : groups;
 }
 
-export interface FacetLayout {
-  shown: FacetGroup[];
+export interface FacetLayout<T = Row> {
+  shown: FacetGroup<T>[];
   cols: number;
   gridRows: number;
   topPad: number;
@@ -52,12 +52,12 @@ export interface FacetLayout {
  * rows/columns pin the grid, otherwise an auto heuristic picks the column
  * count. Oversized facet counts warn and truncate — never silently dropped.
  */
-export function facetLayout(
-  groups: FacetGroup[],
+export function facetLayout<T>(
+  groups: FacetGroup<T>[],
   opts: MultiplesOptions | undefined,
   path: string,
   warn: (message: string) => void,
-): FacetLayout {
+): FacetLayout<T> {
   const MAX_FACETS = 20;
   // The panel's Number of panels caps the grid; the 20-panel renderer limit always applies.
   const panelCap = Math.min(opts?.panelCount ?? MAX_FACETS, MAX_FACETS);
