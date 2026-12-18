@@ -106,9 +106,9 @@ export function facetPanels(chart: NativeChart, width: number, height: number) {
     const top = height * 0.015 + pad;
     const text = fitText(panel.title, w - 2 * pad, style.fontSize);
     const title = text && top + style.fontSize * 2 < cell.height - dy ? {
-      ...style, text, y: top + style.fontSize / 2,
+      ...style, children: text, y: top + style.fontSize / 2,
       x: align === 'left' ? dx + pad : align === 'right' ? cell.width - dx - pad : cell.width / 2,
-      textAnchor: align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle',
+      textAnchor: ({ left: 'start', right: 'end', center: 'middle' } as const)[align],
     } : undefined;
     const header = title ? top + style.fontSize + 2 : 0;
     const pie = model.kind === 'pie';

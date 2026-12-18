@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { NativePlot } from '../build/test/native-renderer.js';
 import { compileVisual } from '../build/test/compiler.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { facetCell, facetPanels } from '../build/test/native-layout.js';
@@ -88,4 +91,34 @@ test('native title anchors and solid chrome follow the compiler; gutter shrinks 
       assert.ok(plot.y > title.y + title.fontSize / 2);
     }
   }
+});
+
+function render(source, width = 600, height = 400) {
+  const svg = renderToStaticMarkup(createElement(NativePlot, { compiled: compileVisual(source), width, height }));
+  assert.doesNotMatch(svg, /NaN|Infinity|undefined|(?:height|width|r)="-/);
+  return svg;
+}
+
+test('native SVG clips each panel and draws the measure legend only once', () => {
+  const svg = render(faceted('combo', data, { border: { enabled: true, style: 'dashed' }, background: true }));
+  assert.equal(svg.match(/data-panel=/g).length, 2);
+  assert.equal(svg.match(/overflow="hidden"/g).length, 4);
+  assert.equal(svg.match(/fill="#f4f6f8"/g).length, 2);
+  assert.doesNotMatch(svg, /stroke-dasharray|text-decoration/);
+  assert.equal(svg.match(/>a<\/text>/g).length, 1);
+  assert.equal(svg.match(/>b<\/text>/g).length, 1);
+  assert.equal(svg.match(/data-hit="0"/g).length, 2);
+  assert.equal(svg.match(/<path d="M[^"]+L/g).length, 2);
+});
+
+test('pie panels use the same category colors and one legend even with missing slices', () => {
+  const source = faceted('pie');
+  const { panels, legend } = nativeChart(compileVisual(source));
+  assert.deepEqual(legend.map(item => item.name), ['A', 'B', 'C']);
+  assert.equal(panels[0].chart.color(1), panels[1].chart.color(0));
+  assert.equal(panels[1].chart.color(1), legend[2].color);
+  config(source).dataLabels = { visibility: 'HIDDEN' };
+  const svg = render(source);
+  assert.equal(svg.match(/>B<\/text>/g).length, 1);
+  assert.equal(svg.match(/<path d="M[^"]+A/g).length, 3);
 });
