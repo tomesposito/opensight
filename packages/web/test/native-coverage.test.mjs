@@ -6,7 +6,7 @@ import { compileVisual } from '../build/test/compiler.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
-import { boxLayout, cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, radarLayout, sankeyLayout, scatterLayout, treemapLayout, worldPaths, worldProjection } from '../build/test/native-layout.js';
+import { boxLayout, cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, mapLayout, radarLayout, sankeyLayout, scatterLayout, treemapLayout, worldPaths, worldProjection } from '../build/test/native-layout.js';
 import { dim, input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -237,7 +237,19 @@ test('filled map preserves islands and holes, centers the overview and distingui
   const svg = render(source);
   assert.match(svg, /fill-rule="evenodd"/);
   assert.match(svg, /data-country="Japan" fill="#157f88" fill-opacity="0.14"/);
-  assert.match(svg, /data-country="France" fill-opacity="0.08"|data-country="France" fill="[^"]+" fill-opacity="0.08"/);
+  assert.match(svg, /data-country="France" fill="[^"]+" fill-opacity="0.08"/);
   assert.equal(svg.match(/data-country=/g).length, paths.length);
   assert.doesNotMatch(svg, /<image|href=/);
+});
+
+coverage('pointMap', /data-country="France".*<circle cx="[^"]+" cy="[^"]+" r="[^"]+" fill="#157f88"/);
+test('point map projects latitude north, longitude east and fits sized points at the world boundaries', () => {
+  const source = input('pointMap', [
+    { lat: 0, lon: 0, a: 0 }, { lat: 90, lon: 180, a: 100 }, { lat: -90, lon: -180, a: 2500 },
+  ]);
+  const chart = prepare(source);
+  assert.equal(chart.categories[1], '90°, 180°');
+  const { points } = mapLayout(chart, 412, 232);
+  assert.deepEqual(points, [{ cx: 206, cy: 116, r: 3 }, { cx: 386, cy: 26, r: 8 }, { cx: 26, cy: 206, r: 25 }]);
+  assert.doesNotMatch(render(source), /<image|href=/);
 });

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
 import { nativeChart, percent, type NativeChart } from './native-chart.js';
-import { boxLayout, cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths, worldProjection } from './native-layout.js';
+import { boxLayout, cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -106,12 +106,12 @@ function ColorKey({ chart, width, scale }: { chart: NativeChart; width: number; 
 
 function WorldMap(props: PlotProps) {
   const { chart, width, height, active } = props;
-  const { countries, series, theme: { text, surface, size } } = chart;
+  const { countries, series, theme: { text, surface } } = chart;
   const paths = useMemo(worldPaths, []);
   const measure = series[0]!, scale = colorScale(measure.values);
-  const { x, y, scale: k } = worldProjection(width, height, chart.model.legend ? size + 10 : 0);
+  const { x, y, scale: k, points } = mapLayout(chart, width, height);
   return <>
-    <ColorKey {...{ chart, width, scale }} />
+    {countries && <ColorKey {...{ chart, width, scale }} />}
     <g transform={`translate(${x} ${y}) scale(${k} ${-k})`} fillRule="evenodd">
       {paths.map(({ name, path }) => {
         const index = countries?.get(name);
@@ -122,6 +122,8 @@ function WorldMap(props: PlotProps) {
           {...(index === undefined ? {} : hit(props, index))} />;
       })}
     </g>
+    {points?.map((point, i) => <circle key={i} {...point} fill={measure.color} stroke={surface}
+      fillOpacity={active === i ? 1 : 0.78} {...hit(props, i)} />)}
   </>;
 }
 
@@ -322,7 +324,7 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
 }
 
 const plots: Partial<Record<NativeChart['model']['kind'], (props: PlotProps) => React.ReactNode>> = {
-  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap, treemap: Treemap, radar: Radar, sankey: Sankey, filledMap: WorldMap,
+  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap, treemap: Treemap, radar: Radar, sankey: Sankey, filledMap: WorldMap, pointMap: WorldMap,
 };
 
 interface NativeVisualProps {

@@ -372,3 +372,15 @@ export function worldProjection(width: number, height: number, top: number, pad 
   const x = width / 2, y = (height + top) / 2;
   return { x, y, scale };
 }
+
+export function mapLayout(chart: NativeChart, width: number, height: number) {
+  const { coordinates, series, model, theme } = chart;
+  const radii = coordinates?.map((_, i) => Math.min(25, 3 + Math.sqrt(series[0]!.values[i]!) / 2)) ?? [];
+  const top = !coordinates && model.legend ? theme.size + 10 : 0;
+  const projection = worldProjection(width, height, top, radii.reduce((pad, r) => Math.max(pad, r + 1), 1));
+  const { x, y, scale } = projection;
+  const points = coordinates?.map(({ lat, lon }, i) => ({
+    cx: x + lon * scale, cy: y - lat * scale, r: radii[i]!,
+  }));
+  return { ...projection, points };
+}
