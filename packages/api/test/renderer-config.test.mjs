@@ -24,6 +24,7 @@ test('renderer config strictly validates the replacement, acknowledgement and re
     [{ ...external, attestedBy: 'someone' }, 'RENDERER_CONFIG_INVALID'],
     [{ ...external, attestedAt: new Date().toISOString() }, 'RENDERER_CONFIG_INVALID'],
     [{ ...builtin, acknowledgedNotice: RENDERER_LICENSE_NOTICE }, 'RENDERER_CONFIG_INVALID'],
+    [{ renderer: 'native', acknowledgedNotice: RENDERER_LICENSE_NOTICE }, 'RENDERER_CONFIG_INVALID'],
     ...[undefined, true, false, '', 'old notice'].map(acknowledgedNotice => [{ renderer: 'external', acknowledgedNotice }, 'RENDERER_ATTESTATION_REQUIRED']),
   ]) {
     const result = await update(api, input, 0);
@@ -35,6 +36,24 @@ test('renderer config strictly validates the replacement, acknowledgement and re
     assert.equal((await api(path, 'PUT', builtin, undefined, { 'If-Match': tag })).status, 400);
   }
   assert.deepEqual((await api(path)).body, initial);
+});
+
+test('native replaces an external preference without attestation and reaches viewer sessions', async t => {
+  const { api } = await organizationApi(t);
+  assert.equal((await update(api, external, 0)).status, 200);
+  const saved = await update(api, { renderer: 'native' }, 1);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.headers.get('etag'), '"2"');
+  assert.deepEqual(saved.body, { revision: 2, config: { renderer: 'native', attestation: null } });
+  const conflict = await update(api, builtin, 1);
+  assert.equal(conflict.status, 412);
+  assert.equal(conflict.body.errorCode, 'RENDERER_CONFIG_REVISION_CONFLICT');
+  assert.deepEqual((await api(path)).body, saved.body);
+  assert.equal((await api('/api/session', 'GET', undefined, 'default-alice')).body.renderer, 'native');
+  assert.equal((await api('/api/session', 'GET', undefined, 'tenant-alice')).body.renderer, 'echarts');
+  const { items } = (await api('/api/v1/workspace/action-history')).body;
+  assert.equal(items.length, 2);
+  assert.deepEqual(items.find(i => i.action === 'renderer.config.changed').detail, { renderer: 'native', revision: 2 });
 });
 
 test('only a registered namespace administrator can read or replace its renderer setting', async t => {
