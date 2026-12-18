@@ -282,3 +282,27 @@ export function boxLayout(chart: NativeChart, layout: ReturnType<typeof cartesia
     return [{ i, whiskers, x: center - half, y: y(3), width: half * 2, height: y(1) - y(3), median: y(2) }];
   });
 }
+
+export function radarLayout(chart: NativeChart, width: number, height: number) {
+  const { radar, theme: { size } } = chart;
+  const top = chart.legend.length ? size + 16 : 0;
+  const radius = Math.max(1, Math.min(width * 0.32, (height - top) / 2 - size * 1.6));
+  const cx = width / 2, cy = (height + top) / 2;
+  const axes = radar!.map(({ name, min, max }, i) => {
+    const angle = 2 * Math.PI * i / radar!.length;
+    const point = (r: number) => ({ x: cx + Math.sin(angle) * r, y: cy - Math.cos(angle) * r });
+    const label = point(radius + size);
+    const limit = 2 * Math.min(label.x, width - label.x);
+    return { ...point(radius), label, name: fitText(name, limit, size),
+      at: (n: number) => point(radius * ((n - min) / (max - min))) };
+  });
+  const polygons = chart.series.map(s => {
+    const points = s.values.map((n, i) => n === null ? null : axes[i]!.at(n));
+    const complete = !points.includes(null);
+    // Keep the wraparound edge when both endpoints exist, even across a gap elsewhere.
+    const segments = runs(complete ? points : [...points, points[0] ?? null]);
+    const path = segments.map(run => 'M' + run.map(p => `${p.x},${p.y}`).join('L')).join('');
+    return { points, path: complete ? path + 'Z' : path, complete };
+  });
+  return { axes, polygons, cx, cy };
+}

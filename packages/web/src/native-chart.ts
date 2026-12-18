@@ -80,6 +80,7 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
     case 'bar': case 'line': case 'area': case 'bar100': return d === 1 && m >= 1;
     case 'waterfall': case 'pie': case 'funnel': return d === 1 && m === 1;
     case 'box': case 'treemap': return d >= 1 && m === 1;
+    case 'radar': return (d === 1 || d === 2) && m >= 1;
     case 'heatmap': return d === 2 && m === 1;
     case 'scatter': return d <= 1 && m >= 2 && m <= 3;
     case 'histogram': return d <= 1 && m === 1;
@@ -136,6 +137,22 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     categories = axisCategories(option, counts.length);
     series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
   }
+  const radar = kind === 'radar' && !Array.isArray(option.radar) ? option.radar?.indicator?.map(axis => ({
+    name: String(axis.name), min: finite(axis.min), max: finite(axis.max),
+  })) : undefined;
+  if (kind === 'radar') {
+    if (!radar || !Array.isArray(option.series)) throw new Error('Expected radar axes and polygons');
+    categories = radar.map(axis => axis.name);
+    const metrics = series;
+    series = option.series.map((_, i) => {
+      const polygon = seriesData(option, 'radar', i)[0] as Record<string, unknown>;
+      if (typeof polygon.name !== 'string' || !Array.isArray(polygon.value) || polygon.value.length !== radar.length) {
+        throw new Error('Expected a value per radar axis');
+      }
+      return { ...metrics[i % metrics.length]!, color: color(i), name: polygon.name,
+        values: polygon.value.map(v => v === null ? null : finite(v)) };
+    });
+  }
   if (kind === 'box') {
     // Transpose the compiler's five-number summaries into tooltip rows.
     // A group without observations is five '-' sentinels, never five zeros.
@@ -186,7 +203,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
-  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
+  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, radar, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
 }
 
 export type NativeChart = ReturnType<typeof nativeChart>;

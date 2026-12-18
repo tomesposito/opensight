@@ -6,7 +6,7 @@ import { compileVisual } from '../build/test/compiler.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
-import { boxLayout, cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, scatterLayout, treemapLayout } from '../build/test/native-layout.js';
+import { boxLayout, cartesianLayout, colorScale, heatmapLayout, funnelLayout, gaugeLayout, radarLayout, scatterLayout, treemapLayout } from '../build/test/native-layout.js';
 import { dim, input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -188,4 +188,22 @@ test('box positions the compiler quartiles and leaves an all-null group empty', 
   assert.equal(boxes[0].median, layout.at(3));
   assert.equal(boxes[0].y, layout.at(4.75));
   assert.equal(boxes[0].height, layout.at(1.5) - layout.at(4.75));
+});
+
+coverage('radar', /<polygon[^>]+points="[^"]+".*<path d="M[^"]+Z" stroke="#157f88"/);
+test('radar scales each signed axis independently and splits color series at nulls', () => {
+  const source = input('radar', [
+    { group: 'A', team: 'One', a: 1 }, { group: 'B', team: 'One', a: -100 }, { group: 'C', team: 'One', a: 50 },
+    { group: 'A', team: 'Two', a: 2 }, { group: 'B', team: 'Two', a: null }, { group: 'C', team: 'Two', a: 25 },
+  ]);
+  config(source).fieldWells.radarChartAggregatedFieldWells.color = [dim('team')];
+  const chart = prepare(source);
+  assert.deepEqual(chart.series.map(s => s.name), ['One · a', 'Two · a']);
+  const { axes, polygons, cx, cy } = radarLayout(chart, 500, 300);
+  assert.equal(polygons[0].points[0].y, (cy + axes[0].y) / 2);
+  assert.deepEqual(polygons[0].points[1], { x: cx, y: cy });
+  assert.equal(polygons[1].points[1], null);
+  assert.match(polygons[0].path, /Z$/);
+  assert.equal(polygons[1].path.match(/L/g).length, 1);
+  assert.match(render(source), /<path[^>]+stroke="#e5a046"[^>]+fill="none"/);
 });

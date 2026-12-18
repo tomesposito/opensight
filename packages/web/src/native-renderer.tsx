@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
 import { nativeChart, percent, type NativeChart } from './native-chart.js';
-import { boxLayout, cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, scatterLayout, textWidth, treemapLayout } from './native-layout.js';
+import { boxLayout, cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, radarLayout, runs, scatterLayout, textWidth, treemapLayout } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -11,18 +11,23 @@ interface PlotProps {
   highlight: (index: number | null) => void;
 }
 
+function Legend({ chart, width }: Pick<PlotProps, 'chart' | 'width'>) {
+  const { legend, theme: { size } } = chart;
+  return <>{legendLayout(legend.map(s => s.name), width, size).map((entry, i) =>
+    <g key={i} transform={`translate(${entry.x} ${size})`}>
+      <circle cx="5" r="4" fill={legend[i]!.color} />
+      <text x="15">{entry.text}</text>
+    </g>)}</>;
+}
+
 function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
-  const { theme: { text, surface, size }, model, legend, series } = chart;
+  const { theme: { text, surface, size }, model, series } = chart;
   const { horizontal, kind } = model;
   const layout = useMemo(() => cartesianLayout(chart, width, height), [chart, width, height]);
   const { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at, showLabels } = layout;
-  const keys = legendLayout(legend.map(s => s.name), width, size);
   const guide = active === null ? undefined : bands[active];
   return <>
-    {keys.map((entry, i) => <g key={i} transform={`translate(${entry.x} ${size})`}>
-      <circle cx="5" r="4" fill={legend[i]!.color} />
-      <text x="15">{entry.text}</text>
-    </g>)}
+    <Legend chart={chart} width={width} />
     {ticks.map(({ value, text: label, pos }) => <g key={value}>
       <line {...(horizontal ? { x1: pos, x2: pos, y1: top, y2: bottom } : { x1: left, x2: right, y1: pos, y2: pos })}
         stroke={text} strokeOpacity={value === 0 ? 0.28 : 0.1} shapeRendering="crispEdges" />
@@ -97,6 +102,31 @@ function ColorKey({ chart, width, scale }: { chart: NativeChart; width: number; 
     <text x={-8 * step - 6} textAnchor="end">{measure.format(scale.min)}</text>
     <text x={8 * step + 6}>{measure.format(scale.max)}</text>
   </g>;
+}
+
+function Radar(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { theme: { text, size }, series } = chart;
+  const { axes, polygons, cx, cy } = radarLayout(chart, width, height);
+  return <>
+    <Legend chart={chart} width={width} />
+    {[0.25, 0.5, 0.75, 1].map(k => <polygon key={k} fill="none" stroke={text} strokeOpacity="0.13"
+      points={axes.map(a => `${cx + (a.x - cx) * k},${cy + (a.y - cy) * k}`).join(' ')} />)}
+    {axes.map((a, i) => <g key={i}>
+      <line x1={cx} y1={cy} x2={a.x} y2={a.y} stroke={text} opacity={active === i ? 0.6 : 0.18} />
+      <text {...a.label} textAnchor="middle" {...hit(props, i)}>{a.name}</text>
+    </g>)}
+    {polygons.map(({ points, path, complete }, j) => {
+      const s = series[j]!;
+      return <g key={j} fill={s.color}>
+        <path d={path} stroke={s.color} strokeWidth="2" fill={complete ? s.color : 'none'} fillOpacity="0.12" />
+        {points.map((p, i) => p && <g key={i} {...hit(props, i)}>
+          <circle cx={p.x} cy={p.y} r={active === i ? 5 : 3.5} />
+          {chart.model.labels && <text x={p.x} y={p.y + size} textAnchor="middle">{s.format(s.values[i]!)}</text>}
+        </g>)}
+      </g>;
+    })}
+  </>;
 }
 
 function Treemap(props: PlotProps) {
@@ -248,7 +278,7 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
 }
 
 const plots: Partial<Record<NativeChart['model']['kind'], (props: PlotProps) => React.ReactNode>> = {
-  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap, treemap: Treemap,
+  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap, treemap: Treemap, radar: Radar,
 };
 
 interface NativeVisualProps {
