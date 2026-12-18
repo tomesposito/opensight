@@ -73,7 +73,7 @@ as the admin read: an external choice whose stored notice no longer matches
 the current license notice, or whose attribution is missing, falls back to
 ECharts until an administrator re-attests it (#439).
 
-## Native SVG (#493, #494)
+## Native SVG (#493, #494, #495)
 
 Native SVG draws 18 chart kinds using the shared compiler’s results and
 the visual’s theme. It needs no external scripts.
@@ -89,9 +89,20 @@ Radar axes scale independently and missing values leave gaps. Filled maps
 match country names in the overview. Point maps use latitude and longitude
 in degrees and size the marks by measure. Both maps work offline.
 
-Facets, enabled forecasts, reference lines, conditional formatting rules,
+Bar, 100% stacked bar, line, area, combo and pie charts support **Small
+multiples**. The panels share a legend and follow the compiler’s sort,
+limits and grid settings. Each cartesian panel has its own value scale.
+Check its tick labels before comparing heights across panels. A 100% stacked
+bar keeps the 0–100% range, and each pie calculates its own slice shares.
+Hover over a mark or use the arrow keys to inspect values across panels.
+
+Panel titles support size, weight, italics and alignment. As in ECharts,
+title underlining is omitted and dashed or dotted borders appear solid.
+Small panels hide labels when space runs out.
+
+Enabled forecasts, reference lines, conditional formatting rules,
 detailed tooltips, governed value-axis formatters and row selection use
-ECharts for that visual alone. The renderer choice does not change how
+ECharts for the entire visual, including all its panels. The renderer choice does not change how
 tables, pivots, KPIs, insights or word clouds are displayed.
 
 Authors see `Renderer: Native`, `Renderer: ECharts` or `Renderer: External`
