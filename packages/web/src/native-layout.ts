@@ -1,4 +1,5 @@
 import { world } from './geo/world.js';
+import { facetPanelStyle, facetTitleStyle, type FacetLayout } from './facet-layout.js';
 import type { NativeChart, TreeNode } from './native-chart.js';
 
 /** SVG geometry in CSS pixels. No DOM measurements or renderer state here. */
@@ -71,6 +72,54 @@ export function fitText(text: string, width: number, size: number) {
     length++;
   }
   return width < size ? '' : chars.slice(0, length).join('') + '…';
+}
+
+/** facetLayout owns the grid, including any pinned empty rows or columns. */
+export function facetCell(grid: Pick<FacetLayout, 'cols' | 'gridRows' | 'topPad' | 'bottomPad'>,
+  index: number, width: number, height: number) {
+  const w = width / grid.cols;
+  const h = height * (100 - grid.topPad - grid.bottomPad) / 100 / grid.gridRows;
+  return { x: (index % grid.cols) * w, y: height * grid.topPad / 100 + Math.floor(index / grid.cols) * h,
+    width: w, height: h };
+}
+
+/** Cells use visual coordinates. Everything inside a cell uses its local origin. */
+export function facetPanels(chart: NativeChart, width: number, height: number) {
+  const { grid, panels, model } = chart;
+  if (!grid || !panels) return [];
+  const opts = model.multiplesOptions;
+  const { chrome, inset } = facetPanelStyle(opts);
+  const style = facetTitleStyle(opts);
+  const align = opts?.title.align ?? 'center';
+  return panels.map((panel, i) => {
+    const cell = facetCell(grid, i, width, height);
+    // Cartesian gutters are percentages of the visual, not of each cell.
+    const dx = Math.min(width * inset / 100, cell.width / 2);
+    const dy = Math.min(height * inset / 100, cell.height / 2);
+    const w = cell.width - 2 * dx, h = cell.height - 2 * dy;
+    const stroke = Math.min(chrome?.borderWidth ?? 0, w, h);
+    const frame = chrome && {
+      x: dx + stroke / 2, y: dy + stroke / 2, width: w - stroke, height: h - stroke,
+      fill: chrome.backgroundColor, stroke: chrome.borderColor, strokeWidth: stroke,
+    };
+    const pad = stroke + 4;
+    const top = height * 0.015 + pad;
+    const text = fitText(panel.title, w - 2 * pad, style.fontSize);
+    const title = text && top + style.fontSize * 2 < cell.height - dy ? {
+      ...style, text, y: top + style.fontSize / 2,
+      x: align === 'left' ? dx + pad : align === 'right' ? cell.width - dx - pad : cell.width / 2,
+      textAnchor: align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle',
+    } : undefined;
+    const header = title ? top + style.fontSize + 2 : 0;
+    const pie = model.kind === 'pie';
+    const shrink = pie && opts?.gutter ? 0.92 : 1;
+    const plotWidth = (pie ? cell.width : w) * shrink;
+    const plotHeight = (pie ? cell.height - header : cell.height - dy - Math.max(dy, header)) * shrink;
+    const plot = { x: (cell.width - plotWidth) / 2,
+      y: pie ? header + (cell.height - header - plotHeight) / 2 : Math.max(dy, header),
+      width: plotWidth, height: plotHeight };
+    return { cell, frame, title, plot };
+  });
 }
 
 /** Clamp centered labels to the viewport and suppress collisions. */
