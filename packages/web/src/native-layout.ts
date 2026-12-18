@@ -1,0 +1,176 @@
+import type { NativeChart } from './native-chart.js';
+
+/** SVG geometry in CSS pixels. No DOM measurements or renderer state here. */
+export function valueScale(values: number[], start: number, end: number, intervals: number) {
+  let low = 0, high = 0;
+  for (const value of values) {
+    low = Math.min(low, value);
+    high = Math.max(high, value);
+  }
+  if (high === low) high = 1;
+
+  const rough = (high - low) / Math.max(1, intervals);
+  const unit = 10 ** Math.floor(Math.log10(rough));
+  const step = unit * ([1, 2, 2.5, 5, 10].find(m => m * unit >= rough) ?? 10);
+  // Index from zero rather than repeatedly adding a fractional step.
+  const first = Math.floor(low / step), last = Math.ceil(high / step);
+  const ticks = Array.from({ length: last - first + 1 }, (_, i) => Number(((first + i) * step).toPrecision(12)));
+  const at = (value: number) => start + (end - start) * (value / step - first) / (last - first);
+  return { ticks, at };
+}
+
+/** Bars use whole bands. Line endpoints sit on the plot edges, with half
+ * hit bands at either end. A single observation always stays centered. */
+export function categoryScale(count: number, start: number, end: number, bars: boolean) {
+  const step = (end - start) / Math.max(1, bars ? count : count - 1);
+  return Array.from({ length: count }, (_, i) => {
+    const center = start + step * (i + (bars || count === 1 ? 0.5 : 0));
+    return { center, from: Math.max(start, center - step / 2), to: Math.min(end, center + step / 2) };
+  });
+}
+
+export function barIntervals(series: (number | null)[][], stacked: boolean) {
+  const positive: number[] = [], negative: number[] = [];
+  return series.map(values => values.map((value, i) => {
+    if (value === null) return null;
+    const side = value < 0 ? negative : positive;
+    const base = stacked ? side[i] ?? 0 : 0;
+    const tip = base + value;
+    side[i] = tip;
+    return { base, tip };
+  }));
+}
+
+/** Keep null gaps in both the line stroke and the area closure. */
+export function runs<T>(points: (T | null)[]): T[][] {
+  const result: T[][] = [];
+  let current: T[] = [];
+  for (const point of points) {
+    if (point === null) current = [];
+    else {
+      if (!current.length) result.push(current);
+      current.push(point);
+    }
+  }
+  return result;
+}
+
+/** Estimate glyph width once, without rendering a hidden SVG to measure it. */
+export function textWidth(text: string, size: number) {
+  return Math.ceil(Array.from(text).reduce((w, c) => w + (/[il.,' ]/.test(c) ? 0.35 : /[MW@]|[^\x00-\x7F]/.test(c) ? 1 : 0.65), 0) * size);
+}
+
+export function fitText(text: string, width: number, size: number) {
+  if (textWidth(text, size) <= width) return text;
+  const chars = Array.from(text);
+  let length = 0, used = size;
+  for (const c of chars) {
+    used += textWidth(c, size);
+    if (used > width) break;
+    length++;
+  }
+  return width < size ? '' : chars.slice(0, length).join('') + '…';
+}
+
+/** Clamp centered labels to the viewport and suppress collisions. */
+export function axisLabels(labels: string[], centers: number[], left: number, right: number, size: number) {
+  let edge = left;
+  return labels.flatMap((label, i) => {
+    const text = fitText(label, right - left, size);
+    const half = textWidth(text, size) / 2;
+    const x = Math.min(right - half, Math.max(left + half, centers[i]!));
+    if (x - half < edge) return [];
+    edge = x + half + 8;
+    return [{ text, x, index: i }];
+  });
+}
+
+/** Clockwise from noon. Two arcs per edge also handle a full circle (a
+ * single SVG arc between identical endpoints draws nothing). */
+export function pieSlices(values: number[], radius: number, hole: number) {
+  const total = values.reduce((sum, n) => sum + n, 0);
+  let sum = 0;
+  const point = (angle: number, r: number) => `${Math.sin(angle) * r},${-Math.cos(angle) * r}`;
+  const arc = (r: number, sweep: number, angle: number) => `A${r},${r} 0 0 ${sweep} ${point(angle, r)}`;
+  const slices = values.flatMap((value, index) => {
+    if (!value) return [];
+    const from = sum / total * 2 * Math.PI;
+    sum += value;
+    const to = sum / total * 2 * Math.PI, mid = (from + to) / 2;
+    const inner = hole * radius;
+    const outerEdge = 'M' + point(from, radius) + arc(radius, 1, mid) + arc(radius, 1, to);
+    const innerEdge = inner ? 'L' + point(to, inner) + arc(inner, 0, mid) + arc(inner, 0, from) : 'L0,0';
+    return [{ index, path: outerEdge + innerEdge + 'Z', share: value / total }];
+  });
+  return { total, slices };
+}
+
+/** Compute all band geometry in (category, value) space, then transpose it
+ * once for horizontal bars. Leave room for the outermost tick labels. */
+export function cartesianLayout(chart: NativeChart, width: number, height: number) {
+  const { theme: { size }, categories, series, model, legend } = chart;
+  const bars = model.kind === 'bar', horizontal = model.horizontal;
+  const data = barIntervals(series.map(s => s.values), model.stacked);
+  const values = data.flatMap(group => group.flatMap(p => p ? [p.tip] : []));
+  const showLabels = model.labels && !model.stacked;
+  const top = (legend.length ? size + 20 : 0) + (showLabels ? size + 10 : size);
+  const bottom = height - size - 14;
+  const leftMargin = horizontal ? Math.min(width * 0.33, categories.reduce((w, c) => Math.max(w, textWidth(c, size)), 0) + 14) : 0;
+  const right = width - (horizontal ? (showLabels ? 48 : 24) : bars ? 6 : 22);
+  const span = horizontal ? right - leftMargin : bottom - top;
+  const scale = valueScale(values, horizontal ? leftMargin : bottom, horizontal ? right : top,
+    Math.max(2, Math.floor(span / (horizontal ? 70 : 34))));
+  const formatTick = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 }).format;
+  const ticks = scale.ticks.map(value => ({ text: formatTick(value), pos: scale.at(value), value }));
+  const left = horizontal ? leftMargin : Math.max(...ticks.map(t => textWidth(t.text, size))) + 14;
+  const bands = categoryScale(categories.length, horizontal ? top : left, horizontal ? bottom : right, bars);
+  const labels = horizontal
+    ? categories.flatMap((label, i) => i % Math.max(1, Math.ceil((size + 5) * categories.length / (bottom - top))) ? []
+      : [{ index: i, x: left - 10, text: fitText(label, left - 12, size) }])
+    : axisLabels(categories, bands.map(b => b.center), left - 8, width - 2, size);
+
+  const groups = model.stacked ? 1 : series.length;
+  const band = (horizontal ? bottom - top : right - left) / categories.length;
+  const slot = Math.min(62, band * (1 - (model.formatting?.barCategoryGap ?? 35) / 100) / groups);
+  const thickness = Math.max(0, slot - (groups > 1 ? Math.min(3, slot * 0.1) : 0));
+  function bar(i: number, j: number, base: number, tip: number) {
+    const center = bands[i]!.center + ((model.stacked ? 0 : j) + 0.5 - groups / 2) * slot;
+    const start = Math.min(scale.at(base), scale.at(tip));
+    const length = Math.abs(scale.at(tip) - scale.at(base));
+    return horizontal
+      ? { x: start, y: center - thickness / 2, width: length, height: thickness }
+      : { x: center - thickness / 2, y: start, width: thickness, height: length };
+  }
+  return { left, right, bottom, top, bands, ticks, labels, data, bar, at: scale.at, showLabels };
+}
+
+export function legendLayout(names: string[], width: number, size: number) {
+  const limit = width / names.length;
+  let next = 0;
+  return names.map(name => {
+    const text = fitText(name, limit - 30, size);
+    const x = next;
+    next += textWidth(text, size) + 30;
+    return { text, x };
+  });
+}
+
+/** Place the keyed labels beside a wide pie, beneath a narrow one. */
+export function pieLayout(chart: NativeChart, width: number, height: number) {
+  const { model, legend, categories, theme: { size } } = chart;
+  const rows = legend.length || model.labels ? categories.length : 0;
+  const side = width >= 420;
+  const lineHeight = Math.min(38, (height - (side ? 24 : 124)) / Math.max(1, rows));
+  const listWidth = side ? Math.min(275, width * 0.51) : width;
+  const plotWidth = side && rows ? width - listWidth - 20 : width;
+  const plotHeight = side ? height : height - rows * lineHeight;
+  const radius = Math.min(plotWidth, plotHeight) * 0.43;
+  const x = plotWidth / 2;
+  const y = plotHeight / 2;
+  const top = side ? (height - rows * lineHeight) / 2 : plotHeight;
+  const labels = categories.slice(0, rows).map((name, i) => ({
+    x: width - listWidth, y: top + (i + 0.5) * lineHeight,
+    text: fitText(name, listWidth - (model.labels ? 6 * size + 20 : 20), size),
+  }));
+  return { x, y, radius, labels, lineHeight };
+}
