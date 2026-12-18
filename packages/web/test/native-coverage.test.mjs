@@ -6,7 +6,7 @@ import { compileVisual } from '../build/test/compiler.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
-import { cartesianLayout, funnelLayout, gaugeLayout } from '../build/test/native-layout.js';
+import { cartesianLayout, funnelLayout, gaugeLayout, scatterLayout } from '../build/test/native-layout.js';
 import { dim, input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -119,4 +119,22 @@ test('histogram uses compiled frequencies and contiguous equal-width bands, incl
   assert.ok(Math.abs(a.x + a.width - b.x) < 1e-9);
   assert.ok(layout.ticks.every(t => Number.isInteger(t.value)));
   assert.match(render({ ...source, rows: [{ a: null }] }), /No samples/);
+});
+
+coverage('scatter', /<circle cx="[^"]+" cy="[^"]+" r="6" fill="#157f88".*<circle[^>]+fill="#e5a046"/);
+test('scatter uses independent scales, shared group colors, square-root sizes and omits missing coordinates', () => {
+  const source = input('scatter', [
+    { group: 'X', a: -2, b: 1000, size: 100 }, { group: 'X', a: 5, b: -50, size: 0 },
+    { group: 'Y', a: null, b: 10, size: 5 },
+  ]);
+  const wells = config(source).fieldWells.scatterPlotCategoricallyAggregatedFieldWells;
+  wells.size = [measure('size')];
+  const chart = prepare(source);
+  const { x, y, points } = scatterLayout(chart, 500, 250);
+  assert.deepEqual(points.map(p => p.r), [9, 4]);
+  assert.equal(chart.pointColors[0], chart.pointColors[1]);
+  assert.ok(points[0].cx < x.at(0) && points[0].cy < y.at(0));
+  assert.ok(points[1].cx > x.at(0) && points[1].cy > y.at(0));
+  wells.category = [];
+  assert.deepEqual(prepare(source).series[0].values, [-2, 5, null]);
 });

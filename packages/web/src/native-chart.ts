@@ -51,6 +51,7 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   switch (kind) {
     case 'bar': case 'line': case 'area': case 'bar100': return d === 1 && m >= 1;
     case 'waterfall': case 'pie': case 'funnel': return d === 1 && m === 1;
+    case 'scatter': return d <= 1 && m >= 2 && m <= 3;
     case 'histogram': return d <= 1 && m === 1;
     case 'combo': return d === 1 && m >= 2;
     case 'gauge': return d === 0 && m === 1;
@@ -105,6 +106,12 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     categories = axisCategories(option, counts.length);
     series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
   }
+  const groups = new Map<unknown, number>();
+  const pointColors = kind === 'scatter' ? table.rows.map(row => {
+    const key = offset ? row[0] : null;
+    if (!groups.has(key)) groups.set(key, groups.size);
+    return color(groups.get(key)!);
+  }) : undefined;
   const waterfall = kind === 'waterfall' ? waterfallBars(option) : undefined;
   if (waterfall) {
     categories = waterfall.map(bar => bar.name);
@@ -128,7 +135,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
-  return { model, state, theme, categories, series, hole, waterfall, legend: model.legend && !waterfall ? legend : [], color };
+  return { model, state, theme, categories, series, hole, waterfall, pointColors, legend: model.legend && !waterfall ? legend : [], color };
 }
 
 export type NativeChart = ReturnType<typeof nativeChart>;

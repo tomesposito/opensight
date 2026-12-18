@@ -200,3 +200,23 @@ export function gaugeLayout(value: number | null, min: number, max: number, widt
   const arc = (angle: number) => `M${-radius},0A${radius},${radius} 0 0 1 ${-radius * Math.cos(angle)},${-radius * Math.sin(angle)}`;
   return { x, y, radius, track: arc(Math.PI), fill: fraction ? arc(fraction * Math.PI) : null, fraction };
 }
+
+export function scatterLayout(chart: NativeChart, width: number, height: number) {
+  const { series, theme: { size } } = chart;
+  const xs = series[0]!.values, ys = series[1]!.values, sizes = series[2]?.values;
+  const observations = xs.flatMap((x, i) => {
+    const y = ys[i];
+    if (x === null || y == null) return [];
+    const r = sizes ? Math.min(30, 4 + Math.sqrt(sizes[i]!) / 2) : 6;
+    return [{ x, y, i, r }];
+  });
+  const pad = observations.reduce((n, p) => Math.max(n, p.r), 8) + 2;
+  const top = size + pad, bottom = height - 2 * size - 10 - pad;
+  const y = valueScale(observations.map(p => p.y), bottom, top, Math.floor((bottom - top) / 40));
+  const left = Math.min(width / 3, Math.max(...y.ticks.map(t => textWidth(String(t), size))) + pad + 6);
+  const right = width - pad;
+  const x = valueScale(observations.map(p => p.x), left, right, Math.floor((right - left) / 68));
+  const labels = axisLabels(x.ticks.map(String), x.ticks.map(x.at), left - pad, width, size);
+  const points = observations.map(p => ({ ...p, cx: x.at(p.x), cy: y.at(p.y) }));
+  return { x, y, points, left, right, top, bottom, pad, labels };
+}

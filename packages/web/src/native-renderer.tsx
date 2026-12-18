@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
 import { nativeChart, percent, type NativeChart } from './native-chart.js';
-import { cartesianLayout, fitText, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, textWidth } from './native-layout.js';
+import { cartesianLayout, fitText, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, scatterLayout, textWidth } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -82,6 +82,32 @@ function hit({ chart, highlight }: PlotProps, index: number) {
   } : {};
 }
 
+function Scatter(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { series, categories, model, theme: { size, text, surface } } = chart;
+  const { x, y, points, left, right, top, bottom, pad, labels } =
+    useMemo(() => scatterLayout(chart, width, height), [chart, width, height]);
+  return <>
+    <text x={left} y={size / 2}>{fitText(series[1]!.name, width - left, size)}</text>
+    <text x={(left + right) / 2} y={height - size / 2} textAnchor="middle">{fitText(series[0]!.name, right - left, size)}</text>
+    {y.ticks.map(t => <g key={t}>
+      <line x1={left} x2={right} y1={y.at(t)} y2={y.at(t)} stroke={text} opacity={t ? 0.1 : 0.3} />
+      <text x={left - pad} y={y.at(t)} textAnchor="end" opacity="0.72">{t}</text>
+    </g>)}
+    {labels.map(label => <g key={label.index}>
+      <line x1={x.at(x.ticks[label.index]!)} x2={x.at(x.ticks[label.index]!)} y1={top} y2={bottom}
+        stroke={text} opacity={x.ticks[label.index] ? 0.1 : 0.3} />
+      <text x={label.x} y={bottom + pad + size / 2} textAnchor="middle" opacity="0.72">{label.text}</text>
+    </g>)}
+    {points.map(({ cx, cy, r, i }) => <g key={i} {...hit(props, i)}>
+      <circle cx={cx} cy={cy} r={r} fill={chart.pointColors![i]} fillOpacity={active === i ? 1 : 0.78} stroke={surface} />
+      {model.labels && <text x={cx} y={cy - r - size * 0.6} textAnchor="middle">
+        {fitText(categories[i]!, Math.min(cx, width - cx) * 2, size)}
+      </text>}
+    </g>)}
+  </>;
+}
+
 function Funnel(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { categories, series, color, theme: { surface, size } } = chart;
@@ -159,7 +185,7 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
     {series.map((s, i) => {
       const value = s.values[index];
       return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.waterfall?.[index]?.color ?? s.color }} />
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.pointColors?.[index] ?? chart.waterfall?.[index]?.color ?? s.color }} />
         {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>{value == null ? 'No value' : s.format(value)}</b>
       </div>;
     })}
@@ -167,7 +193,7 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
 }
 
 const plots: Partial<Record<NativeChart['model']['kind'], (props: PlotProps) => React.ReactNode>> = {
-  pie: Pie, funnel: Funnel, gauge: Gauge,
+  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter,
 };
 
 interface NativeVisualProps {
