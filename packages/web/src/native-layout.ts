@@ -109,19 +109,21 @@ export function pieSlices(values: number[], radius: number, hole: number) {
  * once for horizontal bars. Leave room for the outermost tick labels. */
 export function cartesianLayout(chart: NativeChart, width: number, height: number) {
   const { theme: { size }, categories, series, model, legend } = chart;
-  const bars = model.kind === 'bar', horizontal = model.horizontal;
-  const data = barIntervals(series.map(s => s.values), model.stacked);
+  const percent = model.kind === 'bar100';
+  const stacked = model.stacked || percent;
+  const bars = model.kind === 'bar' || percent, horizontal = model.horizontal;
+  const data = barIntervals(series.map(s => s.values), stacked);
   const values = data.flatMap(group => group.flatMap(p => p ? [p.tip] : []));
-  const showLabels = model.labels && !model.stacked;
+  const showLabels = model.labels && !stacked;
   const top = (legend.length ? size + 20 : 0) + (showLabels ? size + 10 : size);
   const bottom = height - size - 14;
   const leftMargin = horizontal ? Math.min(width * 0.33, categories.reduce((w, c) => Math.max(w, textWidth(c, size)), 0) + 14) : 0;
   const right = width - (horizontal ? (showLabels ? 48 : 24) : bars ? 6 : 22);
   const span = horizontal ? right - leftMargin : bottom - top;
-  const scale = valueScale(values, horizontal ? leftMargin : bottom, horizontal ? right : top,
-    Math.max(2, Math.floor(span / (horizontal ? 70 : 34))));
+  const scale = valueScale(percent ? [100] : values, horizontal ? leftMargin : bottom, horizontal ? right : top,
+    percent ? (span < 180 ? 2 : 4) : Math.max(2, Math.floor(span / (horizontal ? 70 : 34))));
   const formatTick = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 }).format;
-  const ticks = scale.ticks.map(value => ({ text: formatTick(value), pos: scale.at(value), value }));
+  const ticks = scale.ticks.map(value => ({ text: formatTick(value) + (percent ? '%' : ''), pos: scale.at(value), value }));
   const left = horizontal ? leftMargin : Math.max(...ticks.map(t => textWidth(t.text, size))) + 14;
   const bands = categoryScale(categories.length, horizontal ? top : left, horizontal ? bottom : right, bars);
   const labels = horizontal
@@ -129,12 +131,12 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
       : [{ index: i, x: left - 10, text: fitText(label, left - 12, size) }])
     : axisLabels(categories, bands.map(b => b.center), left - 8, width - 2, size);
 
-  const groups = model.stacked ? 1 : series.length;
+  const groups = stacked ? 1 : series.length;
   const band = (horizontal ? bottom - top : right - left) / categories.length;
   const slot = Math.min(62, band * (1 - (model.formatting?.barCategoryGap ?? 35) / 100) / groups);
   const thickness = Math.max(0, slot - (groups > 1 ? Math.min(3, slot * 0.1) : 0));
   function bar(i: number, j: number, base: number, tip: number) {
-    const center = bands[i]!.center + ((model.stacked ? 0 : j) + 0.5 - groups / 2) * slot;
+    const center = bands[i]!.center + ((stacked ? 0 : j) + 0.5 - groups / 2) * slot;
     const start = Math.min(scale.at(base), scale.at(tip));
     const length = Math.abs(scale.at(tip) - scale.at(base));
     return horizontal

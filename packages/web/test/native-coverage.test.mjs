@@ -6,7 +6,7 @@ import { compileVisual } from '../build/test/compiler.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
-import { funnelLayout, gaugeLayout } from '../build/test/native-layout.js';
+import { cartesianLayout, funnelLayout, gaugeLayout } from '../build/test/native-layout.js';
 import { input } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
@@ -59,4 +59,17 @@ test('gauge takes a dimensionless aggregate, clamps progress and retains the act
   const empty = render(input('gauge', [{ a: null }]));
   assert.match(empty, />No value</);
   assert.equal(empty.match(/<path/g).length, 1);
+});
+
+coverage('bar100', />100%<.*<rect[^>]+fill="#157f88".*<rect[^>]+fill="#e5a046"/);
+test('bar100 uses a fixed percent scale and a single stacked band even with zero totals', () => {
+  const source = input('bar100', [{ group: 'A', a: 10, b: 30 }, { group: 'B', a: 0, b: 0 }]);
+  config(source).orientation = 'HORIZONTAL';
+  const chart = prepare(source);
+  const layout = cartesianLayout(chart, 480, 220);
+  assert.deepEqual(layout.data[1], [{ base: 25, tip: 100 }, { base: 0, tip: 0 }]);
+  assert.equal(layout.ticks.at(-1).text, '100%');
+  assert.equal(layout.at(100), layout.right);
+  assert.equal(layout.bar(0, 0, 0, 25).y, layout.bar(0, 1, 25, 100).y);
+  assert.equal(chart.series[1].format(chart.series[1].values[0]), '75%');
 });

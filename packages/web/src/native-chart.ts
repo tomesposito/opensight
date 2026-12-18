@@ -4,10 +4,12 @@ import { LIGHT_THEME } from './themes.js';
 // Match displayCell's precision without pulling the compiler into this bundle.
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 });
 
+export const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 }).format;
+
 function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   const d = dimensions.length, m = measures.length;
   switch (kind) {
-    case 'bar': case 'line': case 'area': return d === 1 && m >= 1;
+    case 'bar': case 'line': case 'area': case 'bar100': return d === 1 && m >= 1;
     case 'pie': case 'funnel': return d === 1 && m === 1;
     case 'gauge': return d === 0 && m === 1;
     default: return false;
@@ -56,6 +58,21 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
       }),
     };
   });
+  if (kind === 'bar100') {
+    // The accessible table holds source amounts. The compiler's series
+    // already normalize within a category, including its zero-total rule.
+    const stacks = option.series;
+    if (!Array.isArray(stacks) || stacks.length !== series.length) throw new Error('Expected percent stacks');
+    series.forEach((s, i) => {
+      const stack = stacks[i];
+      if (stack?.type !== 'bar' || stack.data?.length !== categories.length) throw new Error('Expected percent bars');
+      s.values = stack.data.map(n => {
+        if (typeof n !== 'number' || !(n >= 0 && n <= 100)) throw new Error('Expected percentage');
+        return n;
+      });
+      s.format = value => percent(value / 100);
+    });
+  }
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;

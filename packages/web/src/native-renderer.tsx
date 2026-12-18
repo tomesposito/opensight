@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
-import { nativeChart, type NativeChart } from './native-chart.js';
+import { nativeChart, percent, type NativeChart } from './native-chart.js';
 import { cartesianLayout, fitText, funnelLayout, gaugeLayout, legendLayout, pieLayout, pieSlices, runs, textWidth } from './native-layout.js';
 
 interface PlotProps {
@@ -31,17 +31,20 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
-    {guide && kind !== 'bar' && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
+    {guide && kind !== 'bar' && kind !== 'bar100' && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
       stroke={text} strokeOpacity="0.35" strokeDasharray="3 3" />}
     {series.map((s, j) => {
-      if (kind === 'bar') return <g key={j}>
+      if (kind === 'bar' || kind === 'bar100') return <g key={j}>
         {data[j]!.map((p, i) => {
           if (!p) return null;
           const box = bar(i, j, p.base, p.tip);
-          const label = s.format(p.tip);
+          const label = s.format(s.values[i]!);
           const fits = horizontal || textWidth(label, size) <= box.width;
           return <g key={i}>
-            <rect {...box} rx={model.stacked ? 0 : 2} fill={s.color} opacity={active === null || active === i ? 1 : 0.55} />
+            <rect {...box} rx={model.stacked || kind === 'bar100' ? 0 : 2} fill={s.color} opacity={active === null || active === i ? 1 : 0.55} />
+            {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
+              <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
+                stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
             {showLabels && fits && <text x={horizontal ? box.x + box.width + 6 : box.x + box.width / 2}
               y={horizontal ? box.y + box.height / 2 : box.y - size} textAnchor={horizontal ? 'start' : 'middle'}
               fontWeight="500">{label}</text>}
@@ -72,8 +75,6 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
       onPointerEnter={() => highlight(i)} onPointerLeave={() => highlight(null)} />)}
   </>;
 }
-
-const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 }).format;
 
 function hit({ chart, highlight }: PlotProps, index: number) {
   return chart.model.tooltip ? {
