@@ -160,7 +160,7 @@ function Radar(props: PlotProps) {
       points={axes.map(a => `${cx + (a.x - cx) * k},${cy + (a.y - cy) * k}`).join(' ')} />)}
     {axes.map((a, i) => <g key={i}>
       <line x1={cx} y1={cy} x2={a.x} y2={a.y} stroke={text} opacity={active === i ? 0.6 : 0.18} />
-      <text {...a.label} textAnchor="middle" {...hit(props, i)}>{a.name}</text>
+      <text {...a.label} textAnchor={a.anchor} {...hit(props, i)}>{a.name}</text>
     </g>)}
     {polygons.map(({ points, path, complete }, j) => {
       const s = series[j]!;

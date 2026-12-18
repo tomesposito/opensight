@@ -293,8 +293,10 @@ export function radarLayout(chart: NativeChart, width: number, height: number) {
     const angle = 2 * Math.PI * i / radar!.length;
     const point = (r: number) => ({ x: cx + Math.sin(angle) * r, y: cy - Math.cos(angle) * r });
     const label = point(radius + size);
-    const limit = 2 * Math.min(label.x, width - label.x);
-    return { ...point(radius), label, name: fitText(name, limit, size),
+    const anchor = Math.abs(Math.sin(angle)) < 0.2 ? 'middle' as const
+      : label.x > cx ? 'start' as const : 'end' as const;
+    const limit = (anchor === 'middle' ? 2 : 1) * Math.min(label.x, width - label.x);
+    return { ...point(radius), label, anchor, name: fitText(name, limit, size),
       at: (n: number) => point(radius * ((n - min) / (max - min))) };
   });
   const polygons = chart.series.map(s => {

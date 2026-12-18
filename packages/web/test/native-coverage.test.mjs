@@ -202,6 +202,7 @@ test('radar scales each signed axis independently and splits color series at nul
   const chart = prepare(source);
   assert.deepEqual(chart.series.map(s => s.name), ['One · a', 'Two · a']);
   const { axes, polygons, cx, cy } = radarLayout(chart, 500, 300);
+  assert.deepEqual(axes.map(a => a.anchor), ['middle', 'start', 'end']);
   assert.equal(polygons[0].points[0].y, (cy + axes[0].y) / 2);
   assert.deepEqual(polygons[0].points[1], { x: cx, y: cy });
   assert.equal(polygons[1].points[1], null);
