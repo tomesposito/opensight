@@ -4,14 +4,25 @@ import { LIGHT_THEME } from './themes.js';
 // Match displayCell's precision without pulling the compiler into this bundle.
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 });
 
-/** The compiler already ordered, aggregated and validated the cells. A single
- * category followed by measures is the data contract for native SVG.
+function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
+  const d = dimensions.length, m = measures.length;
+  switch (kind) {
+    case 'bar': case 'line': case 'area': return d === 1 && m >= 1;
+    case 'pie': case 'funnel': return d === 1 && m === 1;
+    default: return false;
+  }
+}
+
+/** The compiler already ordered, aggregated and validated the cells.
  * Read the resolved theme from the option, including embed and visual overrides.
  * No runtime compiler, chart library, or second query in the renderer. */
 export function nativeChart({ model, option, table, state }: CompiledVisual) {
   const { kind, formatting } = model;
-  if ((kind !== 'bar' && kind !== 'line' && kind !== 'area' && kind !== 'pie')
-    || model.dimensions.length !== 1 || model.facet || model.forecast?.enabled
+  // A governed value axis has a compiler formatter that plain native ticks
+  // cannot reproduce. The percent axis uses a literal format instead.
+  const governed = [option.xAxis, option.yAxis].flat().some(axis =>
+    axis?.type === 'value' && typeof axis.axisLabel?.formatter === 'function');
+  if (!supported(model) || governed || model.facet || model.multiplesOptions || model.forecast?.enabled
     || model.referenceLines?.length || formatting?.rules?.length || model.tooltipDetail?.type === 'detailed') {
     throw new Error(`Native SVG does not support this ${kind} configuration`);
   }
@@ -26,6 +37,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     font: style?.fontFamily ?? LIGHT_THEME.fontFamily,
     size: formatting?.fontSize ?? 12,
   };
+  const offset = model.dimensions.length;
   const categories = table.rows.map(([value]) => typeof value === 'number' ? number.format(value) : String(value ?? '(null)'));
   const series = model.measures.map((field, index) => {
     const metric = formatting?.metricFormats?.[field.column];
@@ -35,9 +47,9 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
       currency: metric?.currency, minimumFractionDigits: decimals, maximumFractionDigits: decimals ?? 12,
     });
     return {
-      name: table.columns[index + 1]!, color: color(index), format: format.format,
+      name: table.columns[index + offset]!, color: color(index), format: format.format,
       values: table.rows.map(row => {
-        const value = row[index + 1];
+        const value = row[index + offset];
         if (typeof value !== 'number' && value !== null) throw new Error('Expected a numeric measure');
         return value;
       }),

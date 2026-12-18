@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
 import { nativeChart, type NativeChart } from './native-chart.js';
-import { cartesianLayout, fitText, legendLayout, pieLayout, pieSlices, runs, textWidth } from './native-layout.js';
+import { cartesianLayout, fitText, funnelLayout, legendLayout, pieLayout, pieSlices, runs, textWidth } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -75,25 +75,48 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
 
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 }).format;
 
-function Pie({ chart, width, height, active, highlight }: PlotProps) {
+function hit({ chart, highlight }: PlotProps, index: number) {
+  return chart.model.tooltip ? {
+    'data-hit': index, onPointerEnter: () => highlight(index), onPointerLeave: () => highlight(null),
+  } : {};
+}
+
+function Funnel(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { categories, series, color, theme: { surface, size } } = chart;
+  const measure = series[0]!;
+  const w = width * 0.46;
+  const stages = funnelLayout(measure.values.map(v => v!), w, height);
+  return <>{stages.map(({ path, share, center, step }, i) => {
+    const detail = `${measure.format(measure.values[i]!)} · ${percent(share)}`;
+    const wide = step >= size * 2.5;
+    const space = width - w - 16;
+    const label = wide ? categories[i]! : `${categories[i]}  ${detail}`;
+    return <g key={i} {...hit(props, i)}>
+      <path d={path} fill={color(i)} stroke={surface} strokeWidth="2" opacity={active === null || active === i ? 1 : 0.55} />
+      {step > size && <text x={w + 12} y={center - (wide ? size * 0.7 : 0)}>{fitText(label, space, size)}</text>}
+      {wide && <text x={w + 12} y={center + size * 0.7} fontWeight="600">{fitText(detail, space, size)}</text>}
+    </g>;
+  })}</>;
+}
+
+function Pie(props: PlotProps) {
+  const { chart, width, height, active } = props;
   const { categories, series, color, theme: { surface, size }, hole, model } = chart;
   const measure = series[0]!;
   const { x, y, radius, labels, lineHeight } = pieLayout(chart, width, height);
   const { total, slices } = pieSlices(measure.values.map(v => v ?? 0), radius, hole);
   if (!total) return <text x={width / 2} y={height / 2} textAnchor="middle">No positive values</text>;
-  const events = (i: number) => model.tooltip ? {
-    'data-hit': i, onPointerEnter: () => highlight(i), onPointerLeave: () => highlight(null),
-  } : {};
   return <>
     <g transform={`translate(${x} ${y})`}>
       {slices.map(({ path, index }) => <path key={index} d={path} fill={color(index)}
-        stroke={surface} strokeWidth="2" opacity={active === null || active === index ? 1 : 0.5} {...events(index)} />)}
+        stroke={surface} strokeWidth="2" opacity={active === null || active === index ? 1 : 0.5} {...hit(props, index)} />)}
       {hole * radius > 32 && <g textAnchor="middle">
         <text y={-size} opacity="0.72">Total</text>
         <text y={size * 0.95} fontSize={size * 1.8} fontWeight="600">{fitText(measure.format(total), 1.85 * hole * radius, size * 1.8)}</text>
       </g>}
     </g>
-    {labels.map((label, i) => <g key={i} transform={`translate(${label.x} ${label.y})`} {...events(i)}>
+    {labels.map((label, i) => <g key={i} transform={`translate(${label.x} ${label.y})`} {...hit(props, i)}>
       <rect width={width - label.x} y={-lineHeight / 2} height={lineHeight} fill={color(i)} fillOpacity={active === i ? 0.1 : 0} />
       <circle cx="6" r="4.5" fill={color(i)} />
       <text x="18">{label.text}</text>
@@ -116,12 +139,16 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
     {series.map((s, i) => {
       const value = s.values[index];
       return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' ? color(index) : s.color }} />
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : s.color }} />
         {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>{value == null ? 'No value' : s.format(value)}</b>
       </div>;
     })}
   </div>;
 }
+
+const plots: Partial<Record<NativeChart['model']['kind'], (props: PlotProps) => React.ReactNode>> = {
+  pie: Pie, funnel: Funnel,
+};
 
 interface NativeVisualProps {
   compiled: CompiledVisual;
@@ -135,7 +162,7 @@ export function NativePlot({ compiled, chart: prepared, width, height }: NativeV
   const { theme, model, categories, state } = chart;
   const [index, highlight] = useState<number | null>(null);
   const active = model.tooltip && index !== null && index < categories.length ? index : null;
-  const Plot = model.kind === 'pie' ? Pie : Cartesian;
+  const Plot = plots[model.kind] ?? Cartesian;
   const message = state === 'unavailable' ? 'Needs data' : state === 'empty' ? 'No results'
     : width < 180 || height < 150 ? 'Enlarge chart' : null;
   return <div style={{ width, height, position: 'relative', background: theme.surface, fontFamily: theme.font,

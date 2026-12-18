@@ -174,3 +174,16 @@ export function pieLayout(chart: NativeChart, width: number, height: number) {
   }));
   return { x, y, radius, labels, lineHeight };
 }
+
+/** Width at each boundary is the next stage's amount, in result order. */
+export function funnelLayout(values: number[], width: number, height: number) {
+  const max = Math.max(0, ...values);
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const step = height / Math.max(1, values.length);
+  const half = (i: number) => max ? (values[i] ?? 0) / max * width / 2 : 0;
+  return values.map((value, i) => {
+    const x = width / 2, y = i * step, a = half(i), b = half(i + 1);
+    return { path: `M${x - a},${y}H${x + a}L${x + b},${y + step}H${x - b}Z`,
+      share: total ? value / total : 0, center: y + step / 2, step };
+  });
+}

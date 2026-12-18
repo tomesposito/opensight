@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { compileVisual } from '../build/test/compiler.js';
+import { resolveRenderer } from '../build/test/renderer.js';
+import { nativeChart } from '../build/test/native-chart.js';
+import { NativePlot } from '../build/test/native-renderer.js';
+import { funnelLayout } from '../build/test/native-layout.js';
+import { input } from './extra-input.mjs';
+
+const config = source => Object.values(source.definition)[0].chartConfiguration;
+const prepare = source => nativeChart(compileVisual(source));
+function render(source, width = 520, height = 260) {
+  const compiled = compileVisual(source);
+  const svg = renderToStaticMarkup(createElement(NativePlot, { compiled, width, height }));
+  assert.doesNotMatch(svg, /NaN|Infinity|undefined/);
+  return svg;
+}
+
+// Exercise the same renderer decision and fixed-size surface as the built-in.
+function coverage(kind, mark) {
+  test(`native ${kind} accepts base input, draws SVG, and delegates excluded features`, () => {
+    const source = input(kind);
+    const result = resolveRenderer('native').compile(source);
+    assert.equal(result.rendererUsed, 'native');
+    assert.equal(nativeChart(result.compiled).model.kind, kind);
+    assert.match(render(source), mark);
+    assert.match(render({ ...source, rows: [] }), /No results/);
+    assert.match(render({ ...source, rows: null }), /Needs data/);
+    for (const excluded of [{ facet: {} }, { forecast: { enabled: true } }, { referenceLines: [{}] },
+      { formatting: { rules: [{}] } }, { tooltipDetail: { type: 'detailed' } }]) {
+      assert.throws(() => nativeChart({ ...result.compiled, model: { ...result.compiled.model, ...excluded } }), /does not support/);
+    }
+    config(source).tooltip = { selectedTooltipType: 'DETAILED' };
+    assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
+  });
+}
+
+coverage('funnel', /<path d="M[^"]+H[^"]+L[^"]+H[^"]+Z"/);
+test('funnel centers stages without reordering increases and labels their value and share', () => {
+  const stages = funnelLayout([10, 30], 120, 100);
+  assert.deepEqual(stages.map(s => s.path), ['M40,0H80L120,50H0Z', 'M0,50H120L60,100H60Z']);
+  assert.deepEqual(stages.map(s => s.share), [0.25, 0.75]);
+  assert.equal(funnelLayout([0], 100, 80)[0].share, 0);
+  assert.match(render(input('funnel')), /10 · 33.3%/);
+});
