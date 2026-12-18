@@ -24,6 +24,9 @@ for (const [entry, filename] of [['embed.html', 'opensight-embed.html'], ['embed
       unusedSymbols: [
         'author-workspace', 'author-layout', 'global-search', 'command-palette',
         'data-prep', 'data-sources', 'notebooks-page', 'admin-settings', 'operator-provisioning', 'operator-tenants',
+        'analysis-file-dialog', 'analysis-settings-dialog', 'calculation-dialog', 'create-analysis-dialog', 'shortcuts-dialog',
+        'author-menu', 'dataset-picker-table', 'local-drafts', 'q-side-panel', 'o-bar', 'o-followup', 'o-steps',
+        'prep-step-editor', 'prep-node', 'prep-preview', 'connector-details', 'connector-submit',
       ],
     } } : undefined,
     build: {
