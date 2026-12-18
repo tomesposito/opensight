@@ -7,7 +7,7 @@ import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
 import { cartesianLayout, funnelLayout, gaugeLayout } from '../build/test/native-layout.js';
-import { input } from './extra-input.mjs';
+import { input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
 const prepare = source => nativeChart(compileVisual(source));
@@ -72,4 +72,17 @@ test('bar100 uses a fixed percent scale and a single stacked band even with zero
   assert.equal(layout.at(100), layout.right);
   assert.equal(layout.bar(0, 0, 0, 25).y, layout.bar(0, 1, 25, 100).y);
   assert.equal(chart.series[1].format(chart.series[1].values[0]), '75%');
+});
+
+coverage('combo', /<rect[^>]+fill="#157f88".*<path[^>]+stroke="#e5a046"/);
+test('combo centers the only bar under both lines on one signed scale with gaps', () => {
+  const source = input('combo', [{ group: 'A', a: 2, b: 4, c: -10 }, { group: 'B', a: 1, b: null, c: 100 }]);
+  config(source).fieldWells.comboChartAggregatedFieldWells.lineValues.push(measure('c'));
+  const layout = cartesianLayout(prepare(source), 500, 300);
+  const bar = layout.bar(0, 0, 0, 2);
+  assert.equal(bar.x + bar.width / 2, layout.bands[0].center);
+  assert.equal(bar.y, layout.at(2));
+  assert.ok(layout.at(-10) <= layout.bottom && layout.at(100) >= layout.top);
+  assert.equal(layout.data[1][1], null);
+  assert.equal(render(source).match(/<path/g).length, 2);
 });

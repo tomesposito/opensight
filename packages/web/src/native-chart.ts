@@ -11,6 +11,7 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   switch (kind) {
     case 'bar': case 'line': case 'area': case 'bar100': return d === 1 && m >= 1;
     case 'pie': case 'funnel': return d === 1 && m === 1;
+    case 'combo': return d === 1 && m >= 2;
     case 'gauge': return d === 0 && m === 1;
     default: return false;
   }

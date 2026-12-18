@@ -14,7 +14,7 @@ interface PlotProps {
 function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
   const { theme: { text, surface, size }, model, legend, series } = chart;
   const { horizontal, kind } = model;
-  const { left, right, bottom, top, bands, ticks, labels, data, bar, at, showLabels } =
+  const { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at, showLabels } =
     useMemo(() => cartesianLayout(chart, width, height), [chart, width, height]);
   const keys = legendLayout(legend.map(s => s.name), width, size);
   const guide = active === null ? undefined : bands[active];
@@ -31,10 +31,10 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
-    {guide && kind !== 'bar' && kind !== 'bar100' && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
+    {guide && barCount < series.length && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
       stroke={text} strokeOpacity="0.35" strokeDasharray="3 3" />}
     {series.map((s, j) => {
-      if (kind === 'bar' || kind === 'bar100') return <g key={j}>
+      if (j < barCount) return <g key={j}>
         {data[j]!.map((p, i) => {
           if (!p) return null;
           const box = bar(i, j, p.base, p.tip);

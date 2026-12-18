@@ -111,7 +111,8 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const { theme: { size }, categories, series, model, legend } = chart;
   const percent = model.kind === 'bar100';
   const stacked = model.stacked || percent;
-  const bars = model.kind === 'bar' || percent, horizontal = model.horizontal;
+  const barCount = model.kind === 'combo' ? 1 : model.kind === 'bar' || percent ? series.length : 0;
+  const bars = barCount > 0, horizontal = model.horizontal;
   const data = barIntervals(series.map(s => s.values), stacked);
   const values = data.flatMap(group => group.flatMap(p => p ? [p.tip] : []));
   const showLabels = model.labels && !stacked;
@@ -131,7 +132,7 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
       : [{ index: i, x: left - 10, text: fitText(label, left - 12, size) }])
     : axisLabels(categories, bands.map(b => b.center), left - 8, width - 2, size);
 
-  const groups = stacked ? 1 : series.length;
+  const groups = stacked ? 1 : Math.max(1, barCount);
   const band = (horizontal ? bottom - top : right - left) / categories.length;
   const slot = Math.min(62, band * (1 - (model.formatting?.barCategoryGap ?? 35) / 100) / groups);
   const thickness = Math.max(0, slot - (groups > 1 ? Math.min(3, slot * 0.1) : 0));
@@ -143,7 +144,7 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
       ? { x: start, y: center - thickness / 2, width: length, height: thickness }
       : { x: center - thickness / 2, y: start, width: thickness, height: length };
   }
-  return { left, right, bottom, top, bands, ticks, labels, data, bar, at: scale.at, showLabels };
+  return { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at: scale.at, showLabels };
 }
 
 export function legendLayout(names: string[], width: number, size: number) {
