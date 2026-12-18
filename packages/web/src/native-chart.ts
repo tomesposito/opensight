@@ -1,4 +1,5 @@
 import type { CompiledVisual } from './compiler.js';
+import { FACETED_KINDS, facetLayout, groupRowsByFacet, type FacetLayout } from './facet-layout.js';
 import { countryNames } from './geo/world.js';
 import { LIGHT_THEME } from './themes.js';
 
@@ -31,8 +32,7 @@ function waterfallBars(option: CompiledVisual['option']) {
   });
 }
 
-function axisCategories(option: CompiledVisual['option'], count: number) {
-  const axis = option.xAxis;
+function axisCategories(axis: CompiledVisual['option']['xAxis'] | CompiledVisual['option']['yAxis'], count: number) {
   if (!axis || Array.isArray(axis) || axis.type !== 'category' || !Array.isArray(axis.data)
     || axis.data.length !== count || !axis.data.every(label => typeof label === 'string')) {
     throw new Error('Expected category labels for the compiled series');
@@ -111,17 +111,74 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
 /** The compiler already ordered, aggregated and validated the cells.
  * Read the resolved theme from the option, including embed and visual overrides.
  * No runtime compiler, chart library, or second query in the renderer. */
-export function nativeChart({ model, option, table, state }: CompiledVisual) {
+export function nativeChart(compiled: CompiledVisual): NativeChart {
+  const { model, option, table } = compiled;
   const { kind, formatting } = model;
   // A governed value axis has a compiler formatter that plain native ticks
   // cannot reproduce. The percent axis uses a literal format instead.
   const governed = [option.xAxis, option.yAxis].flat().some(axis =>
     axis?.type === 'value' && typeof axis.axisLabel?.formatter === 'function');
-  if (!supported(model) || governed || model.facet || model.multiplesOptions || model.forecast?.enabled
+  const unsupportedFacet = (model.facet || model.multiplesOptions) && !FACETED_KINDS.includes(kind);
+  if (!supported(model) || unsupportedFacet || governed || model.forecast?.enabled
     || model.referenceLines?.length || formatting?.rules?.length || model.tooltipDetail?.type === 'detailed') {
     throw new Error(`Native SVG does not support this ${kind} configuration`);
   }
 
+  const offset = model.dimensions.length + (model.breakdown ? 1 : 0);
+  const { facet, multiplesOptions, ...plain } = model;
+  if (!facet) return plotData(compiled, offset);
+
+  // The compiler has already sorted and limited the table. Keep typed facet
+  // keys (including null) separate even when their display strings coincide.
+  const groups = groupRowsByFacet(table.rows, facet, row => row[offset]!);
+  const { title, series } = option;
+  if (!Array.isArray(title) || !Array.isArray(series)) throw new Error('Expected compiled panels');
+  const count = model.measures.length;
+  // A retained literal Other and a synthetic Other share a table key. Limited
+  // rows arrive in panel order, so the first series gives the exact boundary.
+  if (model.facetLimit?.includeOther) {
+    const index = groups.findIndex(group => group.value === 'Other');
+    const first = index >= 0 && series[index * count];
+    if (first && 'data' in first && Array.isArray(first.data)) {
+      const rows = groups[index]!.rows.splice(first.data.length);
+      if (rows.length) groups.push({ value: 'Other', rows });
+    }
+  }
+  const { shown, ...grid } = facetLayout(groups, multiplesOptions, '', () => {});
+  if (title.length !== shown.length || series.length !== shown.length * count) throw new Error('Expected one series set per panel');
+  const root = plotData({ ...compiled, table: { columns: table.columns, rows: [] } }, offset + 1);
+  const colors = new Map<string, string>();
+  const panels = shown.map(({ rows }, i) => {
+    const name = title[i]?.text;
+    if (typeof name !== 'string') throw new Error('Expected a panel title');
+    const measures = series.slice(i * count, (i + 1) * count);
+    if (measures.some(s => !('data' in s) || !Array.isArray(s.data) || s.data.length !== rows.length)) {
+      throw new Error('Expected one datum per panel row');
+    }
+    const chart = plotData({
+      ...compiled, model: { ...plain, legend: false }, table: { columns: table.columns, rows },
+      option: { ...option, series: measures },
+    }, offset + 1);
+    if (kind === 'pie') {
+      for (const category of chart.categories) {
+        if (!colors.has(category)) colors.set(category, root.color(colors.size));
+      }
+      chart.color = index => colors.get(chart.categories[index]!)!;
+    } else {
+      // The two compiler paths format numeric categories differently. Read
+      // their exact display strings and verify every axis before rendering.
+      const axes = model.horizontal ? option.yAxis : option.xAxis;
+      if (!Array.isArray(axes)) throw new Error('Expected panel category axes');
+      chart.categories = axisCategories(axes[i], rows.length);
+    }
+    return { title: name, chart };
+  });
+  if (kind === 'pie' && model.legend) root.legend = Array.from(colors, ([name, color]) => ({ name, color }));
+  return { ...root, grid, panels };
+}
+
+function plotData({ model, option, table, state }: CompiledVisual, offset: number) {
+  const { kind, formatting } = model;
   const palette = Array.isArray(option.color) && option.color.length && option.color.every(c => typeof c === 'string')
     ? option.color : LIGHT_THEME.palette;
   const color = (index: number) => palette[index % palette.length]!;
@@ -132,7 +189,6 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     font: style?.fontFamily ?? LIGHT_THEME.fontFamily,
     size: formatting?.fontSize ?? 12,
   };
-  const offset = model.dimensions.length + (model.breakdown ? 1 : 0);
   let categories = table.rows.map(([value]) => !offset ? '' : typeof value === 'number' ? number.format(value) : String(value ?? '(null)'));
   let series: NativeSeries[] = model.measures.map((field, index) => {
     const metric = formatting?.metricFormats?.[field.column];
@@ -152,7 +208,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   });
   if (kind === 'histogram') {
     const counts = seriesData(option, 'bar').map(finite);
-    categories = axisCategories(option, counts.length);
+    categories = axisCategories(option.xAxis, counts.length);
     series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
   }
   const coordinates = kind === 'pointMap' ? table.rows.map(([lat, lon]) => ({
@@ -191,7 +247,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
       if (!Array.isArray(datum) || datum.length !== 5) throw new Error('Expected five-number summary');
       return datum.every(n => n === '-') ? null : datum.map(finite);
     });
-    categories = axisCategories(option, summaries.length);
+    categories = axisCategories(option.xAxis, summaries.length);
     const measure = series[0]!;
     series = ['Min', 'Q1', 'Median', 'Q3', 'Max'].map((name, i) => ({
       ...measure, name, values: summaries.map(summary => summary?.[i] ?? null),
@@ -216,7 +272,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     categories = waterfall.map(bar => bar.name);
     series[0]!.values = waterfall.map(bar => bar.delta);
   }
-  if (kind === 'bar100') {
+  if (kind === 'bar100' && !model.facet) {
     // The accessible table holds source amounts. The compiler's series
     // already normalize within a category, including its zero-total rule.
     const stacks = option.series;
@@ -237,4 +293,8 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
 }
 
-export type NativeChart = ReturnType<typeof nativeChart>;
+type PlotData = ReturnType<typeof plotData>;
+export type NativeChart = PlotData & {
+  grid?: Omit<FacetLayout, 'shown'>;
+  panels?: { title: string; chart: PlotData }[];
+};

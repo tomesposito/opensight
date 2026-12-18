@@ -1,4 +1,5 @@
 import { world } from './geo/world.js';
+import { facetPanelStyle, facetTitleStyle, type FacetLayout } from './facet-layout.js';
 import type { NativeChart, TreeNode } from './native-chart.js';
 
 /** SVG geometry in CSS pixels. No DOM measurements or renderer state here. */
@@ -73,6 +74,54 @@ export function fitText(text: string, width: number, size: number) {
   return width < size ? '' : chars.slice(0, length).join('') + '…';
 }
 
+/** facetLayout owns the grid, including any pinned empty rows or columns. */
+export function facetCell(grid: Pick<FacetLayout, 'cols' | 'gridRows' | 'topPad' | 'bottomPad'>,
+  index: number, width: number, height: number) {
+  const w = width / grid.cols;
+  const h = height * (100 - grid.topPad - grid.bottomPad) / 100 / grid.gridRows;
+  return { x: (index % grid.cols) * w, y: height * grid.topPad / 100 + Math.floor(index / grid.cols) * h,
+    width: w, height: h };
+}
+
+/** Cells use visual coordinates. Everything inside a cell uses its local origin. */
+export function facetPanels(chart: NativeChart, width: number, height: number) {
+  const { grid, panels, model } = chart;
+  if (!grid || !panels) return [];
+  const opts = model.multiplesOptions;
+  const { chrome, inset } = facetPanelStyle(opts);
+  const style = facetTitleStyle(opts);
+  const align = opts?.title.align ?? 'center';
+  return panels.map((panel, i) => {
+    const cell = facetCell(grid, i, width, height);
+    // Cartesian gutters are percentages of the visual, not of each cell.
+    const dx = Math.min(width * inset / 100, cell.width / 2);
+    const dy = Math.min(height * inset / 100, cell.height / 2);
+    const w = cell.width - 2 * dx, h = cell.height - 2 * dy;
+    const stroke = Math.min(chrome?.borderWidth ?? 0, w, h);
+    const frame = chrome && {
+      x: dx + stroke / 2, y: dy + stroke / 2, width: w - stroke, height: h - stroke,
+      fill: chrome.backgroundColor, stroke: chrome.borderColor, strokeWidth: stroke,
+    };
+    const pad = stroke + 4;
+    const top = height * 0.015 + pad;
+    const text = fitText(panel.title, w - 2 * pad, style.fontSize);
+    const title = text && top + style.fontSize * 2 < cell.height - dy ? {
+      ...style, children: text, y: top + style.fontSize / 2,
+      x: align === 'left' ? dx + pad : align === 'right' ? cell.width - dx - pad : cell.width / 2,
+      textAnchor: ({ left: 'start', right: 'end', center: 'middle' } as const)[align],
+    } : undefined;
+    const header = title ? top + style.fontSize + 2 : 0;
+    const pie = model.kind === 'pie';
+    const shrink = pie && opts?.gutter ? 0.92 : 1;
+    const plotWidth = (pie ? cell.width : w) * shrink;
+    const plotHeight = (pie ? cell.height - header : cell.height - dy - Math.max(dy, header)) * shrink;
+    const plot = { x: (cell.width - plotWidth) / 2,
+      y: pie ? header + (cell.height - header - plotHeight) / 2 : Math.max(dy, header),
+      width: plotWidth, height: plotHeight };
+    return { cell, frame, title, plot };
+  });
+}
+
 /** Clamp centered labels to the viewport and suppress collisions. */
 export function axisLabels(labels: string[], centers: number[], left: number, right: number, size: number) {
   let edge = left;
@@ -117,22 +166,36 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const bars = model.kind === 'box' || barCount > 0, horizontal = model.horizontal;
   const data = chart.waterfall ? [chart.waterfall] : barIntervals(series.map(s => s.values), stacked);
   const values = data.flatMap(group => group.flatMap(p => p ? [p.base, p.tip] : []));
-  const showLabels = model.labels && !stacked && model.kind !== 'box';
-  const top = (legend.length ? size + 20 : 0) + (showLabels ? size + 10 : size);
-  const bottom = height - size - 14;
-  const leftMargin = horizontal ? Math.min(width * 0.33, categories.reduce((w, c) => Math.max(w, textWidth(c, size)), 0) + 14) : 0;
-  const right = width - (horizontal ? (showLabels ? 48 : 24) : bars ? 6 : 22);
+  // Small cells can be shorter than the normal axis margins. Give the marks
+  // the available space instead of reversing an axis or losing the hit bands.
+  const header = legend.length ? size + 20 : 0;
+  const compact = width < size * 8 || height - header < size * 3 + 24;
+  const pad = Math.min(5, width / 8, height / 8);
+  const showLabels = !compact && model.labels && !stacked && model.kind !== 'box';
+  const top = compact ? pad : header + (showLabels ? size + 10 : size);
+  const bottom = compact ? height - pad : height - size - 14;
+  const leftMargin = compact ? pad : horizontal ? Math.min(width * 0.33, categories.reduce((w, c) => Math.max(w, textWidth(c, size)), 0) + 14) : 0;
+  const right = width - (compact ? pad : horizontal ? (showLabels ? Math.min(48, width / 3) : 24) : bars ? 6 : 22);
   const span = horizontal ? right - leftMargin : bottom - top;
   const scale = valueScale(percent ? [100] : values, horizontal ? leftMargin : bottom, horizontal ? right : top,
     percent ? (span < 180 ? 2 : 4) : Math.max(2, Math.floor(span / (horizontal ? 70 : 34))));
   const formatTick = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 }).format;
   const ticks = scale.ticks.filter(n => !histogram || Number.isInteger(n)).map(value => ({ text: formatTick(value) + (percent ? '%' : ''), pos: scale.at(value), value }));
-  const left = horizontal ? leftMargin : Math.max(...ticks.map(t => textWidth(t.text, size))) + 14;
+  const tickWidth = Math.max(...ticks.map(t => textWidth(t.text, size)));
+  const hideTicks = compact || (!horizontal && tickWidth + 14 > width / 2);
+  const left = horizontal ? leftMargin : hideTicks ? pad : tickWidth + 14;
+  let edge = 0;
+  for (const tick of ticks) {
+    const half = horizontal ? textWidth(tick.text, size) / 2 : size / 2;
+    const center = horizontal ? tick.pos : height - tick.pos;
+    if (hideTicks || center - half < edge || center + half > (horizontal ? width : height)) tick.text = '';
+    else edge = center + half + 4;
+  }
   const bands = categoryScale(categories.length, horizontal ? top : left, horizontal ? bottom : right, bars);
-  const labels = horizontal
+  const labels = compact ? [] : horizontal
     ? categories.flatMap((label, i) => i % Math.max(1, Math.ceil((size + 5) * categories.length / (bottom - top))) ? []
       : [{ index: i, x: left - 10, text: fitText(label, left - 12, size) }])
-    : axisLabels(categories, bands.map(b => b.center), left - 8, width - 2, size);
+    : axisLabels(categories, bands.map(b => b.center), Math.max(2, left - 8), width - 2, size);
 
   const groups = stacked ? 1 : Math.max(1, barCount);
   const band = (horizontal ? bottom - top : right - left) / Math.max(1, categories.length);
@@ -163,10 +226,11 @@ export function legendLayout(names: string[], width: number, size: number) {
 /** Place the keyed labels beside a wide pie, beneath a narrow one. */
 export function pieLayout(chart: NativeChart, width: number, height: number) {
   const { model, legend, categories, theme: { size } } = chart;
-  const rows = legend.length || model.labels ? categories.length : 0;
   const side = width >= 420;
-  const lineHeight = Math.min(38, (height - (side ? 24 : 124)) / Math.max(1, rows));
   const listWidth = side ? Math.min(275, width * 0.51) : width;
+  const labelWidth = listWidth - (model.labels ? 6 * size + 20 : 20);
+  const lineHeight = Math.max(0, Math.min(38, (height - (side ? 24 : 124)) / Math.max(1, categories.length)));
+  const rows = (legend.length || model.labels) && labelWidth >= size && lineHeight >= size + 4 ? categories.length : 0;
   const plotWidth = side && rows ? width - listWidth - 20 : width;
   const plotHeight = side ? height : height - rows * lineHeight;
   const radius = Math.min(plotWidth, plotHeight) * 0.43;
@@ -175,7 +239,7 @@ export function pieLayout(chart: NativeChart, width: number, height: number) {
   const top = side ? (height - rows * lineHeight) / 2 : plotHeight;
   const labels = categories.slice(0, rows).map((name, i) => ({
     x: width - listWidth, y: top + (i + 0.5) * lineHeight,
-    text: fitText(name, listWidth - (model.labels ? 6 * size + 20 : 20), size),
+    text: fitText(name, labelWidth, size),
   }));
   return { x, y, radius, labels, lineHeight };
 }

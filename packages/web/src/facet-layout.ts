@@ -6,7 +6,7 @@ import { compareCells } from './cell-sort.js';
 /** Visual kinds that render a Small multiples facet as a grid of per-facet panels. */
 export const FACETED_KINDS: readonly VisualKind[] = ['bar', 'bar100', 'line', 'area', 'combo', 'pie'] as const;
 
-export interface FacetGroup { value: Cell; rows: Row[] }
+export interface FacetGroup<T = Row> { value: Cell; rows: T[] }
 
 /** Limit ordered groups before layout caps. The compiler supplies the
  * row merge so field bindings and category totals are shared by every renderer,
@@ -23,8 +23,8 @@ export function applyFacetLimit(
 }
 
 /** Group rows by the facet cell, preserving first appearance unless sorted. */
-export function groupRowsByFacet(rows: Row[], facet: Field, cell: (row: Row, field: Field) => Cell, sort?: VisualModel['facetSort']): FacetGroup[] {
-  const groups: FacetGroup[] = [];
+export function groupRowsByFacet<T>(rows: T[], facet: Field, cell: (row: T, field: Field) => Cell, sort?: VisualModel['facetSort']): FacetGroup<T>[] {
+  const groups: FacetGroup<T>[] = [];
   const seen = new Map<string, number>();
   for (const row of rows) {
     const value = cell(row, facet);
@@ -36,8 +36,8 @@ export function groupRowsByFacet(rows: Row[], facet: Field, cell: (row: Row, fie
   return sort ? groups.sort((a, b) => compareCells(a.value, b.value, sort.direction)) : groups;
 }
 
-export interface FacetLayout {
-  shown: FacetGroup[];
+export interface FacetLayout<T = Row> {
+  shown: FacetGroup<T>[];
   cols: number;
   gridRows: number;
   topPad: number;
@@ -52,12 +52,12 @@ export interface FacetLayout {
  * rows/columns pin the grid, otherwise an auto heuristic picks the column
  * count. Oversized facet counts warn and truncate — never silently dropped.
  */
-export function facetLayout(
-  groups: FacetGroup[],
+export function facetLayout<T>(
+  groups: FacetGroup<T>[],
   opts: MultiplesOptions | undefined,
   path: string,
   warn: (message: string) => void,
-): FacetLayout {
+): FacetLayout<T> {
   const MAX_FACETS = 20;
   // The panel's Number of panels caps the grid; the 20-panel renderer limit always applies.
   const panelCap = Math.min(opts?.panelCount ?? MAX_FACETS, MAX_FACETS);
@@ -82,6 +82,14 @@ export function facetLayout(
   return { shown, cols, gridRows, topPad, bottomPad, cellW, cellH };
 }
 
+export function facetTitleStyle(opts: MultiplesOptions | undefined) {
+  return {
+    fontSize: opts ? { small: 11, medium: 13, large: 15 }[opts.title.size] : 12,
+    fontWeight: opts ? (opts.title.bold ? 700 : 400) : 600,
+    ...(opts?.title.italic ? { fontStyle: 'italic' as const } : {}),
+  };
+}
+
 /**
  * One ECharts title per panel. Absent options keep the classic rendering
  * (12px semibold, centered); explicit options apply the editor typography
@@ -97,8 +105,7 @@ export function facetTitles(
   theme: AnalysisTheme,
   display: (value: Cell) => string,
 ): { text: string; left: string; top: string; textAlign: 'left' | 'center' | 'right'; textStyle: Record<string, unknown> }[] {
-  const titleSize = opts ? { small: 11, medium: 13, large: 15 }[opts.title.size] : 12;
-  const titleWeight = opts ? (opts.title.bold ? 700 : 400) : 600;
+  const style = facetTitleStyle(opts);
   const titleAlign = opts?.title.align ?? 'center';
   return shown.map((group, i) => {
     const c = i % cols, r = Math.floor(i / cols);
@@ -106,9 +113,19 @@ export function facetTitles(
     const left = titleAlign === 'left' ? (c / cols) * 100 : titleAlign === 'right' ? ((c + 1) / cols) * 100 : ((c + 0.5) / cols) * 100;
     return {
       text: display(group.value), left: `${left.toFixed(2)}%`, top: `${(topPad + r * cellH + 1.5).toFixed(2)}%`,
-      textAlign: titleAlign, textStyle: { fontSize: titleSize, fontWeight: titleWeight, ...(opts?.title.italic ? { fontStyle: 'italic' as const } : {}), color: theme.textColor, fontFamily: theme.fontFamily },
+      textAlign: titleAlign, textStyle: { ...style, color: theme.textColor, fontFamily: theme.fontFamily },
     };
   });
+}
+
+export function facetPanelStyle(opts: MultiplesOptions | undefined) {
+  const inset = opts?.gutter ? 1.5 : 0;
+  const chrome = opts && (opts.border.enabled || opts.background) ? {
+    backgroundColor: opts.background ? '#f4f6f8' : 'transparent',
+    borderWidth: opts.border.enabled ? opts.border.widthPx : 0,
+    borderColor: opts.border.color,
+  } : undefined;
+  return { inset, chrome };
 }
 
 /**
@@ -127,17 +144,15 @@ export function facetPanelGrids(
   cellH: number,
   topPad: number,
 ): { show: boolean; left: string; top: string; width: string; height: string; backgroundColor: string; borderWidth: number; borderColor: string }[] | undefined {
-  if (!opts || (!opts.border.enabled && !opts.background)) return undefined;
-  const inset = opts.gutter ? 1.5 : 0;
+  const { inset, chrome } = facetPanelStyle(opts);
+  if (!chrome) return undefined;
   return shown.map((_, i) => {
     const c = i % cols, r = Math.floor(i / cols);
     return {
       show: true,
       left: `${(c * cellW + inset).toFixed(2)}%`, top: `${(topPad + r * cellH + inset).toFixed(2)}%`,
       width: `${(cellW - inset * 2).toFixed(2)}%`, height: `${(cellH - inset * 2).toFixed(2)}%`,
-      backgroundColor: opts.background ? '#f4f6f8' : 'transparent',
-      borderWidth: opts.border.enabled ? opts.border.widthPx : 0,
-      borderColor: opts.border.color,
+      ...chrome,
     };
   });
 }

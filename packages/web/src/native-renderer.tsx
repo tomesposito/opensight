@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
 import { nativeChart, percent, type NativeChart } from './native-chart.js';
-import { boxLayout, cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
+import { boxLayout, cartesianLayout, colorScale, facetPanels, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -31,8 +31,8 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
     {ticks.map(({ value, text: label, pos }) => <g key={value}>
       <line {...(horizontal ? { x1: pos, x2: pos, y1: top, y2: bottom } : { x1: left, x2: right, y1: pos, y2: pos })}
         stroke={text} strokeOpacity={value === 0 ? 0.28 : 0.1} shapeRendering="crispEdges" />
-      <text x={horizontal ? pos : left - 10} y={horizontal ? bottom + size + 5 : pos}
-        textAnchor={horizontal ? 'middle' : 'end'} opacity="0.72">{label}</text>
+      {label && <text x={horizontal ? pos : left - 10} y={horizontal ? bottom + size + 5 : pos}
+        textAnchor={horizontal ? 'middle' : 'end'} opacity="0.72">{label}</text>}
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
@@ -49,7 +49,9 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
           if (!p) return null;
           const box = bar(i, j, p.base, p.tip);
           const label = s.format(s.values[i]!);
-          const fits = horizontal || textWidth(label, size) <= box.width;
+          const fits = horizontal
+            ? box.height >= size && box.x + box.width + 6 + textWidth(label, size) <= width
+            : textWidth(label, size) <= box.width;
           return <g key={i}>
             <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
             {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
@@ -62,7 +64,13 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
         })}
       </g>;
 
-      const points = s.values.map((value, i) => value === null ? null : { x: bands[i]!.center, y: at(value), i, value });
+      const points = s.values.map((value, i) => {
+        if (value === null) return null;
+        const { center: x, from, to } = bands[i]!;
+        const label = showLabels ? s.format(value) : '';
+        const space = 2 * Math.min(x, width - x, (to - from) / 2);
+        return { x, y: at(value), i, label: textWidth(label, size) + 2 <= space ? label : '' };
+      });
       return <g key={j}>
         {runs(points).map(segment => {
           const first = segment[0]!, last = segment.at(-1)!;
@@ -73,7 +81,7 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
             {segment.map(p => <g key={p.i}>
               {(segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
                 fill={s.color} stroke={surface} strokeWidth="1.5" />}
-              {showLabels && <text x={p.x} y={p.y - size - 2} textAnchor="middle">{s.format(p.value)}</text>}
+              {p.label && <text x={p.x} y={p.y - size - 2} textAnchor="middle">{p.label}</text>}
             </g>)}
           </g>;
         })}
@@ -283,12 +291,13 @@ function Pie(props: PlotProps) {
   const measure = series[0]!;
   const { x, y, radius, labels, lineHeight } = pieLayout(chart, width, height);
   const { total, slices } = pieSlices(measure.values.map(v => v ?? 0), radius, hole);
-  if (!total) return <text x={width / 2} y={height / 2} textAnchor="middle">No positive values</text>;
+  if (!total) return height >= size && width >= size
+    ? <text x={width / 2} y={height / 2} textAnchor="middle">{fitText('No positive values', width, size)}</text> : null;
   return <>
     <g transform={`translate(${x} ${y})`}>
       {slices.map(({ path, index }) => <path key={index} d={path} fill={color(index)}
         stroke={surface} strokeWidth="2" opacity={active === null || active === index ? 1 : 0.5} {...hit(props, index)} />)}
-      {hole * radius > 32 && <g textAnchor="middle">
+      {hole * radius > Math.max(32, size * 2) && <g textAnchor="middle">
         <text y={-size} opacity="0.72">Total</text>
         <text y={size * 0.95} fontSize={size * 1.8} fontWeight="600">{fitText(measure.format(total), 1.85 * hole * radius, size * 1.8)}</text>
       </g>}
@@ -304,7 +313,7 @@ function Pie(props: PlotProps) {
   </>;
 }
 
-function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; width: number }) {
+function Tooltip({ chart, index, width, panel }: { chart: NativeChart; index: number; width: number; panel?: string }) {
   const { categories, theme, series, model, color } = chart;
   const right = model.kind === 'pie' || index < categories.length / 2;
   return <div role="tooltip" style={{
@@ -312,7 +321,7 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
     color: theme.text, background: theme.surface, border: `1px solid ${theme.text}33`,
     borderRadius: 5, padding: '9px 12px', boxShadow: '0 3px 10px #0002', lineHeight: 1.65, overflowWrap: 'anywhere',
   }}>
-    <strong>{categories[index]}</strong>
+    <strong>{panel && `${panel} · `}{categories[index]}</strong>
     {series.map((s, i) => {
       const value = s.values[index];
       return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -336,9 +345,24 @@ interface NativeVisualProps {
 /** Fixed-size surface, also usable in an SVG smoke test without a browser. */
 export function NativePlot({ compiled, chart: prepared, width, height }: NativeVisualProps & { width: number; height: number }) {
   const chart = useMemo(() => prepared ?? nativeChart(compiled), [compiled, prepared]);
-  const { theme, model, categories, state } = chart;
-  const [index, highlight] = useState<number | null>(null);
-  const active = model.tooltip && index !== null && index < categories.length ? index : null;
+  const { theme, model, categories, state, panels } = chart;
+  const cells = useMemo(() => facetPanels(chart, width, height), [chart, width, height]);
+  const [selection, select] = useState<{ panel: number; index: number } | null>(null);
+  const panel = panels ? selection?.panel ?? 0 : 0;
+  const current = panels?.[panel]?.chart ?? chart;
+  const active = model.tooltip && selection && selection.index < current.categories.length ? selection.index : null;
+  const highlight = (index: number | null, panel = 0) => select(index === null ? null : { panel, index });
+  function move(step: 1 | -1) {
+    const last = (panels?.length ?? 1) - 1;
+    if (active === null) {
+      if (step === 1) highlight(0);
+      else highlight((panels?.[last]?.chart ?? chart).categories.length - 1, last);
+    } else if (active + step < 0) {
+      if (panels && panel > 0) highlight(panels[panel - 1]!.chart.categories.length - 1, panel - 1);
+    } else if (active + step >= current.categories.length) {
+      if (panel < last) highlight(0, panel + 1);
+    } else highlight(active + step, panel);
+  }
   const Plot = plots[model.kind] ?? Cartesian;
   const message = state === 'unavailable' ? 'Needs data' : state === 'empty' ? 'No results'
     : model.kind === 'histogram' && !categories.length ? 'No samples'
@@ -348,14 +372,31 @@ export function NativePlot({ compiled, chart: prepared, width, height }: NativeV
     <svg width={width} height={height} fill={theme.text} dominantBaseline="central" role="img"
       aria-label={model.formatting?.altText ?? model.title} tabIndex={model.tooltip && !message ? 0 : undefined}
       onBlur={() => highlight(null)} onKeyDown={event => {
+        if (message || !model.tooltip) return;
         if (event.key === 'Escape') highlight(null);
-        if (event.key === 'ArrowRight') highlight(Math.min(categories.length - 1, (active ?? -1) + 1));
-        if (event.key === 'ArrowLeft') highlight(Math.max(0, (active ?? categories.length) - 1));
+        if (event.key === 'ArrowRight') move(1);
+        if (event.key === 'ArrowLeft') move(-1);
       }}>
       {message ? <text x={width / 2} y={height / 2} textAnchor="middle">{message}</text>
+        : panels ? <>
+          {cells.map(({ cell, frame, title, plot }, i) => {
+            const item = panels[i]!;
+            return <svg key={i} {...cell} overflow="hidden" data-panel={i} aria-label={item.title}>
+              {frame && <rect {...frame} />}
+              {title && <text {...title} />}
+              <svg {...plot} overflow="hidden">
+                <Plot chart={item.chart} width={plot.width} height={plot.height}
+                  active={panel === i ? active : null} highlight={index => highlight(index, i)} />
+              </svg>
+            </svg>;
+          })}
+          <g transform={`translate(0 ${height * (1 - chart.grid!.bottomPad / 100)})`}>
+            <Legend chart={chart} width={width} />
+          </g>
+        </>
         : <Plot {...{ chart, width, height, active, highlight }} />}
     </svg>
-    {!message && active !== null && <Tooltip chart={chart} index={active} width={width} />}
+    {!message && active !== null && <Tooltip chart={current} panel={panels?.[panel]?.title} index={active} width={width} />}
   </div>;
 }
 
