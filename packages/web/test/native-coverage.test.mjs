@@ -227,6 +227,8 @@ test('sankey sums pairs, takes longest depth and stacks ribbons at a common flow
   const { nodes, links } = sankeyLayout(chart.sankey, 480, 240);
   const [b, c, a, d] = nodes;
   assert.deepEqual([a.depth, b.depth, c.depth, d.depth], [0, 1, 2, 0]);
+  assert.deepEqual(render(source).match(/<title>.*?<\/title>/g),
+    ['<title>B · 6</title>', '<title>C · 9</title>', '<title>A · 8</title>', '<title>D · 1</title>']);
   assert.ok(a.y + a.height < d.y);
   assert.equal(links[0].height, b.height);
   assert.equal(links[2].height, 3 * links[1].height);

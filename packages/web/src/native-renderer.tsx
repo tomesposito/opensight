@@ -139,7 +139,7 @@ function Sankey(props: PlotProps) {
       const end = node.x + bar + step > width + 0.1;
       return <g key={node.i}>
         <rect x={node.x} y={node.y} width={bar} height={node.height} fill={color(node.i)}>
-          {model.tooltip && <title>{node.name} · {chart.series[0]!.format(Math.max(node.input, node.output))}</title>}
+          {model.tooltip && <title>{`${node.name} · ${chart.series[0]!.format(Math.max(node.input, node.output))}`}</title>}
         </rect>
         {node.height >= size && <text x={node.x + (end ? -5 : bar + 5)} y={node.y + node.height / 2}
           stroke={surface} strokeWidth="3" paintOrder="stroke" textAnchor={end ? 'end' : 'start'} pointerEvents="none">
