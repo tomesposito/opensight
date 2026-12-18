@@ -41,7 +41,7 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
           const label = s.format(s.values[i]!);
           const fits = horizontal || textWidth(label, size) <= box.width;
           return <g key={i}>
-            <rect {...box} rx={model.stacked || kind === 'bar100' ? 0 : 2} fill={s.color} opacity={active === null || active === i ? 1 : 0.55} />
+            <rect {...box} rx={model.stacked || kind === 'bar100' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
             {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
               <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
                 stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
@@ -159,7 +159,7 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
     {series.map((s, i) => {
       const value = s.values[index];
       return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : s.color }} />
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.waterfall?.[index]?.color ?? s.color }} />
         {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>{value == null ? 'No value' : s.format(value)}</b>
       </div>;
     })}

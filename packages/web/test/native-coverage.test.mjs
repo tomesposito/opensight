@@ -7,7 +7,7 @@ import { resolveRenderer } from '../build/test/renderer.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { NativePlot } from '../build/test/native-renderer.js';
 import { cartesianLayout, funnelLayout, gaugeLayout } from '../build/test/native-layout.js';
-import { input, measure } from './extra-input.mjs';
+import { dim, input, measure } from './extra-input.mjs';
 
 const config = source => Object.values(source.definition)[0].chartConfiguration;
 const prepare = source => nativeChart(compileVisual(source));
@@ -85,4 +85,22 @@ test('combo centers the only bar under both lines on one signed scale with gaps'
   assert.ok(layout.at(-10) <= layout.bottom && layout.at(100) >= layout.top);
   assert.equal(layout.data[1][1], null);
   assert.equal(render(source).match(/<path/g).length, 2);
+});
+
+coverage('waterfall', />Total<.*<rect[^>]+fill="#2e8b57".*<rect[^>]+fill="#2673c9"/);
+test('waterfall floats signed deltas across zero and anchors the final total at zero', () => {
+  const source = input('waterfall', [4, -10, 1].map((a, i) => ({ group: String(i), a })));
+  const chart = prepare(source);
+  const layout = cartesianLayout(chart, 500, 300);
+  assert.deepEqual(layout.data[0].map(p => [p.base, p.tip]), [[0, 4], [-6, 4], [-6, -5], [-5, 0]]);
+  assert.ok(layout.at(-6) <= layout.bottom);
+  assert.deepEqual(chart.series[0].values, [4, -10, 1, -5]);
+  assert.match(render(source), /fill="#d64545"/);
+});
+test('waterfall breakdowns take their synthetic subtotal bands from the compiled series', () => {
+  const source = input('waterfall');
+  config(source).fieldWells.waterfallChartAggregatedFieldWells.breakdowns = [dim('column')];
+  const chart = prepare(source);
+  assert.deepEqual(chart.categories, ['A', 'Y', 'B']);
+  assert.deepEqual(chart.waterfall.map(p => [p.base, p.tip]), [[0, 10], [10, 30], [0, 30]]);
 });

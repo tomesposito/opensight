@@ -6,11 +6,35 @@ const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 });
 
 export const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 }).format;
 
+function seriesData(option: CompiledVisual['option'], type: string, index = 0): unknown[] {
+  const s = Array.isArray(option.series) ? option.series[index] : undefined;
+  if (s?.type !== type || !s || !('data' in s) || !Array.isArray(s.data)) throw new Error(`Expected compiled ${type} data`);
+  return s.data;
+}
+
+function finite(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('Expected a finite number');
+  return value;
+}
+
+// Use the compiler's invisible bases and visible magnitudes together. This
+// preserves crossings of zero, breakdown limits, Other, and subtotal colors.
+function waterfallBars(option: CompiledVisual['option']) {
+  const bases = seriesData(option, 'bar');
+  return seriesData(option, 'bar', 1).map((item, i) => {
+    const { name, delta, itemStyle, value } = item as Record<string, unknown>;
+    const color = (itemStyle as { color?: unknown })?.color;
+    if (typeof name !== 'string' || typeof color !== 'string') throw new Error('Expected a waterfall bar');
+    const base = finite(bases[i]);
+    return { name, delta: finite(delta), base, tip: base + finite(value), color };
+  });
+}
+
 function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   const d = dimensions.length, m = measures.length;
   switch (kind) {
     case 'bar': case 'line': case 'area': case 'bar100': return d === 1 && m >= 1;
-    case 'pie': case 'funnel': return d === 1 && m === 1;
+    case 'waterfall': case 'pie': case 'funnel': return d === 1 && m === 1;
     case 'combo': return d === 1 && m >= 2;
     case 'gauge': return d === 0 && m === 1;
     default: return false;
@@ -41,8 +65,8 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
     font: style?.fontFamily ?? LIGHT_THEME.fontFamily,
     size: formatting?.fontSize ?? 12,
   };
-  const offset = model.dimensions.length;
-  const categories = table.rows.map(([value]) => !offset ? '' : typeof value === 'number' ? number.format(value) : String(value ?? '(null)'));
+  const offset = model.dimensions.length + (model.breakdown ? 1 : 0);
+  let categories = table.rows.map(([value]) => !offset ? '' : typeof value === 'number' ? number.format(value) : String(value ?? '(null)'));
   const series = model.measures.map((field, index) => {
     const metric = formatting?.metricFormats?.[field.column];
     const decimals = metric?.decimalPlaces ?? formatting?.decimalPlaces;
@@ -59,6 +83,11 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
       }),
     };
   });
+  const waterfall = kind === 'waterfall' ? waterfallBars(option) : undefined;
+  if (waterfall) {
+    categories = waterfall.map(bar => bar.name);
+    series[0]!.values = waterfall.map(bar => bar.delta);
+  }
   if (kind === 'bar100') {
     // The accessible table holds source amounts. The compiler's series
     // already normalize within a category, including its zero-total rule.
@@ -77,7 +106,7 @@ export function nativeChart({ model, option, table, state }: CompiledVisual) {
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
-  return { model, state, theme, categories, series, hole, legend: model.legend ? legend : [], color };
+  return { model, state, theme, categories, series, hole, waterfall, legend: model.legend && !waterfall ? legend : [], color };
 }
 
 export type NativeChart = ReturnType<typeof nativeChart>;

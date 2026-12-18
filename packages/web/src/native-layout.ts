@@ -111,10 +111,10 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const { theme: { size }, categories, series, model, legend } = chart;
   const percent = model.kind === 'bar100';
   const stacked = model.stacked || percent;
-  const barCount = model.kind === 'combo' ? 1 : model.kind === 'bar' || percent ? series.length : 0;
+  const barCount = model.kind === 'combo' || chart.waterfall ? 1 : model.kind === 'bar' || percent ? series.length : 0;
   const bars = barCount > 0, horizontal = model.horizontal;
-  const data = barIntervals(series.map(s => s.values), stacked);
-  const values = data.flatMap(group => group.flatMap(p => p ? [p.tip] : []));
+  const data = chart.waterfall ? [chart.waterfall] : barIntervals(series.map(s => s.values), stacked);
+  const values = data.flatMap(group => group.flatMap(p => p ? [p.base, p.tip] : []));
   const showLabels = model.labels && !stacked;
   const top = (legend.length ? size + 20 : 0) + (showLabels ? size + 10 : size);
   const bottom = height - size - 14;
