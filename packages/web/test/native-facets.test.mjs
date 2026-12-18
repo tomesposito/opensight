@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { NativePlot } from '../build/test/native-renderer.js';
 import { compileVisual } from '../build/test/compiler.js';
 import { nativeChart } from '../build/test/native-chart.js';
+import { resolveRenderer } from '../build/test/renderer.js';
 import { cartesianLayout, facetCell, facetPanels, pieLayout } from '../build/test/native-layout.js';
 import { facetLayout } from '../build/test/facet-layout.js';
 import { dim, measure, input } from './extra-input.mjs';
@@ -158,4 +159,34 @@ test('tiny cells keep the marks and suppress overflowing text and pie label list
       assert.equal(pieLayout(panel, 300, 240).labels.length, 2);
     }
   }
+});
+
+test('native rejects a whole facet grid for an excluded feature, including a governed second axis', () => {
+  for (const customize of [
+    body => { body.chartConfiguration.forecastConfigurations = [{ periodsForward: 2, seasonality: 'NONE' }]; },
+    body => { body.opensightReferenceLines = [{ value: 10, label: 'Goal', color: '#123456' }]; },
+    body => { body.opensightFormatting = { rules: [{ fieldId: 'a', operator: 'gte', threshold: 100, color: '#123456', background: '#eeeeff' }] }; },
+    body => { body.chartConfiguration.tooltip = { selectedTooltipType: 'DETAILED' }; },
+    body => { body.opensightFormatting = { metricFormats: { a: { style: 'currency', currency: 'USD', decimalPlaces: 2 } } }; },
+  ]) {
+    const source = faceted('line', data, { gutter: true });
+    customize(source.definition.lineChartVisual);
+    const compiled = compileVisual(source);
+    assert.throws(() => nativeChart(compiled), /does not support/);
+    assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
+  }
+  const horizontal = faceted('bar');
+  config(horizontal).orientation = 'HORIZONTAL';
+  const compiled = compileVisual(horizontal);
+  compiled.option.xAxis[1].axisLabel = { formatter: value => '$' + value };
+  assert.throws(() => nativeChart(compiled), /does not support/);
+});
+
+test('unsupported kinds and incomplete panel data cannot render a partial native grid', () => {
+  const unsupported = compileVisual(input('waterfall'));
+  unsupported.model.facet = { id: 'region', column: 'region', dataSet: 'data' };
+  assert.throws(() => nativeChart(unsupported), /does not support/);
+  const compiled = compileVisual(faceted('combo'));
+  compiled.option.series.at(-1).data.pop();
+  assert.throws(() => nativeChart(compiled), /datum per panel row/);
 });

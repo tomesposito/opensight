@@ -32,8 +32,7 @@ function waterfallBars(option: CompiledVisual['option']) {
   });
 }
 
-function axisCategories(option: CompiledVisual['option'], count: number) {
-  const axis = option.xAxis;
+function axisCategories(axis: CompiledVisual['option']['xAxis'] | CompiledVisual['option']['yAxis'], count: number) {
   if (!axis || Array.isArray(axis) || axis.type !== 'category' || !Array.isArray(axis.data)
     || axis.data.length !== count || !axis.data.every(label => typeof label === 'string')) {
     throw new Error('Expected category labels for the compiled series');
@@ -119,7 +118,8 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   // cannot reproduce. The percent axis uses a literal format instead.
   const governed = [option.xAxis, option.yAxis].flat().some(axis =>
     axis?.type === 'value' && typeof axis.axisLabel?.formatter === 'function');
-  if (!supported(model) || governed || ((model.facet || model.multiplesOptions) && !FACETED_KINDS.includes(kind)) || model.forecast?.enabled
+  const unsupportedFacet = (model.facet || model.multiplesOptions) && !FACETED_KINDS.includes(kind);
+  if (!supported(model) || unsupportedFacet || governed || model.forecast?.enabled
     || model.referenceLines?.length || formatting?.rules?.length || model.tooltipDetail?.type === 'detailed') {
     throw new Error(`Native SVG does not support this ${kind} configuration`);
   }
@@ -138,7 +138,7 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   // rows arrive in panel order, so the first series gives the exact boundary.
   if (model.facetLimit?.includeOther) {
     const index = groups.findIndex(group => group.value === 'Other');
-    const first = series[index * count];
+    const first = index >= 0 && series[index * count];
     if (first && 'data' in first && Array.isArray(first.data)) {
       const rows = groups[index]!.rows.splice(first.data.length);
       if (rows.length) groups.push({ value: 'Other', rows });
@@ -151,15 +151,25 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   const panels = shown.map(({ rows }, i) => {
     const name = title[i]?.text;
     if (typeof name !== 'string') throw new Error('Expected a panel title');
+    const measures = series.slice(i * count, (i + 1) * count);
+    if (measures.some(s => !('data' in s) || !Array.isArray(s.data) || s.data.length !== rows.length)) {
+      throw new Error('Expected one datum per panel row');
+    }
     const chart = plotData({
       ...compiled, model: { ...plain, legend: false }, table: { columns: table.columns, rows },
-      option: { ...option, series: series.slice(i * count, (i + 1) * count) },
+      option: { ...option, series: measures },
     }, offset + 1);
     if (kind === 'pie') {
       for (const category of chart.categories) {
         if (!colors.has(category)) colors.set(category, root.color(colors.size));
       }
       chart.color = index => colors.get(chart.categories[index]!)!;
+    } else {
+      // The two compiler paths format numeric categories differently. Read
+      // their exact display strings and verify every axis before rendering.
+      const axes = model.horizontal ? option.yAxis : option.xAxis;
+      if (!Array.isArray(axes)) throw new Error('Expected panel category axes');
+      chart.categories = axisCategories(axes[i], rows.length);
     }
     return { title: name, chart };
   });
@@ -198,7 +208,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   });
   if (kind === 'histogram') {
     const counts = seriesData(option, 'bar').map(finite);
-    categories = axisCategories(option, counts.length);
+    categories = axisCategories(option.xAxis, counts.length);
     series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
   }
   const coordinates = kind === 'pointMap' ? table.rows.map(([lat, lon]) => ({
@@ -237,7 +247,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
       if (!Array.isArray(datum) || datum.length !== 5) throw new Error('Expected five-number summary');
       return datum.every(n => n === '-') ? null : datum.map(finite);
     });
-    categories = axisCategories(option, summaries.length);
+    categories = axisCategories(option.xAxis, summaries.length);
     const measure = series[0]!;
     series = ['Min', 'Q1', 'Median', 'Q3', 'Max'].map((name, i) => ({
       ...measure, name, values: summaries.map(summary => summary?.[i] ?? null),
