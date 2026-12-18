@@ -4,20 +4,22 @@ Governing decision: [IDD D-104 — bring-your-own renderer](idd/D-104-byo-render
 (decided 2026-12-03, Q1–Q8 all option (a)).
 
 In a self-hosted workspace, open **Admin → AI provider settings → Chart renderer**.
-The preference applies to the workspace and its dashboard and single-visual
-embeds. ECharts is the default and the only bundled renderer, and it is the
-only renderer the settings form offers: an external preference cannot take
-effect until a renderer source can be named in the settings surface, so the
-form does not present that choice (#467). The HTTP contract below still
-records an external preference with its license attestation, and a workspace
-that already has one saved sees it in the form as its current value, with the
-attestation shown, so an administrator can switch it back to ECharts. Charts
-render with ECharts until a loaded external adapter is available.
+Choose **ECharts (built in)**, the default, or **Native SVG (built in)** (#493)
+and select **Save renderer**. Reload the workspace to pick up the preference.
+It also applies to signed dashboard and single-visual embeds on their next load.
+Neither built-in renderer needs a license acknowledgement.
+
+![Chart renderer settings with Native SVG selected](images/renderer-settings.png)
+
+The form shows **External renderer** only if the workspace already has that
+preference saved. The form cannot yet specify a renderer source (#467).
+An administrator can review the saved attestation and switch to either
+built-in renderer.
 
 Saving an external preference through the API requires the license
 acknowledgement. The notice explains that the vendor may require an OEM license
 for hosted or customer-facing use. The record shows the administrator’s member
-ID and the UTC time of acknowledgement. Switching to ECharts clears the live
+ID and the UTC time of acknowledgement. Switching to either built-in clears the live
 attestation. The tenant’s action history retains the original notice, actor,
 time and revision.
 
@@ -29,7 +31,9 @@ a quoted numeric ETag. A new workspace starts at revision 0 with
 `{"renderer":"echarts","attestation":null}`.
 
 PUT replaces the preference and requires the current ETag in `If-Match`.
-For ECharts, send `{"renderer":"echarts"}`. For external rendering, send
+For ECharts, send `{"renderer":"echarts"}`. For Native SVG, send
+`{"renderer":"native"}`. Both return `attestation: null` in the config and
+reject an `acknowledgedNotice` field. For external rendering, send
 `renderer` set to `external` and `acknowledgedNotice` set to the exact
 `RENDERER_LICENSE_NOTICE` string exported by
 `@opensight/embedding-sdk/renderer`. The API records the verified actor and
@@ -47,6 +51,10 @@ server time. Extra fields are rejected.
 Self-hosted installations persist the security registry with
 `security.storePath`. Back it up together with its sibling
 `<storePath>.renderer.sqlite` database using a consistent offline copy.
+Before saving Native SVG on an older installation, update both SQLite
+`CHECK` constraints on `renderer_config` to allow `native` as a renderer
+and require null attestation fields for it. Startup creates new tables
+but leaves existing constraints in place.
 Library instances using an in-memory registry also keep renderer state in memory.
 Each namespace that saves a preference gets its own tenant key. Recreating a
 namespace starts a new history. Each successful update commits the setting and
@@ -64,6 +72,18 @@ next load. The viewer choice is derived with the same attestation validation
 as the admin read: an external choice whose stored notice no longer matches
 the current license notice, or whose attribution is missing, falls back to
 ECharts until an administrator re-attests it (#439).
+
+## Native SVG (#493)
+
+Native SVG draws bar, line, area, pie and donut charts with one category
+dimension. It uses the shared compiler's result rows and theme. No external
+script is needed. Other visual kinds and charts with multiple dimensions,
+facets, forecasts, reference lines, conditional formatting rules, detailed
+tooltips or row selection use ECharts for that visual alone.
+
+Authors see `Renderer: Native`, `Renderer: ECharts` or `Renderer: External`
+on each visual card. Viewers see no renderer notices. Exports, snapshots
+and scheduled deliveries continue to use ECharts (D-104 Q7(a)).
 
 ## External renderer loading (#414)
 
@@ -90,12 +110,7 @@ with ECharts.
 
 Fallback is per visual: a visual whose kind the external target does not
 cover (see the #413 coverage list), and faceted visuals, render with ECharts
-while covered visuals on the same dashboard use the external renderer. The
-authoring surface shows a `Renderer: External` / `Renderer: ECharts`
-indicator on each visual card; viewers are shown no renderer notices.
-
-Exports, snapshots and scheduled deliveries keep rendering with ECharts
-(D-104 Q7(a)) — a recorded, known difference from the interactive surface.
+while covered visuals on the same dashboard use the external renderer.
 
 ## Highcharts compile target (#413)
 
@@ -115,5 +130,3 @@ rest as lines). `highchartsCovers(kind)` reports coverage; any other kind —
 and faceted (small-multiples) core visuals, whose multi-panel layout has no
 single-chart analogue in this slice — is refused as not covered so the
 render path can fall back to ECharts per visual (#414).
-
-![Saved external renderer preference with the recorded license acknowledgement](images/renderer-settings.png)
