@@ -320,6 +320,39 @@ browser executable or output directory with <code>OPENSIGHT_SCREENSHOT_TOOLS</co
 <code>OPENSIGHT_CHROMIUM</code> or <code>OPENSIGHT_SCREENSHOT_OUTPUT</code>. No package/browser download
 is part of this command. Shared component and injection regression tests run in
 root <code>npm test</code>; browser assertions run separately using this local harness.</p>
+<h2 id="interactive-embed-sandbox-491">Interactive embed sandbox (#491)</h2>
+<p>Use the sandbox to issue a real dashboard session and watch the SDK exchange
+events with the frame. It runs only on the local Vite development server.
+The shipped embed entries and the static demo exclude <code>embed-sandbox.html</code>.</p>
+<ol>
+<li>Run the dev API in hosted mode on <code>http://127.0.0.1:3000</code> with
+<a href="/docs/embedding-sessions/#configuration-and-keys">H6 session keys and embedding enabled</a>.
+Use that URL for <code>OPENSIGHT_PUBLIC_ORIGIN</code> and the canonical embed origin.
+Allow the Vite origin (normally <code>http://127.0.0.1:5173</code>) in both the operator
+policy and the tenant&#39;s <code>allowedParentOrigins</code>. The fixture API cannot issue sessions.</li>
+<li>In <code>packages/web</code>, run <code>npm run dev</code> and open <code>/embed-sandbox.html</code> on the
+printed origin. Keep <strong>API base URL</strong> at the page origin. Set <strong>Allowed
+embed origin</strong> to <code>http://127.0.0.1:3000</code>. The SDK requires the frame and
+parent to have separate origins.</li>
+<li>Enter a development API token without the Bearer prefix and the dashboard ID.
+For registered mode, enter the user ARN. For anonymous mode, enter a namespace
+and the authorized dashboard ARNs, one per line. Include the initial dashboard.
+See <a href="/docs/embedding-sessions/#issuance-contracts">issuance contracts</a> for permissions
+and ARN examples. Choose a lifetime within the tenant limit and optionally
+enter a saved appearance preset. Select <strong>Mount</strong>.</li>
+</ol>
+<p>Vite acts as a local backend for the two issuance calls. It accepts same-origin
+loopback requests and sends the token to the dev API in the Authorization header.
+The page keeps the token in memory only. The log omits credentials, bootstrap
+URLs and data payloads. Keep production issuance and credentials on your backend.</p>
+<p>The log shows HTTP status, session ID, lifecycle events such as <code>ready</code>,
+<code>sessionExpired</code>, <code>authorizationRevoked</code>, <code>connectionRequired</code> and <code>saved</code>,
+plus data event names, height changes and errors. Events depend on the experience.
+For example, <code>saved</code> requires an editor. After <code>ready</code>, send <code>setFilter</code> with a
+filter ID and comma-separated values, <code>navigate</code> with a route, or <code>refresh</code>.
+An outbound entry confirms the send. A fixed dashboard accepts permitted filters
+and refreshes, while navigation requires a full-app frame. <strong>Re-issue + refresh</strong>
+requests a new session. <strong>Destroy</strong> removes the frame and unlocks setup.</p>
     </article>
   </main>
 </div>

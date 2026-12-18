@@ -306,3 +306,39 @@ browser executable or output directory with `OPENSIGHT_SCREENSHOT_TOOLS`,
 `OPENSIGHT_CHROMIUM` or `OPENSIGHT_SCREENSHOT_OUTPUT`. No package/browser download
 is part of this command. Shared component and injection regression tests run in
 root `npm test`; browser assertions run separately using this local harness.
+
+## Interactive embed sandbox (#491)
+
+Use the sandbox to issue a real dashboard session and watch the SDK exchange
+events with the frame. It runs only on the local Vite development server.
+The shipped embed entries and the static demo exclude `embed-sandbox.html`.
+
+1. Run the dev API in hosted mode on `http://127.0.0.1:3000` with
+   [H6 session keys and embedding enabled](embed-sessions.md#configuration-and-keys).
+   Use that URL for `OPENSIGHT_PUBLIC_ORIGIN` and the canonical embed origin.
+   Allow the Vite origin (normally `http://127.0.0.1:5173`) in both the operator
+   policy and the tenant's `allowedParentOrigins`. The fixture API cannot issue sessions.
+2. In `packages/web`, run `npm run dev` and open `/embed-sandbox.html` on the
+   printed origin. Keep **API base URL** at the page origin. Set **Allowed
+   embed origin** to `http://127.0.0.1:3000`. The SDK requires the frame and
+   parent to have separate origins.
+3. Enter a development API token without the Bearer prefix and the dashboard ID.
+   For registered mode, enter the user ARN. For anonymous mode, enter a namespace
+   and the authorized dashboard ARNs, one per line. Include the initial dashboard.
+   See [issuance contracts](embed-sessions.md#issuance-contracts) for permissions
+   and ARN examples. Choose a lifetime within the tenant limit and optionally
+   enter a saved appearance preset. Select **Mount**.
+
+Vite acts as a local backend for the two issuance calls. It accepts same-origin
+loopback requests and sends the token to the dev API in the Authorization header.
+The page keeps the token in memory only. The log omits credentials, bootstrap
+URLs and data payloads. Keep production issuance and credentials on your backend.
+
+The log shows HTTP status, session ID, lifecycle events such as `ready`,
+`sessionExpired`, `authorizationRevoked`, `connectionRequired` and `saved`,
+plus data event names, height changes and errors. Events depend on the experience.
+For example, `saved` requires an editor. After `ready`, send `setFilter` with a
+filter ID and comma-separated values, `navigate` with a route, or `refresh`.
+An outbound entry confirms the send. A fixed dashboard accepts permitted filters
+and refreshes, while navigation requires a full-app frame. **Re-issue + refresh**
+requests a new session. **Destroy** removes the frame and unlocks setup.
