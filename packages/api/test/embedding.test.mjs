@@ -234,9 +234,10 @@ test('identical dashboard and user IDs in two namespaces embed against independe
 
 test('signed dashboard and single-visual embeds resolve the current tenant renderer without admin metadata', async t => {
   const api = await embeddedApi(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const config = { renderer: 'external', acknowledgedNotice: RENDERER_LICENSE_NOTICE };
   const set = user => api.api('/api/renderer/config', 'PUT', config, user, { 'If-Match': '"0"' });
-  const issueBoth = () => Promise.all([issueUrl(api), issueUrl(api, { visualId: 'total-revenue' })]);
+  const issueBoth = () => Promise.all([issueUrl(api), issueUrl(api, { visualId: 'revenue-by-region' })]);
   const urls = await issueBoth(), pending = await issueBoth();
   const payload = async url => {
     const response = await load(api, url);
@@ -248,4 +249,7 @@ test('signed dashboard and single-visual embeds resolve the current tenant rende
   assert.ok(before.every(p => !Object.hasOwn(p, 'renderer')));
   assert.equal((await set('default-admin')).status, 200);
   for (const [i, url] of pending.entries()) assert.deepEqual(await payload(url), { ...before[i], renderer: 'external' });
+  const native = await issueBoth();
+  assert.equal((await api.api('/api/renderer/config', 'PUT', { renderer: 'native' }, 'default-admin', { 'If-Match': '"1"' })).status, 200);
+  for (const [i, url] of native.entries()) assert.deepEqual(await payload(url), { ...before[i], renderer: 'native' });
 });

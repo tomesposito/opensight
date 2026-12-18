@@ -19,6 +19,7 @@
     "../src/compiler.ts",
     "../src/highcharts.ts",
     "../src/external-renderer.ts",
+    "../src/native-renderer.tsx",
     "../src/measure-combination.ts",
     "../src/insight-narrative.ts",
     "../src/model.ts",
