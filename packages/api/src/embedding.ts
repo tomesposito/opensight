@@ -200,7 +200,7 @@ export class EmbeddingService {
     const renderer = await this.renderers?.preference(claims.namespaceId);
     // Recheck expiry and resource grants after asynchronous data work.
     this.verify(token, dashboardId); this.definition(claims, dashboardId, claims.dashboardVersion);
-    const payload = JSON.stringify({ ...(renderer === 'external' ? { renderer } : {}), dashboardId, visualId: claims.visualId, title: typeof dashboard.Name === 'string' ? dashboard.Name : dashboardId,
+    const payload = JSON.stringify({ ...(renderer === 'native' || renderer === 'external' ? { renderer } : {}), dashboardId, visualId: claims.visualId, title: typeof dashboard.Name === 'string' ? dashboard.Name : dashboardId,
       parentOrigin: claims.parentOrigin, expiresAt: claims.expiresAt, visuals: rendered }).replaceAll('<', '\\u003c').replaceAll('&', '\\u0026').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
     const nonce = randomBytes(24).toString('base64');
     const html = template.replace('<!--OPENSIGHT_EMBED_DATA-->', () => `<script type="application/json" id="opensight-embed-data">${payload}</script>`).replaceAll('<script', `<script nonce="${nonce}"`);

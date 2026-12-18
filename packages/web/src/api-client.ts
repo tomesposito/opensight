@@ -490,7 +490,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     const workspaceName = typeof body.workspaceName === 'string' && body.workspaceName ? body.workspaceName : tenantId;
     return {
       id: body.id, namespaceId: body.namespaceId, name: body.name, role: body.role,
-      ...(body.renderer === 'echarts' || body.renderer === 'external' ? { renderer: body.renderer } : {}),
+      ...(body.renderer === 'echarts' || body.renderer === 'native' || body.renderer === 'external' ? { renderer: body.renderer } : {}),
       ...(tenantId ? { tenantId } : {}), ...(workspaceName ? { workspaceName } : {}),
       billingPaused: body.billingPaused === true,
       trial: body.trial && typeof body.trial === 'object' && typeof (body.trial as Record<string, unknown>).endsAt === 'string' && Number.isInteger((body.trial as Record<string, unknown>).daysRemaining)
