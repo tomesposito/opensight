@@ -1,4 +1,5 @@
-import type { NativeChart } from './native-chart.js';
+import { world } from './geo/world.js';
+import type { NativeChart, TreeNode } from './native-chart.js';
 
 /** SVG geometry in CSS pixels. No DOM measurements or renderer state here. */
 export function valueScale(values: number[], start: number, end: number, intervals: number) {
@@ -109,19 +110,23 @@ export function pieSlices(values: number[], radius: number, hole: number) {
  * once for horizontal bars. Leave room for the outermost tick labels. */
 export function cartesianLayout(chart: NativeChart, width: number, height: number) {
   const { theme: { size }, categories, series, model, legend } = chart;
-  const bars = model.kind === 'bar', horizontal = model.horizontal;
-  const data = barIntervals(series.map(s => s.values), model.stacked);
-  const values = data.flatMap(group => group.flatMap(p => p ? [p.tip] : []));
-  const showLabels = model.labels && !model.stacked;
+  const percent = model.kind === 'bar100';
+  const stacked = model.stacked || percent;
+  const histogram = model.kind === 'histogram';
+  const barCount = model.kind === 'combo' || histogram || chart.waterfall ? 1 : model.kind === 'bar' || percent ? series.length : 0;
+  const bars = model.kind === 'box' || barCount > 0, horizontal = model.horizontal;
+  const data = chart.waterfall ? [chart.waterfall] : barIntervals(series.map(s => s.values), stacked);
+  const values = data.flatMap(group => group.flatMap(p => p ? [p.base, p.tip] : []));
+  const showLabels = model.labels && !stacked && model.kind !== 'box';
   const top = (legend.length ? size + 20 : 0) + (showLabels ? size + 10 : size);
   const bottom = height - size - 14;
   const leftMargin = horizontal ? Math.min(width * 0.33, categories.reduce((w, c) => Math.max(w, textWidth(c, size)), 0) + 14) : 0;
   const right = width - (horizontal ? (showLabels ? 48 : 24) : bars ? 6 : 22);
   const span = horizontal ? right - leftMargin : bottom - top;
-  const scale = valueScale(values, horizontal ? leftMargin : bottom, horizontal ? right : top,
-    Math.max(2, Math.floor(span / (horizontal ? 70 : 34))));
+  const scale = valueScale(percent ? [100] : values, horizontal ? leftMargin : bottom, horizontal ? right : top,
+    percent ? (span < 180 ? 2 : 4) : Math.max(2, Math.floor(span / (horizontal ? 70 : 34))));
   const formatTick = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 }).format;
-  const ticks = scale.ticks.map(value => ({ text: formatTick(value), pos: scale.at(value), value }));
+  const ticks = scale.ticks.filter(n => !histogram || Number.isInteger(n)).map(value => ({ text: formatTick(value) + (percent ? '%' : ''), pos: scale.at(value), value }));
   const left = horizontal ? leftMargin : Math.max(...ticks.map(t => textWidth(t.text, size))) + 14;
   const bands = categoryScale(categories.length, horizontal ? top : left, horizontal ? bottom : right, bars);
   const labels = horizontal
@@ -129,19 +134,19 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
       : [{ index: i, x: left - 10, text: fitText(label, left - 12, size) }])
     : axisLabels(categories, bands.map(b => b.center), left - 8, width - 2, size);
 
-  const groups = model.stacked ? 1 : series.length;
-  const band = (horizontal ? bottom - top : right - left) / categories.length;
-  const slot = Math.min(62, band * (1 - (model.formatting?.barCategoryGap ?? 35) / 100) / groups);
+  const groups = stacked ? 1 : Math.max(1, barCount);
+  const band = (horizontal ? bottom - top : right - left) / Math.max(1, categories.length);
+  const slot = histogram ? band : Math.min(62, band * (1 - (model.formatting?.barCategoryGap ?? 35) / 100) / groups);
   const thickness = Math.max(0, slot - (groups > 1 ? Math.min(3, slot * 0.1) : 0));
   function bar(i: number, j: number, base: number, tip: number) {
-    const center = bands[i]!.center + ((model.stacked ? 0 : j) + 0.5 - groups / 2) * slot;
+    const center = bands[i]!.center + ((stacked ? 0 : j) + 0.5 - groups / 2) * slot;
     const start = Math.min(scale.at(base), scale.at(tip));
     const length = Math.abs(scale.at(tip) - scale.at(base));
     return horizontal
       ? { x: start, y: center - thickness / 2, width: length, height: thickness }
       : { x: center - thickness / 2, y: start, width: thickness, height: length };
   }
-  return { left, right, bottom, top, bands, ticks, labels, data, bar, at: scale.at, showLabels };
+  return { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at: scale.at, showLabels };
 }
 
 export function legendLayout(names: string[], width: number, size: number) {
@@ -173,4 +178,211 @@ export function pieLayout(chart: NativeChart, width: number, height: number) {
     text: fitText(name, listWidth - (model.labels ? 6 * size + 20 : 20), size),
   }));
   return { x, y, radius, labels, lineHeight };
+}
+
+/** Width at each boundary is the next stage's amount, in result order. */
+export function funnelLayout(values: number[], width: number, height: number) {
+  const max = Math.max(0, ...values);
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const step = height / Math.max(1, values.length);
+  const half = (i: number) => max ? (values[i] ?? 0) / max * width / 2 : 0;
+  return values.map((value, i) => {
+    const x = width / 2, y = i * step, a = half(i), b = half(i + 1);
+    return { path: `M${x - a},${y}H${x + a}L${x + b},${y + step}H${x - b}Z`,
+      share: total ? value / total : 0, center: y + step / 2, step };
+  });
+}
+
+/** Left to right across a semicircle. Only the ink is clamped to the range. */
+export function gaugeLayout(value: number | null, min: number, max: number, width: number, height: number, size: number) {
+  const radius = Math.min(width * 0.36, (height - size * 2.5) * 0.88);
+  const x = width / 2, y = (height + radius * 1.08 - size * 2.5) / 2;
+  const fraction = value === null ? 0 : Math.max(0, Math.min(1, (value - min) / (max - min)));
+  const arc = (angle: number) => `M${-radius},0A${radius},${radius} 0 0 1 ${-radius * Math.cos(angle)},${-radius * Math.sin(angle)}`;
+  return { x, y, radius, track: arc(Math.PI), fill: fraction ? arc(fraction * Math.PI) : null, fraction };
+}
+
+export function scatterLayout(chart: NativeChart, width: number, height: number) {
+  const { series, theme: { size } } = chart;
+  const xs = series[0]!.values, ys = series[1]!.values, sizes = series[2]?.values;
+  const observations = xs.flatMap((x, i) => {
+    const y = ys[i];
+    if (x === null || y == null) return [];
+    const r = sizes ? Math.min(30, 4 + Math.sqrt(sizes[i]!) / 2) : 6;
+    return [{ x, y, i, r }];
+  });
+  const pad = observations.reduce((n, p) => Math.max(n, p.r), 8) + 2;
+  const top = size + pad, bottom = height - 2 * size - 10 - pad;
+  const y = valueScale(observations.map(p => p.y), bottom, top, Math.floor((bottom - top) / 40));
+  const left = Math.min(width / 3, Math.max(...y.ticks.map(t => textWidth(String(t), size))) + pad + 6);
+  const right = width - pad;
+  const x = valueScale(observations.map(p => p.x), left, right, Math.floor((right - left) / 68));
+  const labels = axisLabels(x.ticks.map(String), x.ticks.map(x.at), left - pad, width, size);
+  const points = observations.map(p => ({ ...p, cx: x.at(p.x), cy: y.at(p.y) }));
+  return { x, y, points, left, right, top, bottom, pad, labels };
+}
+
+/** Match the compiler's zero-inclusive visual map. A faint tint distinguishes
+ * the minimum from an empty cell or country. */
+export function colorScale(values: (number | null)[]) {
+  let min = 0, max = 1;
+  for (const n of values) if (n !== null) {
+    min = Math.min(min, n);
+    max = Math.max(max, n);
+  }
+  return { min, max, opacity: (n: number) => 0.14 + 0.86 * (n - min) / (max - min) };
+}
+
+export function heatmapLayout(chart: NativeChart, width: number, height: number) {
+  // The compiler puts the first well on X, the second on Y, ascending from the bottom.
+  const pairs = chart.heatmap!, { size } = chart.theme;
+  const xs = [...new Set(pairs.map(p => p[0]))], ys = [...new Set(pairs.map(p => p[1]))];
+  const left = Math.min(width * 0.32, Math.max(0, ...ys.map(s => textWidth(s, size))) + 10);
+  const bottom = height - size - 10, top = chart.model.legend ? size + 12 : 0;
+  const w = (width - left) / xs.length, h = (bottom - top) / ys.length;
+  const x = new Map(xs.map((name, i) => [name, left + i * w]));
+  const y = new Map(ys.map((name, i) => [name, bottom - (i + 1) * h]));
+  const columns = axisLabels(xs, xs.map(s => x.get(s)! + w / 2), left, width, size);
+  const rows = ys.flatMap((name, i) => i % Math.ceil((size + 4) / h) ? []
+    : [{ text: fitText(name, left - 8, size), y: y.get(name)! + h / 2 }]);
+  const cells = pairs.flatMap(([a, b], i) => {
+    const value = chart.series[0]!.values[i];
+    return value == null ? [] : [{ i, value, x: x.get(a)!, y: y.get(b)!, width: w, height: h }];
+  });
+  return { left, rows, columns, cells };
+}
+
+/** Slice and dice. Siblings partition their parent, alternating axes by depth. */
+export function treemapLayout(nodes: TreeNode[], width: number, height: number) {
+  const leaves: { index: number; group: number; x: number; y: number; width: number; height: number }[] = [];
+  function slice(items: TreeNode[], x: number, y: number, w: number, h: number, vertical: boolean, group?: number) {
+    const total = items.reduce((sum, node) => sum + node.value, 0);
+    let cursor = 0;
+    items.forEach((node, i) => {
+      if (!node.value) return;
+      const length = node.value / total * (vertical ? w : h);
+      const left = vertical ? x + cursor : x, top = vertical ? y : y + cursor;
+      const cw = vertical ? length : w, ch = vertical ? h : length;
+      if (node.children) slice(node.children, left, top, cw, ch, !vertical, group ?? i);
+      else leaves.push({ index: node.index!, group: group ?? i, x: left, y: top, width: cw, height: ch });
+      cursor += length;
+    });
+  }
+  slice(nodes, 0, 0, width, height, width >= height);
+  return leaves;
+}
+
+export function boxLayout(chart: NativeChart, layout: ReturnType<typeof cartesianLayout>) {
+  return layout.bands.flatMap(({ center, from, to }, i) => {
+    const stats = chart.series.map(s => s.values[i]);
+    if (stats.some(n => n == null)) return [];
+    const y = (j: number) => layout.at(stats[j]!);
+    const half = Math.min(32, (to - from) * 0.3);
+    const cap = (v: number) => `M${center - half / 2},${v}h${half}`;
+    const whiskers = `${cap(y(0))}M${center},${y(0)}V${y(1)}M${center},${y(3)}V${y(4)}${cap(y(4))}`;
+    return [{ i, whiskers, x: center - half, y: y(3), width: half * 2, height: y(1) - y(3), median: y(2) }];
+  });
+}
+
+export function radarLayout(chart: NativeChart, width: number, height: number) {
+  const { radar, theme: { size } } = chart;
+  const top = chart.legend.length ? size + 16 : 0;
+  const radius = Math.max(1, Math.min(width * 0.32, (height - top) / 2 - size * 1.6));
+  const cx = width / 2, cy = (height + top) / 2;
+  const axes = radar!.map(({ name, min, max }, i) => {
+    const angle = 2 * Math.PI * i / radar!.length;
+    const point = (r: number) => ({ x: cx + Math.sin(angle) * r, y: cy - Math.cos(angle) * r });
+    const label = point(radius + size);
+    const anchor = Math.abs(Math.sin(angle)) < 0.2 ? 'middle' as const
+      : label.x > cx ? 'start' as const : 'end' as const;
+    const limit = (anchor === 'middle' ? 2 : 1) * Math.min(label.x, width - label.x);
+    return { ...point(radius), label, anchor, name: fitText(name, limit, size),
+      at: (n: number) => point(radius * ((n - min) / (max - min))) };
+  });
+  const polygons = chart.series.map(s => {
+    const points = s.values.map((n, i) => n === null ? null : axes[i]!.at(n));
+    const complete = !points.includes(null);
+    // Keep the wraparound edge when both endpoints exist, even across a gap elsewhere.
+    const segments = runs(complete ? points : [...points, points[0] ?? null]);
+    const path = segments.map(run => 'M' + run.map(p => `${p.x},${p.y}`).join('L')).join('');
+    return { points, path: complete ? path + 'Z' : path, complete };
+  });
+  return { axes, polygons, cx, cy };
+}
+
+/** Longest-path depth on the compiler's DAG. A single pixel scale across
+ * columns keeps both ends of each ribbon and all node heights comparable. */
+export function sankeyLayout(graph: NonNullable<NativeChart['sankey']>, width: number, height: number) {
+  const nodes = graph.nodes.map((name, i) => ({
+    name, i, depth: 0, degree: 0, next: [] as number[],
+    input: 0, output: 0, x: 0, y: 0, height: 0, inY: 0, outY: 0,
+  }));
+  for (const { source, target, value } of graph.links) {
+    const a = nodes[source]!, b = nodes[target]!;
+    a.next.push(target);
+    a.output += value;
+    b.input += value;
+    b.degree++;
+  }
+  const queue = nodes.filter(n => !n.degree);
+  for (const node of queue) for (const i of node.next) {
+    const child = nodes[i]!;
+    child.depth = Math.max(child.depth, node.depth + 1);
+    if (!--child.degree) queue.push(child);
+  }
+  const columns: (typeof nodes)[] = [];
+  for (const node of nodes) (columns[node.depth] ??= []).push(node);
+  const bar = Math.min(14, width / (columns.length * 3));
+  const step = (width - bar) / Math.max(1, columns.length - 1);
+  const gap = Math.min(14, height / (2 * Math.max(1, ...columns.map(c => c.length))));
+  const flow = (node: typeof nodes[number]) => Math.max(node.input, node.output);
+  const totals = columns.map(column => column.reduce((sum, node) => sum + flow(node), 0));
+  const scale = Math.min(...columns.map((col, i) => totals[i] ? (height - gap * (col.length - 1)) / totals[i]! : Infinity));
+  columns.forEach((column, i) => {
+    let y = (height - totals[i]! * scale - gap * (column.length - 1)) / 2;
+    for (const node of column) {
+      node.x = i * step;
+      node.y = node.inY = node.outY = y;
+      node.height = flow(node) * scale;
+      y += node.height + gap;
+    }
+  });
+  const links = graph.links.map(({ source, target, value }) => {
+    const a = nodes[source]!, b = nodes[target]!;
+    const x = a.x + bar, u = b.x, mid = (x + u) / 2, y = a.outY, v = b.inY;
+    const h = value * scale;
+    a.outY += h;
+    b.inY += h;
+    const path = `M${x},${y}C${mid},${y} ${mid},${v} ${u},${v}v${h}C${mid},${v+h} ${mid},${y+h} ${x},${y+h}Z`;
+    return { path, source, target, height: h };
+  });
+  return { nodes, links, bar, step };
+}
+
+/** Keep paths in geographic coordinates. The enclosing SVG transform projects
+ * every vertex at once, including islands and interior rings (even-odd fill). */
+export function worldPaths() {
+  return world.features.map(({ properties, geometry }) => {
+    const rings = geometry.type === 'Polygon' ? geometry.coordinates as number[][][]
+      : (geometry.coordinates as number[][][][]).flat();
+    return { name: properties.name, path: rings.map(r => 'M' + r.join('L') + 'Z').join('') };
+  });
+}
+
+export function worldProjection(width: number, height: number, top: number, pad = 1) {
+  const scale = Math.min((width - 2 * pad) / 360, (height - top - 2 * pad) / 180);
+  const x = width / 2, y = (height + top) / 2;
+  return { x, y, scale };
+}
+
+export function mapLayout(chart: NativeChart, width: number, height: number) {
+  const { coordinates, series, model, theme } = chart;
+  const radii = coordinates?.map((_, i) => Math.min(25, 3 + Math.sqrt(series[0]!.values[i]!) / 2)) ?? [];
+  const top = !coordinates && model.legend ? theme.size + 10 : 0;
+  const projection = worldProjection(width, height, top, radii.reduce((pad, r) => Math.max(pad, r + 1), 1));
+  const { x, y, scale } = projection;
+  const points = coordinates?.map(({ lat, lon }, i) => ({
+    cx: x + lon * scale, cy: y - lat * scale, r: radii[i]!,
+  }));
+  return { ...projection, points };
 }

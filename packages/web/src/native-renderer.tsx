@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
-import { nativeChart, type NativeChart } from './native-chart.js';
-import { cartesianLayout, fitText, legendLayout, pieLayout, pieSlices, runs, textWidth } from './native-layout.js';
+import { nativeChart, percent, type NativeChart } from './native-chart.js';
+import { boxLayout, cartesianLayout, colorScale, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
 
 interface PlotProps {
   chart: NativeChart;
@@ -11,18 +11,23 @@ interface PlotProps {
   highlight: (index: number | null) => void;
 }
 
-function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
-  const { theme: { text, surface, size }, model, legend, series } = chart;
-  const { horizontal, kind } = model;
-  const { left, right, bottom, top, bands, ticks, labels, data, bar, at, showLabels } =
-    useMemo(() => cartesianLayout(chart, width, height), [chart, width, height]);
-  const keys = legendLayout(legend.map(s => s.name), width, size);
-  const guide = active === null ? undefined : bands[active];
-  return <>
-    {keys.map((entry, i) => <g key={i} transform={`translate(${entry.x} ${size})`}>
+function Legend({ chart, width }: Pick<PlotProps, 'chart' | 'width'>) {
+  const { legend, theme: { size } } = chart;
+  return <>{legendLayout(legend.map(s => s.name), width, size).map((entry, i) =>
+    <g key={i} transform={`translate(${entry.x} ${size})`}>
       <circle cx="5" r="4" fill={legend[i]!.color} />
       <text x="15">{entry.text}</text>
-    </g>)}
+    </g>)}</>;
+}
+
+function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
+  const { theme: { text, surface, size }, model, series } = chart;
+  const { horizontal, kind } = model;
+  const layout = useMemo(() => cartesianLayout(chart, width, height), [chart, width, height]);
+  const { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at, showLabels } = layout;
+  const guide = active === null ? undefined : bands[active];
+  return <>
+    <Legend chart={chart} width={width} />
     {ticks.map(({ value, text: label, pos }) => <g key={value}>
       <line {...(horizontal ? { x1: pos, x2: pos, y1: top, y2: bottom } : { x1: left, x2: right, y1: pos, y2: pos })}
         stroke={text} strokeOpacity={value === 0 ? 0.28 : 0.1} shapeRendering="crispEdges" />
@@ -31,17 +36,25 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
-    {guide && kind !== 'bar' && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
+    {guide && barCount < series.length && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
       stroke={text} strokeOpacity="0.35" strokeDasharray="3 3" />}
-    {series.map((s, j) => {
-      if (kind === 'bar') return <g key={j}>
+    {kind === 'box' ? boxLayout(chart, layout).map(({ i, whiskers, median, ...box }) =>
+      <g key={i} stroke={series[0]!.color} strokeWidth="1.5" opacity={active === null || active === i ? 1 : 0.55}>
+        <path d={whiskers} fill="none" />
+        <rect {...box} fill={series[0]!.color} fillOpacity="0.2" />
+        <line x1={box.x} x2={box.x + box.width} y1={median} y2={median} strokeWidth="3" />
+      </g>) : series.map((s, j) => {
+      if (j < barCount) return <g key={j}>
         {data[j]!.map((p, i) => {
           if (!p) return null;
           const box = bar(i, j, p.base, p.tip);
-          const label = s.format(p.tip);
+          const label = s.format(s.values[i]!);
           const fits = horizontal || textWidth(label, size) <= box.width;
           return <g key={i}>
-            <rect {...box} rx={model.stacked ? 0 : 2} fill={s.color} opacity={active === null || active === i ? 1 : 0.55} />
+            <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
+            {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
+              <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
+                stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
             {showLabels && fits && <text x={horizontal ? box.x + box.width + 6 : box.x + box.width / 2}
               y={horizontal ? box.y + box.height / 2 : box.y - size} textAnchor={horizontal ? 'start' : 'middle'}
               fontWeight="500">{label}</text>}
@@ -73,27 +86,214 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
   </>;
 }
 
-const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 }).format;
+function hit({ chart, highlight }: PlotProps, index: number) {
+  return chart.model.tooltip ? {
+    'data-hit': index, onPointerEnter: () => highlight(index), onPointerLeave: () => highlight(null),
+  } : {};
+}
 
-function Pie({ chart, width, height, active, highlight }: PlotProps) {
+function ColorKey({ chart, width, scale }: { chart: NativeChart; width: number; scale: ReturnType<typeof colorScale> }) {
+  if (!chart.model.legend) return null;
+  const { size } = chart.theme, measure = chart.series[0]!;
+  const step = Math.min(8, width / 50);
+  return <g transform={`translate(${width / 2} ${size / 2 + 2})`}>
+    {Array.from({ length: 16 }, (_, i) => <rect key={i} x={(i - 8) * step} y={-4} width={step + 0.2} height="8"
+      fill={measure.color} fillOpacity={scale.opacity(scale.min + (scale.max - scale.min) * i / 15)} />)}
+    <text x={-8 * step - 6} textAnchor="end">{measure.format(scale.min)}</text>
+    <text x={8 * step + 6}>{measure.format(scale.max)}</text>
+  </g>;
+}
+
+function WorldMap(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { countries, series, theme: { text, surface } } = chart;
+  const paths = useMemo(worldPaths, []);
+  const measure = series[0]!, scale = colorScale(measure.values);
+  const { x, y, scale: k, points } = mapLayout(chart, width, height);
+  return <>
+    {countries && <ColorKey {...{ chart, width, scale }} />}
+    <g transform={`translate(${x} ${y}) scale(${k} ${-k})`} fillRule="evenodd">
+      {paths.map(({ name, path }) => {
+        const index = countries?.get(name);
+        const value = index === undefined ? null : measure.values[index];
+        return <path key={name} d={path} data-country={name}
+          fill={value == null ? text : measure.color} fillOpacity={value == null ? 0.08 : scale.opacity(value)}
+          stroke={active === index ? text : surface} strokeWidth={(active === index ? 1.3 : 0.55) / k}
+          {...(index === undefined ? {} : hit(props, index))} />;
+      })}
+    </g>
+    {points?.map((point, i) => <circle key={i} {...point} fill={measure.color} stroke={surface}
+      fillOpacity={active === i ? 1 : 0.78} {...hit(props, i)} />)}
+  </>;
+}
+
+function Sankey(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { theme: { size, surface }, color, model } = chart;
+  const { nodes, links, bar, step } = useMemo(() =>
+    sankeyLayout(chart.sankey!, width, height), [chart, width, height]);
+  return <>
+    {links.map(({ path, source }, i) => <path key={i} d={path} fill={color(source)}
+      fillOpacity={active === i ? 0.7 : 0.32} {...hit(props, i)} />)}
+    {nodes.map(node => {
+      const end = node.x + bar + step > width + 0.1;
+      return <g key={node.i}>
+        <rect x={node.x} y={node.y} width={bar} height={node.height} fill={color(node.i)}>
+          {model.tooltip && <title>{`${node.name} · ${chart.series[0]!.format(Math.max(node.input, node.output))}`}</title>}
+        </rect>
+        {node.height >= size && <text x={node.x + (end ? -5 : bar + 5)} y={node.y + node.height / 2}
+          stroke={surface} strokeWidth="3" paintOrder="stroke" textAnchor={end ? 'end' : 'start'} pointerEvents="none">
+          {fitText(node.name, (step - bar) / 2 - 8, size)}
+        </text>}
+      </g>;
+    })}
+  </>;
+}
+
+function Radar(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { theme: { text, size }, series } = chart;
+  const { axes, polygons, cx, cy } = radarLayout(chart, width, height);
+  return <>
+    <Legend chart={chart} width={width} />
+    {[0.25, 0.5, 0.75, 1].map(k => <polygon key={k} fill="none" stroke={text} strokeOpacity="0.13"
+      points={axes.map(a => `${cx + (a.x - cx) * k},${cy + (a.y - cy) * k}`).join(' ')} />)}
+    {axes.map((a, i) => <g key={i}>
+      <line x1={cx} y1={cy} x2={a.x} y2={a.y} stroke={text} opacity={active === i ? 0.6 : 0.18} />
+      <text {...a.label} textAnchor={a.anchor} {...hit(props, i)}>{a.name}</text>
+    </g>)}
+    {polygons.map(({ points, path, complete }, j) => {
+      const s = series[j]!;
+      return <g key={j} fill={s.color}>
+        <path d={path} stroke={s.color} strokeWidth="2" fill={complete ? s.color : 'none'} fillOpacity="0.12" />
+        {points.map((p, i) => p && <g key={i} {...hit(props, i)}>
+          <circle cx={p.x} cy={p.y} r={active === i ? 5 : 3.5} />
+          {chart.model.labels && <text x={p.x} y={p.y + size} textAnchor="middle">{s.format(s.values[i]!)}</text>}
+        </g>)}
+      </g>;
+    })}
+  </>;
+}
+
+function Treemap(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { theme: { surface, size }, categories, color, tree, series } = chart;
+  const leaves = treemapLayout(tree!.nodes, width, height);
+  if (!leaves.length) return <text x={width / 2} y={height / 2} textAnchor="middle">No positive values</text>;
+  return <>{leaves.map(({ index, group, ...box }) => {
+    const label = fitText(categories[index]!, box.width - 14, size);
+    const value = series[0]!.format(series[0]!.values[index]!);
+    return <g key={index} {...hit(props, index)}>
+      <rect {...box} fill={color(group)} fillOpacity={active === index ? 0.86 : 0.48} stroke={surface} strokeWidth="2" />
+      {box.height > size + 10 && <text x={box.x + 7} y={box.y + size} fontWeight="600">{label}</text>}
+      {box.height > 3 * size && textWidth(value, size) < box.width - 14 &&
+        <text x={box.x + 7} y={box.y + 2.4 * size}>{value}</text>}
+    </g>;
+  })}</>;
+}
+
+function Heatmap(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { theme: { text, surface, size }, series } = chart;
+  const measure = series[0]!, scale = colorScale(measure.values);
+  const { left, rows, columns, cells } = heatmapLayout(chart, width, height);
+  return <>
+    <ColorKey {...{ chart, width, scale }} />
+    {columns.map(c => <text key={c.index} x={c.x} y={height - size / 2} textAnchor="middle">{c.text}</text>)}
+    {rows.map((r, i) => <text key={i} x={left - 7} y={r.y} textAnchor="end">{r.text}</text>)}
+    {cells.map(({ i, value, x, y, width: w, height: h }) => {
+      const label = measure.format(value);
+      return <g key={i} {...hit(props, i)}>
+        <rect x={x} y={y} width={w} height={h} fill={measure.color} fillOpacity={scale.opacity(value)}
+          stroke={active === i ? text : surface} />
+        {h >= size + 6 && w >= textWidth(label, size) + 8 &&
+          <text x={x + w / 2} y={y + h / 2} textAnchor="middle" stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
+      </g>;
+    })}
+  </>;
+}
+
+function Scatter(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { series, categories, model, theme: { size, text, surface } } = chart;
+  const { x, y, points, left, right, top, bottom, pad, labels } =
+    useMemo(() => scatterLayout(chart, width, height), [chart, width, height]);
+  return <>
+    <text x={left} y={size / 2}>{fitText(series[1]!.name, width - left, size)}</text>
+    <text x={(left + right) / 2} y={height - size / 2} textAnchor="middle">{fitText(series[0]!.name, right - left, size)}</text>
+    {y.ticks.map(t => <g key={t}>
+      <line x1={left} x2={right} y1={y.at(t)} y2={y.at(t)} stroke={text} opacity={t ? 0.1 : 0.3} />
+      <text x={left - pad} y={y.at(t)} textAnchor="end" opacity="0.72">{t}</text>
+    </g>)}
+    {labels.map(label => <g key={label.index}>
+      <line x1={x.at(x.ticks[label.index]!)} x2={x.at(x.ticks[label.index]!)} y1={top} y2={bottom}
+        stroke={text} opacity={x.ticks[label.index] ? 0.1 : 0.3} />
+      <text x={label.x} y={bottom + pad + size / 2} textAnchor="middle" opacity="0.72">{label.text}</text>
+    </g>)}
+    {points.map(({ cx, cy, r, i }) => <g key={i} {...hit(props, i)}>
+      <circle cx={cx} cy={cy} r={r} fill={chart.pointColors![i]} fillOpacity={active === i ? 1 : 0.78} stroke={surface} />
+      {model.labels && <text x={cx} y={cy - r - size * 0.6} textAnchor="middle">
+        {fitText(categories[i]!, Math.min(cx, width - cx) * 2, size)}
+      </text>}
+    </g>)}
+  </>;
+}
+
+function Funnel(props: PlotProps) {
+  const { chart, width, height, active } = props;
+  const { categories, series, color, theme: { surface, size } } = chart;
+  const measure = series[0]!;
+  const w = width * 0.46;
+  const stages = funnelLayout(measure.values.map(v => v!), w, height);
+  return <>{stages.map(({ path, share, center, step }, i) => {
+    const detail = `${measure.format(measure.values[i]!)} · ${percent(share)}`;
+    const wide = step >= size * 2.5;
+    const space = width - w - 16;
+    const label = wide ? categories[i]! : `${categories[i]}  ${detail}`;
+    return <g key={i} {...hit(props, i)}>
+      <path d={path} fill={color(i)} stroke={surface} strokeWidth="2" opacity={active === null || active === i ? 1 : 0.55} />
+      {step > size && <text x={w + 12} y={center - (wide ? size * 0.7 : 0)}>{fitText(label, space, size)}</text>}
+      {wide && <text x={w + 12} y={center + size * 0.7} fontWeight="600">{fitText(detail, space, size)}</text>}
+    </g>;
+  })}</>;
+}
+
+function Gauge(props: PlotProps) {
+  const { chart: { model, series, theme: { text, size } }, width, height } = props;
+  const measure = series[0]!, value = measure.values[0] ?? null;
+  const { gaugeMin, gaugeMax } = model;
+  const { x, y, radius, track, fill } = gaugeLayout(value, gaugeMin, gaugeMax, width, height, size);
+  const label = value === null ? 'No value' : measure.format(value);
+  const font = Math.min(size * 2.2, size * radius * 1.5 / textWidth(label, size));
+  return <g transform={`translate(${x} ${y})`} textAnchor="middle" {...hit(props, 0)}>
+    <g fill="none" strokeWidth={radius * 0.16}>
+      <path d={track} stroke={text} opacity="0.12" />
+      {fill && <path d={fill} stroke={measure.color} />}
+    </g>
+    <text fontSize={font} fontWeight="600" y={-radius * 0.23}>{label}</text>
+    {[-1, 1].map(side => <text key={side} x={side * radius} y={size * 1.4}>
+      {fitText(measure.format(side < 0 ? gaugeMin : gaugeMax), width - radius * 2, size)}
+    </text>)}
+  </g>;
+}
+
+function Pie(props: PlotProps) {
+  const { chart, width, height, active } = props;
   const { categories, series, color, theme: { surface, size }, hole, model } = chart;
   const measure = series[0]!;
   const { x, y, radius, labels, lineHeight } = pieLayout(chart, width, height);
   const { total, slices } = pieSlices(measure.values.map(v => v ?? 0), radius, hole);
   if (!total) return <text x={width / 2} y={height / 2} textAnchor="middle">No positive values</text>;
-  const events = (i: number) => model.tooltip ? {
-    'data-hit': i, onPointerEnter: () => highlight(i), onPointerLeave: () => highlight(null),
-  } : {};
   return <>
     <g transform={`translate(${x} ${y})`}>
       {slices.map(({ path, index }) => <path key={index} d={path} fill={color(index)}
-        stroke={surface} strokeWidth="2" opacity={active === null || active === index ? 1 : 0.5} {...events(index)} />)}
+        stroke={surface} strokeWidth="2" opacity={active === null || active === index ? 1 : 0.5} {...hit(props, index)} />)}
       {hole * radius > 32 && <g textAnchor="middle">
         <text y={-size} opacity="0.72">Total</text>
         <text y={size * 0.95} fontSize={size * 1.8} fontWeight="600">{fitText(measure.format(total), 1.85 * hole * radius, size * 1.8)}</text>
       </g>}
     </g>
-    {labels.map((label, i) => <g key={i} transform={`translate(${label.x} ${label.y})`} {...events(i)}>
+    {labels.map((label, i) => <g key={i} transform={`translate(${label.x} ${label.y})`} {...hit(props, i)}>
       <rect width={width - label.x} y={-lineHeight / 2} height={lineHeight} fill={color(i)} fillOpacity={active === i ? 0.1 : 0} />
       <circle cx="6" r="4.5" fill={color(i)} />
       <text x="18">{label.text}</text>
@@ -116,12 +316,16 @@ function Tooltip({ chart, index, width }: { chart: NativeChart; index: number; w
     {series.map((s, i) => {
       const value = s.values[index];
       return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' ? color(index) : s.color }} />
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.pointColors?.[index] ?? chart.waterfall?.[index]?.color ?? s.color }} />
         {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>{value == null ? 'No value' : s.format(value)}</b>
       </div>;
     })}
   </div>;
 }
+
+const plots: Partial<Record<NativeChart['model']['kind'], (props: PlotProps) => React.ReactNode>> = {
+  pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap, treemap: Treemap, radar: Radar, sankey: Sankey, filledMap: WorldMap, pointMap: WorldMap,
+};
 
 interface NativeVisualProps {
   compiled: CompiledVisual;
@@ -135,8 +339,9 @@ export function NativePlot({ compiled, chart: prepared, width, height }: NativeV
   const { theme, model, categories, state } = chart;
   const [index, highlight] = useState<number | null>(null);
   const active = model.tooltip && index !== null && index < categories.length ? index : null;
-  const Plot = model.kind === 'pie' ? Pie : Cartesian;
+  const Plot = plots[model.kind] ?? Cartesian;
   const message = state === 'unavailable' ? 'Needs data' : state === 'empty' ? 'No results'
+    : model.kind === 'histogram' && !categories.length ? 'No samples'
     : width < 180 || height < 150 ? 'Enlarge chart' : null;
   return <div style={{ width, height, position: 'relative', background: theme.surface, fontFamily: theme.font,
     fontSize: theme.size, fontVariantNumeric: 'tabular-nums' }}>

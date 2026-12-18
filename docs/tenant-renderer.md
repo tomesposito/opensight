@@ -73,13 +73,26 @@ as the admin read: an external choice whose stored notice no longer matches
 the current license notice, or whose attribution is missing, falls back to
 ECharts until an administrator re-attests it (#439).
 
-## Native SVG (#493)
+## Native SVG (#493, #494)
 
-Native SVG draws bar, line, area, pie and donut charts with one category
-dimension. It uses the shared compiler's result rows and theme. No external
-script is needed. Other visual kinds and charts with multiple dimensions,
-facets, forecasts, reference lines, conditional formatting rules, detailed
-tooltips or row selection use ECharts for that visual alone.
+Native SVG draws 18 chart kinds using the shared compiler’s results and
+the visual’s theme. It needs no external scripts.
+
+- Bar, 100% stacked bar, line, area, combo and waterfall charts
+- Pie (including donut), funnel and gauge charts
+- Scatter plots, histograms and box plots
+- Heatmaps, treemaps, radar charts and Sankey diagrams
+- Filled maps and point maps using the bundled world overview
+
+Histogram bins and box plot summaries describe the supplied query results.
+Radar axes scale independently and missing values leave gaps. Filled maps
+match country names in the overview. Point maps use latitude and longitude
+in degrees and size the marks by measure. Both maps work offline.
+
+Facets, enabled forecasts, reference lines, conditional formatting rules,
+detailed tooltips, governed value-axis formatters and row selection use
+ECharts for that visual alone. The renderer choice does not change how
+tables, pivots, KPIs, insights or word clouds are displayed.
 
 Authors see `Renderer: Native`, `Renderer: ECharts` or `Renderer: External`
 on each visual card. Viewers see no renderer notices. Exports, snapshots
