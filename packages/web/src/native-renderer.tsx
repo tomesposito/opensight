@@ -20,6 +20,15 @@ function Legend({ chart, width }: Pick<PlotProps, 'chart' | 'width'>) {
     </g>)}</>;
 }
 
+function ReferenceLines({ references, surface }: { references: ReturnType<typeof cartesianLayout>['references']; surface: string }) {
+  return <>{references.map(({ color, line, label, text, x, y, textAnchor }, i) =>
+    <g key={i} pointerEvents="none" aria-label={label}>
+      <line {...line} stroke={color} strokeDasharray="5 4" />
+      {text && <text x={x} y={y} textAnchor={textAnchor} fill={color} stroke={surface} strokeWidth="3"
+        paintOrder="stroke">{text}</text>}
+    </g>)}</>;
+}
+
 function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
   const { theme: { text, surface, size }, model, series } = chart;
   const { horizontal, kind } = model;
@@ -87,6 +96,7 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
         })}
       </g>;
     })}
+    <ReferenceLines references={layout.references} surface={surface} />
     {model.tooltip && bands.map(({ from, to }, i) => <rect key={i} data-hit={i} fill="transparent"
       {...(horizontal ? { x: left, y: from, width: right - left, height: to - from }
         : { x: from, y: top, width: to - from, height: bottom - top })}
@@ -224,7 +234,7 @@ function Heatmap(props: PlotProps) {
 function Scatter(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { series, categories, model, theme: { size, text, surface } } = chart;
-  const { x, y, points, left, right, top, bottom, pad, labels } =
+  const { x, y, points, left, right, top, bottom, pad, labels, references } =
     useMemo(() => scatterLayout(chart, width, height), [chart, width, height]);
   return <>
     <text x={left} y={size / 2}>{fitText(series[1]!.name, width - left, size)}</text>
@@ -244,6 +254,7 @@ function Scatter(props: PlotProps) {
         {fitText(categories[i]!, Math.min(cx, width - cx) * 2, size)}
       </text>}
     </g>)}
+    <ReferenceLines references={references} surface={surface} />
   </>;
 }
 

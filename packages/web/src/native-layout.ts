@@ -155,6 +155,29 @@ export function pieSlices(values: number[], radius: number, hole: number) {
   return { total, slices };
 }
 
+/** Both scatter and category plots label the value line inside the plot.
+ * Switch sides at the edge so the line doesn't cut through its label. */
+function referenceLayout(chart: NativeChart, at: (value: number) => number,
+  left: number, right: number, top: number, bottom: number) {
+  const { model, theme: { size } } = chart;
+  const gap = 4;
+  return chart.referenceLines.flatMap(({ value, color, label }) => {
+    if (model.kind === 'bar100' && (value < 0 || value > 100)) return [];
+    const pos = at(value);
+    const line = model.horizontal ? { x1: pos, x2: pos, y1: top, y2: bottom }
+      : { x1: left, x2: right, y1: pos, y2: pos };
+    const text = bottom - top >= size + 2 * gap ? fitText(label, right - left - 2 * gap, size) : '';
+    const width = textWidth(text, size);
+    const after = model.horizontal && pos + width + 2 * gap <= right;
+    const x = after ? pos + gap : model.horizontal ? Math.max(left + gap + width, pos - gap) : right - gap;
+    const offset = size / 2 + gap;
+    const y = model.horizontal ? top + offset
+      : pos >= top + 2 * offset ? pos - offset : Math.min(bottom - offset, pos + offset);
+    const textAnchor: 'start' | 'end' = after ? 'start' : 'end';
+    return [{ color, line, label, text, x, y, textAnchor }];
+  });
+}
+
 /** Compute all band geometry in (category, value) space, then transpose it
  * once for horizontal bars. Leave room for the outermost tick labels. */
 export function cartesianLayout(chart: NativeChart, width: number, height: number) {
@@ -166,6 +189,7 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const bars = model.kind === 'box' || barCount > 0, horizontal = model.horizontal;
   const data = chart.waterfall ? [chart.waterfall] : barIntervals(series.map(s => s.values), stacked);
   const values = data.flatMap(group => group.flatMap(p => p ? [p.base, p.tip] : []));
+  for (const line of chart.referenceLines) values.push(line.value);
   // Small cells can be shorter than the normal axis margins. Give the marks
   // the available space instead of reversing an axis or losing the hit bands.
   const header = legend.length ? size + 20 : 0;
@@ -209,7 +233,8 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
       ? { x: start, y: center - thickness / 2, width: length, height: thickness }
       : { x: center - thickness / 2, y: start, width: thickness, height: length };
   }
-  return { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at: scale.at, showLabels };
+  const references = referenceLayout(chart, scale.at, left, right, top, bottom);
+  return { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at: scale.at, showLabels, references };
 }
 
 export function legendLayout(names: string[], width: number, size: number) {
@@ -277,13 +302,15 @@ export function scatterLayout(chart: NativeChart, width: number, height: number)
   });
   const pad = observations.reduce((n, p) => Math.max(n, p.r), 8) + 2;
   const top = size + pad, bottom = height - 2 * size - 10 - pad;
-  const y = valueScale(observations.map(p => p.y), bottom, top, Math.floor((bottom - top) / 40));
+  const values = observations.map(p => p.y).concat(chart.referenceLines.map(line => line.value));
+  const y = valueScale(values, bottom, top, Math.floor((bottom - top) / 40));
   const left = Math.min(width / 3, Math.max(...y.ticks.map(t => textWidth(String(t), size))) + pad + 6);
   const right = width - pad;
   const x = valueScale(observations.map(p => p.x), left, right, Math.floor((right - left) / 68));
   const labels = axisLabels(x.ticks.map(String), x.ticks.map(x.at), left - pad, width, size);
   const points = observations.map(p => ({ ...p, cx: x.at(p.x), cy: y.at(p.y) }));
-  return { x, y, points, left, right, top, bottom, pad, labels };
+  const references = referenceLayout(chart, y.at, left, right, top, bottom);
+  return { x, y, points, left, right, top, bottom, pad, labels, references };
 }
 
 /** Match the compiler's zero-inclusive visual map. A faint tint distinguishes
