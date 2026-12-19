@@ -5,7 +5,7 @@ import type { ChartInteractionProps } from './renderer.js';
 import { NativeBrush, type BrushEnd } from './native-brush.js';
 import { brushSelection, rowSelection, supportsPointSelection } from './visual-selection.js';
 import { NativeAxisError, nativeChart, visibleChart, percent, type NativeChart } from './native-chart.js';
-import { chartSummary, pointDescription } from './native-a11y.js';
+import { chartSummary, pointDescription, seriesCue } from './native-a11y.js';
 import { boxLayout, cartesianLayout, colorScale, facetPanels, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
 
 interface LegendControls {
@@ -39,9 +39,30 @@ function svgButton(name: string, onClick: () => void) {
   };
 }
 
-function legendButton({ hidden, toggle }: LegendControls, name: string) {
+function legendButton({ hidden, toggle }: LegendControls, name: string, label: string) {
   const visible = !hidden.has(name);
-  return { ...svgButton(name, () => toggle(name)), 'aria-pressed': visible, opacity: visible ? 1 : 0.4 };
+  // Speech input can use the text on screen even when it ends mid-word.
+  const accessibleName = label && label !== '…' && label !== name ? `${label} (${name})` : name;
+  return { ...svgButton(accessibleName, () => toggle(name)), 'aria-pressed': visible, opacity: visible ? 1 : 0.4 };
+}
+
+const markerPoints = {
+  triangle: '0,-1 1,1 -1,1',
+  diamond: '0,-1 1,0 0,1 -1,0',
+  cross: '-.4,-1 .4,-1 .4,-.4 1,-.4 1,.4 .4,.4 .4,1 -.4,1 -.4,.4 -1,.4 -1,-.4 -.4,-.4',
+};
+
+function Marker({ shape, x, y, r, fill, stroke }: {
+  shape: ReturnType<typeof seriesCue>['marker']; x: number; y: number; r: number; fill: string; stroke?: string;
+}) {
+  if (shape === 'circle') return <circle cx={x} cy={y} r={r} fill={fill} stroke={stroke} strokeWidth="1.5" />;
+  if (shape === 'square') return <rect x={x - r} y={y - r} width={2 * r} height={2 * r} fill={fill} stroke={stroke} strokeWidth="1.5" />;
+  return <polygon points={markerPoints[shape]} transform={`translate(${x} ${y}) scale(${r})`}
+    fill={fill} stroke={stroke} strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />;
+}
+
+function lineCue(kind: NativeChart['model']['kind'], index: number) {
+  return kind === 'line' || kind === 'area' ? seriesCue(index) : undefined;
 }
 
 function Legend(props: Pick<PlotProps, 'chart' | 'width'> & LegendControls) {
@@ -68,12 +89,18 @@ function Legend(props: Pick<PlotProps, 'chart' | 'width'> & LegendControls) {
   }
   return <>
     {paged && arrow(-1)}
-    {legendLayout(items.map(s => s.name), available, size).map((entry, i) =>
-      <g key={first + i} transform={`translate(${gutter + entry.x} ${size})`} {...legendButton(props, items[i]!.name)}>
+    {legendLayout(items.map(s => s.name), available, size).map((entry, i) => {
+      const { name, color } = items[i]!;
+      const cue = lineCue(props.chart.model.kind, first + i);
+      return <g key={first + i} transform={`translate(${gutter + entry.x} ${size})`} {...legendButton(props, name, entry.text)}>
         <rect width={textWidth(entry.text, size) + 22} y={-size} height={size * 2} fill="transparent" />
-        <circle cx="5" r="4" fill={items[i]!.color} />
+        {cue ? <>
+          <line x2="13" stroke={color} strokeWidth="2" strokeDasharray={cue.dash} />
+          <Marker shape={cue.marker} x={4} y={0} r={3.5} fill={color} />
+        </> : <circle cx="5" r="4" fill={color} />}
         <text x="15">{entry.text}</text>
-      </g>)}
+      </g>;
+    })}
     {paged && arrow(1)}
   </>;
 }
@@ -147,6 +174,8 @@ function Cartesian(props: PlotProps) {
           })}
         </g>;
 
+        // Filtering the legend must not change a remaining series' cue.
+        const cue = lineCue(kind, s.index);
         const points = s.values.map((value, i) => {
           if (value === null) return null;
           const { center: x, from, to } = bands[i]!;
@@ -160,11 +189,12 @@ function Cartesian(props: PlotProps) {
             const d = 'M' + segment.map(p => `${p.x},${p.y}`).join('L');
             return <g key={first.i}>
               {kind === 'area' && <path d={`${d}L${last.x},${at(0)}L${first.x},${at(0)}Z`} fill={s.color} fillOpacity="0.14" pointerEvents="none" />}
-              <path d={d} fill="none" stroke={s.color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" pointerEvents="none" />
+              <path d={d} fill="none" stroke={s.color} strokeWidth="2.25" strokeDasharray={cue?.dash}
+                strokeLinejoin="round" strokeLinecap="round" pointerEvents="none" />
               {segment.map(p => <g key={p.i} {...point(props, p.i, s)}>
                 {select && <circle cx={p.x} cy={p.y} r="7" fill="transparent" />}
-                {(p.color || segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
-                  fill={p.color ?? s.color} stroke={surface} strokeWidth="1.5" />}
+                {(p.color || segment.length <= 16 || active === p.i) && <Marker shape={cue?.marker ?? 'circle'}
+                  x={p.x} y={p.y} r={active === p.i ? 5 : 3.5} fill={p.color ?? s.color} stroke={surface} />}
                 {p.label && <text x={p.x} y={p.y - size - 2} textAnchor="middle">{p.label}</text>}
               </g>)}
             </g>;
@@ -436,14 +466,20 @@ function Pie(props: PlotProps) {
       const name = categories[i]!;
       const visible = measure.values[i] !== null;
       if (!visible && !model.legend) return null;
-      return <g key={i} transform={`translate(${label.x} ${label.y})`}
-        {...(model.legend ? { ...legendButton(props, name), ...(visible && hover(props, i)) } : hit(props, i))}>
-        <rect width={width - label.x} y={-lineHeight / 2} height={lineHeight} fill={color(i)} fillOpacity={active === i ? 0.1 : 0} />
-        <circle cx="6" r="4.5" fill={color(i)} />
-        <text x="18">{label.text}</text>
-        {model.labels && visible && total > 0 && <text x={width - label.x - 6} textAnchor="end" fontWeight="600">{percent(measure.values[i]! / total)}</text>}
-        {i < categories.length - 1 && <line x1="18" x2={width - label.x - 6} y1={lineHeight / 2} y2={lineHeight / 2}
-          stroke={chart.theme.text} strokeOpacity="0.1" />}
+      const share = model.labels && visible && total > 0 ? percent(measure.values[i]! / total) : '';
+      // The changing percentage describes the toggle. Keep its name stable
+      // and let clicks on the percentage reach the full-width target below.
+      const shareId = model.legend && share ? `native-${encodeURIComponent(model.id)}-share-${i}` : undefined;
+      return <g key={i} transform={`translate(${label.x} ${label.y})`}>
+        <g aria-describedby={shareId}
+          {...(model.legend ? { ...legendButton(props, name, label.text), ...(visible && hover(props, i)) } : hit(props, i))}>
+          <rect width={width - label.x} y={-lineHeight / 2} height={lineHeight} fill={color(i)} fillOpacity={active === i ? 0.1 : 0} />
+          <circle cx="6" r="4.5" fill={color(i)} />
+          <text x="18">{label.text}</text>
+          {i < categories.length - 1 && <line x1="18" x2={width - label.x - 6} y1={lineHeight / 2} y2={lineHeight / 2}
+            stroke={chart.theme.text} strokeOpacity="0.1" />}
+        </g>
+        {share && <text id={shareId} pointerEvents="none" x={width - label.x - 6} textAnchor="end" fontWeight="600">{share}</text>}
       </g>;
     })}
   </>;
