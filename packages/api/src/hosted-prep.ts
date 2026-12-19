@@ -14,6 +14,7 @@ import { parseBundleResource, ValidationError, type BundleDataSet } from '@opens
 import { validatePrepPipeline, type PrepPipeline, type PrepColumn } from '@opensight/bundle-parser/prep';
 import { compilePrep, planPreparedQuery, planPreparedVisual, type PrepDataset } from '@opensight/query-engine';
 import { HostedData, type Admission } from './hosted-data.js';
+import { claimedAppSession } from './embed-sessions.js';
 import { checkPreparedTags, checkTagColumns, preparedTagConfiguration, preparedTags, type PreparedTags } from './prepared-tags.js';
 import { object, identifier } from './metadata-resources.js';
 import { type TenantContext, type Revisions } from './metadata.js';
@@ -49,7 +50,13 @@ export class HostedPrep {
   // A pinned version owns its pipelines. Current authoring caches (including
   // nested STORED generations) may have been built from different definitions.
   private async recipe(context: TenantContext, id: string, recipeOwner?: string, pins?: DashboardPins) {
-    if (pins) return { ...recipeRevision(pins, id), execution: directSettings, materialization: undefined };
+    if (pins) {
+      const revision = recipeRevision(pins, id);
+      // Pin the transformations only. A claimed viewer must still satisfy
+      // today's rules on the publisher's resource, including pinned children.
+      const resource = claimedAppSession(context) ? (await this.stored(context, id, recipeOwner)).resource : undefined;
+      return { ...revision, resource, execution: directSettings, materialization: undefined };
+    }
     const stored = await this.stored(context, id, recipeOwner);
     return { ...stored, pipeline: stored.resource.opensightPrep! };
   }
@@ -76,7 +83,7 @@ export class HostedPrep {
           // unchanged chain with the same rules proves equivalence.
           const unchanged = passThrough && !p.steps.length;
           if (tags) {
-            if (!('resource' in stored)) sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+            if (!stored.resource) sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
             const nested = preparedTagConfiguration(stored.resource);
             if (nested && (!unchanged || !isDeepStrictEqual(tags.config, nested))) sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
           }
@@ -389,10 +396,7 @@ export class HostedPrep {
     await this.data.cache?.invalidate(this.cacheKey(context, id)); return settings;
   }
   async dashboardVisual(context: TenantContext, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false) {
-    const columns = (await this.describe(context, id)).columns;
-    const plan = planPreparedVisual(columns, analysis, visualId, dataSetArn);
-    const result = await this.execute(context, id, 'rows', {}, { analysis, visualId, dataSetArn }) as QueryResult;
-    return { ...result, ...visualBindings(plan, includeContext) };
+    return await this.execute(context, id, 'rows', {}, { analysis, visualId, dataSetArn, includeContext }) as QueryResult & ReturnType<typeof visualBindings>;
   }
   /** Recompute all prepared stages in request-local memory, even across
    * BLAZE/STORED boundaries. Verify the complete grant before any payload I/O. */
@@ -400,7 +404,7 @@ export class HostedPrep {
     const revisions = await this.data.sources.capability(context, 'view');
     const readerOwner = recipeOwner === context.userId ? undefined : recipeOwner;
     const stored = await this.recipe(context, id, readerOwner, pins);
-    const graph = await this.graph(context, id, stored.pipeline, { recipeOwner: readerOwner, use, pins });
+    const graph = await this.graph(context, id, stored.pipeline, { recipeOwner: readerOwner, use, pins, output: stored.resource });
     if (graph.leaves.some(a => a.promoted)) {
       const recipes: [string, number][] = [[id, stored.version]];
       for (const [child, mode] of graph.modes) recipes.push([child, mode.version]);
@@ -417,10 +421,11 @@ export class HostedPrep {
   async readerDashboardVisual(context: TenantContext, recipeOwner: string, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, use?: DashboardUse, pins?: DashboardPins) {
     try {
       const graph = await this.dashboardGraph(context, recipeOwner, id, use, pins);
-      const plan = planPreparedVisual(this.plan(graph, id).columns, analysis, visualId, dataSetArn);
+      const plan = planPreparedVisual(this.plan(graph, id).columns, analysis, visualId, dataSetArn, graph.tags?.security);
       return await this.data.work(context, false, graph.leaves, async () => {
-        const scope = this.data.scope(context), table = new BlazeTable(this.data.limits(context));
-        await this.load(context, id, graph, table);
+        const scope = this.data.scope(context), output = new BlazeTable(this.data.limits(context));
+        await this.load(context, id, graph, output);
+        const table = await this.filteredOutput(context, id, output, graph.tags);
         const result = await containedWork<QueryResult>(scope, { kind: 'visual', table: await wireTable(scope, table,
           { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'unrestricted' }), analysis, visualId, dataSetArn,
           omitEmptyFilteredGroup: graph.leaves.some(a => a.promoted) }, this.data.limits(context));
@@ -430,6 +435,9 @@ export class HostedPrep {
     } catch (error) { if (recipeOwner === context.userId) throw error; return this.readerError(error); }
   }
   private readerError(error: unknown): never {
+    // The tag resolver's public denial is distinct from a source policy
+    // rejection (QueryEngineError), which still hides private input details.
+    if (error instanceof MetadataError && error.code === 'ROW_ACCESS_DENIED' && error.status === 403) throw error;
     // Do not expose unavailable inputs, policy details or private column names
     // through visual, export or question diagnostics.
     if (error instanceof ValidationError || error instanceof Error && 'code' in error && /^(RESOURCE_NOT_FOUND|AUTHORIZATION_REVISED|METADATA_REVISED|UNKNOWN_PRINCIPAL|TENANT_CONTEXT_REQUIRED|TENANT_UNAVAILABLE|ROW_ACCESS_DENIED|COLUMN_ACCESS_DENIED|INVALID_SECURITY_POLICY|UNRESOLVED_BINDING|DASHBOARD_INPUT_.*|INVALID_PREP_PIPELINE|UNSUPPORTED_PREP_STEP|PREP_.*|SOURCE_.*|UPLOAD_EXPIRED)$/.test(String(error.code))) {
@@ -462,7 +470,7 @@ export class HostedPrep {
       security: tags.security, columns: table.columns.map(c => c.name),
     });
   }
-  async execute(context: TenantContext, id: string, path: 'rows' | 'query' | 'refresh' | 'publish', input: unknown = {}, visual?: { analysis: unknown; visualId: string; dataSetArn: string }) {
+  async execute(context: TenantContext, id: string, path: 'rows' | 'query' | 'refresh' | 'publish', input: unknown = {}, visual?: { analysis: unknown; visualId: string; dataSetArn: string; includeContext: boolean }) {
     const stored = await this.stored(context, id), key = this.cacheKey(context, id);
     const graph = await this.graph(context, id, stored.resource.opensightPrep!, {
       output: path === 'rows' || path === 'query' ? stored.resource : undefined,
@@ -473,7 +481,7 @@ export class HostedPrep {
     if (!query) object(input, []);
     const columns = stored.execution.mode === 'STORED' && stored.materialization ? stored.materialization.columns : this.plan(graph, id).columns;
     if (query) planPreparedQuery(columns, query, graph.tags?.security); // Query semantics are checked before loading data.
-    if (visual) planPreparedVisual(columns, visual.analysis, visual.visualId, visual.dataSetArn, graph.tags?.security);
+    const bindings = visual && visualBindings(planPreparedVisual(columns, visual.analysis, visual.visualId, visual.dataSetArn, graph.tags?.security), visual.includeContext);
     const stamp = JSON.stringify([stored.version, graph.revisions]);
     if (stored.execution.mode === 'STORED' && (path === 'refresh' || path === 'publish')) {
       return this.data.storedFiles.exclusive(key, async () => {
@@ -547,7 +555,7 @@ export class HostedPrep {
       }
       table = await this.filteredOutput(context, id, table, graph.tags);
       const result = visual ? await containedWork<QueryResult>(scope, { kind: 'visual', table: await wireTable(scope, table, { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'unrestricted' }), ...visual }, this.data.limits(context)) : query ? await this.data.computeQuery(context, table, query) : { columns: table.columns, rows: table.rows(100), rowCount: table.rowCount, truncated: table.rowCount > 100 };
-      await this.data.finish(context, graph.leaves, graph.revisions); return { ...result, ...(metrics ? { metrics } : {}) };
+      await this.data.finish(context, graph.leaves, graph.revisions); return { ...result, ...bindings, ...(metrics ? { metrics } : {}) };
     }, graph.revisions, path === 'refresh' ? {
       claim: { kind: 'prepared-dataset', id, version: stored.version },
       definitions: [...[...graph.modes].map(([id, mode]) => ({ kind: 'prepared-dataset' as const, id, version: mode.version })),

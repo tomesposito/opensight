@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
 import { fixture, prepared, request } from './embed-full-app-helpers.mjs';
+import { assetDefinition } from './embed-content-helpers.mjs';
 import { HostedAIReceipts, initializeAiAnswerReceipts } from '../dist/hosted-ai-receipts.js';
 import { HostedAISettings } from '../dist/hosted-ai-settings.js';
 import { dispatchRuntimeRequest } from '../dist/runtime-http-bridge.js';
@@ -215,4 +216,45 @@ test('#502 tags bind renamed prepared columns and use the live OR groups, multi-
   }
   const both = await f.open('/data', { SessionTags: [{ Key: 'region', Value: 'west' }, { Key: 'account', Value: 'a' }] });
   assert.deepEqual((await both.app('/api/datasets/renamed/query', 'POST', total)).body.rows, [{ amount: 30 }]);
+});
+
+async function publishPrepared(f, revisionMode) {
+  const id = `by-region-${revisionMode}`;
+  await f.metadata.put(await f.context(), { kind: 'analysis', id }, {
+    definition: assetDefinition('analysis', id), folderId: null,
+    datasets: [{ kind: 'prepared-dataset', id: 'prepared', ownerId: f.identity.userId }],
+  });
+  const published = await f.call(`/api/v1/analyses/${id}/publish`, 'POST', { revisionMode },
+    `Bearer ${(await f.login()).token}`, { 'if-match': '"1"' });
+  assert.equal(published.status, 201, JSON.stringify(published.body));
+  assert.equal(published.body.RevisionMode, revisionMode);
+  return `/api/v1/dashboards/${published.body.DashboardId}`;
+}
+
+test('#502 pinned prepared visuals intersect reader grants and current output rules, including idempotent retries', async t => {
+  const f = await fixture(t), { prep, pipeline } = await prepared(f, regionTags);
+  const path = await publishPrepared(f, 'pinned'), reader = f.reader.identity.userId;
+  const put = async (suffix, version, body) => {
+    const response = await f.call(path + suffix, 'PUT', body, `Bearer ${(await f.login()).token}`, { 'if-match': `"${version}"` });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+  };
+  await put(`/shares/user/${reader}`, 1, { role: 'viewer' });
+  await put(`/versions/1/input-grants/user/${reader}`, 2, { inputs: [{ sourceId: pipeline.input, columns: ['region', 'amount'],
+    predicate: { column: 'amount', operator: 'lt', value: 30 } }] });
+  const visual = frame => frame.app(`${path}/versions/1/visuals/total/query`, 'POST', {}, { 'idempotency-key': 'same-visual' });
+  const view = region => f.open('/dashboards', { UserArn: f.arn('user', reader), SessionTags: [{ Key: 'region', Value: region }] });
+  const west = await view('west'), east = await view('east');
+  for (const [frame, amount] of [[west, 20], [east, 10], [await f.open(), 60], [await regionSession(f, 'east'), 40]]) {
+    const response = await visual(frame);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.deepEqual(response.body.rows, [{ amount }]);
+    assert.equal(response.headers['idempotent-replayed'], undefined);
+  }
+  const replay = await visual(west);
+  assert.equal(replay.headers['idempotent-replayed'], 'true');
+  assert.deepEqual(replay.body.rows, [{ amount: 20 }]);
+  // Pinning preserves the reviewed pipeline, never a superseded permission.
+  await prep.save(await f.context(), 'prepared', { name: 'Tighter', pipeline, expectedVersion: 1,
+    RowLevelPermissionTagConfiguration: { Status: 'ENABLED', TagRules: [...regionTags.TagRules, { TagKey: 'account', ColumnName: 'private' }] } });
+  denied(await visual(await view('west')), 'ROW_ACCESS_DENIED');
 });
