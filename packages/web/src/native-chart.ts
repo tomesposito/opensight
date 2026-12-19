@@ -1,5 +1,6 @@
 import type { CompiledVisual } from './compiler.js';
 import { FACETED_KINDS, facetLayout, groupRowsByFacet, type FacetLayout } from './facet-layout.js';
+import { hasReferenceLines } from './formatting.js';
 import { countryNames } from './geo/world.js';
 import { LIGHT_THEME } from './themes.js';
 
@@ -120,7 +121,8 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
     axis?.type === 'value' && typeof axis.axisLabel?.formatter === 'function');
   const unsupportedFacet = (model.facet || model.multiplesOptions) && !FACETED_KINDS.includes(kind);
   if (!supported(model) || unsupportedFacet || governed || model.forecast?.enabled
-    || model.referenceLines?.length || formatting?.rules?.length || model.tooltipDetail?.type === 'detailed') {
+    || (model.referenceLines?.length && !hasReferenceLines(kind))
+    || formatting?.rules?.length || model.tooltipDetail?.type === 'detailed') {
     throw new Error(`Native SVG does not support this ${kind} configuration`);
   }
 
@@ -179,6 +181,10 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
 
 function plotData({ model, option, table, state }: CompiledVisual, offset: number) {
   const { kind, formatting } = model;
+  // A markLine is repeated on every compiled measure. Draw it once per plot.
+  const referenceLines = (model.referenceLines ?? []).map(({ value, label, color }) => ({
+    value: finite(value), label: label || String(value), color,
+  }));
   const palette = Array.isArray(option.color) && option.color.length && option.color.every(c => typeof c === 'string')
     ? option.color : LIGHT_THEME.palette;
   const color = (index: number) => palette[index % palette.length]!;
@@ -290,7 +296,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
-  return { model, state, theme, categories, series, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
+  return { model, state, theme, categories, series, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
 }
 
 type PlotData = ReturnType<typeof plotData>;
