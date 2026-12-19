@@ -47,7 +47,7 @@ const native: VisualRenderer = {
         }
         return props.interaction
           ? createElement(EChartsVisual, { ...props, compiled })
-          : createElement(NativeVisual, { compiled, chart });
+          : createElement(NativeVisual, { compiled, chart, fallback: createElement(EChartsVisual, { compiled }) });
       },
     };
   },

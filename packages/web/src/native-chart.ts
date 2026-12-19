@@ -34,6 +34,25 @@ function waterfallBars(option: CompiledVisual['option']) {
   });
 }
 
+export class NativeAxisError extends Error {}
+
+function axisFormatter(axis: CompiledVisual['option']['xAxis'] | CompiledVisual['option']['yAxis']) {
+  if (!axis || Array.isArray(axis) || axis.type !== 'value') return;
+  const formatter = axis.axisLabel?.formatter;
+  if (typeof formatter !== 'function') return;
+  const format = (value: number, index = 0) => {
+    let label: unknown;
+    try { label = formatter(value, index, undefined); }
+    catch (cause) { throw new NativeAxisError('Governed axis formatter failed', { cause }); }
+    if (typeof label !== 'string' && typeof label !== 'number') throw new NativeAxisError('Invalid governed axis label');
+    return String(label);
+  };
+  // Every native value scale includes zero. Check it at the renderer seam,
+  // then validate every size-dependent tick as the host is measured/resized.
+  format(0);
+  return format;
+}
+
 function axisCategories(axis: CompiledVisual['option']['xAxis'] | CompiledVisual['option']['yAxis'], count: number) {
   if (!axis || Array.isArray(axis) || axis.type !== 'category' || !Array.isArray(axis.data)
     || axis.data.length !== count) {
@@ -256,12 +275,7 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
 export function nativeChart(compiled: CompiledVisual): NativeChart {
   const { model, option, table } = compiled;
   const { kind, formatting } = model;
-  // A governed value axis has a compiler formatter that plain native ticks
-  // cannot reproduce. The percent axis uses a literal format instead.
-  const governed = [option.xAxis, option.yAxis].flat().some(axis =>
-    axis?.type === 'value' && typeof axis.axisLabel?.formatter === 'function');
   const unsupportedFacet = (model.facet || model.multiplesOptions) && !FACETED_KINDS.includes(kind);
-  if (governed) throw new Error('Native SVG does not support governed value-axis formatters');
   if (formatting?.rules?.length) throw new Error('Native SVG does not support conditional formatting rules');
   if (model.tooltipDetail?.type === 'detailed') throw new Error('Native SVG does not support detailed tooltips');
   if (model.forecast?.enabled && kind !== 'line' && kind !== 'area') {
@@ -313,7 +327,10 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
     }
     const chart = plotData({
       ...compiled, model: { ...plain, legend: false }, table: { columns: table.columns, rows },
-      option: { ...option, series: measures },
+      option: { ...option, series: measures,
+        xAxis: Array.isArray(option.xAxis) ? option.xAxis[i] : option.xAxis,
+        yAxis: Array.isArray(option.yAxis) ? option.yAxis[i] : option.yAxis,
+      },
     }, offset + 1);
     if (kind === 'pie') {
       for (const category of chart.categories) {
@@ -451,7 +468,8 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
-  return { model, state, theme, categories, series, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
+  const formatX = axisFormatter(option.xAxis), formatY = axisFormatter(option.yAxis);
+  return { model, state, theme, categories, series, formatX, formatY, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
 }
 
 type PlotData = ReturnType<typeof plotData>;

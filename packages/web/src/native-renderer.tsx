@@ -1,6 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Component, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CompiledVisual } from './compiler.js';
-import { nativeChart, percent, type NativeChart } from './native-chart.js';
+import { NativeAxisError, nativeChart, percent, type NativeChart } from './native-chart.js';
 import { boxLayout, cartesianLayout, colorScale, facetPanels, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
 
 interface PlotProps {
@@ -37,10 +37,10 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
   const guide = active === null ? undefined : bands[active];
   return <>
     <Legend chart={chart} width={width} />
-    {ticks.map(({ value, text: label, pos }) => <g key={value}>
+    {ticks.map(({ value, text: label, pos, labelPos }) => <g key={value}>
       <line {...(horizontal ? { x1: pos, x2: pos, y1: top, y2: bottom } : { x1: left, x2: right, y1: pos, y2: pos })}
         stroke={text} strokeOpacity={value === 0 ? 0.28 : 0.1} shapeRendering="crispEdges" />
-      {label && <text x={horizontal ? pos : left - 10} y={horizontal ? bottom + size + 5 : pos}
+      {label && <text x={horizontal ? labelPos : left - 10} y={horizontal ? bottom + size + 5 : pos}
         textAnchor={horizontal ? 'middle' : 'end'} opacity="0.72">{label}</text>}
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
@@ -243,14 +243,14 @@ function Heatmap(props: PlotProps) {
 function Scatter(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { series, categories, model, theme: { size, text, surface } } = chart;
-  const { x, y, points, left, right, top, bottom, pad, labels, references } =
+  const { x, y, points, left, right, top, bottom, pad, labels, yLabels, references } =
     useMemo(() => scatterLayout(chart, width, height), [chart, width, height]);
   return <>
     <text x={left} y={size / 2}>{fitText(series[1]!.name, width - left, size)}</text>
     <text x={(left + right) / 2} y={height - size / 2} textAnchor="middle">{fitText(series[0]!.name, right - left, size)}</text>
-    {y.ticks.map(t => <g key={t}>
+    {y.ticks.map((t, i) => <g key={t}>
       <line x1={left} x2={right} y1={y.at(t)} y2={y.at(t)} stroke={text} opacity={t ? 0.1 : 0.3} />
-      <text x={left - pad} y={y.at(t)} textAnchor="end" opacity="0.72">{t}</text>
+      <text x={left - pad} y={y.at(t)} textAnchor="end" opacity="0.72">{yLabels[i]}</text>
     </g>)}
     {labels.map(label => <g key={label.index}>
       <line x1={x.at(x.ticks[label.index]!)} x2={x.at(x.ticks[label.index]!)} y1={top} y2={bottom}
@@ -431,8 +431,22 @@ export function NativePlot({ compiled, chart: prepared, width, height }: NativeV
   </div>;
 }
 
+// The tick set depends on the measured size. A formatter that fails only on
+// a later tick must delegate the whole visual, including every facet.
+class AxisBoundary extends Component<React.PropsWithChildren<{ compiled: CompiledVisual; fallback: React.ReactNode }>> {
+  state = { failed: false, compiled: this.props.compiled };
+  static getDerivedStateFromProps(props: NativeVisualProps, state: { compiled: CompiledVisual }) {
+    return props.compiled === state.compiled ? null : { compiled: props.compiled, failed: false };
+  }
+  static getDerivedStateFromError(error: unknown) {
+    if (!(error instanceof NativeAxisError)) throw error;
+    return { failed: true };
+  }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
+
 /** Measure the chart host before paint, then reflow when it resizes. */
-export function NativeVisual(props: NativeVisualProps) {
+export function NativeVisual({ fallback, ...props }: NativeVisualProps & { fallback: React.ReactNode }) {
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
@@ -447,6 +461,8 @@ export function NativeVisual(props: NativeVisualProps) {
     return () => observer.disconnect();
   }, []);
   return <div className="chart" ref={host}>
-    {size.width > 0 && size.height > 0 && <NativePlot key={props.compiled.model.id} {...props} {...size} />}
+    {size.width > 0 && size.height > 0 && <AxisBoundary compiled={props.compiled} fallback={fallback}>
+      <NativePlot key={props.compiled.model.id} {...props} {...size} />
+    </AxisBoundary>}
   </div>;
 }

@@ -243,16 +243,30 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const scale = valueScale(percent ? [100] : values, horizontal ? leftMargin : bottom, horizontal ? right : top,
     percent ? (span < 180 ? 2 : 4) : Math.max(2, Math.floor(span / (horizontal ? 70 : 34))));
   const formatTick = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 }).format;
-  const ticks = scale.ticks.filter(n => !histogram || Number.isInteger(n)).map(value => ({ text: formatTick(value) + (percent ? '%' : ''), pos: scale.at(value), value }));
+  const governed = horizontal ? chart.formatX : chart.formatY;
+  const ticks = scale.ticks.filter(n => !histogram || Number.isInteger(n)).map((value, index) => {
+    const label = governed ? governed(value, index) : formatTick(value) + (percent ? '%' : '');
+    const text = governed && !horizontal ? fitText(label, width / 2 - 14, size) : label;
+    return { text, pos: scale.at(value), labelPos: scale.at(value), value };
+  });
   const tickWidth = Math.max(...ticks.map(t => textWidth(t.text, size)));
   const hideTicks = compact || (!horizontal && tickWidth + 14 > width / 2);
   const left = horizontal ? leftMargin : hideTicks ? pad : tickWidth + 14;
-  let edge = 0;
-  for (const tick of ticks) {
-    const half = horizontal ? textWidth(tick.text, size) / 2 : size / 2;
-    const center = horizontal ? tick.pos : height - tick.pos;
-    if (hideTicks || center - half < edge || center + half > (horizontal ? width : height)) tick.text = '';
-    else edge = center + half + 4;
+  if (horizontal && governed && !compact) {
+    const visible = axisLabels(ticks.map(t => t.text), ticks.map(t => t.pos), 2, width - 2, size);
+    for (const tick of ticks) tick.text = '';
+    for (const { index, text, x } of visible) {
+      ticks[index]!.text = text;
+      ticks[index]!.labelPos = x;
+    }
+  } else {
+    let edge = 0;
+    for (const tick of ticks) {
+      const half = horizontal ? textWidth(tick.text, size) / 2 : size / 2;
+      const center = horizontal ? tick.pos : height - tick.pos;
+      if (hideTicks || center - half < edge || center + half > (horizontal ? width : height)) tick.text = '';
+      else edge = center + half + 4;
+    }
   }
   const bands = categoryScale(categories.length, horizontal ? top : left, horizontal ? bottom : right, bars);
   const forecasts = forecastLayout(series, bands, scale.at);
@@ -356,13 +370,16 @@ export function scatterLayout(chart: NativeChart, width: number, height: number)
   const top = size + pad, bottom = height - 2 * size - 10 - pad;
   const values = observations.map(p => p.y).concat(chart.referenceLines.map(line => line.value));
   const y = valueScale(values, bottom, top, Math.floor((bottom - top) / 40));
-  const left = Math.min(width / 3, Math.max(...y.ticks.map(t => textWidth(String(t), size))) + pad + 6);
-  const right = width - pad;
-  const x = valueScale(observations.map(p => p.x), left, right, Math.floor((right - left) / 68));
-  const labels = axisLabels(x.ticks.map(String), x.ticks.map(x.at), left - pad, width, size);
+  const gutter = (labels: string[]) => Math.min(width / 3, Math.max(...labels.map(t => textWidth(t, size))) + pad + 6);
+  const plain = y.ticks.map(String);
+  const yLabels = chart.formatY ? y.ticks.map((t, i) => fitText(chart.formatY!(t, i), width / 3 - pad - 6, size)) : plain;
+  const left = gutter(yLabels), right = width - pad;
+  // A wider y label can take up gutter space, but must not change x intervals.
+  const x = valueScale(observations.map(p => p.x), left, right, Math.floor((right - gutter(plain)) / 68));
+  const labels = axisLabels(x.ticks.map(chart.formatX ?? String), x.ticks.map(x.at), left - pad, width, size);
   const points = observations.map(p => ({ ...p, cx: x.at(p.x), cy: y.at(p.y) }));
   const references = referenceLayout(chart, y.at, left, right, top, bottom);
-  return { x, y, points, left, right, top, bottom, pad, labels, references };
+  return { x, y, points, left, right, top, bottom, pad, labels, yLabels, references };
 }
 
 /** Match the compiler's zero-inclusive visual map. A faint tint distinguishes
