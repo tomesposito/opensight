@@ -1,8 +1,11 @@
 import type { PrepColumn } from '@opensight/bundle-parser/prep';
-import { tagConfiguration, type TagConfiguration } from './embed-content.js';
+import { QueryEngineError, resolveSecurity, type SecurityContext } from '@opensight/query-engine';
+import { tagConfiguration, tagSecurity, type TagConfiguration } from './embed-content.js';
+import { claimedAppSession } from './embed-sessions.js';
+import type { TenantContext } from './metadata.js';
 import { MetadataError } from './metadata-db.js';
 import { object } from './metadata-resources.js';
-import { sourceError } from './source-schema.js';
+import { boundColumns, sourceError } from './source-schema.js';
 import type { JsonObject } from './mapping.js';
 
 function required(): never { return sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403); }
@@ -33,4 +36,29 @@ export function preparedTagConfiguration(resource: JsonObject) {
 
 export function checkTagColumns(config: TagConfiguration, columns: readonly PrepColumn[]): void {
   if (config.TagRules.some(r => !columns.some(c => c.name === r.ColumnName && c.type !== 'BOOLEAN'))) required();
+}
+
+export interface PreparedTags { config: TagConfiguration; security: SecurityContext }
+
+/** Only a read of a saved output can admit its inputs on behalf of a claimed viewer.
+ * Physical source and dashboard grant policies are still enforced at the leaves. */
+export function preparedTags(context: TenantContext, resource: JsonObject): PreparedTags | undefined {
+  const session = claimedAppSession(context);
+  if (!session) return undefined;
+  const config = preparedTagConfiguration(resource) ?? required();
+  const { namespaceId, userId } = context;
+  const base: SecurityContext = { namespaceId, userId, users: [{ namespaceId, id: userId }], groups: [],
+    policy: { namespaceId, dataSetArn: 'urn:opensight:prepared', rowLevel: false, rowRules: [] } };
+  const security = tagSecurity(base, { RowLevelPermissionTagConfiguration: config }, session.tags, []);
+  return { config, security };
+}
+
+export function checkPreparedTags(tags: PreparedTags, columns: readonly PrepColumn[]): void {
+  checkTagColumns(tags.config, columns);
+  try {
+    resolveSecurity(tags.security, boundColumns(columns), tags.security.policy.dataSetArn);
+  } catch (error) {
+    if (error instanceof QueryEngineError && error.code === 'INVALID_SECURITY_POLICY') required();
+    throw error;
+  }
 }

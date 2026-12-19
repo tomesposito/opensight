@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { prepInputs as references, recipeRevision, type DashboardPins, type RecipeRevision } from './dashboard-revisions.js';
 import { inputStamp, type DashboardUse } from './dashboard-inputs.js';
 import { visualBindings } from './visual-bindings.js';
@@ -10,10 +11,10 @@ import { lookupMetrics, metricQuery, metricDefinition } from './metric-consumpti
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { containedWork, wireTable, type WireTable, type TableResult, type QueryResult } from './contained-work.js';
 import { parseBundleResource, ValidationError, type BundleDataSet } from '@opensight/bundle-parser';
-import { validatePrepPipeline, type PrepPipeline, type PrepInput } from '@opensight/bundle-parser/prep';
+import { validatePrepPipeline, type PrepPipeline, type PrepColumn } from '@opensight/bundle-parser/prep';
 import { compilePrep, planPreparedQuery, planPreparedVisual, type PrepDataset } from '@opensight/query-engine';
 import { HostedData, type Admission } from './hosted-data.js';
-import { checkTagColumns, preparedTagConfiguration } from './prepared-tags.js';
+import { checkPreparedTags, checkTagColumns, preparedTagConfiguration, preparedTags, type PreparedTags } from './prepared-tags.js';
 import { object, identifier } from './metadata-resources.js';
 import { type TenantContext, type Revisions } from './metadata.js';
 import type { RetryCommit } from './retry-store.js';
@@ -24,7 +25,13 @@ import { materializationReason } from './blaze-policy.js';
 import { validateQuery } from './query.js';
 import type { JobStore } from './job-store.js';
 
-interface Graph { pipeline: PrepPipeline; datasets: PrepDataset[]; leaves: Admission[]; revisions: Revisions; reason: string | null; modes: Map<string, { version: number; execution: ExecutionSettings }>; reader: boolean }
+interface GraphOptions {
+  recipeOwner?: string; validate?: boolean; use?: DashboardUse; pins?: DashboardPins;
+  // Only read surfaces supply a saved resource. Builds and previews must
+  // continue to reject claimed sessions, even on a configured dataset.
+  output?: BundleDataSet; storedColumns?: readonly PrepColumn[];
+}
+interface Graph { tags?: PreparedTags; pipeline: PrepPipeline; datasets: PrepDataset[]; leaves: Admission[]; revisions: Revisions; reason: string | null; modes: Map<string, { version: number; execution: ExecutionSettings }>; reader: boolean }
 /** Owner-only authoring. Published recipes require reader-owned or explicitly granted inputs.
  * The complete graph is checked even when reading an owner's cached output. */
 export class HostedPrep {
@@ -46,33 +53,46 @@ export class HostedPrep {
     const stored = await this.stored(context, id, recipeOwner);
     return { ...stored, pipeline: stored.resource.opensightPrep! };
   }
-  private async graph(context: TenantContext, id: string, pipeline: PrepPipeline, recipeOwner?: string, validate = true, use?: DashboardUse, pins?: DashboardPins): Promise<Graph> {
+  private async graph(context: TenantContext, id: string, pipeline: PrepPipeline, options: GraphOptions = {}): Promise<Graph> {
+    const { recipeOwner, validate = true, use, pins, output, storedColumns } = options;
     const reader = recipeOwner !== undefined;
+    const tags = output && preparedTags(context, output);
     const revisions = await this.data.sources.capability(context, reader ? 'view' : 'build');
     const datasets: PrepDataset[] = [], leaves: Admission[] = [], done = new Set<string>(), active = new Set<string>(), modes = new Map<string, { version: number; execution: ExecutionSettings }>();
     let steps = 0;
-    const visit = async (key: string, p: PrepPipeline, depth: number) => {
+    const visit = async (key: string, p: PrepPipeline, depth: number, passThrough: boolean) => {
       if (active.has(key)) sourceError('INVALID_PREP_PIPELINE');
       if (depth > 16 || (steps += p.steps.length) > 500) sourceError('PREP_LIMIT_EXCEEDED');
       if (done.has(key)) return;
       active.add(key);
       for (const ref of references(p)) {
         if (typeof ref === 'string') {
-          if (!leaves.some(a => a.source.id === ref)) leaves.push(await this.data.admit(context, ref, reader ? 'query' : 'prep', undefined, use));
+          if (!leaves.some(a => a.source.id === ref)) leaves.push(await this.data.admit(context, ref, reader ? 'query' : 'prep', tags, use));
         } else {
           if (ref.dataset === id || active.has(ref.dataset)) sourceError('INVALID_PREP_PIPELINE');
           const stored = await this.recipe(context, ref.dataset, recipeOwner, pins), child = stored.pipeline;
+          // A predicate on the final output cannot in general enforce a
+          // child's policy across joins, renames or aggregates. Only an
+          // unchanged chain with the same rules proves equivalence.
+          const unchanged = passThrough && !p.steps.length;
+          if (tags) {
+            if (!('resource' in stored)) sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+            const nested = preparedTagConfiguration(stored.resource);
+            if (nested && (!unchanged || !isDeepStrictEqual(tags.config, nested))) sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+          }
           modes.set(ref.dataset, { version: stored.version, execution: stored.execution });
           if (!datasets.some(d => d.id === ref.dataset)) datasets.push({ id: ref.dataset, pipeline: child, ...(!reader && stored.execution.mode === 'STORED' && stored.materialization ? { materialized: { id: `stored_${datasets.length}`, table: `stored_${datasets.length}`, connectorId: 'file', columns: stored.materialization.columns, security: 'unrestricted' as const } } : {}) });
-          await visit(ref.dataset, child, depth + 1);
+          await visit(ref.dataset, child, depth + 1, unchanged);
         }
       }
       active.delete(key); done.add(key);
     };
-    await visit(id, pipeline, 0);
+    await visit(id, pipeline, 0, true);
     const reason = materializationReason(id, [{ id, pipeline, mode: 'DIRECT_QUERY' }, ...datasets.map(d => ({ ...d, mode: modes.get(d.id)!.execution.mode }))]);
-    const graph = { pipeline, datasets, leaves, revisions, reason, modes, reader };
-    if (validate) this.plan(graph, id); // Validate every stage, including branches outside the selected output.
+    const graph = { pipeline, datasets, leaves, revisions, reason, modes, reader, tags };
+    // Validate every stage, including branches outside the selected output.
+    const plan = validate ? this.plan(graph, id) : undefined;
+    if (tags) checkPreparedTags(tags, storedColumns ?? (plan ?? this.plan(graph, id)).columns);
     await this.data.finish(context, leaves, revisions); return graph;
   }
   private readStored(context: TenantContext, id: string, consumed?: Map<string, string>) {
@@ -188,15 +208,24 @@ export class HostedPrep {
       RowLevelPermissionTagConfiguration: resource.RowLevelPermissionTagConfiguration, rowLevelPermissionTagConfiguration: resource.rowLevelPermissionTagConfiguration });
   }
   async get(context: TenantContext, id: string) {
-    const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!, undefined, stored.execution.mode !== 'STORED');
-    await this.data.finish(context, graph.leaves, graph.revisions); return { ...stored, execution: stored.execution.mode === 'STORED' ? { ...storedStatus(await this.storedState(context, id, stored, graph)), downloadsEnabled: this.downloadsEnabled, version: stored.version } : stored.execution };
+    const stored = await this.stored(context, id), materialized = stored.execution.mode === 'STORED';
+    const graph = await this.graph(context, id, stored.resource.opensightPrep!, {
+      output: stored.resource, validate: !materialized, storedColumns: materialized ? stored.materialization?.columns : undefined,
+    });
+    await this.data.finish(context, graph.leaves, graph.revisions);
+    const execution = materialized ? { ...storedStatus(await this.storedState(context, id, stored, graph)), downloadsEnabled: this.downloadsEnabled, version: stored.version,
+      ...(graph.tags ? { rowCount: null, bytes: 0, error: null, downloadsEnabled: false } : {}) } : stored.execution;
+    // The generation includes an unfiltered row sample. Keep it internal.
+    return { ...stored, ...(graph.tags ? { materialization: undefined } : {}), execution };
   }
   /** Headless v1 building block: schema columns, pipeline references and execution
    * settings without running any data. `inputs` are the direct PrepInputs
    * (source ids as strings, nested datasets as `{ dataset }`); callers walk
    * them transitively with their own cycle guard. */
   async describe(context: TenantContext, id: string, recipes?: Map<string, RecipeRevision>) {
-    const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!, undefined, false);
+    const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!, {
+      validate: false, output: stored.resource, storedColumns: !recipes && stored.execution.mode === 'STORED' ? stored.materialization?.columns : undefined,
+    });
     await this.data.finish(context, graph.leaves, graph.revisions);
     const pipeline = stored.resource.opensightPrep!;
     if (recipes) {
@@ -353,7 +382,7 @@ export class HostedPrep {
   async configure(context: TenantContext, id: string, input: unknown) {
     const raw = object(structuredClone(input), ['expectedVersion', 'mode', 'intervalMinutes']), settings = executionSettings({ mode: raw.mode, intervalMinutes: raw.intervalMinutes });
     if (settings.intervalMinutes !== null && !this.jobs) sourceError('HOSTED_AUTOMATION_UNAVAILABLE', 503);
-    const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!, undefined, stored.execution.mode !== 'STORED');
+    const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!, { validate: stored.execution.mode !== 'STORED' });
     if (settings.mode === 'DIRECT_QUERY' && graph.reason) sourceError('BLAZE_MATERIALIZATION_REQUIRED', 409);
     if (this.jobs) await this.jobs.configurePrepared(context, id, settings, raw.expectedVersion as number, graph.revisions);
     else await this.data.sources.metadata.batch(context, [{ key: this.key(context, id), body: { resource: stored.resource, execution: settings }, expectedVersion: raw.expectedVersion as number }], graph.revisions);
@@ -371,7 +400,7 @@ export class HostedPrep {
     const revisions = await this.data.sources.capability(context, 'view');
     const readerOwner = recipeOwner === context.userId ? undefined : recipeOwner;
     const stored = await this.recipe(context, id, readerOwner, pins);
-    const graph = await this.graph(context, id, stored.pipeline, readerOwner, true, use, pins);
+    const graph = await this.graph(context, id, stored.pipeline, { recipeOwner: readerOwner, use, pins });
     if (graph.leaves.some(a => a.promoted)) {
       const recipes: [string, number][] = [[id, stored.version]];
       for (const [child, mode] of graph.modes) recipes.push([child, mode.version]);
@@ -413,7 +442,7 @@ export class HostedPrep {
     if (!this.downloadsEnabled) throw new MetadataError('DOWNLOADS_DISABLED', 403);
     const stored = await this.stored(context, id);
     if (stored.execution.mode !== 'STORED') throw new MetadataError('STORED_MODE_REQUIRED', 409);
-    const graph = await this.graph(context, id, stored.resource.opensightPrep!, undefined, false);
+    const graph = await this.graph(context, id, stored.resource.opensightPrep!, { validate: false });
     await this.data.work(context, false, graph.leaves, async () => {
       const table = await this.readStored(context, id), scope = this.data.scope(context); scope.rows(table.rowCount);
       const result = await tableDownload(scope, id, table, format);
@@ -423,14 +452,28 @@ export class HostedPrep {
       await transmit(result); return { bytes: result.byteLength };
     }, graph.revisions);
   }
+  private async filteredOutput(context: TenantContext, id: string, table: BlazeTable, tags?: PreparedTags) {
+    if (!tags) return table;
+    // The generation selected under the read lease may have changed since
+    // admission. Bind again to the actual table before projecting any rows.
+    checkPreparedTags(tags, table.columns);
+    return this.data.readMemory(context, table, {
+      source: { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'protected' },
+      security: tags.security, columns: table.columns.map(c => c.name),
+    });
+  }
   async execute(context: TenantContext, id: string, path: 'rows' | 'query' | 'refresh' | 'publish', input: unknown = {}, visual?: { analysis: unknown; visualId: string; dataSetArn: string }) {
-    const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!), key = this.cacheKey(context, id);
+    const stored = await this.stored(context, id), key = this.cacheKey(context, id);
+    const graph = await this.graph(context, id, stored.resource.opensightPrep!, {
+      output: path === 'rows' || path === 'query' ? stored.resource : undefined,
+      storedColumns: stored.execution.mode === 'STORED' ? stored.materialization?.columns : undefined,
+    });
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
     const query = path === 'query' ? await metricQuery(validateQuery(input), { kind: 'prepared-dataset', id, ownerId: context.userId }, lookupMetrics({ scope: context, transaction: (write, work) => this.data.sources.metadata.assetTransaction(context, write, work), metricExecution: ref => this.data.sources.metadata.metricExecution(context, ref) }), value => { metrics = value; }) : undefined;
     if (!query) object(input, []);
     const columns = stored.execution.mode === 'STORED' && stored.materialization ? stored.materialization.columns : this.plan(graph, id).columns;
-    if (query) planPreparedQuery(columns, query); // Query semantics are checked before loading data.
-    if (visual) planPreparedVisual(columns, visual.analysis, visual.visualId, visual.dataSetArn);
+    if (query) planPreparedQuery(columns, query, graph.tags?.security); // Query semantics are checked before loading data.
+    if (visual) planPreparedVisual(columns, visual.analysis, visual.visualId, visual.dataSetArn, graph.tags?.security);
     const stamp = JSON.stringify([stored.version, graph.revisions]);
     if (stored.execution.mode === 'STORED' && (path === 'refresh' || path === 'publish')) {
       return this.data.storedFiles.exclusive(key, async () => {
@@ -502,6 +545,7 @@ export class HostedPrep {
         if (graph.reason) sourceError('BLAZE_MATERIALIZATION_REQUIRED', 409);
         table = new BlazeTable(this.data.limits(context)); await this.load(context, id, graph, table);
       }
+      table = await this.filteredOutput(context, id, table, graph.tags);
       const result = visual ? await containedWork<QueryResult>(scope, { kind: 'visual', table: await wireTable(scope, table, { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'unrestricted' }), ...visual }, this.data.limits(context)) : query ? await this.data.computeQuery(context, table, query) : { columns: table.columns, rows: table.rows(100), rowCount: table.rowCount, truncated: table.rowCount > 100 };
       await this.data.finish(context, graph.leaves, graph.revisions); return { ...result, ...(metrics ? { metrics } : {}) };
     }, graph.revisions, path === 'refresh' ? {

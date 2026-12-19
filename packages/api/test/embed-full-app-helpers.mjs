@@ -24,10 +24,12 @@ export async function fixture(t) {
   return { ...f, ...seeded, reader, server, call, open };
 }
 
-export async function prepared(f) {
+export async function prepared(f, tags) {
   const prep = new HostedPrep(new HostedData(f.sources, undefined, f.budgets));
   const source = await f.sources.upload(await f.context(), upload());
-  await prep.save(await f.context(), 'prepared', { name: 'Prepared', pipeline: { version: 1, input: source.id, steps: [] }, expectedVersion: 0 });
+  const pipeline = { version: 1, input: source.id, steps: [] };
+  await prep.save(await f.context(), 'prepared', { name: 'Prepared', pipeline, expectedVersion: 0, RowLevelPermissionTagConfiguration: tags });
+  return { prep, pipeline };
 }
 const definition = () => ({ dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'opensight:dataset:prepared' }], sheets: [{ sheetId: 'sheet', visuals: [] }] });
 export const input = () => ({ analysisId: 'working', name: 'Original', definition: definition(), datasetBindings: { data: { kind: 'prepared-dataset', id: 'prepared' } } });
