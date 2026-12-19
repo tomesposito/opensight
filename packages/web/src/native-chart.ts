@@ -1,3 +1,4 @@
+import type { LineSeriesOption } from 'echarts';
 import type { CompiledVisual } from './compiler.js';
 import { FACETED_KINDS, facetLayout, groupRowsByFacet, type FacetLayout } from './facet-layout.js';
 import { hasReferenceLines } from './formatting.js';
@@ -86,11 +87,138 @@ function sankeyData(option: CompiledVisual['option']) {
   return { nodes, links };
 }
 
+type ForecastPoint = { value: number; forecastKind: 'fit' | 'join' }
+  | { value: number; forecastKind: 'future'; lower: number; upper: number };
+
+interface NativeForecast {
+  color: string;
+  points: (ForecastPoint | null)[];
+  band?: { lower: (number | null)[]; upper: (number | null)[] };
+  dividerIndex?: number;
+}
+
 interface NativeSeries {
   name: string;
   color: string;
   values: (number | null)[];
   format: (value: number) => string;
+  forecast?: NativeForecast;
+}
+
+/** Keep display indices from the post-pass. The chronological join can be
+ * earlier than the divider when the display is sorted or actuals are null. */
+function forecastPoints(data: unknown[], actuals: NativeSeries, backward: number) {
+  let joins = 0, fits = 0;
+  const points = Array.from(data, (item, i): ForecastPoint | null => {
+    const historical = i < actuals.values.length;
+    if (historical && item === null) return null;
+    if (!item || typeof item !== 'object') throw new Error('Expected a forecast point');
+    const { value, forecastKind, lower, upper } = item as Record<string, unknown>;
+    const v = finite(value);
+    if (!historical && forecastKind === 'future') {
+      const low = finite(lower), high = finite(upper);
+      if (low > v || high < v) throw new Error('Forecast value outside its interval');
+      return { value: v, forecastKind, lower: low, upper: high };
+    }
+    if (!historical || actuals.values[i] === null || lower !== undefined || upper !== undefined) {
+      throw new Error('Invalid forecast point or interval');
+    }
+    if (forecastKind === 'join' && actuals.values[i] === v) joins++;
+    else if (forecastKind === 'fit') fits++;
+    else throw new Error('Expected a forecast fit or a join at its actual value');
+    return { value: v, forecastKind };
+  });
+  if (joins !== 1 || fits > Math.max(0, backward - 1)) throw new Error('Invalid forecast join or fit count');
+  return points;
+}
+
+function forecastBand(points: NativeForecast['points'], lo: unknown[], hi: unknown[]) {
+  const lower: (number | null)[] = [], upper: (number | null)[] = [];
+  for (const [i, point] of points.entries()) {
+    if (!point || point.forecastKind === 'fit') {
+      if (lo[i] !== null || hi[i] !== null) throw new Error('Unexpected forecast band over history');
+      lower.push(null);
+      upper.push(null);
+      continue;
+    }
+    const base = finite(lo[i]), delta = finite(hi[i]);
+    // Compare the stored delta directly so floating-point addition cannot
+    // reject a valid interval. The SVG edge is the actual stacked sum.
+    if (point.forecastKind === 'future' ? base !== point.lower || delta !== point.upper - point.lower
+      : base !== point.value || delta !== 0) throw new Error('Forecast band disagrees with segment');
+    lower.push(base);
+    upper.push(finite(base + delta));
+  }
+  return { lower, upper };
+}
+
+/** All parent measures precede the optional, independently applied forecast
+ * series. Consume each extra exactly once, including in small multiples. */
+function attachForecasts({ model, option }: CompiledVisual, plots: PlotData[]) {
+  const config = model.forecast;
+  if (!config?.enabled) return;
+  const { periodsForward: forward, periodsBackward: backward } = config;
+  const count = model.measures.length;
+  const parents = count * plots.length;
+  const series = option.series;
+  if (!Array.isArray(series) || series.length < parents) throw new Error('Missing forecast parent series');
+  if (Array.isArray(option.xAxis) !== !!model.facet || (Array.isArray(option.xAxis) && option.xAxis.length !== plots.length)) {
+    throw new Error('Expected one forecast category axis per plot');
+  }
+  const extras = new Map<string, LineSeriesOption>();
+  for (const s of series.slice(parents)) {
+    if (s.type !== 'line' || typeof s.id !== 'string' || extras.has(s.id)) throw new Error('Invalid or duplicate forecast series');
+    extras.set(s.id, s);
+  }
+  if (extras.size && (!model.dimensions[0]?.dateGranularity || !(forward || backward))) {
+    throw new Error('Unexpected compiled forecast');
+  }
+  plots.forEach((plot, panel) => {
+    const n = plot.categories.length;
+    const axisIndex = model.facet ? panel : undefined;
+    function take(id: string) {
+      const s = extras.get(id);
+      if (!s || !Array.isArray(s.data) || s.data.length !== n + forward
+        || s.xAxisIndex !== axisIndex || s.yAxisIndex !== axisIndex) throw new Error(`Missing or misaligned ${id}`);
+      extras.delete(id);
+      return s;
+    }
+    plot.series.forEach((actuals, mi) => {
+      const parent = series[panel * count + mi];
+      if (parent?.type !== 'line' || parent.data?.length !== n || parent.id !== undefined
+        || parent.xAxisIndex !== axisIndex || parent.yAxisIndex !== axisIndex) throw new Error('Misaligned forecast parent series');
+      const suffix = `${panel}-${mi}`;
+      if (!extras.has('forecast-seg-' + suffix)) return;
+      const seg = take('forecast-seg-' + suffix);
+      const color = seg.lineStyle?.color;
+      if (seg.name !== actuals.name || seg.connectNulls !== false || seg.lineStyle?.type !== 'dashed'
+        || typeof color !== 'string') throw new Error('Expected a dashed forecast segment');
+      const points = forecastPoints(seg.data!, actuals, backward);
+      const forecast: NativeForecast = { color, points };
+      if (forward) {
+        const lo = take('forecast-band-lo-' + suffix), hi = take('forecast-band-hi-' + suffix);
+        if (lo.stack !== 'forecast-band-' + suffix || hi.stack !== lo.stack || hi.areaStyle?.color !== color
+          || hi.areaStyle.opacity !== 0.16) throw new Error('Expected a matching forecast band pair');
+        forecast.band = forecastBand(points, lo.data!, hi.data!);
+      }
+      if (forward && mi === 0) {
+        const marks = seg.markLine?.data;
+        const mark = marks?.[0];
+        if (marks?.length !== 1 || !mark || !('xAxis' in mark) || mark.xAxis !== n - 1) {
+          throw new Error('Expected a forecast divider at the last actual category');
+        }
+        forecast.dividerIndex = mark.xAxis;
+      } else if (seg.markLine) throw new Error('Unexpected forecast divider');
+      actuals.forecast = forecast;
+    });
+    const axis = Array.isArray(option.xAxis) ? option.xAxis[panel] : option.xAxis;
+    // The compiler may extend an axis even if no measure had enough history.
+    const applied = plot.series.some(s => s.forecast);
+    const extended = applied || (axis?.type === 'category' && axis.data?.length === n + forward);
+    const labels = axisCategories(axis, extended ? n + forward : n);
+    plot.categories = applied ? labels : labels.slice(0, n);
+  });
+  if (extras.size) throw new Error('Unpaired or unknown forecast series');
 }
 
 function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
@@ -120,7 +248,7 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   const governed = [option.xAxis, option.yAxis].flat().some(axis =>
     axis?.type === 'value' && typeof axis.axisLabel?.formatter === 'function');
   const unsupportedFacet = (model.facet || model.multiplesOptions) && !FACETED_KINDS.includes(kind);
-  if (!supported(model) || unsupportedFacet || governed || model.forecast?.enabled
+  if (!supported(model) || unsupportedFacet || governed || (model.forecast?.enabled && kind !== 'line' && kind !== 'area')
     || (model.referenceLines?.length && !hasReferenceLines(kind))
     || formatting?.rules?.length || model.tooltipDetail?.type === 'detailed') {
     throw new Error(`Native SVG does not support this ${kind} configuration`);
@@ -128,7 +256,11 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
 
   const offset = model.dimensions.length + (model.breakdown ? 1 : 0);
   const { facet, multiplesOptions, ...plain } = model;
-  if (!facet) return plotData(compiled, offset);
+  if (!facet) {
+    const chart = plotData(compiled, offset);
+    attachForecasts(compiled, [chart]);
+    return chart;
+  }
 
   // The compiler has already sorted and limited the table. Keep typed facet
   // keys (including null) separate even when their display strings coincide.
@@ -147,7 +279,9 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
     }
   }
   const { shown, ...grid } = facetLayout(groups, multiplesOptions, '', () => {});
-  if (title.length !== shown.length || series.length !== shown.length * count) throw new Error('Expected one series set per panel');
+  if (title.length !== shown.length || (!model.forecast?.enabled && series.length !== shown.length * count)) {
+    throw new Error('Expected one series set per panel');
+  }
   const root = plotData({ ...compiled, table: { columns: table.columns, rows: [] } }, offset + 1);
   const colors = new Map<string, string>();
   const panels = shown.map(({ rows }, i) => {
@@ -166,7 +300,7 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
         if (!colors.has(category)) colors.set(category, root.color(colors.size));
       }
       chart.color = index => colors.get(chart.categories[index]!)!;
-    } else {
+    } else if (!model.forecast?.enabled) {
       // The two compiler paths format numeric categories differently. Read
       // their exact display strings and verify every axis before rendering.
       const axes = model.horizontal ? option.yAxis : option.xAxis;
@@ -175,6 +309,7 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
     }
     return { title: name, chart };
   });
+  attachForecasts(compiled, panels.map(panel => panel.chart));
   if (kind === 'pie' && model.legend) root.legend = Array.from(colors, ([name, color]) => ({ name, color }));
   return { ...root, grid, panels };
 }
