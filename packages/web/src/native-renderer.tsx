@@ -144,8 +144,11 @@ function Cartesian(props: PlotProps) {
         {segments.map(segment => <g key={segment[0]!.i}>
           <path d={'M' + segment.map(p => `${p.x},${p.y}`).join('L')} fill="none"
             stroke={color} strokeWidth="2" strokeDasharray="6 4" strokeLinejoin="round" />
+          {/* A fitted marker can overlap an actual category. Keep its hover
+              and brush target, but never let its click reach that row. */}
           {segment.map(p => !p.join && <circle key={p.i} cx={p.x} cy={p.y} r={active === p.i ? 5 : 3}
-            fill={surface} stroke={color} strokeWidth="1.5" />)}
+            fill={surface} stroke={color} strokeWidth="1.5" data-forecast={p.i}
+            pointerEvents="visiblePainted" {...hover(props, p.i)} />)}
         </g>)}
       </g>)}
     </NativeBrush>
@@ -162,8 +165,10 @@ function hover({ chart, highlight, onBrush }: PlotProps, index: number) {
   } : {};
 }
 
-function point({ select }: PlotProps, index: number | undefined, series = 0) {
+function point({ chart, select }: PlotProps, index: number | undefined, series = 0) {
   if (!select || index === undefined) return;
+  if (chart.waterfall && typeof chart.waterfall[index]?.sourceRowIndex !== 'number') return;
+  if (chart.model.kind === 'gauge' && chart.series[0]!.values[0] == null) return;
   return { cursor: 'pointer', 'data-series': series, 'data-point': index, onClick: () => select(index, series) };
 }
 

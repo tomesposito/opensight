@@ -59,7 +59,7 @@ export function NativeBrush({ layout, horizontal, onBrush, highlight, children }
     if (start === undefined) return;
     // Keep ordinary clicks on the original mark. Its hover circle can
     // disappear mid-gesture, so capture on the stable point group or band.
-    const target = (event.target as SVGElement).closest('[data-point], [data-hit]');
+    const target = (event.target as SVGElement).closest('[data-point], [data-hit], [data-forecast]');
     if (!target) return;
     target.setPointerCapture(event.pointerId);
     drag.current = { id: event.pointerId, start, moved: false, layout };

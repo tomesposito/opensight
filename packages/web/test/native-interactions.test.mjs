@@ -245,7 +245,9 @@ test('#498 transformed data selects real radar vertices and waterfall deltas onl
   const root = await mount(t, createElement('div', {}, compile(radar).renderChart(props), compile(waterfall).renderChart(props)));
   const [polygon, bars] = root.findAllByType(NativePlot);
   await click(point(polygon, 2, 1));
-  for (const index of [0, 1, 2]) await click(band(bars, index));
+  assert.equal(band(bars, 0).props.onClick, undefined);
+  await click(band(bars, 1));
+  assert.equal(band(bars, 2).props.onClick, undefined);
   assert.deepEqual(values, [{ group: 'A', column: 'East' }, { group: 'Change' }]);
 });
 
@@ -391,10 +393,18 @@ test('#498 future facet bands never select another panel’s actual row', async 
   await click(legend(root, 'a'));
   const west = panel(root, 0);
   assert.equal(west.findAllByType('polygon').length, 1);
+  const fit = west.findAll(node => node.props['data-forecast'] < 6)[0];
+  assert.equal(fit.props.pointerEvents, 'visiblePainted');
+  assert.equal(fit.props.onClick, undefined);
   assert.equal(band(west, 6).props.onClick, undefined);
   const { send } = pointer(west);
   await send('onPointerDown', band(west, 6).props.x);
   await send('onPointerUp', band(west, 8).props.x);
   await click(legend(root, 'b'));
   assert.equal(west.findAllByType('polygon').length, 0);
+});
+
+test('#498 an empty gauge cannot select its placeholder as an embed result', async t => {
+  const root = await mount(t, compile(input('gauge', [{ a: null }])).renderChart({ onResultSelect: assert.fail }));
+  assert.equal(band(root, 0).props.onClick, undefined);
 });
