@@ -174,3 +174,67 @@ test('native Tooltip displays exact detail via pointer and keyboard without basi
     view = undefined;
   }
 });
+
+test('native small multiples keep conditional colors and detailed extras aligned across panels', () => {
+  const rows = [
+    { group: 'A', market: 'West', a: 10, b: 30 }, { group: 'A', market: 'East', a: 100, b: 20 },
+    { group: 'B', market: 'West', a: 15, b: 120 }, { group: 'B', market: 'East', a: 5, b: 35 },
+  ];
+  const rule = { fieldId: 'a', operator: 'gte', threshold: 90, color: '#b32128', background: '#ffeeee' };
+  for (const kind of ['bar', 'bar100', 'line', 'area', 'combo', 'pie']) {
+    const source = detailed(kind, { rows, hidden: ['group'] });
+    wells(source).smallMultiples = [dim('market')];
+    body(source).opensightFormatting.rules = [rule];
+    if (kind === 'bar') config(source).orientation = 'HORIZONTAL';
+    if (kind !== 'pie') body(source).opensightReferenceLines = [{ value: 60, label: 'Plan', color: '#123456' }];
+    const { chart, compiled, format } = prepare(source);
+    for (const [panel, { chart: plot }] of chart.panels.entries()) {
+      assert.deepEqual(plot.series[0].colors, [panel ? rule.color : undefined, undefined]);
+      if (kind === 'bar') assert.equal(plot.formatX(20), '$20.00');
+      assert.equal(plot.referenceLines.length, kind === 'pie' ? 0 : 1);
+      for (const [dataIndex, tip] of plot.tooltips.entries()) {
+        for (let j = 0; j < plot.series.length; j++) {
+          const seriesIndex = panel * plot.series.length + j;
+          assert.equal(content(tip), format([{ seriesIndex, dataIndex }]));
+        }
+        assert.equal(tip.lines[0], 'market: ' + (panel ? 'East' : 'West'));
+        assert.equal(tip.lines.at(-1), 'Avg of Profit ｛net｝: $' + (12.5 + 2 * dataIndex + panel).toFixed(2));
+      }
+    }
+    if (kind === 'bar100') {
+      assert.equal(chart.panels[0].chart.series[0].values[0], 25);
+      assert.ok(chart.panels[0].chart.tooltips[0].lines.includes('Revenue: $10.00'));
+    }
+    assert.equal(compiled.table.rows[0].length, 2 + chart.series.length);
+  }
+});
+
+test('native details and colors stay on actuals alongside forecasts, reference lines and governed ticks', () => {
+  const months = [12, 36, 24, 47, 28, 55].map((a, i) => ({ a, group: '2026-0' + (i + 1) }));
+  for (const kind of ['line', 'area']) for (const faceted of [false, true]) {
+    const rows = faceted ? months.flatMap(row => [{ ...row, market: 'West' }, { ...row, market: 'East', a: 200 + row.a }]) : months;
+    const source = detailed(kind, { rows, hidden: faceted ? ['market'] : [] });
+    wells(source).category = [{ dateDimensionField: { ...dim('group').categoricalDimensionField, dateGranularity: 'MONTH' } }];
+    if (faceted) wells(source).smallMultiples = [dim('market')];
+    config(source).forecastConfigurations = [{ periodsForward: 2, periodsBackward: 3, predictionInterval: 90, seasonality: 'NONE' }];
+    body(source).opensightReferenceLines = [{ value: 60, label: 'Plan', color: '#123456' }];
+    body(source).opensightFormatting.rules = [{ fieldId: 'a', operator: 'gte', threshold: 40, color: '#b32128', background: '#ffeeee' }];
+    const { compiled, chart, format } = prepare(source);
+    const plots = chart.panels?.map(p => p.chart) ?? [chart];
+    plots.forEach((plot, seriesIndex) => {
+      assert.deepEqual(plot.categories.slice(-2), ['2026-07', '2026-08']);
+      assert.equal(plot.series[0].forecast.points[6].forecastKind, 'future');
+      assert.equal(plot.referenceLines[0].value, 60);
+      assert.equal(plot.formatY(60), '$60.00');
+      assert.deepEqual(plot.series[0].colors, compiled.option.series[seriesIndex].data.map(d => d.itemStyle?.color));
+      assert.equal(plot.tooltips.length, months.length);
+      plot.tooltips.forEach((tip, dataIndex) => {
+        assert.equal(content(tip), format([{ seriesIndex, dataIndex }]));
+        assert.doesNotMatch(content(tip), /market|Forecast/);
+      });
+      assert.equal(format([{ seriesIndex, dataIndex: months.length }]), '');
+    });
+    compiled.option.series.at(-1).data.pop();
+    assert.throws(() => nativeChart(compiled), /misaligned/);
+  }
+});

@@ -370,16 +370,17 @@ export function scatterLayout(chart: NativeChart, width: number, height: number)
   const top = size + pad, bottom = height - 2 * size - 10 - pad;
   const values = observations.map(p => p.y).concat(chart.referenceLines.map(line => line.value));
   const y = valueScale(values, bottom, top, Math.floor((bottom - top) / 40));
-  const gutter = (labels: string[]) => Math.min(width / 3, Math.max(...labels.map(t => textWidth(t, size))) + pad + 6);
-  const plain = y.ticks.map(String);
-  const yLabels = chart.formatY ? y.ticks.map((t, i) => fitText(chart.formatY!(t, i), width / 3 - pad - 6, size)) : plain;
-  const left = gutter(yLabels), right = width - pad;
-  // A wider y label can take up gutter space, but must not change x intervals.
-  const x = valueScale(observations.map(p => p.x), left, right, Math.floor((right - gutter(plain)) / 68));
+  // Keep both value scales fixed. A long y label must not move the x ticks
+  // or change their interval count. Use the available gutter before fitting.
+  const left = Math.min(width / 3, Math.max(...y.ticks.map(t => textWidth(String(t), size))) + pad + 6);
+  const right = width - pad;
+  const x = valueScale(observations.map(p => p.x), left, right, Math.floor((right - left) / 68));
+  const yLabelX = left - (chart.formatY ? Math.max(4, pad - 6) : pad);
+  const yLabels = chart.formatY ? y.ticks.map((t, i) => fitText(chart.formatY!(t, i), yLabelX, size)) : y.ticks.map(String);
   const labels = axisLabels(x.ticks.map(chart.formatX ?? String), x.ticks.map(x.at), left - pad, width, size);
   const points = observations.map(p => ({ ...p, cx: x.at(p.x), cy: y.at(p.y) }));
   const references = referenceLayout(chart, y.at, left, right, top, bottom);
-  return { x, y, points, left, right, top, bottom, pad, labels, yLabels, references };
+  return { x, y, points, left, right, top, bottom, pad, labels, yLabels, yLabelX, references };
 }
 
 /** Match the compiler's zero-inclusive visual map. A faint tint distinguishes

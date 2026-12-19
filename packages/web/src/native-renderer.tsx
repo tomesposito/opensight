@@ -1,5 +1,5 @@
 import { Component, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { richTextEscape } from './tooltip-content.js';
+import { displayCell, richTextEscape } from './tooltip-content.js';
 import type { CompiledVisual } from './compiler.js';
 import { NativeAxisError, nativeChart, percent, type NativeChart } from './native-chart.js';
 import { boxLayout, cartesianLayout, colorScale, facetPanels, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
@@ -248,14 +248,14 @@ function Heatmap(props: PlotProps) {
 function Scatter(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { series, categories, model, theme: { size, text, surface } } = chart;
-  const { x, y, points, left, right, top, bottom, pad, labels, yLabels, references } =
+  const { x, y, points, left, right, top, bottom, pad, labels, yLabels, yLabelX, references } =
     useMemo(() => scatterLayout(chart, width, height), [chart, width, height]);
   return <>
     <text x={left} y={size / 2}>{fitText(series[1]!.name, width - left, size)}</text>
     <text x={(left + right) / 2} y={height - size / 2} textAnchor="middle">{fitText(series[0]!.name, right - left, size)}</text>
     {y.ticks.map((t, i) => <g key={t}>
       <line x1={left} x2={right} y1={y.at(t)} y2={y.at(t)} stroke={text} opacity={t ? 0.1 : 0.3} />
-      <text x={left - pad} y={y.at(t)} textAnchor="end" opacity="0.72">{yLabels[i]}</text>
+      <text x={yLabelX} y={y.at(t)} textAnchor="end" opacity="0.72">{yLabels[i]}</text>
     </g>)}
     {labels.map(label => <g key={label.index}>
       <line x1={x.at(x.ticks[label.index]!)} x2={x.at(x.ticks[label.index]!)} y1={top} y2={bottom}
@@ -345,6 +345,10 @@ function Tooltip({ chart, index, width, panel }: { chart: NativeChart; index: nu
   // period without a result row has no detail to display.
   if (chart.tooltips && !detail) return null;
   const right = model.kind === 'pie' || index < categories.length / 2;
+  // The compiler's basic forecast tooltip rounds to two places even
+  // when the axis labels use a governed metric format.
+  const forecast = series.some(s => s.forecast);
+  const forecastValue = (value: number) => displayCell(Math.round(value * 100) / 100);
   return <div role="tooltip" style={{
     position: 'absolute', pointerEvents: 'none', top: 6, [right ? 'right' : 'left']: 6, maxWidth: width - 36,
     color: theme.text, background: theme.surface, border: `1px solid ${theme.text}33`,
@@ -360,18 +364,18 @@ function Tooltip({ chart, index, width, panel }: { chart: NativeChart; index: nu
         const value = s.values[index];
         return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.pointColors?.[index] ?? chart.waterfall?.[index]?.color ?? s.colors?.[index] ?? s.color }} />
-          {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>{value == null ? 'No value' : s.format(value)}</b>
+          {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>
+            {value == null ? 'No value' : forecast ? forecastValue(value) : s.format(value)}
+          </b>
         </div>;
       })}
       {series.map((s, i) => {
         const point = s.forecast?.points[index];
         if (!point || point.forecastKind === 'join') return null;
-        // Match the compiler's forecast tooltip precision without rounding plot data.
-        const fmt = (v: number) => s.format(Math.round(v * 100) / 100);
-        const detail = point.forecastKind === 'future'
-          ? `(Forecast): ${fmt(point.value)} · ${model.forecast!.predictionInterval}% interval ${fmt(point.lower)}–${fmt(point.upper)}`
-          : `(Forecast fit): ${fmt(point.value)}`;
-        return <div key={i}>{`${s.name} ${detail}`}</div>;
+        const label = point.forecastKind === 'future'
+          ? `(Forecast): ${forecastValue(point.value)} · ${model.forecast!.predictionInterval}% interval ${forecastValue(point.lower)}–${forecastValue(point.upper)}`
+          : `(Forecast fit): ${forecastValue(point.value)}`;
+        return <div key={i}>{`${richTextEscape(s.name)} ${label}`}</div>;
       })}
     </>}
   </div>;

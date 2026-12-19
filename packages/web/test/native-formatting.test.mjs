@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { create } from 'react-test-renderer';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { compileVisual } from '../build/test/compiler.js';
 import { init } from '../build/test/echarts.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { cartesianLayout, scatterLayout, textWidth } from '../build/test/native-layout.js';
-import { NativePlot } from '../build/test/native-renderer.js';
+import { NativePlot, NativeVisual } from '../build/test/native-renderer.js';
 import { resolveRenderer } from '../build/test/renderer.js';
 import { dim, input, measure } from './extra-input.mjs';
 
@@ -59,9 +60,14 @@ test('native uses independent x and y callbacks on scatter and a date callback o
   assert.deepEqual(ticks.map(t => t.text), ticks.map(t => date(t.value)));
   assert.match(svg(combo), />1970-01-01<\/text>/);
   const scatter = compileVisual(visual('scatter'));
+  const before = scatterLayout(nativeChart(scatter), 760, 300);
   scatter.option.xAxis.axisLabel = { formatter: n => n + 2000 };
   scatter.option.yAxis.axisLabel = { formatter: n => '$' + n };
   const { x, y, labels, yLabels } = scatterLayout(nativeChart(scatter), 760, 300);
+  for (const [axis, original] of [[x, before.x], [y, before.y]]) {
+    assert.deepEqual(axis.ticks, original.ticks);
+    assert.deepEqual(axis.ticks.map(axis.at), original.ticks.map(original.at));
+  }
   assert.deepEqual(labels.map(l => l.text), x.ticks.map(n => String(n + 2000)));
   assert.deepEqual(yLabels, y.ticks.map(n => '$' + n));
   assert.match(svg(scatter), />2000<\/text>/);
@@ -182,4 +188,26 @@ test('native refuses missing or malformed conditional data and kinds without com
     assert.throws(() => nativeChart(compileVisual(source)), /conditional formatting/);
     assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
   }
+});
+
+test('a measured tick failure delegates the visual and a new compilation recovers', async t => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  const Observer = globalThis.ResizeObserver;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const element = compiled => createElement(NativeVisual, { compiled, chart: nativeChart(compiled), fallback: 'ECharts' });
+  const compiled = compileVisual(visual('bar'));
+  compiled.option.yAxis.axisLabel = { formatter: n => n === 0 ? '0' : {} };
+  let view;
+  t.after(async () => {
+    await act(() => view?.unmount());
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous;
+    globalThis.ResizeObserver = Observer;
+  });
+  await act(() => {
+    view = create(element(compiled), { createNodeMock: () => ({ clientWidth: 640, clientHeight: 310 }) });
+  });
+  assert.deepEqual(view.toJSON().children, ['ECharts']);
+  await act(() => view.update(element(compileVisual(visual('bar')))));
+  assert.equal(view.root.findByProps({ role: 'img' }).type, 'svg');
 });

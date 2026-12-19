@@ -180,7 +180,10 @@ for (const kind of ['line', 'area']) {
 }
 
 test('native tooltip matches the compiler for fit, join and future periods without phantom actuals', async t => {
-  const compiled = compileVisual(forecast('line'));
+  const source = forecast('line');
+  body(source).opensightFormatting = { metricFormats: { a: { style: 'currency', currency: 'USD', decimalPlaces: 2 } } };
+  const { compiled, chart } = native(source);
+  assert.equal(chart.formatY(43), '$43.00');
   const { series, tooltip } = compiled.option;
   const seg = series.find(s => s.id === 'forecast-seg-0-0');
   const old = globalThis.IS_REACT_ACT_ENVIRONMENT;
