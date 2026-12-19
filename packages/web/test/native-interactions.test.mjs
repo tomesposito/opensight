@@ -169,6 +169,8 @@ test('#498 click selection leaves hover, keyboard navigation and Escape independ
   const title = () => root.findByProps({ role: 'tooltip' }).findByType('strong').children.join('');
   await act(() => band(root, 2).props.onPointerEnter());
   assert.equal(title(), 'C');
+  const keyHeight = legend(root, 'a').findByType('rect').props.height;
+  assert.ok(root.findByProps({ role: 'tooltip' }).props.style.top > keyHeight);
   await click(band(root, 2));
   assert.equal(title(), 'C');
   await key('ArrowRight');

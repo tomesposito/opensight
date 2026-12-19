@@ -406,13 +406,18 @@ function Tooltip({ chart, index, width, panel }: { chart: NativeChart; index: nu
   // A detailed formatter supersedes the forecast formatter. A future
   // period without a result row has no detail to display.
   if (chart.tooltips && !detail) return null;
-  const right = model.kind === 'pie' || index < categories.length / 2;
+  // Keep the interactive keys exposed while the pointer is over a mark.
+  // Wide pies put their keys on the right. Other plots reserve a header.
+  const sideLegend = model.kind === 'pie' && chart.legend.length && width >= 420;
+  const right = model.kind === 'pie' ? !sideLegend : index < categories.length / 2;
+  const header = chart.legend.length && model.kind !== 'pie' ? theme.size * 2 : 0;
+  const inset = header && !right && width >= 420 ? 48 : 6;
   // The compiler's basic forecast tooltip rounds to two places even
   // when the axis labels use a governed metric format.
   const forecast = series.some(s => s.forecast);
   const forecastValue = (value: number) => displayCell(Math.round(value * 100) / 100);
   return <div role="tooltip" style={{
-    position: 'absolute', pointerEvents: 'none', top: 6, [right ? 'right' : 'left']: 6, maxWidth: width - 36,
+    position: 'absolute', pointerEvents: 'none', top: header + 6, [right ? 'right' : 'left']: inset, maxWidth: width - inset - 30,
     color: theme.text, background: theme.surface, border: `1px solid ${theme.text}33`,
     borderRadius: 5, padding: '9px 12px', boxShadow: '0 3px 10px #0002', lineHeight: 1.65, overflowWrap: 'anywhere',
   }}>
@@ -496,7 +501,7 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
     const enabled = supportsPointSelection(model.kind) && (interaction || onResultSelect);
     // Only ordered category bands have a continuous row range. Bins,
     // summaries and waterfall breakdowns may reorder or combine rows.
-    const brushable = enabled && interaction?.brush && plot.series.length && !model.breakdown;
+    const brushable = enabled && interaction?.brush && !plots[model.kind] && plot.series.length && !model.breakdown;
     const onBrush: BrushEnd | undefined = brushable ? range => {
       const value = range && brushSelection(source, range);
       if (value) interaction.onSelect(value);
