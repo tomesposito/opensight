@@ -13,6 +13,7 @@ import { parseBundleResource, ValidationError, type BundleDataSet } from '@opens
 import { validatePrepPipeline, type PrepPipeline, type PrepInput } from '@opensight/bundle-parser/prep';
 import { compilePrep, planPreparedQuery, planPreparedVisual, type PrepDataset } from '@opensight/query-engine';
 import { HostedData, type Admission } from './hosted-data.js';
+import { checkTagColumns, preparedTagConfiguration } from './prepared-tags.js';
 import { object, identifier } from './metadata-resources.js';
 import { type TenantContext, type Revisions } from './metadata.js';
 import type { RetryCommit } from './retry-store.js';
@@ -158,11 +159,17 @@ export class HostedPrep {
   }
   async save(context: TenantContext, id: string, input: unknown,
     receipt?: (result: { resource: BundleDataSet; version: number; execution: ExecutionSettings }) => RetryCommit | undefined) {
-    const raw = object(structuredClone(input), ['name', 'pipeline', 'expectedVersion']);
+    const raw = object(structuredClone(input), ['name', 'pipeline', 'expectedVersion', 'RowLevelPermissionTagConfiguration', 'rowLevelPermissionTagConfiguration']);
     if (typeof raw.name !== 'string' || !raw.name.trim() || raw.name.length > 512) sourceError('INVALID_PREP_PIPELINE');
     const pipeline = validatePrepPipeline(raw.pipeline), graph = await this.graph(context, id, pipeline);
     const resource: BundleDataSet = { resourceType: 'dataset', dataSetId: identifier(id), name: raw.name, physicalTableMap: {}, importMode: 'DIRECT_QUERY', opensightPrep: pipeline };
     const previous = Number(raw.expectedVersion) > 0 ? await this.stored(context, id) : undefined;
+    // A pipeline-only edit must not silently remove its existing binding.
+    const tags = preparedTagConfiguration(raw) ?? (previous && preparedTagConfiguration(previous.resource));
+    if (tags) {
+      checkTagColumns(tags, this.plan(graph, id).columns);
+      resource.RowLevelPermissionTagConfiguration = tags;
+    }
     const execution: ExecutionSettings = previous?.execution.mode === 'STORED' ? previous.execution : graph.reason ? { mode: 'BLAZE', intervalMinutes: null } : directSettings;
     const result = { resource, version: Number(raw.expectedVersion) + 1, execution };
     // The caller's idempotency receipt persists inside the batch transaction
@@ -175,8 +182,10 @@ export class HostedPrep {
     const raw = object(structuredClone(input), ['resource', 'expectedVersion']), resource = parseBundleResource(raw.resource);
     if (resource.resourceType !== 'dataset' || !resource.opensightPrep) sourceError('INVALID_PREP_PIPELINE');
     // Imported bindings/credentials/security assertions never populate a source grant.
-    if (Object.keys(resource.physicalTableMap).length || resource.logicalTableMap && Object.keys(resource.logicalTableMap).length || resource.rowLevelPermissionDataSet || resource.columnLevelPermissionRules) sourceError('PREP_SECURITY_REJECTED', 403);
-    return this.save(context, resource.dataSetId, { name: resource.name, pipeline: resource.opensightPrep, expectedVersion: raw.expectedVersion });
+    if (Object.keys(resource.physicalTableMap).length || resource.logicalTableMap && Object.keys(resource.logicalTableMap).length
+      || ['rowLevelPermissionDataSet', 'columnLevelPermissionRules', 'RowLevelPermissionDataSet', 'ColumnLevelPermissionRules'].some(key => Object.hasOwn(resource, key))) sourceError('PREP_SECURITY_REJECTED', 403);
+    return this.save(context, resource.dataSetId, { name: resource.name, pipeline: resource.opensightPrep, expectedVersion: raw.expectedVersion,
+      RowLevelPermissionTagConfiguration: resource.RowLevelPermissionTagConfiguration, rowLevelPermissionTagConfiguration: resource.rowLevelPermissionTagConfiguration });
   }
   async get(context: TenantContext, id: string) {
     const stored = await this.stored(context, id), graph = await this.graph(context, id, stored.resource.opensightPrep!, undefined, stored.execution.mode !== 'STORED');
