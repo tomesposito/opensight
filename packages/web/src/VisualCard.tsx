@@ -76,8 +76,8 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
   const theme = visual.theme ?? LIGHT_THEME;
   const renderer = useRenderer();
   const authoring = useContext(AuthoringContext);
-  // Only ECharts handles selection. Include both callbacks in the renderer
-  // choice so the authoring indicator reflects the fallback (#437).
+  // Request row mappings before choosing a renderer. Both built-ins
+  // support selection, while an external adapter may need to delegate.
   const selectRows = !!onResultSelect || !!interaction;
   const result = useMemo(() => {
     try { return { ...renderer.compile({ ...visual, selectRows }), error: undefined }; }

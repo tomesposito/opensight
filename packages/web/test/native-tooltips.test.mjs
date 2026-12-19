@@ -163,7 +163,7 @@ test('native Tooltip displays exact detail via pointer and keyboard without basi
     const { compiled, chart } = prepare(detailed(kind, { hidden: ['group'] }));
     await act(() => { view = create(createElement(NativePlot, { compiled, width: 640, height: 310 })); });
     const tooltip = () => view.root.findByProps({ role: 'tooltip' }).children.map(child => child.children.join('')).join('\n');
-    const key = key => act(() => view.root.findByProps({ role: 'img' }).props.onKeyDown({ key }));
+    const key = key => act(() => view.root.findByType('svg').props.onKeyDown({ key }));
     await act(() => view.root.findAllByProps({ 'data-hit': 0 })[0].props.onPointerEnter());
     assert.equal(tooltip(), content(chart.tooltips[0]), kind);
     await key('ArrowRight');

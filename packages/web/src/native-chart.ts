@@ -26,14 +26,14 @@ function finite(value: unknown): number {
 
 // Use the compiler's invisible bases and visible magnitudes together. This
 // preserves crossings of zero, breakdown limits, Other, and subtotal colors.
-function waterfallBars(option: CompiledVisual['option']) {
+function waterfallBars(option: CompiledVisual['option'], rowIndex: CompiledVisual['waterfallRowIndex']) {
   const bases = seriesData(option, 'bar');
   return seriesData(option, 'bar', 1).map((item, i) => {
     const { name, delta, itemStyle, value, sourceRowIndex } = item as Record<string, unknown>;
     const color = (itemStyle as { color?: unknown })?.color;
     if (typeof name !== 'string' || typeof color !== 'string') throw new Error('Expected a waterfall bar');
     const base = finite(bases[i]);
-    return { name, delta: finite(delta), base, tip: base + finite(value), color, sourceRowIndex };
+    return { name, delta: finite(delta), base, tip: base + finite(value), color, sourceRowIndex: rowIndex ? rowIndex(i) : sourceRowIndex };
   });
 }
 
@@ -124,6 +124,10 @@ interface NativeForecast {
 }
 
 interface NativeSeries {
+  /** Original position within this panel, retained through legend filtering. */
+  index: number;
+  /** A radar vertex, unlike its polygon, identifies a single table row. */
+  rowIndices?: (number | undefined)[];
   name: string;
   color: string;
   values: (number | null)[];
@@ -469,14 +473,14 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
       if (!Array.isArray(axes)) throw new Error('Expected panel category axes');
       chart.categories = axisCategories(axes[i], rows.length);
     }
-    return { title: name, chart };
+    return { title: name, chart, rows };
   });
   attachForecasts(compiled, panels.map(panel => panel.chart));
   if (kind === 'pie' && model.legend) root.legend = Array.from(pieLegend, ([name, color]) => ({ name, color }));
   return { ...root, grid, panels };
 }
 
-function plotData({ model, option, table, state }: CompiledVisual, offset: number, sharedPalette?: Map<string, string>) {
+function plotData({ model, option, table, state, waterfallRowIndex }: CompiledVisual, offset: number, sharedPalette?: Map<string, string>) {
   const { kind, formatting } = model;
   // A markLine is repeated on every compiled measure. Draw it once per plot.
   const referenceLines = (model.referenceLines ?? []).map(({ value, label, color }) => ({
@@ -501,7 +505,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
       currency: metric?.currency, minimumFractionDigits: decimals, maximumFractionDigits: decimals ?? 12,
     });
     return {
-      name: table.columns[index + offset]!, color: paletteColor(index), format: format.format,
+      index: kind === 'waterfall' ? 1 : index, name: table.columns[index + offset]!, color: paletteColor(index), format: format.format,
       values: table.rows.map(row => {
         const value = row[index + offset];
         if (typeof value !== 'number' && value !== null) throw new Error('Expected a numeric measure');
@@ -512,7 +516,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   if (kind === 'histogram') {
     const counts = seriesData(option, 'bar').map(finite);
     categories = axisCategories(option.xAxis, counts.length);
-    series[0] = { name: 'Frequency', values: counts, color: paletteColor(0), format: number.format };
+    series[0] = { index: 0, name: 'Frequency', values: counts, color: paletteColor(0), format: number.format };
   }
   const coordinates = kind === 'pointMap' ? table.rows.map(([lat, lon]) => ({
     lat: finite(lat), lon: finite(lon),
@@ -533,13 +537,23 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   if (kind === 'radar') {
     if (!radar || !Array.isArray(option.series)) throw new Error('Expected radar axes and polygons');
     categories = radar.map(axis => axis.name);
+    // Match the compiler's typed first-appearance order on both axes.
+    const axes = [...new Set(table.rows.map(row => row[0]!))];
+    const groups = new Map<Cell, Map<Cell, number>>();
+    table.rows.forEach((row, index) => {
+      const group = model.dimensions.length > 1 ? row[1]! : null;
+      if (!groups.has(group)) groups.set(group, new Map());
+      groups.get(group)!.set(row[0]!, index);
+    });
+    const byGroup = [...groups.values()];
     const metrics = series;
     series = option.series.map((_, i) => {
       const polygon = seriesData(option, 'radar', i)[0] as Record<string, unknown>;
       if (typeof polygon.name !== 'string' || !Array.isArray(polygon.value) || polygon.value.length !== radar.length) {
         throw new Error('Expected a value per radar axis');
       }
-      return { ...metrics[i % metrics.length]!, color: paletteColor(i), name: polygon.name,
+      const byAxis = byGroup[Math.floor(i / metrics.length)];
+      return { ...metrics[i % metrics.length]!, index: i, rowIndices: axes.map(axis => byAxis?.get(axis)), color: paletteColor(i), name: polygon.name,
         values: polygon.value.map(v => v === null ? null : finite(v)) };
     });
   }
@@ -564,7 +578,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   const heatmap = kind === 'heatmap' ? table.rows.map(([row, column]) =>
     [String(row ?? '(null)'), String(column ?? '(null)')] as const) : undefined;
   if (heatmap) categories = heatmap.map(pair => pair.join(' · '));
-  const waterfall = kind === 'waterfall' ? waterfallBars(option) : undefined;
+  const waterfall = kind === 'waterfall' ? waterfallBars(option, waterfallRowIndex) : undefined;
   if (waterfall) {
     categories = waterfall.map(bar => bar.name);
     series[0]!.values = waterfall.map(bar => bar.delta);
@@ -611,11 +625,31 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
   const formatX = axisFormatter(option.xAxis), formatY = axisFormatter(option.yAxis);
-  return { model, state, theme, categories, series, formatX, formatY, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
+  return { model, state, theme, categories, series, formatX, formatY, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && (FACETED_KINDS.includes(kind) || ['histogram', 'radar', 'waterfall', 'sankey'].includes(kind)) ? legend : [], color };
 }
 
 type PlotData = ReturnType<typeof plotData> & { tooltips?: NativeTooltip[] };
 export type NativeChart = PlotData & {
   grid?: Omit<FacetLayout, 'shown'>;
-  panels?: { title: string; chart: PlotData }[];
+  panels?: { title: string; chart: PlotData; rows: Cell[][] }[];
 };
+
+/** Filter before layout so stacks, scales and forecast bands use only the
+ * visible measures. Leave the legend and all source indices intact. */
+export function visibleChart(chart: NativeChart, hidden: ReadonlySet<string>): NativeChart {
+  if (!hidden.size || !chart.legend.length) return chart;
+  function visible(plot: PlotData): PlotData {
+    if (plot.model.kind === 'pie') {
+      const measure = plot.series[0]!;
+      const values = measure.values.map((value, i) => hidden.has(plot.categories[i]!) ? null : value);
+      return { ...plot, series: [{ ...measure, values }] };
+    }
+    const series = plot.series.filter(s => !hidden.has(s.name));
+    const tooltips = plot.radar && plot.tooltips ? plot.tooltips.filter((_, j) => !hidden.has(plot.series[j]!.name)) : plot.tooltips;
+    return { ...plot, series, tooltips, referenceLines: series.length ? plot.referenceLines : [],
+      waterfall: series.length ? plot.waterfall : undefined };
+  }
+  return chart.panels
+    ? { ...chart, panels: chart.panels.map(panel => ({ ...panel, chart: visible(panel.chart) })) }
+    : visible(chart);
+}

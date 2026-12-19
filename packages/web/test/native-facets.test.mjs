@@ -201,7 +201,7 @@ for (const kind of ['bar', 'bar100', 'line', 'area', 'combo', 'pie']) {
         if (kind !== 'bar100') assert.deepEqual(series.values, rows.map(row => row[2 + j]));
       }
     }
-    assert.equal(resolveRenderer('native').compile({ ...source, selectRows: true }).rendererUsed, 'echarts');
+    assert.equal(resolveRenderer('native').compile({ ...source, selectRows: true }).rendererUsed, 'native');
     assert.match(render({ ...source, rows: [] }), /No results/);
     assert.match(render({ ...source, rows: null }), /Needs data/);
   });

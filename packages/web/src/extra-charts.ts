@@ -20,7 +20,7 @@ const quartile = (values: number[], p: number): number => {
 };
 /** Distributions describe supplied result values; they never pretend to recover raw observations. */
 export function compileExtra(model: VisualModel, rows: Row[], cell: CellReader, number: NumberReader, option: EChartsOption, fail: (message: string) => never,
-  context?: { path: string; theme: AnalysisTheme; warn: (message: string) => void; facetGroups?: FacetGroup[] }): Row[][] | undefined {
+  context?: { path: string; theme: AnalysisTheme; warn: (message: string) => void; facetGroups?: FacetGroup[]; waterfallRows?: (number | undefined)[] }): Row[][] | undefined {
   const names = rows.map(r => model.dimensions[0] ? label(cell(r, model.dimensions[0])) : '');
   const values = (i = 0) => rows.map(r => number(r, model.measures[i]!));
   const nonnegative = (r: Row, i = 0): number => {
@@ -97,12 +97,15 @@ export function compileExtra(model: VisualModel, rows: Row[], cell: CellReader, 
     const assist: number[] = [];
     const axisNames: string[] = [];
     let running = 0;
-    // Detailed tooltips resolve a bar back to its result row; only bars that are
+    // Clicks and detailed tooltips need a source row. Only bars that are
     // exactly one row carry an index (treemap/wordCloud precedent). Subtotal,
     // Other and Total bars aggregate rows and keep the basic tooltip.
     const detailed = model.tooltipDetail?.type === 'detailed';
     const pushBar = (name: string, base: number, height: number, delta: number, color: string, sourceRowIndex?: number) => {
       assist.push(base); axisNames.push(name);
+      // Selection also works with basic or disabled tooltips. Keep the
+      // lookup separate so only detailed tooltip data exposes an index.
+      context?.waterfallRows?.push(sourceRowIndex);
       return { name, value: height, delta, itemStyle: { color }, ...(detailed && sourceRowIndex !== undefined ? { sourceRowIndex } : {}) };
     };
     const finite = (value: number) => { if (!Number.isFinite(value)) fail('WATERFALL_TOTAL_OVERFLOW: running totals must be finite'); };
