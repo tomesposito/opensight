@@ -507,6 +507,7 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
   const chart = useMemo(() => visibleChart(original, hidden), [original, hidden]);
   const { theme, model, categories, state, panels } = chart;
   const cells = useMemo(() => facetPanels(chart, width, height), [chart, width, height]);
+  const [focused, setFocused] = useState(false);
   const [selection, setHover] = useState<{ panel: number; index: number } | null>(null);
   const panel = panels ? selection?.panel ?? 0 : 0;
   const current = panels?.[panel]?.chart ?? chart;
@@ -567,17 +568,22 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
   const message = state === 'unavailable' ? 'Needs data' : state === 'empty' ? 'No results'
     : model.kind === 'histogram' && !categories.length ? 'No samples'
     : width < 180 || height < 150 ? 'Enlarge chart' : null;
+  const instructions = model.tooltip && !message ? 'Arrow keys inspect points · Escape clears' : '';
+  const panelTitle = panels?.[panel]?.title;
+  const announcement = !message && active !== null
+    ? [panelTitle, pointDescription(current, active)].filter(Boolean).join(' · ') : '';
   return <div style={{ width, height, position: 'relative', background: theme.surface, fontFamily: theme.font,
     fontSize: theme.size, fontVariantNumeric: 'tabular-nums' }}>
     <svg width={width} height={height} fill={theme.text} dominantBaseline="central" role={message ? 'img' : 'group'}
-      aria-label={model.formatting?.altText ?? model.title} aria-describedby={descriptionId} tabIndex={model.tooltip && !message ? 0 : undefined}
-      onBlur={() => highlight(null)} onKeyDown={event => {
-        if (message || !model.tooltip) return;
+      aria-label={model.formatting?.altText ?? model.title} aria-describedby={descriptionId} tabIndex={instructions ? 0 : undefined}
+      onFocus={event => setFocused(event.target === event.currentTarget)}
+      onBlur={() => { setFocused(false); highlight(null); }} onKeyDown={event => {
+        if (!instructions || event.target !== event.currentTarget) return;
         if (event.key === 'Escape') highlight(null);
         if (event.key === 'ArrowRight') move(1);
         if (event.key === 'ArrowLeft') move(-1);
       }}>
-      <desc id={descriptionId}>{chartSummary(chart)}</desc>
+      <desc id={descriptionId}>{[chartSummary(chart), message ?? instructions].filter(Boolean).join(' ')}</desc>
       {message ? <text x={width / 2} y={height / 2} textAnchor="middle">{message}</text>
         : panels ? <>
           {cells.map(({ cell, frame, title, plot }, i) => {
@@ -599,7 +605,16 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
         </>
         : <Plot {...actions()} {...{ chart, width, height, active, highlight }} />}
     </svg>
-    {!message && active !== null && <Tooltip chart={current} panel={panels?.[panel]?.title} index={active} width={width} />}
+    <div role="status" aria-live="polite" style={{
+      position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, border: 0,
+      overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap',
+    }}>{announcement}</div>
+    {focused && instructions && <div aria-hidden="true" style={{
+      position: 'absolute', pointerEvents: 'none', bottom: 4, left: 4, right: 4, textAlign: 'center',
+      color: theme.text, background: theme.surface, border: `1px solid ${theme.text}33`,
+      borderRadius: 4, padding: '4px 8px', fontSize: 12, lineHeight: 1.4,
+    }}>{instructions}</div>}
+    {!message && active !== null && <Tooltip chart={current} panel={panelTitle} index={active} width={width} />}
   </div>;
 }
 
