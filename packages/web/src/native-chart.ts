@@ -13,6 +13,11 @@ const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 });
 
 export const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 }).format;
 
+// Point labels need the visible total once per plot, not once per slice.
+function shareTotal(values: (number | null)[]) {
+  return values.reduce<number>((sum, value) => sum + (value ?? 0), 0);
+}
+
 function seriesData(option: CompiledVisual['option'], type: string, index = 0): unknown[] {
   const s = Array.isArray(option.series) ? option.series[index] : undefined;
   if (s?.type !== type || !s || !('data' in s) || !Array.isArray(s.data)) throw new Error(`Expected compiled ${type} data`);
@@ -625,7 +630,8 @@ function plotData({ model, option, table, state, waterfallRowIndex }: CompiledVi
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
   const formatX = axisFormatter(option.xAxis), formatY = axisFormatter(option.yAxis);
-  return { model, state, theme, categories, series, formatX, formatY, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && (FACETED_KINDS.includes(kind) || ['histogram', 'radar', 'waterfall', 'sankey'].includes(kind)) ? legend : [], color };
+  const total = kind === 'pie' || kind === 'funnel' ? shareTotal(series[0]!.values) : undefined;
+  return { model, state, theme, categories, series, total, formatX, formatY, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && (FACETED_KINDS.includes(kind) || ['histogram', 'radar', 'waterfall', 'sankey'].includes(kind)) ? legend : [], color };
 }
 
 type PlotData = ReturnType<typeof plotData> & { tooltips?: NativeTooltip[] };
@@ -642,7 +648,7 @@ export function visibleChart(chart: NativeChart, hidden: ReadonlySet<string>): N
     if (plot.model.kind === 'pie') {
       const measure = plot.series[0]!;
       const values = measure.values.map((value, i) => hidden.has(plot.categories[i]!) ? null : value);
-      return { ...plot, series: [{ ...measure, values }] };
+      return { ...plot, series: [{ ...measure, values }], total: shareTotal(values) };
     }
     const series = plot.series.filter(s => !hidden.has(s.name));
     const tooltips = plot.radar && plot.tooltips ? plot.tooltips.filter((_, j) => !hidden.has(plot.series[j]!.name)) : plot.tooltips;
