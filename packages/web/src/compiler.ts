@@ -1131,7 +1131,9 @@ export function compileVisual(input: Input): CompiledVisual {
 
   }
   applyDisplayOptions(model, option, theme);
+  let tooltipRowsBySeries: Row[][] | undefined;
   if (model.tooltip && model.tooltipDetail?.type === 'detailed') {
+    tooltipRowsBySeries = facetSeriesMap?.map(entry => entry.rows);
     if (['box', 'histogram', 'sankey', 'radar'].includes(model.kind) && model.tooltipExtraFields?.length) {
       model.warnings.push(`Extra fields are not shown in ${model.kind} detailed tooltips because each datum aggregates multiple rows.`);
     }
@@ -1148,7 +1150,7 @@ export function compileVisual(input: Input): CompiledVisual {
                 ? sankeyTooltipFormatter(model, option)
                 : model.kind === 'radar'
                   ? radarTooltipFormatter(model, option)
-                  : detailedTooltipFormatter(model, rows, cell, availableExtras, facetSeriesMap) };
+                  : detailedTooltipFormatter(model, rows, cell, availableExtras, tooltipRowsBySeries) };
     } else {
       model.warnings.push(`detailed tooltips are not rendered for ${model.kind} visuals; using basic tooltips.`);
     }
@@ -1268,7 +1270,15 @@ export function compileVisual(input: Input): CompiledVisual {
       });
       if (axis && extended.length !== labels.length) axis.data = extended;
     }
-    if (extras.length) option.series = [...option.series, ...extras];
+    if (extras.length) {
+      option.series = [...option.series, ...extras];
+      // A fit can point to an actual in its panel. A future period has no
+      // row there, even when its index is valid in the full result table.
+      // Keep the selection map limited to the original measure series.
+      if (tooltipRowsBySeries) {
+        for (const extra of extras) tooltipRowsBySeries.push(forecastPanels[extra.xAxisIndex!]!.rows);
+      }
+    }
     if (anyInapplicable) model.warnings.push(`${input.path}: forecast was not rendered because the category values are not dates at the chart grain.`);
     if (!anyApplied && anyInsufficient) forecastNote = 'Not enough history to forecast — showing actuals. A forecast needs at least 4 data points.';
     else if (anySeasonalSkipped) forecastNote = 'Seasonality was skipped: a seasonal forecast needs at least 2 full cycles of history. Showing a trend forecast instead.';
@@ -1320,7 +1330,7 @@ export const tooltipDetailKinds = (kind: VisualKind): boolean => !['insight', 'k
  * aggregation from the model. Plain text: the richText parser only treats
  * `{name|...}` as markup, and dynamic braces are escaped below.
  */
-function detailedTooltipFormatter(model: VisualModel, rows: Row[], cell: (row: Row, field: Field) => Cell, extraFields: Field[], facetSeries?: { rows: Row[]; measureIndex: number }[]): (params: unknown) => string {
+function detailedTooltipFormatter(model: VisualModel, rows: Row[], cell: (row: Row, field: Field) => Cell, extraFields: Field[], rowsBySeries?: Row[][]): (params: unknown) => string {
   const detail = model.tooltipDetail!;
   const fields = [...model.dimensions, ...(model.facet ? [model.facet] : []), ...model.measures].filter(f => !detail.hiddenFields.includes(f.id));
   const extras = (model.tooltipExtraFields ?? []).flatMap(e => {
@@ -1332,8 +1342,8 @@ function detailedTooltipFormatter(model: VisualModel, rows: Row[], cell: (row: R
     // Faceted series report a per-series dataIndex; resolve it against that
     // series' own facet rows via the explicit series map (#125), never by
     // indexing per-panel groups with the global series index.
-    const pool = facetSeries && typeof first?.seriesIndex === 'number' ? facetSeries[first.seriesIndex]?.rows ?? rows : rows;
-    const row = typeof first?.dataIndex === 'number' ? pool[first.dataIndex] : undefined;
+    const pool = rowsBySeries && typeof first?.seriesIndex === 'number' ? rowsBySeries[first.seriesIndex] : rows;
+    const row = typeof first?.dataIndex === 'number' ? pool?.[first.dataIndex] : undefined;
     if (!row) return '';
     const titleField = model.dimensions[0] ?? model.measures[0];
     const title = detail.titleType === 'primaryValue' && model.dimensions[0]

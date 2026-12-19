@@ -18,6 +18,12 @@ tooltip placement differ.
   the $4,800.00 data label at the right edge. Moving it inside the bar kept
   it visible at both 1,300 and 390 pixels without moving the ticks.
 
+An additional two-panel forecast check found that the ECharts formatter
+looked up a global row for a future period in West and showed an April
+value from East. With the forecast series mapped to their own panels,
+both renderers showed 55 for West and 255 for East in June. Neither
+showed a detailed tooltip for August, which has no actual row.
+
 The captures had no page errors, external requests or horizontal page
 overflow. The rebuilt static demo still defaults to ECharts. At tolerance
 16, the region-weighted differences from the QuickSight references were

@@ -232,7 +232,12 @@ test('native details and colors stay on actuals alongside forecasts, reference l
         assert.equal(content(tip), format([{ seriesIndex, dataIndex }]));
         assert.doesNotMatch(content(tip), /market|Forecast/);
       });
-      assert.equal(format([{ seriesIndex, dataIndex: months.length }]), '');
+      const segment = compiled.option.series.findIndex(s => s.id === 'forecast-seg-' + seriesIndex + '-0');
+      assert.ok(segment >= 0);
+      // Forecast series follow all panels' parent measures. A fit can only
+      // resolve within its own panel and a future point cannot borrow a row.
+      assert.equal(format([{ seriesIndex: segment, dataIndex: 3 }]), content(plot.tooltips[3]));
+      assert.equal(format([{ seriesIndex: segment, dataIndex: months.length }]), '');
     });
     compiled.option.series.at(-1).data.pop();
     assert.throws(() => nativeChart(compiled), /misaligned/);
