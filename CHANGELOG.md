@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Native SVG now supports interactive legends, point and range selection, drill and filter actions, and result selection for embed hosts (#498).
 - Native SVG now shows conditional chart colors, detailed tooltips with hidden and extra fields, and governed value-axis labels, including in supported small multiples (#497).
 - Native SVG now shows forecasts and prediction intervals on line and area charts, plus labeled reference lines on bar, 100% stacked bar, line, area, combo and scatter charts. Both features work in supported small multiples (#496).
 - Native SVG now draws small multiples for bar, 100% stacked bar, line, area, combo and pie charts. Panels share a legend, with independent value scales for cartesian charts and slice shares calculated per pie (#495).

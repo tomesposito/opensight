@@ -73,7 +73,7 @@ as the admin read: an external choice whose stored notice no longer matches
 the current license notice, or whose attribution is missing, falls back to
 ECharts until an administrator re-attests it (#439).
 
-## Native SVG (#493, #494, #495, #496, #497)
+## Native SVG (#493, #494, #495, #496, #497, #498)
 
 Native SVG draws 18 chart kinds using the shared compiler’s results and
 the visual’s theme. It needs no external scripts.
@@ -134,8 +134,31 @@ independent x and y formatters. Native SVG keeps its own tick positions
 and fits long labels to the available space. The 100% scale keeps its
 percentage labels. See the [side-by-side comparison](issue-497-gap-notes.md).
 
-Row selection and interactive filtering still use ECharts. A rule on a
-kind without compiled conditional colors also delegates to ECharts.
+### Interactions (#498)
+
+Click a legend entry or focus it and press Enter or Space to hide or
+restore a series. A dimmed entry is hidden in every panel. Value axes
+rescale to the visible series. A pie legend toggles categories and each
+pie recalculates its total and shares. These changes last only in the
+current view. Heatmap and map color scales are read-only.
+
+Click a point or category to run the configured drill, filter, navigation
+or URL action. When range selection is enabled, drag across category
+centers in either direction. The shaded area shows the range. An empty
+drag or Escape during a drag clears it. A click without a drag still
+selects one point. Brushing requires an ordered category axis with a
+direct row mapping, so it skips distributions and waterfall breakdowns.
+
+Small multiples use the clicked panel’s rows. Embeds send a selection
+only when the compiler can resolve the mark and series to one original
+result row. Synthetic Other buckets and future forecasts have no such
+row. Histograms, box plots, treemaps, filled maps, Sankey diagrams and
+word clouds do not trigger chart click actions. Waterfall totals and
+radar polygon interiors also have no single row to select.
+
+### Fallbacks
+
+A rule on a kind without compiled conditional colors delegates to ECharts.
 Invalid axis formatters, malformed color data and inconsistent forecast
 series send the entire visual to ECharts, including all its panels. The
 renderer choice does not change how tables, pivots, KPIs, insights or word
