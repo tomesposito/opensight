@@ -1,4 +1,5 @@
 import { Component, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { richTextEscape } from './tooltip-content.js';
 import type { CompiledVisual } from './compiler.js';
 import { NativeAxisError, nativeChart, percent, type NativeChart } from './native-chart.js';
 import { boxLayout, cartesianLayout, colorScale, facetPanels, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
@@ -164,9 +165,10 @@ function Sankey(props: PlotProps) {
       fillOpacity={active === i ? 0.7 : 0.32} {...hit(props, i)} />)}
     {nodes.map(node => {
       const end = node.x + bar + step > width + 0.1;
+      const value = Math.max(node.input, node.output);
       return <g key={node.i}>
         <rect x={node.x} y={node.y} width={bar} height={node.height} fill={color(node.i)}>
-          {model.tooltip && <title>{`${node.name} · ${chart.series[0]!.format(Math.max(node.input, node.output))}`}</title>}
+          {model.tooltip && <title>{chart.tooltips ? richTextEscape(`${node.name}: ${value}`) : `${node.name} · ${chart.series[0]!.format(value)}`}</title>}
         </rect>
         {node.height >= size && <text x={node.x + (end ? -5 : bar + 5)} y={node.y + node.height / 2}
           stroke={surface} strokeWidth="3" paintOrder="stroke" textAnchor={end ? 'end' : 'start'} pointerEvents="none">
@@ -180,21 +182,24 @@ function Sankey(props: PlotProps) {
 function Radar(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { theme: { text, size }, series } = chart;
+  // The detailed radar formatter describes a whole series polygon. Basic
+  // tooltips still group the measures at a single indicator.
+  const detailed = !!chart.tooltips;
   const { axes, polygons, cx, cy } = radarLayout(chart, width, height);
   return <>
     <Legend chart={chart} width={width} />
     {[0.25, 0.5, 0.75, 1].map(k => <polygon key={k} fill="none" stroke={text} strokeOpacity="0.13"
       points={axes.map(a => `${cx + (a.x - cx) * k},${cy + (a.y - cy) * k}`).join(' ')} />)}
     {axes.map((a, i) => <g key={i}>
-      <line x1={cx} y1={cy} x2={a.x} y2={a.y} stroke={text} opacity={active === i ? 0.6 : 0.18} />
-      <text {...a.label} textAnchor={a.anchor} {...hit(props, i)}>{a.name}</text>
+      <line x1={cx} y1={cy} x2={a.x} y2={a.y} stroke={text} opacity={!detailed && active === i ? 0.6 : 0.18} />
+      <text {...a.label} textAnchor={a.anchor} {...(!detailed && hit(props, i))}>{a.name}</text>
     </g>)}
     {polygons.map(({ points, path, complete }, j) => {
       const s = series[j]!;
-      return <g key={j} fill={s.color}>
+      return <g key={j} fill={s.color} {...(detailed && hit(props, j))}>
         <path d={path} stroke={s.color} strokeWidth="2" fill={complete ? s.color : 'none'} fillOpacity="0.12" />
-        {points.map((p, i) => p && <g key={i} {...hit(props, i)}>
-          <circle cx={p.x} cy={p.y} r={active === i ? 5 : 3.5} />
+        {points.map((p, i) => p && <g key={i} {...(!detailed && hit(props, i))}>
+          <circle cx={p.x} cy={p.y} r={active === (detailed ? j : i) ? 5 : 3.5} />
           {chart.model.labels && <text x={p.x} y={p.y + size} textAnchor="middle">{s.format(s.values[i]!)}</text>}
         </g>)}
       </g>;
@@ -335,31 +340,40 @@ function Pie(props: PlotProps) {
 
 function Tooltip({ chart, index, width, panel }: { chart: NativeChart; index: number; width: number; panel?: string }) {
   const { categories, theme, series, model, color } = chart;
+  const detail = chart.tooltips?.[index];
+  // A detailed formatter supersedes the forecast formatter. A future
+  // period without a result row has no detail to display.
+  if (chart.tooltips && !detail) return null;
   const right = model.kind === 'pie' || index < categories.length / 2;
   return <div role="tooltip" style={{
     position: 'absolute', pointerEvents: 'none', top: 6, [right ? 'right' : 'left']: 6, maxWidth: width - 36,
     color: theme.text, background: theme.surface, border: `1px solid ${theme.text}33`,
     borderRadius: 5, padding: '9px 12px', boxShadow: '0 3px 10px #0002', lineHeight: 1.65, overflowWrap: 'anywhere',
   }}>
-    <strong>{panel && `${panel} · `}{categories[index]}</strong>
-    {series.map((s, i) => {
-      if (index >= s.values.length) return null;
-      const value = s.values[index];
-      return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.pointColors?.[index] ?? chart.waterfall?.[index]?.color ?? s.colors?.[index] ?? s.color }} />
-        {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>{value == null ? 'No value' : s.format(value)}</b>
-      </div>;
-    })}
-    {series.map((s, i) => {
-      const point = s.forecast?.points[index];
-      if (!point || point.forecastKind === 'join') return null;
-      // Match the compiler's forecast tooltip precision without rounding plot data.
-      const fmt = (v: number) => s.format(Math.round(v * 100) / 100);
-      const detail = point.forecastKind === 'future'
-        ? `(Forecast): ${fmt(point.value)} · ${model.forecast!.predictionInterval}% interval ${fmt(point.lower)}–${fmt(point.upper)}`
-        : `(Forecast fit): ${fmt(point.value)}`;
-      return <div key={i}>{`${s.name} ${detail}`}</div>;
-    })}
+    {detail ? <>
+      <strong>{detail.title}</strong>
+      {detail.lines.map((line, i) => <div key={i}>{line}</div>)}
+    </> : <>
+      <strong>{panel && `${panel} · `}{categories[index]}</strong>
+      {series.map((s, i) => {
+        if (index >= s.values.length) return null;
+        const value = s.values[index];
+        return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.pointColors?.[index] ?? chart.waterfall?.[index]?.color ?? s.colors?.[index] ?? s.color }} />
+          {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>{value == null ? 'No value' : s.format(value)}</b>
+        </div>;
+      })}
+      {series.map((s, i) => {
+        const point = s.forecast?.points[index];
+        if (!point || point.forecastKind === 'join') return null;
+        // Match the compiler's forecast tooltip precision without rounding plot data.
+        const fmt = (v: number) => s.format(Math.round(v * 100) / 100);
+        const detail = point.forecastKind === 'future'
+          ? `(Forecast): ${fmt(point.value)} · ${model.forecast!.predictionInterval}% interval ${fmt(point.lower)}–${fmt(point.upper)}`
+          : `(Forecast fit): ${fmt(point.value)}`;
+        return <div key={i}>{`${s.name} ${detail}`}</div>;
+      })}
+    </>}
   </div>;
 }
 
@@ -381,16 +395,17 @@ export function NativePlot({ compiled, chart: prepared, width, height }: NativeV
   const [selection, select] = useState<{ panel: number; index: number } | null>(null);
   const panel = panels ? selection?.panel ?? 0 : 0;
   const current = panels?.[panel]?.chart ?? chart;
-  const active = model.tooltip && selection && selection.index < current.categories.length ? selection.index : null;
+  const count = (plot: NativeChart) => plot.tooltips?.length ?? plot.categories.length;
+  const active = model.tooltip && selection && selection.index < count(current) ? selection.index : null;
   const highlight = (index: number | null, panel = 0) => select(index === null ? null : { panel, index });
   function move(step: 1 | -1) {
     const last = (panels?.length ?? 1) - 1;
     if (active === null) {
       if (step === 1) highlight(0);
-      else highlight((panels?.[last]?.chart ?? chart).categories.length - 1, last);
+      else highlight(count(panels?.[last]?.chart ?? chart) - 1, last);
     } else if (active + step < 0) {
-      if (panels && panel > 0) highlight(panels[panel - 1]!.chart.categories.length - 1, panel - 1);
-    } else if (active + step >= current.categories.length) {
+      if (panels && panel > 0) highlight(count(panels[panel - 1]!.chart) - 1, panel - 1);
+    } else if (active + step >= count(current)) {
       if (panel < last) highlight(0, panel + 1);
     } else highlight(active + step, panel);
   }

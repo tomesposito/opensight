@@ -161,19 +161,6 @@ test('tiny cells keep the marks and suppress overflowing text and pie label list
   }
 });
 
-test('native rejects a whole facet grid for an excluded feature', () => {
-  for (const customize of [
-    body => { body.chartConfiguration.tooltip = { selectedTooltipType: 'DETAILED' }; },
-  ]) {
-    const source = faceted('line', data, { gutter: true });
-    source.definition.lineChartVisual.opensightReferenceLines = [{ value: 10, label: 'Goal', color: '#123456' }];
-    customize(source.definition.lineChartVisual);
-    const compiled = compileVisual(source);
-    assert.throws(() => nativeChart(compiled), /does not support/);
-    assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
-  }
-});
-
 test('native uses panel-local governed value axes and rejects a malformed second formatter', () => {
   const horizontal = faceted('bar');
   config(horizontal).orientation = 'HORIZONTAL';

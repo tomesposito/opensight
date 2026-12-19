@@ -1,7 +1,10 @@
 import type { LineSeriesOption } from 'echarts';
 import type { CompiledVisual } from './compiler.js';
 import { FACETED_KINDS, facetLayout, groupRowsByFacet, type FacetLayout } from './facet-layout.js';
-import { hasConditionalColors, hasReferenceLines } from './formatting.js';
+import { fieldName, hasConditionalColors, hasReferenceLines } from './formatting.js';
+import { formatMetric } from './governed-metrics.js';
+import type { Cell, Field } from './model.js';
+import { detailedTooltipKinds, displayCell, richTextEscape, TOOLTIP_AGGREGATION_WORD } from './tooltip-content.js';
 import { countryNames } from './geo/world.js';
 import { colorValid, LIGHT_THEME } from './themes.js';
 
@@ -26,11 +29,11 @@ function finite(value: unknown): number {
 function waterfallBars(option: CompiledVisual['option']) {
   const bases = seriesData(option, 'bar');
   return seriesData(option, 'bar', 1).map((item, i) => {
-    const { name, delta, itemStyle, value } = item as Record<string, unknown>;
+    const { name, delta, itemStyle, value, sourceRowIndex } = item as Record<string, unknown>;
     const color = (itemStyle as { color?: unknown })?.color;
     if (typeof name !== 'string' || typeof color !== 'string') throw new Error('Expected a waterfall bar');
     const base = finite(bases[i]);
-    return { name, delta: finite(delta), base, tip: base + finite(value), color };
+    return { name, delta: finite(delta), base, tip: base + finite(value), color, sourceRowIndex };
   });
 }
 
@@ -71,10 +74,11 @@ export interface TreeNode {
 
 function treeData(option: CompiledVisual['option']) {
   const labels: string[] = [], values: number[] = [];
+  const leaves: { path: string[]; sourceRowIndex: unknown }[] = [];
   // Walk the compiler's tree so duplicate display paths have one winning leaf.
   function visit(items: unknown[], path: string[]): TreeNode[] {
     return items.map(item => {
-      const { name, children, value } = item as Record<string, unknown>;
+      const { name, children, value, sourceRowIndex } = item as Record<string, unknown>;
       if (typeof name !== 'string') throw new Error('Expected treemap label');
       const names = [...path, name];
       if (Array.isArray(children)) {
@@ -83,12 +87,13 @@ function treeData(option: CompiledVisual['option']) {
       }
       const index = labels.length;
       labels.push(names.join(' / '));
+      leaves.push({ path: names, sourceRowIndex });
       values.push(finite(value));
       return { index, value: values[index]! };
     });
   }
   const nodes = visit(seriesData(option, 'treemap'), []);
-  return { nodes, labels, values };
+  return { nodes, labels, values, leaves };
 }
 
 function sankeyData(option: CompiledVisual['option']) {
@@ -282,6 +287,93 @@ function attachForecasts({ model, option }: CompiledVisual, plots: PlotData[]) {
   if (extras.size) throw new Error('Unpaired or unknown forecast series');
 }
 
+interface NativeTooltip {
+  title: string;
+  lines: string[];
+}
+
+/** Build text from the ordered cells, or from the exact aggregate the user
+ * can point to. Panel rows retain their identities in the full table. */
+function detailedTooltips({ model, table, tooltipExtras }: CompiledVisual, plot: PlotData,
+  rows: Cell[][], indices?: Map<Cell[], number>): NativeTooltip[] | undefined {
+  const { kind, tooltipDetail: detail, formatting, measures, dimensions } = model;
+  if (!model.tooltip || detail?.type !== 'detailed' || !detailedTooltipKinds(kind)) return;
+  const measure = measures[0]!, dimension = dimensions[0];
+  const fields = [...dimensions, ...(model.breakdown ? [model.breakdown] : []), ...(model.facet ? [model.facet] : []), ...measures];
+  const visible = (field: Field) => !detail.hiddenFields.includes(field.id);
+  const name = (field: Field) => fieldName(field, formatting);
+  const primary = detail.titleType === 'primaryValue';
+  const title = (value: string, field = dimension ?? measure) => richTextEscape(primary ? value : name(field));
+  const line = (label: string, value: Cell, field?: Field) => {
+    const metric = field && formatting?.metricFormats?.[field.column];
+    const text = formatMetric(value, metric) ?? displayCell(value);
+    return `${richTextEscape(label)}: ${richTextEscape(text)}`;
+  };
+  const fieldLines = (values: Cell[], sourceIndex?: number) => {
+    const lines = fields.flatMap((field, i) => {
+      if (!visible(field)) return [];
+      const sum = detail.aggregations && measures.includes(field) && !formatting?.metricFormats?.[field.column];
+      return [line((sum ? 'Sum of ' : '') + name(field), values[i]!, field)];
+    });
+    if (sourceIndex !== undefined && model.tooltipExtraFields?.length) {
+      if (!tooltipExtras || !table.rows[sourceIndex]) throw new Error('Missing compiled tooltip cells');
+      // The compiler has already warned about unavailable columns. Only
+      // available, query-aggregated cells are supplied, in declaration order.
+      for (const { field, value } of tooltipExtras(sourceIndex)) {
+        const extra = model.tooltipExtraFields.find(e => e.id === field.id);
+        if (!extra) throw new Error('Unexpected tooltip field');
+        const prefix = detail.aggregations ? TOOLTIP_AGGREGATION_WORD[extra.aggregation] + ' of ' : '';
+        lines.push(line(prefix + (extra.label ?? name(field)), value, kind === 'treemap' ? undefined : field));
+      }
+    }
+    return lines;
+  };
+  if (plot.tree) return plot.tree.leaves.map(({ path, sourceRowIndex }, i) => {
+    if (typeof sourceRowIndex !== 'number' || !Number.isInteger(sourceRowIndex) || !rows[sourceRowIndex]
+      || path.length !== dimensions.length) throw new Error('Missing treemap tooltip source');
+    return { title: title(path[0]!), lines: fieldLines([...path, plot.tree!.values[i]!], sourceRowIndex) };
+  });
+  if (plot.waterfall) return plot.waterfall.map(({ name, delta, sourceRowIndex }) => {
+    if (sourceRowIndex === undefined) return { title: richTextEscape(`${name}: ${delta}`), lines: [] };
+    if (typeof sourceRowIndex !== 'number' || !Number.isInteger(sourceRowIndex) || !rows[sourceRowIndex]) {
+      throw new Error('Missing waterfall tooltip source');
+    }
+    return { title: title(name), lines: fieldLines(rows[sourceRowIndex], sourceRowIndex) };
+  });
+  if (plot.sankey) {
+    const { links, nodes } = plot.sankey;
+    return links.map(({ source, target, value }, i) => ({
+      title: title(plot.categories[i]!), lines: fieldLines([nodes[source]!, nodes[target]!, value]),
+    }));
+  }
+  if (plot.radar) return plot.series.map((polygon, j) => {
+    const metric = measures[j % measures.length]!, group = dimensions[1];
+    const label = group && !visible(group) ? name(metric) : polygon.name;
+    const lines = visible(dimension!) && visible(metric)
+      ? polygon.values.map((v, i) => line(plot.radar![i]!.name, v, metric)) : [];
+    return { title: title(label), lines };
+  });
+  if (kind === 'histogram') return plot.categories.map((bin, i) => ({
+    title: title(bin, measure), lines: [
+      ...(visible(measure) ? [line(name(measure), bin)] : []),
+      line('Frequency', plot.series[0]!.values[i]!),
+    ],
+  }));
+  if (kind === 'box') return plot.categories.map((category, i) => {
+    const lines = dimension && visible(dimension) ? [line(name(dimension), category)] : [];
+    if (visible(measure)) ['min', 'Q1', 'median', 'Q3', 'max'].forEach((stat, j) => {
+      const value = plot.series[j]!.values[i];
+      if (value != null) lines.push(line(name(measure) + ' ' + stat, value, measure));
+    });
+    return { title: title(category), lines };
+  });
+  return rows.map((row, i) => {
+    const index = indices ? indices.get(row) : i;
+    if (index === undefined || row.length !== fields.length) throw new Error('Misaligned detailed tooltip row');
+    return { title: title(dimension ? displayCell(row[0]!) : name(measure)), lines: fieldLines(row, index) };
+  });
+}
+
 function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   const d = dimensions.length, m = measures.length;
   switch (kind) {
@@ -308,7 +400,6 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   if (formatting?.rules?.length && !hasConditionalColors(kind)) {
     throw new Error(`Native SVG does not support conditional formatting on ${kind}`);
   }
-  if (model.tooltipDetail?.type === 'detailed') throw new Error('Native SVG does not support detailed tooltips');
   if (model.forecast?.enabled && kind !== 'line' && kind !== 'area') {
     throw new Error(`Native SVG does not support forecasts on ${kind}`);
   }
@@ -322,7 +413,8 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   const offset = model.dimensions.length + (model.breakdown ? 1 : 0);
   const { facet, multiplesOptions, ...plain } = model;
   if (!facet) {
-    const chart = plotData(compiled, offset);
+    const chart: PlotData = plotData(compiled, offset);
+    chart.tooltips = detailedTooltips(compiled, chart, table.rows);
     attachForecasts(compiled, [chart]);
     return chart;
   }
@@ -350,6 +442,7 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   const root = plotData({ ...compiled, table: { columns: table.columns, rows: [] } }, offset + 1);
   const colors = new Map<string, string>();
   const pieLegend = new Map<string, string>();
+  const indices = compiled.tooltipExtras ? new Map(table.rows.map((row, i) => [row, i])) : undefined;
   const panels = shown.map(({ rows }, i) => {
     const name = title[i]?.text;
     if (typeof name !== 'string') throw new Error('Expected a panel title');
@@ -357,13 +450,14 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
     if (measures.some(s => !('data' in s) || !Array.isArray(s.data) || s.data.length !== rows.length)) {
       throw new Error('Expected one datum per panel row');
     }
-    const chart = plotData({
+    const chart: PlotData = plotData({
       ...compiled, model: { ...plain, legend: false }, table: { columns: table.columns, rows },
       option: { ...option, series: measures,
         xAxis: Array.isArray(option.xAxis) ? option.xAxis[i] : option.xAxis,
         yAxis: Array.isArray(option.yAxis) ? option.yAxis[i] : option.yAxis,
       },
     }, offset + 1, colors);
+    chart.tooltips = detailedTooltips(compiled, chart, rows, indices);
     if (kind === 'pie') {
       chart.categories.forEach((category, index) => {
         if (!pieLegend.has(category)) pieLegend.set(category, chart.color(index));
@@ -520,7 +614,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   return { model, state, theme, categories, series, formatX, formatY, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
 }
 
-type PlotData = ReturnType<typeof plotData>;
+type PlotData = ReturnType<typeof plotData> & { tooltips?: NativeTooltip[] };
 export type NativeChart = PlotData & {
   grid?: Omit<FacetLayout, 'shown'>;
   panels?: { title: string; chart: PlotData }[];

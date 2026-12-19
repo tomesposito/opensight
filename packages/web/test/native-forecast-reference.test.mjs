@@ -292,16 +292,3 @@ test('incomplete, inconsistent and unpaired compiled forecast parts reject the w
     assert.throws(() => nativeChart(compiled), Error, String(change));
   }
 });
-
-test('native declines detailed tooltips with either overlay', () => {
-  for (const build of [() => reference('bar'), () => forecast('line'), () => forecast('area')]) {
-    for (const [reason, customize] of [
-      [/detailed tooltips/, s => { config(s).tooltip = { selectedTooltipType: 'DETAILED' }; }],
-    ]) {
-      const source = build();
-      customize(source);
-      assert.throws(() => nativeChart(compileVisual(source)), reason);
-      assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
-    }
-  }
-});
