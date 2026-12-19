@@ -209,7 +209,7 @@ test('a measured tick failure delegates the visual and a new compilation recover
   });
   assert.deepEqual(view.toJSON().children, ['ECharts']);
   await act(() => view.update(element(compileVisual(visual('bar')))));
-  assert.equal(view.root.findByProps({ role: 'img' }).type, 'svg');
+  assert.equal(view.root.findByType('svg').props.role, 'group');
 });
 
 test('governed horizontal bars retain the largest label when the outside gutter is too narrow', () => {

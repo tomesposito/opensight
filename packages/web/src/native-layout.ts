@@ -215,7 +215,8 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const percent = model.kind === 'bar100';
   const stacked = model.stacked || percent;
   const histogram = model.kind === 'histogram';
-  const barCount = model.kind === 'combo' || histogram || chart.waterfall ? 1 : model.kind === 'bar' || percent ? series.length : 0;
+  const barCount = model.kind === 'combo' ? Number(series[0]?.index === 0)
+    : model.kind === 'bar' || percent || histogram || chart.waterfall ? series.length : 0;
   const bars = model.kind === 'box' || barCount > 0, horizontal = model.horizontal;
   const data = chart.waterfall ? [chart.waterfall] : barIntervals(series.map(s => s.values), stacked);
   const values = data.flatMap(group => group.flatMap(p => p ? [p.base, p.tip] : []));

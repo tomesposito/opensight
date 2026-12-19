@@ -3,10 +3,15 @@ import { displayCell, richTextEscape } from './tooltip-content.js';
 import type { CompiledVisual } from './compiler.js';
 import type { ChartInteractionProps } from './renderer.js';
 import { rowSelection, supportsPointSelection } from './visual-selection.js';
-import { NativeAxisError, nativeChart, percent, type NativeChart } from './native-chart.js';
+import { NativeAxisError, nativeChart, visibleChart, percent, type NativeChart } from './native-chart.js';
 import { boxLayout, cartesianLayout, colorScale, facetPanels, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
 
-interface PlotProps {
+interface LegendControls {
+  hidden: ReadonlySet<string>;
+  toggle: (name: string) => void;
+}
+
+interface PlotProps extends LegendControls {
   chart: NativeChart;
   width: number;
   height: number;
@@ -16,10 +21,25 @@ interface PlotProps {
   requireSeries: boolean;
 }
 
-function Legend({ chart, width }: Pick<PlotProps, 'chart' | 'width'>) {
-  const { legend, theme: { size } } = chart;
+function legendButton({ hidden, toggle }: LegendControls, name: string) {
+  const visible = !hidden.has(name);
+  return {
+    role: 'button', tabIndex: 0, cursor: 'pointer', 'aria-label': name, 'aria-pressed': visible,
+    opacity: visible ? 1 : 0.4,
+    onClick: () => toggle(name),
+    onKeyDown: (event: React.KeyboardEvent<SVGGElement>) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      toggle(name);
+    },
+  };
+}
+
+function Legend(props: Pick<PlotProps, 'chart' | 'width'> & LegendControls) {
+  const { chart: { legend, theme: { size } }, width } = props;
   return <>{legendLayout(legend.map(s => s.name), width, size).map((entry, i) =>
-    <g key={i} transform={`translate(${entry.x} ${size})`}>
+    <g key={i} transform={`translate(${entry.x} ${size})`} {...legendButton(props, legend[i]!.name)}>
+      <rect width={textWidth(entry.text, size) + 22} y={-size} height={size * 2} fill="transparent" />
       <circle cx="5" r="4" fill={legend[i]!.color} />
       <text x="15">{entry.text}</text>
     </g>)}</>;
@@ -50,7 +70,7 @@ function Cartesian(props: PlotProps) {
   }
   const guide = active === null ? undefined : bands[active];
   return <>
-    <Legend chart={chart} width={width} />
+    <Legend {...props} />
     {ticks.map(({ value, text: label, pos, labelPos }) => <g key={value}>
       <line {...(horizontal ? { x1: pos, x2: pos, y1: top, y2: bottom } : { x1: left, x2: right, y1: pos, y2: pos })}
         stroke={text} strokeOpacity={value === 0 ? 0.28 : 0.1} shapeRendering="crispEdges" />
@@ -59,7 +79,7 @@ function Cartesian(props: PlotProps) {
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
-    {(model.tooltip || select) && bands.map(({ from, to }, i) => <rect key={i} data-hit={i} fill="transparent"
+    {series.length > 0 && (model.tooltip || select) && bands.map(({ from, to }, i) => <rect key={i} data-hit={i} fill="transparent"
       {...(horizontal ? { x: left, y: from, width: right - left, height: to - from }
         : { x: from, y: top, width: to - from, height: bottom - top })}
       {...hover(props, i)} {...bandTarget(i)} />)}
@@ -182,24 +202,28 @@ function WorldMap(props: PlotProps) {
 function Sankey(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { theme: { size, surface }, color, model } = chart;
+  const top = chart.legend.length ? size + 16 : 0;
   const { nodes, links, bar, step } = useMemo(() =>
-    sankeyLayout(chart.sankey!, width, height), [chart, width, height]);
+    sankeyLayout(chart.sankey!, width, height - top), [chart, width, height, top]);
   return <>
-    {links.map(({ path, source }, i) => <path key={i} d={path} fill={color(source)}
-      fillOpacity={active === i ? 0.7 : 0.32} {...hit(props, i)} />)}
-    {nodes.map(node => {
-      const end = node.x + bar + step > width + 0.1;
-      const value = Math.max(node.input, node.output);
-      return <g key={node.i}>
-        <rect x={node.x} y={node.y} width={bar} height={node.height} fill={color(node.i)}>
-          {model.tooltip && <title>{chart.tooltips ? richTextEscape(`${node.name}: ${value}`) : `${node.name} · ${chart.series[0]!.format(value)}`}</title>}
-        </rect>
-        {node.height >= size && <text x={node.x + (end ? -5 : bar + 5)} y={node.y + node.height / 2}
-          stroke={surface} strokeWidth="3" paintOrder="stroke" textAnchor={end ? 'end' : 'start'} pointerEvents="none">
-          {fitText(node.name, (step - bar) / 2 - 8, size)}
-        </text>}
-      </g>;
-    })}
+    <Legend {...props} />
+    {chart.series.length > 0 && <g transform={`translate(0 ${top})`}>
+      {links.map(({ path, source }, i) => <path key={i} d={path} fill={color(source)}
+        fillOpacity={active === i ? 0.7 : 0.32} {...hit(props, i)} />)}
+      {nodes.map(node => {
+        const end = node.x + bar + step > width + 0.1;
+        const value = Math.max(node.input, node.output);
+        return <g key={node.i}>
+          <rect x={node.x} y={node.y} width={bar} height={node.height} fill={color(node.i)}>
+            {model.tooltip && <title>{chart.tooltips ? richTextEscape(`${node.name}: ${value}`) : `${node.name} · ${chart.series[0]!.format(value)}`}</title>}
+          </rect>
+          {node.height >= size && <text x={node.x + (end ? -5 : bar + 5)} y={node.y + node.height / 2}
+            stroke={surface} strokeWidth="3" paintOrder="stroke" textAnchor={end ? 'end' : 'start'} pointerEvents="none">
+            {fitText(node.name, (step - bar) / 2 - 8, size)}
+          </text>}
+        </g>;
+      })}
+    </g>}
   </>;
 }
 
@@ -211,7 +235,7 @@ function Radar(props: PlotProps) {
   const detailed = !!chart.tooltips;
   const { axes, polygons, cx, cy } = radarLayout(chart, width, height);
   return <>
-    <Legend chart={chart} width={width} />
+    <Legend {...props} />
     {[0.25, 0.5, 0.75, 1].map(k => <polygon key={k} fill="none" stroke={text} strokeOpacity="0.13"
       points={axes.map(a => `${cx + (a.x - cx) * k},${cy + (a.y - cy) * k}`).join(' ')} />)}
     {axes.map((a, i) => <g key={i}>
@@ -340,25 +364,32 @@ function Pie(props: PlotProps) {
   const measure = series[0]!;
   const { x, y, radius, labels, lineHeight } = pieLayout(chart, width, height);
   const { total, slices } = pieSlices(measure.values.map(v => v ?? 0), radius, hole);
-  if (!total) return height >= size && width >= size
-    ? <text x={width / 2} y={height / 2} textAnchor="middle">{fitText('No positive values', width, size)}</text> : null;
+
   return <>
-    <g transform={`translate(${x} ${y})`}>
+    {!total && height >= size && width >= size &&
+      <text x={x} y={y} textAnchor="middle">{fitText('No positive values', 2 * radius, size)}</text>}
+    {total > 0 && <g transform={`translate(${x} ${y})`}>
       {slices.map(({ path, index }) => <path key={index} d={path} fill={color(index)}
         stroke={surface} strokeWidth="2" opacity={active === null || active === index ? 1 : 0.5} {...hit(props, index)} />)}
       {hole * radius > Math.max(32, size * 2) && <g textAnchor="middle">
         <text y={-size} opacity="0.72">Total</text>
         <text y={size * 0.95} fontSize={size * 1.8} fontWeight="600">{fitText(measure.format(total), 1.85 * hole * radius, size * 1.8)}</text>
       </g>}
-    </g>
-    {labels.map((label, i) => <g key={i} transform={`translate(${label.x} ${label.y})`} {...hit(props, i)}>
-      <rect width={width - label.x} y={-lineHeight / 2} height={lineHeight} fill={color(i)} fillOpacity={active === i ? 0.1 : 0} />
-      <circle cx="6" r="4.5" fill={color(i)} />
-      <text x="18">{label.text}</text>
-      {model.labels && <text x={width - label.x - 6} textAnchor="end" fontWeight="600">{percent(measure.values[i]! / total)}</text>}
-      {i < categories.length - 1 && <line x1="18" x2={width - label.x - 6} y1={lineHeight / 2} y2={lineHeight / 2}
-        stroke={chart.theme.text} strokeOpacity="0.1" />}
-    </g>)}
+    </g>}
+    {labels.map((label, i) => {
+      const name = categories[i]!;
+      const visible = !props.hidden.has(name);
+      if (!visible && !model.legend) return null;
+      return <g key={i} transform={`translate(${label.x} ${label.y})`}
+        {...(model.legend ? { ...legendButton(props, name), ...(visible && hover(props, i)) } : hit(props, i))}>
+        <rect width={width - label.x} y={-lineHeight / 2} height={lineHeight} fill={color(i)} fillOpacity={active === i ? 0.1 : 0} />
+        <circle cx="6" r="4.5" fill={color(i)} />
+        <text x="18">{label.text}</text>
+        {model.labels && visible && total > 0 && <text x={width - label.x - 6} textAnchor="end" fontWeight="600">{percent(measure.values[i]! / total)}</text>}
+        {i < categories.length - 1 && <line x1="18" x2={width - label.x - 6} y1={lineHeight / 2} y2={lineHeight / 2}
+          stroke={chart.theme.text} strokeOpacity="0.1" />}
+      </g>;
+    })}
   </>;
 }
 
@@ -417,15 +448,27 @@ interface NativeVisualProps extends ChartInteractionProps {
 
 /** Fixed-size surface, also usable in an SVG smoke test without a browser. */
 export function NativePlot({ compiled, chart: prepared, width, height, interaction, onResultSelect }: NativeVisualProps & { width: number; height: number }) {
-  const chart = useMemo(() => prepared ?? nativeChart(compiled), [compiled, prepared]);
+  const original = useMemo(() => prepared ?? nativeChart(compiled), [compiled, prepared]);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const chart = useMemo(() => visibleChart(original, hidden), [original, hidden]);
   const { theme, model, categories, state, panels } = chart;
   const cells = useMemo(() => facetPanels(chart, width, height), [chart, width, height]);
   const [selection, setHover] = useState<{ panel: number; index: number } | null>(null);
   const panel = panels ? selection?.panel ?? 0 : 0;
   const current = panels?.[panel]?.chart ?? chart;
-  const count = (plot: NativeChart) => plot.tooltips?.length ?? plot.categories.length;
-  const active = model.tooltip && selection && selection.index < count(current) ? selection.index : null;
+  const count = (plot: NativeChart) => plot.series.length ? plot.tooltips?.length ?? plot.categories.length : 0;
+  const available = (plot: NativeChart, index: number) => index >= 0 && index < count(plot)
+    && (plot.model.kind !== 'pie' || !hidden.has(plot.categories[index]!));
+  const active = model.tooltip && selection && available(current, selection.index) ? selection.index : null;
   const highlight = (index: number | null, panel = 0) => setHover(index === null ? null : { panel, index });
+  function toggle(name: string) {
+    highlight(null);
+    setHidden(previous => {
+      const next = new Set(previous);
+      if (!next.delete(name)) next.add(name);
+      return next;
+    });
+  }
   function actions(panelIndex = 0) {
     const item = panels?.[panelIndex];
     const plot = item?.chart ?? chart;
@@ -444,18 +487,18 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
       }
     }
     const enabled = supportsPointSelection(model.kind) && (interaction || onResultSelect);
-    return { select: enabled ? select : undefined, requireSeries: !!onResultSelect };
+    return { hidden, toggle, select: enabled ? select : undefined, requireSeries: !!onResultSelect };
   }
   function move(step: 1 | -1) {
     const last = (panels?.length ?? 1) - 1;
-    if (active === null) {
-      if (step === 1) highlight(0);
-      else highlight(count(panels?.[last]?.chart ?? chart) - 1, last);
-    } else if (active + step < 0) {
-      if (panels && panel > 0) highlight(count(panels[panel - 1]!.chart) - 1, panel - 1);
-    } else if (active + step >= count(current)) {
-      if (panel < last) highlight(0, panel + 1);
-    } else highlight(active + step, panel);
+    const start = active === null ? (step === 1 ? 0 : last) : panel;
+    for (let p = start; p >= 0 && p <= last; p += step) {
+      const plot = panels?.[p]?.chart ?? chart;
+      const first = p === panel && active !== null ? active + step : step === 1 ? 0 : count(plot) - 1;
+      for (let i = first; i >= 0 && i < count(plot); i += step) {
+        if (available(plot, i)) return highlight(i, p);
+      }
+    }
   }
   const Plot = plots[model.kind] ?? Cartesian;
   const message = state === 'unavailable' ? 'Needs data' : state === 'empty' ? 'No results'
@@ -463,7 +506,7 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
     : width < 180 || height < 150 ? 'Enlarge chart' : null;
   return <div style={{ width, height, position: 'relative', background: theme.surface, fontFamily: theme.font,
     fontSize: theme.size, fontVariantNumeric: 'tabular-nums' }}>
-    <svg width={width} height={height} fill={theme.text} dominantBaseline="central" role="img"
+    <svg width={width} height={height} fill={theme.text} dominantBaseline="central" role={chart.legend.length && !message ? 'group' : 'img'}
       aria-label={model.formatting?.altText ?? model.title} tabIndex={model.tooltip && !message ? 0 : undefined}
       onBlur={() => highlight(null)} onKeyDown={event => {
         if (message || !model.tooltip) return;
@@ -485,7 +528,7 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
             </svg>;
           })}
           <g transform={`translate(0 ${height * (1 - chart.grid!.bottomPad / 100)})`}>
-            <Legend chart={chart} width={width} />
+            <Legend {...{ chart, width, hidden, toggle }} />
           </g>
         </>
         : <Plot {...actions()} {...{ chart, width, height, active, highlight }} />}

@@ -625,7 +625,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
   const formatX = axisFormatter(option.xAxis), formatY = axisFormatter(option.yAxis);
-  return { model, state, theme, categories, series, formatX, formatY, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
+  return { model, state, theme, categories, series, formatX, formatY, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && (FACETED_KINDS.includes(kind) || ['histogram', 'radar', 'waterfall', 'sankey'].includes(kind)) ? legend : [], color };
 }
 
 type PlotData = ReturnType<typeof plotData> & { tooltips?: NativeTooltip[] };
@@ -633,3 +633,23 @@ export type NativeChart = PlotData & {
   grid?: Omit<FacetLayout, 'shown'>;
   panels?: { title: string; chart: PlotData; rows: Cell[][] }[];
 };
+
+/** Filter before layout so stacks, scales and forecast bands use only the
+ * visible measures. Leave the legend and all source indices intact. */
+export function visibleChart(chart: NativeChart, hidden: ReadonlySet<string>): NativeChart {
+  if (!hidden.size || !chart.legend.length) return chart;
+  function visible(plot: PlotData): PlotData {
+    if (plot.model.kind === 'pie') {
+      const measure = plot.series[0]!;
+      const values = measure.values.map((value, i) => hidden.has(plot.categories[i]!) ? null : value);
+      return { ...plot, series: [{ ...measure, values }] };
+    }
+    const series = plot.series.filter(s => !hidden.has(s.name));
+    const tooltips = plot.radar && plot.tooltips ? plot.tooltips.filter((_, j) => !hidden.has(plot.series[j]!.name)) : plot.tooltips;
+    return { ...plot, series, tooltips, referenceLines: series.length ? plot.referenceLines : [],
+      waterfall: series.length ? plot.waterfall : undefined };
+  }
+  return chart.panels
+    ? { ...chart, panels: chart.panels.map(panel => ({ ...panel, chart: visible(panel.chart) })) }
+    : visible(chart);
+}
