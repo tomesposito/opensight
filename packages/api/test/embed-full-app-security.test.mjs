@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
@@ -257,4 +260,42 @@ test('#502 pinned prepared visuals intersect reader grants and current output ru
   await prep.save(await f.context(), 'prepared', { name: 'Tighter', pipeline, expectedVersion: 1,
     RowLevelPermissionTagConfiguration: { Status: 'ENABLED', TagRules: [...regionTags.TagRules, { TagKey: 'account', ColumnName: 'private' }] } });
   denied(await visual(await view('west')), 'ROW_ACCESS_DENIED');
+});
+
+for (const mode of ['BLAZE', 'STORED']) test(`#502 one ${mode} output serves west 20, east 40, then untagged 60 on rows, queries and latest visuals`, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'opensight-502-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const f = await fixture(t, { OPENSIGHT_STORED_TABLES_PATH: directory });
+  await prepared(f, regionTags);
+  const path = '/api/datasets/prepared';
+  const configure = await f.call(`${path}/execution`, 'PUT', { mode, intervalMinutes: null, expectedVersion: 1 }, `Bearer ${(await f.login()).token}`);
+  assert.equal(configure.status, 200, JSON.stringify(configure.body));
+  const dashboard = await publishPrepared(f, 'latest');
+  const built = await f.call(`${path}/${mode === 'BLAZE' ? 'refresh' : 'publish'}`, 'POST', {}, `Bearer ${(await f.login()).token}`);
+  assert.equal(built.status, 200, JSON.stringify(built.body));
+  const west = await regionSession(f, 'west'), east = await regionSession(f, 'east'), none = await f.open();
+  if (mode === 'STORED') {
+    const original = (await none.app(`${path}/prep`)).body;
+    assert.ok(original.materialization.sample);
+    assert.equal(original.execution.rowCount, 3);
+    for (const summary of [(await west.app(`${path}/prep`)).body, (await west.app('/api/prep-datasets')).body.datasets[0]]) {
+      assert.equal(summary.materialization, undefined);
+      assert.equal(summary.execution.rowCount, null);
+      assert.equal(summary.execution.downloadsEnabled, false);
+    }
+    denied(await west.app(`${path}/download`, 'POST', { format: 'csv' }), 'EMBED_SCOPE_DENIED');
+  }
+  for (const [frame, values, amount] of [[west, [20], 20], [east, [10, 30], 40], [none, [10, 20, 30], 60]]) {
+    const rows = await frame.app(`${path}/rows`);
+    assert.equal(rows.status, 200, JSON.stringify(rows.body));
+    assert.deepEqual(rows.body.rows.map(r => r.amount), values);
+    assert.equal(rows.body.rowCount, values.length);
+    assert.equal(rows.body.truncated, false);
+    const query = await frame.app(`${path}/query`, 'POST', total);
+    assert.equal(query.status, 200, JSON.stringify(query.body));
+    assert.deepEqual(query.body.rows, [{ amount }]);
+    const visual = await frame.app(`${dashboard}/versions/1/visuals/total/query`, 'POST', {}, { 'idempotency-key': 'cached-total' });
+    assert.equal(visual.status, 200, JSON.stringify(visual.body));
+    assert.deepEqual(visual.body.rows, [{ amount }]);
+  }
 });

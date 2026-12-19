@@ -8,10 +8,10 @@ import { HostedPrep } from '../dist/hosted-prep.js';
 import { HostedData } from '../dist/hosted-data.js';
 
 export const request = InitialPath => ({ ExperienceConfiguration: { FullApp: { InitialPath } } });
-export async function fixture(t) {
+export async function fixture(t, env) {
   const f = await sessionFixture(t), reader = await readerMember(f), seeded = await seedEmbedContent(f, reader);
   t.after(() => seeded.budgets.close());
-  const { server, call } = await httpStack(t, f);
+  const { server, call } = await httpStack(t, f, undefined, env);
   const open = async (path = '/data', extra = {}) => {
     const issued = await call('/api/embedding/sessions', 'POST', { ...request(path), ...extra }, `Bearer ${(await f.login()).token}`);
     assert.equal(issued.status, 200, JSON.stringify(issued.body));
