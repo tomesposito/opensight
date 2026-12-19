@@ -332,17 +332,19 @@ export function pieLayout(chart: NativeChart, width: number, height: number) {
   const labelWidth = listWidth - (model.labels ? 6 * size + 20 : 20);
   const lineHeight = Math.max(0, Math.min(38, (height - (side ? 24 : 124)) / Math.max(1, categories.length)));
   const rows = (legend.length || model.labels) && labelWidth >= size && lineHeight >= size + 4 ? categories.length : 0;
+  // Even on a short card there must be a way to restore hidden slices.
+  const header = !rows && legend.length ? size * 2 + 8 : 0;
   const plotWidth = side && rows ? width - listWidth - 20 : width;
-  const plotHeight = side ? height : height - rows * lineHeight;
+  const plotHeight = Math.max(0, height - header - (side ? 0 : rows * lineHeight));
   const radius = Math.min(plotWidth, plotHeight) * 0.43;
   const x = plotWidth / 2;
-  const y = plotHeight / 2;
+  const y = header + plotHeight / 2;
   const top = side ? (height - rows * lineHeight) / 2 : plotHeight;
   const labels = categories.slice(0, rows).map((name, i) => ({
     x: width - listWidth, y: top + (i + 0.5) * lineHeight,
     text: fitText(name, labelWidth, size),
   }));
-  return { x, y, radius, labels, lineHeight };
+  return { x, y, radius, labels, lineHeight, header };
 }
 
 /** Width at each boundary is the next stage's amount, in result order. */

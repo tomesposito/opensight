@@ -139,8 +139,9 @@ percentage labels. See the [side-by-side comparison](issue-497-gap-notes.md).
 Click a legend entry or focus it and press Enter or Space to hide or
 restore a series. A dimmed entry is hidden in every panel. Value axes
 rescale to the visible series. A pie legend toggles categories and each
-pie recalculates its total and shares. These changes last only in the
-current view. Heatmap and map color scales are read-only.
+pie recalculates its total and shares. On compact charts, use the legend
+arrows to reach additional entries. These changes last only in the current
+view. Heatmap and map color scales are read-only.
 
 Click a point or category to run the configured drill, filter, navigation
 or URL action. When range selection is enabled, drag across category

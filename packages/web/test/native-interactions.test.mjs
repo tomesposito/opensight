@@ -408,3 +408,21 @@ test('#498 an empty gauge cannot select its placeholder as an embed result', asy
   const root = await mount(t, compile(input('gauge', [{ a: null }])).renderChart({ onResultSelect: assert.fail }));
   assert.equal(band(root, 0).props.onClick, undefined);
 });
+
+test('#498 compact pies keep every legend toggle reachable, including hidden categories', async t => {
+  const result = compile(visual('pie'));
+  const root = await mount(t, createElement(NativePlot, { compiled: result.compiled, width: 200, height: 170 }));
+  const next = () => click(legend(root, 'Next legend entries'));
+  const previous = () => click(legend(root, 'Previous legend entries'));
+  const slices = () => root.findAllByType('path').filter(node => node.props['data-hit'] !== undefined);
+  assert.equal(slices().length, 4);
+  await next();
+  await click(legend(root, 'D'));
+  assert.equal(slices().length, 3);
+  await previous();
+  await click(legend(root, 'A'));
+  await next();
+  assert.equal(legend(root, 'D').props['aria-pressed'], false);
+  await click(legend(root, 'D'));
+  assert.deepEqual(slices().map(node => node.props['data-hit']), [1, 2, 3]);
+});

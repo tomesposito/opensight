@@ -23,28 +23,54 @@ interface PlotProps extends LegendControls {
   onBrush?: BrushEnd;
 }
 
-function legendButton({ hidden, toggle }: LegendControls, name: string) {
-  const visible = !hidden.has(name);
+function svgButton(name: string, onClick: () => void) {
   return {
-    role: 'button', tabIndex: 0, cursor: 'pointer', 'aria-label': name, 'aria-pressed': visible,
-    opacity: visible ? 1 : 0.4,
-    onClick: () => toggle(name),
+    role: 'button', tabIndex: 0, cursor: 'pointer', 'aria-label': name, onClick,
     onKeyDown: (event: React.KeyboardEvent<SVGGElement>) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
-      toggle(name);
+      onClick();
     },
   };
 }
 
+function legendButton({ hidden, toggle }: LegendControls, name: string) {
+  const visible = !hidden.has(name);
+  return { ...svgButton(name, () => toggle(name)), 'aria-pressed': visible, opacity: visible ? 1 : 0.4 };
+}
+
 function Legend(props: Pick<PlotProps, 'chart' | 'width'> & LegendControls) {
   const { chart: { legend, theme: { size } }, width } = props;
-  return <>{legendLayout(legend.map(s => s.name), width, size).map((entry, i) =>
-    <g key={i} transform={`translate(${entry.x} ${size})`} {...legendButton(props, legend[i]!.name)}>
-      <rect width={textWidth(entry.text, size) + 22} y={-size} height={size * 2} fill="transparent" />
-      <circle cx="5" r="4" fill={legend[i]!.color} />
-      <text x="15">{entry.text}</text>
-    </g>)}</>;
+  const [page, setPage] = useState(0);
+  if (!legend.length) return null;
+  // Keep room for a swatch and a readable label on each page. A clipped
+  // entry would otherwise leave its series permanently hidden on resize.
+  const minimum = 30 + 3 * size;
+  const paged = legend.length * minimum > width;
+  const gutter = paged ? 24 : 0;
+  const available = width - 2 * gutter;
+  const count = paged ? Math.max(1, Math.floor(available / minimum)) : legend.length;
+  const pages = Math.ceil(legend.length / count);
+  const first = Math.min(page, pages - 1) * count;
+  const items = legend.slice(first, first + count);
+  function arrow(step: -1 | 1) {
+    const name = step === 1 ? 'Next legend entries' : 'Previous legend entries';
+    const go = () => setPage((first / count + step + pages) % pages);
+    return <g transform={`translate(${step === 1 ? width - gutter : 0} ${size})`} {...svgButton(name, go)}>
+      <rect width={gutter} y={-size} height={size * 2} fill="transparent" />
+      <path d={step === 1 ? 'M9 -5l5 5-5 5' : 'M15 -5l-5 5 5 5'} stroke={props.chart.theme.text} strokeWidth="2" fill="none" />
+    </g>;
+  }
+  return <>
+    {paged && arrow(-1)}
+    {legendLayout(items.map(s => s.name), available, size).map((entry, i) =>
+      <g key={first + i} transform={`translate(${gutter + entry.x} ${size})`} {...legendButton(props, items[i]!.name)}>
+        <rect width={textWidth(entry.text, size) + 22} y={-size} height={size * 2} fill="transparent" />
+        <circle cx="5" r="4" fill={items[i]!.color} />
+        <text x="15">{entry.text}</text>
+      </g>)}
+    {paged && arrow(1)}
+  </>;
 }
 
 function ReferenceLines({ references, surface }: { references: ReturnType<typeof cartesianLayout>['references']; surface: string }) {
@@ -374,10 +400,11 @@ function Pie(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { categories, series, color, theme: { surface, size }, hole, model } = chart;
   const measure = series[0]!;
-  const { x, y, radius, labels, lineHeight } = pieLayout(chart, width, height);
+  const { x, y, radius, labels, lineHeight, header } = pieLayout(chart, width, height);
   const { total, slices } = pieSlices(measure.values.map(v => v ?? 0), radius, hole);
 
   return <>
+    {header > 0 && <Legend {...props} />}
     {!total && height >= size && width >= size &&
       <text x={x} y={y} textAnchor="middle">{fitText('No positive values', 2 * radius, size)}</text>}
     {total > 0 && <g transform={`translate(${x} ${y})`}>
@@ -390,7 +417,7 @@ function Pie(props: PlotProps) {
     </g>}
     {labels.map((label, i) => {
       const name = categories[i]!;
-      const visible = !props.hidden.has(name);
+      const visible = measure.values[i] !== null;
       if (!visible && !model.legend) return null;
       return <g key={i} transform={`translate(${label.x} ${label.y})`}
         {...(model.legend ? { ...legendButton(props, name), ...(visible && hover(props, i)) } : hit(props, i))}>
@@ -415,7 +442,7 @@ function Tooltip({ chart, index, width, panel }: { chart: NativeChart; index: nu
   // Wide pies put their keys on the right. Other plots reserve a header.
   const sideLegend = model.kind === 'pie' && chart.legend.length && width >= 420;
   const right = model.kind === 'pie' ? !sideLegend : index < categories.length / 2;
-  const header = chart.legend.length && model.kind !== 'pie' ? theme.size * 2 : 0;
+  const header = chart.legend.length ? theme.size * 2 : 0;
   const inset = header && !right && width >= 420 ? 48 : 6;
   // The compiler's basic forecast tooltip rounds to two places even
   // when the axis labels use a governed metric format.
@@ -475,7 +502,7 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
   const current = panels?.[panel]?.chart ?? chart;
   const count = (plot: NativeChart) => plot.series.length ? plot.tooltips?.length ?? plot.categories.length : 0;
   const available = (plot: NativeChart, index: number) => index >= 0 && index < count(plot)
-    && (plot.model.kind !== 'pie' || !hidden.has(plot.categories[index]!));
+    && (plot.model.kind !== 'pie' || plot.series[0]!.values[index] !== null);
   const active = model.tooltip && selection && available(current, selection.index) ? selection.index : null;
   const highlight = (index: number | null, panel = 0) => setHover(index === null ? null : { panel, index });
   function toggle(name: string) {

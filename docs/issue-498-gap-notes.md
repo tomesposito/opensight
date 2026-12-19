@@ -24,6 +24,12 @@ February in both panels without sending a host event. At a chart width
 of 360 pixels, arrow navigation skipped hidden February. A reverse drag
 in the East panel of a horizontal bar chart selected February through May.
 
+At 220 × 170 pixels the pie had too little room for the category list.
+A compact legend now keeps all six entries reachable. Hiding January and
+June, restoring June with Enter, then widening the chart and restoring
+January sent no selection. On a forecast chart, the fitted April marker
+sent no embed event and the actual April point sent one.
+
 The rebuilt static demo still defaults to ECharts. At tolerance 16, the
 region-weighted differences from the QuickSight references were 41.2% for
 the classic editor, 33.9% for the new-look editor and 45.2% for Ask O,
