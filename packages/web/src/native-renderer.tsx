@@ -5,6 +5,7 @@ import type { ChartInteractionProps } from './renderer.js';
 import { NativeBrush, type BrushEnd } from './native-brush.js';
 import { brushSelection, rowSelection, supportsPointSelection } from './visual-selection.js';
 import { NativeAxisError, nativeChart, visibleChart, percent, type NativeChart } from './native-chart.js';
+import { chartSummary, pointDescription } from './native-a11y.js';
 import { boxLayout, cartesianLayout, colorScale, facetPanels, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
 
 interface LegendControls {
@@ -94,7 +95,7 @@ function Cartesian(props: PlotProps) {
     if (!select) return;
     const visible = series.filter(s => s.values[i] != null);
     if (!visible.length || (requireSeries && visible.length !== 1)) return;
-    return point(props, i, visible[0]!.index);
+    return pointTarget(props, i, visible[0]);
   }
   const guide = active === null ? undefined : bands[active];
   return <>
@@ -108,7 +109,7 @@ function Cartesian(props: PlotProps) {
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
     <NativeBrush layout={layout} horizontal={horizontal} onBrush={props.onBrush} highlight={props.highlight}>
-      {series.length > 0 && (model.tooltip || select) && bands.map(({ from, to }, i) => <rect key={i} data-hit={i} fill="transparent"
+      {series.length > 0 && (model.tooltip || select) && bands.map(({ from, to }, i) => <rect key={i} data-hit={i} fill="transparent" aria-hidden="true"
         {...(horizontal ? { x: left, y: from, width: right - left, height: to - from }
           : { x: from, y: top, width: to - from, height: bottom - top })}
         {...hover(props, i)} {...bandTarget(i)} />)}
@@ -119,7 +120,7 @@ function Cartesian(props: PlotProps) {
       {guide && barCount < series.length && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
         stroke={text} strokeOpacity="0.35" strokeDasharray="3 3" pointerEvents="none" />}
       {kind === 'box' ? boxLayout(chart, layout).map(({ i, whiskers, median, ...box }) =>
-        <g key={i} pointerEvents="none" stroke={series[0]!.color} strokeWidth="1.5" opacity={active === null || active === i ? 1 : 0.55}>
+        <g key={i} {...point(props, i)} pointerEvents="none" stroke={series[0]!.color} strokeWidth="1.5" opacity={active === null || active === i ? 1 : 0.55}>
           <path d={whiskers} fill="none" />
           <rect {...box} fill={series[0]!.color} fillOpacity="0.2" />
           <line x1={box.x} x2={box.x + box.width} y1={median} y2={median} strokeWidth="3" />
@@ -130,7 +131,7 @@ function Cartesian(props: PlotProps) {
             const box = bar(i, j, p.base, p.tip);
             const label = s.format(s.values[i]!);
             const position = showLabels && layout.barLabel(box, label);
-            return <g key={i} {...hover(props, i)} {...point(props, i, s.index)}>
+            return <g key={i} {...hover(props, i)} {...point(props, i, s)}>
               <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.colors?.[i] ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
               {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
                 <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
@@ -156,7 +157,7 @@ function Cartesian(props: PlotProps) {
             return <g key={first.i}>
               {kind === 'area' && <path d={`${d}L${last.x},${at(0)}L${first.x},${at(0)}Z`} fill={s.color} fillOpacity="0.14" pointerEvents="none" />}
               <path d={d} fill="none" stroke={s.color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" pointerEvents="none" />
-              {segment.map(p => <g key={p.i} {...hover(props, p.i)} {...point(props, p.i, s.index)}>
+              {segment.map(p => <g key={p.i} {...hover(props, p.i)} {...point(props, p.i, s)}>
                 {select && <circle cx={p.x} cy={p.y} r="7" fill="transparent" />}
                 {(p.color || segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
                   fill={p.color ?? s.color} stroke={surface} strokeWidth="1.5" />}
@@ -191,11 +192,20 @@ function hover({ chart, highlight, onBrush }: PlotProps, index: number) {
   } : {};
 }
 
-function point({ chart, select }: PlotProps, index: number | undefined, series = 0) {
+type Series = NativeChart['series'][number];
+
+// A radar vertex is named by its axis but selects its original result row.
+function pointTarget({ chart, select }: Pick<PlotProps, 'chart' | 'select'>, axis: number, series?: Series) {
+  const index = series?.rowIndices ? series.rowIndices[axis] : axis;
   if (!select || index === undefined) return;
   if (chart.waterfall && typeof chart.waterfall[index]?.sourceRowIndex !== 'number') return;
   if (chart.model.kind === 'gauge' && chart.series[0]!.values[0] == null) return;
-  return { cursor: 'pointer', 'data-series': series, 'data-point': index, onClick: () => select(index, series) };
+  const j = series?.index ?? 0;
+  return { cursor: 'pointer', 'data-series': j, 'data-point': index, onClick: () => select(index, j) };
+}
+
+function point(props: PlotProps, index: number, series?: Series) {
+  return { role: 'img', 'aria-label': pointDescription(props.chart, index, series?.index), ...pointTarget(props, index, series) };
 }
 
 function hit(props: PlotProps, index: number) {
@@ -282,9 +292,9 @@ function Radar(props: PlotProps) {
     </g>)}
     {polygons.map(({ points, path, complete }, j) => {
       const s = series[j]!;
-      return <g key={j} fill={s.color} {...(detailed && { 'data-hit': j, ...hover(props, j) })}>
+      return <g key={j} fill={s.color} {...(detailed && { 'data-hit': j, role: 'group', 'aria-label': pointDescription(chart, j), ...hover(props, j) })}>
         <path d={path} stroke={s.color} strokeWidth="2" fill={complete ? s.color : 'none'} fillOpacity="0.12" />
-        {points.map((p, i) => p && <g key={i} {...(!detailed && { 'data-hit': i, ...hover(props, i) })} {...point(props, s.rowIndices?.[i], s.index)}>
+        {points.map((p, i) => p && <g key={i} {...(!detailed && { 'data-hit': i, ...hover(props, i) })} {...point(props, i, s)}>
           <circle cx={p.x} cy={p.y} r={active === (detailed ? j : i) ? 5 : 3.5} />
           {chart.model.labels && <text x={p.x} y={p.y + size} textAnchor="middle">{s.format(s.values[i]!)}</text>}
         </g>)}
@@ -553,24 +563,28 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
     }
   }
   const Plot = plots[model.kind] ?? Cartesian;
+  const descriptionId = `native-${encodeURIComponent(model.id)}-description`;
   const message = state === 'unavailable' ? 'Needs data' : state === 'empty' ? 'No results'
     : model.kind === 'histogram' && !categories.length ? 'No samples'
     : width < 180 || height < 150 ? 'Enlarge chart' : null;
   return <div style={{ width, height, position: 'relative', background: theme.surface, fontFamily: theme.font,
     fontSize: theme.size, fontVariantNumeric: 'tabular-nums' }}>
-    <svg width={width} height={height} fill={theme.text} dominantBaseline="central" role={chart.legend.length && !message ? 'group' : 'img'}
-      aria-label={model.formatting?.altText ?? model.title} tabIndex={model.tooltip && !message ? 0 : undefined}
+    <svg width={width} height={height} fill={theme.text} dominantBaseline="central" role={message ? 'img' : 'group'}
+      aria-label={model.formatting?.altText ?? model.title} aria-describedby={descriptionId} tabIndex={model.tooltip && !message ? 0 : undefined}
       onBlur={() => highlight(null)} onKeyDown={event => {
         if (message || !model.tooltip) return;
         if (event.key === 'Escape') highlight(null);
         if (event.key === 'ArrowRight') move(1);
         if (event.key === 'ArrowLeft') move(-1);
       }}>
+      <desc id={descriptionId}>{chartSummary(chart)}</desc>
       {message ? <text x={width / 2} y={height / 2} textAnchor="middle">{message}</text>
         : panels ? <>
           {cells.map(({ cell, frame, title, plot }, i) => {
             const item = panels[i]!;
-            return <svg key={i} {...cell} overflow="hidden" data-panel={i} aria-label={item.title}>
+            const panelId = `${descriptionId}-panel-${i}`;
+            return <svg key={i} {...cell} overflow="hidden" data-panel={i} role="group" aria-label={item.title} aria-describedby={panelId}>
+              <desc id={panelId}>{chartSummary(item.chart)}</desc>
               {frame && <rect {...frame} />}
               {title && <text {...title} />}
               <svg {...plot} overflow="hidden">

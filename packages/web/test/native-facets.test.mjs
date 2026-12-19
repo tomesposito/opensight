@@ -150,7 +150,7 @@ test('tiny cells keep the marks and suppress overflowing text and pie label list
     const svg = render(source, 240, 160);
     assert.equal(svg.match(/data-panel=/g).length, 2);
     assert.match(svg, /data-hit="1"/);
-    assert.doesNotMatch(svg, /1,234,567,890|>50%<|>West|>East/);
+    assert.doesNotMatch(svg, /<text\b[^>]*>[^<]*1,234,567,890|>50%<|>West|>East/);
     if (kind === 'pie') {
       const panel = nativeChart(compileVisual(source)).panels[0].chart;
       const tiny = pieLayout(panel, 50, 20);
