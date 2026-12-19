@@ -178,6 +178,26 @@ function referenceLayout(chart: NativeChart, at: (value: number) => number,
   });
 }
 
+/** A null breaks both edges of the interval, just as it breaks a line. */
+function forecastLayout(series: NativeChart['series'], bands: ReturnType<typeof categoryScale>, at: (value: number) => number) {
+  return series.flatMap(({ forecast }) => {
+    if (!forecast) return [];
+    const { points, band, dividerIndex, color } = forecast;
+    const segments = runs(points.map((p, i) => p && ({
+      i, x: bands[i]!.center, y: at(p.value), join: p.forecastKind === 'join',
+    })));
+    const edges = band ? runs(band.lower.map((low, i) => low === null ? null : ({
+      x: bands[i]!.center, lower: at(low), upper: at(band.upper[i]!),
+    }))) : [];
+    const polygons = edges.map(edge => [
+      ...edge.map(p => `${p.x},${p.lower}`),
+      ...edge.map(p => `${p.x},${p.upper}`).reverse(),
+    ].join(' '));
+    const divider = dividerIndex === undefined ? undefined : bands[dividerIndex]!.center;
+    return [{ color, segments, polygons, divider }];
+  });
+}
+
 /** Compute all band geometry in (category, value) space, then transpose it
  * once for horizontal bars. Leave room for the outermost tick labels. */
 export function cartesianLayout(chart: NativeChart, width: number, height: number) {
@@ -190,6 +210,15 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const data = chart.waterfall ? [chart.waterfall] : barIntervals(series.map(s => s.values), stacked);
   const values = data.flatMap(group => group.flatMap(p => p ? [p.base, p.tip] : []));
   for (const line of chart.referenceLines) values.push(line.value);
+  for (const { forecast } of series) {
+    if (!forecast) continue;
+    for (const p of forecast.points) if (p) values.push(p.value);
+    if (forecast.band) {
+      for (const edge of [forecast.band.lower, forecast.band.upper]) {
+        for (const value of edge) if (value !== null) values.push(value);
+      }
+    }
+  }
   // Small cells can be shorter than the normal axis margins. Give the marks
   // the available space instead of reversing an axis or losing the hit bands.
   const header = legend.length ? size + 20 : 0;
@@ -234,7 +263,8 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
       : { x: center - thickness / 2, y: start, width: thickness, height: length };
   }
   const references = referenceLayout(chart, scale.at, left, right, top, bottom);
-  return { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at: scale.at, showLabels, references };
+  const forecasts = forecastLayout(series, bands, scale.at);
+  return { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at: scale.at, showLabels, references, forecasts };
 }
 
 export function legendLayout(names: string[], width: number, size: number) {
