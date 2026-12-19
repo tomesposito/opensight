@@ -36,10 +36,12 @@ function waterfallBars(option: CompiledVisual['option']) {
 
 function axisCategories(axis: CompiledVisual['option']['xAxis'] | CompiledVisual['option']['yAxis'], count: number) {
   if (!axis || Array.isArray(axis) || axis.type !== 'category' || !Array.isArray(axis.data)
-    || axis.data.length !== count || !axis.data.every(label => typeof label === 'string')) {
+    || axis.data.length !== count) {
     throw new Error('Expected category labels for the compiled series');
   }
-  return axis.data;
+  const labels = Array.from(axis.data);
+  if (!labels.every(label => typeof label === 'string')) throw new Error('Expected string category labels');
+  return labels;
 }
 
 export interface TreeNode {
@@ -156,11 +158,19 @@ function forecastBand(points: NativeForecast['points'], lo: unknown[], hi: unkno
  * series. Consume each extra exactly once, including in small multiples. */
 function attachForecasts({ model, option }: CompiledVisual, plots: PlotData[]) {
   const config = model.forecast;
-  if (!config?.enabled) return;
+  const series = option.series;
+  if (!config?.enabled) {
+    if (Array.isArray(series) && series.some(s => typeof s.id === 'string' && s.id.startsWith('forecast-'))) {
+      throw new Error('Compiled forecast without an enabled configuration');
+    }
+    return;
+  }
   const { periodsForward: forward, periodsBackward: backward } = config;
+  if (![forward, backward].every(n => Number.isInteger(n) && n >= 0) || ![80, 90, 95].includes(config.predictionInterval)) {
+    throw new Error('Invalid forecast horizon or prediction interval');
+  }
   const count = model.measures.length;
   const parents = count * plots.length;
-  const series = option.series;
   if (!Array.isArray(series) || series.length < parents) throw new Error('Missing forecast parent series');
   if (Array.isArray(option.xAxis) !== !!model.facet || (Array.isArray(option.xAxis) && option.xAxis.length !== plots.length)) {
     throw new Error('Expected one forecast category axis per plot');
@@ -191,20 +201,23 @@ function attachForecasts({ model, option }: CompiledVisual, plots: PlotData[]) {
       if (!extras.has('forecast-seg-' + suffix)) return;
       const seg = take('forecast-seg-' + suffix);
       const color = seg.lineStyle?.color;
-      if (seg.name !== actuals.name || seg.connectNulls !== false || seg.lineStyle?.type !== 'dashed'
+      if (seg.name !== actuals.name || seg.connectNulls !== false || seg.areaStyle || seg.stack || seg.lineStyle?.type !== 'dashed'
         || typeof color !== 'string') throw new Error('Expected a dashed forecast segment');
       const points = forecastPoints(seg.data!, actuals, backward);
       const forecast: NativeForecast = { color, points };
       if (forward) {
         const lo = take('forecast-band-lo-' + suffix), hi = take('forecast-band-hi-' + suffix);
-        if (lo.stack !== 'forecast-band-' + suffix || hi.stack !== lo.stack || hi.areaStyle?.color !== color
+        if ([lo, hi].some(s => !s.silent || s.symbol !== 'none' || s.lineStyle?.opacity !== 0 || s.markLine)
+          || lo.stack !== 'forecast-band-' + suffix || hi.stack !== lo.stack || lo.areaStyle || hi.areaStyle?.color !== color
           || hi.areaStyle.opacity !== 0.16) throw new Error('Expected a matching forecast band pair');
         forecast.band = forecastBand(points, lo.data!, hi.data!);
       }
       if (forward && mi === 0) {
-        const marks = seg.markLine?.data;
+        const divider = seg.markLine;
+        const marks = divider?.data;
         const mark = marks?.[0];
-        if (marks?.length !== 1 || !mark || !('xAxis' in mark) || mark.xAxis !== n - 1) {
+        if (divider?.lineStyle?.type !== 'solid' || divider.lineStyle.width !== 1 || divider.lineStyle.color !== '#98a4ab'
+          || divider.label?.show !== false || marks?.length !== 1 || !mark || !('xAxis' in mark) || mark.xAxis !== n - 1) {
           throw new Error('Expected a forecast divider at the last actual category');
         }
         forecast.dividerIndex = mark.xAxis;
@@ -248,9 +261,16 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   const governed = [option.xAxis, option.yAxis].flat().some(axis =>
     axis?.type === 'value' && typeof axis.axisLabel?.formatter === 'function');
   const unsupportedFacet = (model.facet || model.multiplesOptions) && !FACETED_KINDS.includes(kind);
-  if (!supported(model) || unsupportedFacet || governed || (model.forecast?.enabled && kind !== 'line' && kind !== 'area')
-    || (model.referenceLines?.length && !hasReferenceLines(kind))
-    || formatting?.rules?.length || model.tooltipDetail?.type === 'detailed') {
+  if (governed) throw new Error('Native SVG does not support governed value-axis formatters');
+  if (formatting?.rules?.length) throw new Error('Native SVG does not support conditional formatting rules');
+  if (model.tooltipDetail?.type === 'detailed') throw new Error('Native SVG does not support detailed tooltips');
+  if (model.forecast?.enabled && kind !== 'line' && kind !== 'area') {
+    throw new Error(`Native SVG does not support forecasts on ${kind}`);
+  }
+  if (model.referenceLines?.length && !hasReferenceLines(kind)) {
+    throw new Error(`Native SVG does not support reference lines on ${kind}`);
+  }
+  if (!supported(model) || unsupportedFacet) {
     throw new Error(`Native SVG does not support this ${kind} configuration`);
   }
 
