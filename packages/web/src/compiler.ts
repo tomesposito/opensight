@@ -31,6 +31,8 @@ export interface CompiledVisual<Option = EChartsOption> {
   model: VisualModel;
   /** A single query result behind a selectable point or detail row. */
   resultRow?: (index: number, seriesIndex?: number) => Row | undefined;
+  /** Map a waterfall delta to the ordered table. Aggregate bars have no row. */
+  waterfallRowIndex?: (bar: number) => number | undefined;
   /** Query-aggregated tooltip cells by ordered table row. Kept out of the
    * accessible table and exports, including when a binding aliases a field. */
   tooltipExtras?: (index: number) => { field: Field; value: Cell }[];
@@ -964,6 +966,9 @@ export function compileVisual(input: Input): CompiledVisual {
     aria: { enabled: true },
   };
   let narrative: InsightNarrative | undefined;
+  // Detailed waterfall data already carries the source index for each delta.
+  const waterfallRows: (number | undefined)[] | undefined =
+    model.kind === 'waterfall' && model.tooltipDetail?.type !== 'detailed' ? [] : undefined;
   // Faceted charts flatten several series per panel (one per measure, except
   // pies with one per panel), so per-series row lookups (detailed tooltips,
   // conditional-formatting rules) cannot index per-panel row groups by the
@@ -987,7 +992,7 @@ export function compileVisual(input: Input): CompiledVisual {
     // area/combo/bar100, whose panels each emit one series per measure in
     // panel order — expand those groups into the per-series map.
     const extraGroups = compileExtra(model, rows, cell, number, option, message => fail(input.path, message),
-      { path: input.path, theme, warn: message => model.warnings.push(message), facetGroups });
+      { path: input.path, theme, warn: message => model.warnings.push(message), facetGroups, waterfallRows });
     if (extraGroups) facetSeriesMap = extraGroups.flatMap(groupRows => model.measures.map((_, measureIndex) => ({ rows: groupRows, measureIndex })));
     if (model.kind === 'area') forecastPanels = (extraGroups ?? [rows]).map((panelRows, i) => ({ rows: panelRows, measureSeries: model.measures.map((_, mi) => i * model.measures.length + mi), axisIndex: i }));
   } else if (model.kind === 'pie') {
@@ -1314,7 +1319,8 @@ export function compileVisual(input: Input): CompiledVisual {
   const tooltipExtras = model.tooltip && model.tooltipDetail?.type === 'detailed' && model.tooltipExtraFields?.length
     ? (index: number) => availableExtras.map(field => ({ field, value: cell(rows[index]!, field) }))
     : undefined;
-  return { model, option, state, ...(tooltipExtras ? { tooltipExtras } : {}), ...(selectRows ? { resultRow } : {}), ...(kpiTrendArrow ? { kpiTrendArrow } : {}), ...(kpiTarget ? { kpiTarget } : {}), ...(forecastNote ? { forecastNote } : {}), ...(narrative ? { narrative } : {}), table: { ...(model.trendDimension ? { dimensionCount: 1 } : {}), columns: fields.map(f => f === model.targetMeasure ? `Target: ${fieldName(f, model.formatting)}` : fieldName(f, model.formatting)), rows: rows.map(row => fields.map(field => cell(row, field))),
+  return { model, option, state, ...(waterfallRows ? { waterfallRowIndex: (bar: number) => waterfallRows[bar] } : {}),
+    ...(tooltipExtras ? { tooltipExtras } : {}), ...(selectRows ? { resultRow } : {}), ...(kpiTrendArrow ? { kpiTrendArrow } : {}), ...(kpiTarget ? { kpiTarget } : {}), ...(forecastNote ? { forecastNote } : {}), ...(narrative ? { narrative } : {}), table: { ...(model.trendDimension ? { dimensionCount: 1 } : {}), columns: fields.map(f => f === model.targetMeasure ? `Target: ${fieldName(f, model.formatting)}` : fieldName(f, model.formatting)), rows: rows.map(row => fields.map(field => cell(row, field))),
     ...(model.formatting ? { visibleColumns: fields.map(f => (model.measures.includes(f) ? model.formatting?.valueNamesVisible : model.formatting?.rowNamesVisible) === false ? '' : fieldName(f, model.formatting)) } : {}),
   } };
 }

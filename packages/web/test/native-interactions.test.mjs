@@ -242,7 +242,9 @@ test('#498 transformed data selects real radar vertices and waterfall deltas onl
   ]);
   Object.values(config(waterfall).fieldWells)[0].breakdowns = [dim('column')];
   const values = [], props = { interaction: { onSelect: selection => values.push(selection.values) } };
-  const root = await mount(t, createElement('div', {}, compile(radar).renderChart(props), compile(waterfall).renderChart(props)));
+  const basic = compile(waterfall);
+  assert.equal(basic.compiled.option.series[1].data[1].sourceRowIndex, undefined);
+  const root = await mount(t, createElement('div', {}, compile(radar).renderChart(props), basic.renderChart(props)));
   const [polygon, bars] = root.findAllByType(NativePlot);
   await click(point(polygon, 2, 1));
   assert.equal(band(bars, 0).props.onClick, undefined);

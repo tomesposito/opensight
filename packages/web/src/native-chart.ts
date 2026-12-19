@@ -26,14 +26,14 @@ function finite(value: unknown): number {
 
 // Use the compiler's invisible bases and visible magnitudes together. This
 // preserves crossings of zero, breakdown limits, Other, and subtotal colors.
-function waterfallBars(option: CompiledVisual['option']) {
+function waterfallBars(option: CompiledVisual['option'], rowIndex: CompiledVisual['waterfallRowIndex']) {
   const bases = seriesData(option, 'bar');
   return seriesData(option, 'bar', 1).map((item, i) => {
     const { name, delta, itemStyle, value, sourceRowIndex } = item as Record<string, unknown>;
     const color = (itemStyle as { color?: unknown })?.color;
     if (typeof name !== 'string' || typeof color !== 'string') throw new Error('Expected a waterfall bar');
     const base = finite(bases[i]);
-    return { name, delta: finite(delta), base, tip: base + finite(value), color, sourceRowIndex };
+    return { name, delta: finite(delta), base, tip: base + finite(value), color, sourceRowIndex: rowIndex ? rowIndex(i) : sourceRowIndex };
   });
 }
 
@@ -480,7 +480,7 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   return { ...root, grid, panels };
 }
 
-function plotData({ model, option, table, state }: CompiledVisual, offset: number, sharedPalette?: Map<string, string>) {
+function plotData({ model, option, table, state, waterfallRowIndex }: CompiledVisual, offset: number, sharedPalette?: Map<string, string>) {
   const { kind, formatting } = model;
   // A markLine is repeated on every compiled measure. Draw it once per plot.
   const referenceLines = (model.referenceLines ?? []).map(({ value, label, color }) => ({
@@ -578,7 +578,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   const heatmap = kind === 'heatmap' ? table.rows.map(([row, column]) =>
     [String(row ?? '(null)'), String(column ?? '(null)')] as const) : undefined;
   if (heatmap) categories = heatmap.map(pair => pair.join(' · '));
-  const waterfall = kind === 'waterfall' ? waterfallBars(option) : undefined;
+  const waterfall = kind === 'waterfall' ? waterfallBars(option, waterfallRowIndex) : undefined;
   if (waterfall) {
     categories = waterfall.map(bar => bar.name);
     series[0]!.values = waterfall.map(bar => bar.delta);
