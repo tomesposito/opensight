@@ -211,3 +211,19 @@ test('a measured tick failure delegates the visual and a new compilation recover
   await act(() => view.update(element(compileVisual(visual('bar')))));
   assert.equal(view.root.findByProps({ role: 'img' }).type, 'svg');
 });
+
+test('governed horizontal bars retain the largest label when the outside gutter is too narrow', () => {
+  const source = visual('bar', [{ group: 'North', a: 4800 }, { group: 'West', a: 1200 }]);
+  config(source).orientation = 'HORIZONTAL';
+  config(source).dataLabels = { visibility: 'VISIBLE' };
+  body(source).opensightFormatting = { metricFormats: { a: currency } };
+  const { chart, compiled } = native(source);
+  for (const width of [265, 620]) {
+    const layout = cartesianLayout(chart, width, 260);
+    const box = layout.bar(0, 0, 0, 4800);
+    const label = layout.barLabel(box, '$4,800.00');
+    assert.equal(label.inside, true);
+    assert.ok(label.x < box.x + box.width && label.x - textWidth('$4,800.00', chart.theme.size) > box.x);
+    assert.match(svg(compiled, width, 260), />\$4,800\.00<\/text>/);
+  }
+});

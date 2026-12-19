@@ -69,7 +69,8 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
             {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
               <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
                 stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
-            {position && <text {...position} textAnchor={horizontal ? 'start' : 'middle'}
+            {position && <text x={position.x} y={position.y} textAnchor={position.inside ? 'end' : horizontal ? 'start' : 'middle'}
+              {...(position.inside && { stroke: surface, strokeWidth: 3, paintOrder: 'stroke' })}
               fontWeight="500">{label}</text>}
           </g>;
         })}

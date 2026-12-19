@@ -297,8 +297,17 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
         if (x - 2 <= line.x1 && line.x1 <= x + w + 2) x = line.x1 + 4;
       } else if (Math.abs(line.y1 - y) < size / 2 + 2) y = line.y1 - size / 2 - 4;
     }
+    // A currency label can be wider than the outside gutter. Keep the
+    // value scale fixed and try the end of the bar, clear of reference lines.
+    if (horizontal && chart.formatX && x + w > width && box.height >= size + 4) {
+      let end = box.x + box.width - 6;
+      for (const pos of references.map(r => r.line.x1).sort((a, b) => b - a)) {
+        if (pos >= end - w - 2 && pos <= end + 2) end = pos - 4;
+      }
+      if (end - w >= box.x + 6) return { x: end, y, inside: true };
+    }
     if (horizontal ? box.height < size || x + w > width : w > box.width) return;
-    return { x, y };
+    return { x, y, inside: false };
   }
   return { left, right, bottom, top, bands, ticks, labels, data, bar, barLabel, barCount, at: scale.at, showLabels, references, forecasts };
 }
