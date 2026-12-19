@@ -73,7 +73,7 @@ as the admin read: an external choice whose stored notice no longer matches
 the current license notice, or whose attribution is missing, falls back to
 ECharts until an administrator re-attests it (#439).
 
-## Native SVG (#493, #494, #495, #496, #497, #498)
+## Native SVG (#493, #494, #495, #496, #497, #498, #499)
 
 Native SVG draws 18 chart kinds using the shared compiler’s results and
 the visual’s theme. It needs no external scripts.
@@ -157,6 +157,27 @@ row. Histograms, box plots, treemaps, filled maps, Sankey diagrams and
 word clouds do not trigger chart click actions. Waterfall totals and
 radar polygon interiors also have no single row to select. See the
 [interaction comparison](issue-498-gap-notes.md).
+
+### Accessibility (#499)
+
+Each chart has a screen reader summary with its title, chart type, point
+count and series names. Individual marks have accessible names with
+formatted values. Pie and funnel descriptions include the share of the
+total. Line and area charts pair stroke patterns with marker shapes and
+show the same combinations in the legend. Hiding a series preserves the
+patterns and shapes of the remaining series.
+
+With tooltips enabled, press **Tab** to focus the chart and see the
+keyboard instructions. Screen readers announce the inspected point,
+including its panel name in small multiples.
+
+- **Left Arrow** and **Right Arrow** move between points and across panels.
+- **Home** and **End** jump to the first and last available points.
+  Navigation skips hidden pie slices.
+- **Enter** or **Space** selects the inspected point when the chart
+  supports selection and the point identifies a result. On a legend
+  button, those keys toggle the entry.
+- **Escape** clears the highlight. Leaving the chart also clears it.
 
 ### Fallbacks
 

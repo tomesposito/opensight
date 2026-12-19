@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Native SVG charts now announce individual points to screen readers and show keyboard controls for inspecting and selecting them. Line and area charts use matching stroke patterns and marker shapes in the plot and legend (#499).
 - Native SVG now supports interactive legends, point and range selection, drill and filter actions, and result selection for embed hosts (#498).
 - Native SVG now shows conditional chart colors, detailed tooltips with hidden and extra fields, and governed value-axis labels, including in supported small multiples (#497).
 - Native SVG now shows forecasts and prediction intervals on line and area charts, plus labeled reference lines on bar, 100% stacked bar, line, area, combo and scatter charts. Both features work in supported small multiples (#496).
