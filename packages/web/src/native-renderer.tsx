@@ -62,16 +62,13 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
           if (!p) return null;
           const box = bar(i, j, p.base, p.tip);
           const label = s.format(s.values[i]!);
-          const fits = horizontal
-            ? box.height >= size && box.x + box.width + 6 + textWidth(label, size) <= width
-            : textWidth(label, size) <= box.width;
+          const position = showLabels && layout.barLabel(box, label);
           return <g key={i}>
             <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
             {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
               <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
                 stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
-            {showLabels && fits && <text x={horizontal ? box.x + box.width + 6 : box.x + box.width / 2}
-              y={horizontal ? box.y + box.height / 2 : box.y - size} textAnchor={horizontal ? 'start' : 'middle'}
+            {position && <text {...position} textAnchor={horizontal ? 'start' : 'middle'}
               fontWeight="500">{label}</text>}
           </g>;
         })}

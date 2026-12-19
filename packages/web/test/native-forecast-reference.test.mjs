@@ -101,6 +101,18 @@ test('native percent bars keep the 0–100 domain and clip only outside referenc
   assert.equal(svg.match(/stroke-dasharray=/g).length, 2);
 });
 
+test('a narrow plot reserves the forecast horizon and moves bar labels clear of reference lines', () => {
+  const line = nativeChart(compileVisual(forecast('line')));
+  const { labels } = cartesianLayout(line, 280, 240);
+  assert.equal(labels.at(-1).text, '2025-09');
+  assert.ok(labels.length < line.categories.length);
+  const bar = nativeChart(compileVisual(reference('bar', [{ ...goal, value: 25 }])));
+  const layout = cartesianLayout(bar, 280, 240);
+  const box = layout.bar(0, 0, 0, 22);
+  const { y } = layout.barLabel(box, '22');
+  assert.ok(y < box.y && Math.abs(y - layout.references[0].line.y1) > bar.theme.size / 2);
+});
+
 test('native references repeat once in every supported facet panel', () => {
   for (const kind of ['bar', 'bar100', 'line', 'area', 'combo']) {
     const source = reference(kind);

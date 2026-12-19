@@ -123,13 +123,23 @@ export function facetPanels(chart: NativeChart, width: number, height: number) {
 }
 
 /** Clamp centered labels to the viewport and suppress collisions. */
-export function axisLabels(labels: string[], centers: number[], left: number, right: number, size: number) {
+export function axisLabels(labels: string[], centers: number[], left: number, right: number, size: number, keepHorizon = false) {
+  // Reserve the final forecast date before thinning the other dates.
+  const last = labels.length - 1;
+  const endWidth = keepHorizon && last >= 0 ? textWidth(fitText(labels[last]!, right - left, size), size) : 0;
+  const limit = endWidth ? Math.min(right - endWidth, centers[last]! - endWidth / 2) - 8 : right;
   let edge = left;
+  let stride = 1;
   return labels.flatMap((label, i) => {
+    if (i !== last && i % stride) return [];
     const text = fitText(label, right - left, size);
     const half = textWidth(text, size) / 2;
     const x = Math.min(right - half, Math.max(left + half, centers[i]!));
-    if (x - half < edge) return [];
+    if (x - half < edge) {
+      if (keepHorizon && i === stride) stride++;
+      return [];
+    }
+    if (keepHorizon && i !== last && x + half > limit) return [];
     edge = x + half + 8;
     return [{ text, x, index: i }];
   });
@@ -245,10 +255,11 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
     else edge = center + half + 4;
   }
   const bands = categoryScale(categories.length, horizontal ? top : left, horizontal ? bottom : right, bars);
+  const forecasts = forecastLayout(series, bands, scale.at);
   const labels = compact ? [] : horizontal
     ? categories.flatMap((label, i) => i % Math.max(1, Math.ceil((size + 5) * categories.length / (bottom - top))) ? []
       : [{ index: i, x: left - 10, text: fitText(label, left - 12, size) }])
-    : axisLabels(categories, bands.map(b => b.center), Math.max(2, left - 8), width - 2, size);
+    : axisLabels(categories, bands.map(b => b.center), Math.max(2, left - 8), width - 2, size, forecasts.length > 0);
 
   const groups = stacked ? 1 : Math.max(1, barCount);
   const band = (horizontal ? bottom - top : right - left) / Math.max(1, categories.length);
@@ -263,8 +274,19 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
       : { x: center - thickness / 2, y: start, width: thickness, height: length };
   }
   const references = referenceLayout(chart, scale.at, left, right, top, bottom);
-  const forecasts = forecastLayout(series, bands, scale.at);
-  return { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at: scale.at, showLabels, references, forecasts };
+  function barLabel(box: ReturnType<typeof bar>, label: string) {
+    const w = textWidth(label, size);
+    let x = horizontal ? box.x + box.width + 6 : box.x + box.width / 2;
+    let y = horizontal ? box.y + box.height / 2 : box.y - size;
+    for (const { line } of references) {
+      if (horizontal) {
+        if (x - 2 <= line.x1 && line.x1 <= x + w + 2) x = line.x1 + 4;
+      } else if (Math.abs(line.y1 - y) < size / 2 + 2) y = line.y1 - size / 2 - 4;
+    }
+    if (horizontal ? box.height < size || x + w > width : w > box.width) return;
+    return { x, y };
+  }
+  return { left, right, bottom, top, bands, ticks, labels, data, bar, barLabel, barCount, at: scale.at, showLabels, references, forecasts };
 }
 
 export function legendLayout(names: string[], width: number, size: number) {
