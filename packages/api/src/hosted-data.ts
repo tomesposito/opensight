@@ -3,6 +3,7 @@ import { inputPolicy, type DashboardUse } from './dashboard-inputs.js';
 import { intersectSecurity } from './digest-admission.js';
 import { datasetSecurity, type DatasetSecurity } from './embed-content.js';
 import { claimedAppSession } from './embed-sessions.js';
+import type { PreparedTags } from './prepared-tags.js';
 import { artifactScalar } from '@opensight/query-engine';
 import { PREP_JOIN_SAMPLE_LIMIT, PrepJoinBudget } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
@@ -13,7 +14,7 @@ import { TenantBudgets, type WorkScope } from './budgets.js';
 import { HostedCache, type HostedCacheAdapter } from './hosted-cache.js';
 import { containedWork, wireTable, type TableResult, type QueryResult } from './contained-work.js';
 import { resolveSecurity, planSourceRead, planPreparedQuery, streamSourcePostgres, streamSourceMySql, streamSourceRedshift,
-  type SecurityContext, type RowPredicate, type SourceRead, type PrepSource, type PrepMemoryTable, type InteractiveQuery } from '@opensight/query-engine';
+  type SecurityContext, type RowPredicate, type SourceRead, type PrepSource, type InteractiveQuery } from '@opensight/query-engine';
 import { HostedSources, type HostedSource, type UploadParser } from './hosted-sources.js';
 import { sourceBody, boundColumns, isQueryConnectorId, sourceCredentials, sourceError } from './source-schema.js';
 import { type TenantContext, type Revisions } from './metadata.js';
@@ -130,10 +131,14 @@ export class HostedData {
     if (isQueryConnectorId(result.connectorId)) this.analytics.track(context, { name: 'data_source_connected', props: { sourceType: result.connectorId } });
     return result;
   }
-  async admit(context: TenantContext, id: string, path: DataPath, dataset?: DatasetSecurity, use?: DashboardUse): Promise<Admission> {
+  async admit(context: TenantContext, id: string, path: DataPath, binding?: DatasetSecurity | PreparedTags, use?: DashboardUse): Promise<Admission> {
     const { users, groups, revisions } = await this.sources.metadata.sourcePrincipals(context, path === 'ai' ? 'ai' : path === 'prep' ? 'build' : 'view');
     const session = claimedAppSession(context);
-    if (session && !dataset) sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+    // A prepared rule binds the output schema, which may rename or derive
+    // columns. Never substitute it for any of the source's own policies.
+    const dataset = binding && 'definition' in binding ? binding : undefined;
+    if (session && !dataset && !(binding && 'security' in binding && binding.security.policy.rowLevel
+      && (path === 'prep' || path === 'query'))) sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
     if (use && (path !== 'query' || dataset)) sourceError('SOURCE_ACCESS_DENIED', 403);
     const shared = use && await this.sources.metadata.dashboardInput(context, use, id);
     const source = shared ? { ...sourceBody(shared.source.body), id, version: shared.source.version } : await this.sources.get(context, id);
@@ -209,9 +214,6 @@ export class HostedData {
   }
   private key(context: TenantContext, id: string): string { return JSON.stringify([context.tenantId, context.namespaceId, context.userId, 'source', id]); }
   private stamp(a: Admission): string { return JSON.stringify([a.source.version, a.revisions]); }
-  private memory(a: Admission, table: BlazeTable): PrepMemoryTable {
-    return { source: { ...a.physical, connectorId: 'file', schema: undefined, table: 'source_rows' }, rowCount: table.rowCount, value: table.value };
-  }
   private async connection(context: TenantContext, a: Admission) {
     const endpoint = this.sources.endpoint(a.source.binding.endpointId!, a.source.binding.connectorId);
     const credentials = sourceCredentials(await this.sources.payload(context, a.source));
@@ -281,24 +283,33 @@ export class HostedData {
     }, { signal: scope.signal, executionMs: budget.remaining() });
     budget.check(); await this.finish(context, [a]); return table;
   }
+  /** Run the SQL predicate on a request-local copy. A cache hit may return
+   * the very same BlazeTable to viewers with different row permissions. */
+  async readMemory(context: TenantContext, table: BlazeTable, read: SourceRead): Promise<BlazeTable> {
+    const scope = this.scope(context), limits = this.limits(context);
+    const source = { ...read.source, connectorId: 'file', schema: undefined, table: 'source_rows' };
+    const computed = await containedWork<TableResult>(scope, { kind: 'source', read, table: await wireTable(scope, table, source) }, limits);
+    const result = new BlazeTable(limits), sink = this.sink(context, result);
+    sink.start(computed.columns);
+    for (const [i, row] of computed.rows.entries()) { if (i % 256 === 0) await yieldTurn(); sink.row(row); }
+    return result;
+  }
   async table(context: TenantContext, a: Admission, columns: readonly string[], mode: 'DIRECT_QUERY' | 'BLAZE' = 'DIRECT_QUERY'): Promise<BlazeTable> {
     const scope = this.scope(context);
     if (a.promoted && mode !== 'DIRECT_QUERY') sourceError('SOURCE_ACCESS_DENIED', 403);
     const read = this.read(a, [...columns]);
     this.plan(context, read); // CLS and schema before secret or cache access.
     await this.finish(context, [a]);
-    const result = new BlazeTable(this.limits(context));
+    let result: BlazeTable;
     if (mode === 'DIRECT_QUERY' && isQueryConnectorId(a.source.binding.connectorId)) {
+      result = new BlazeTable(this.limits(context));
       await this.streamer(a)(read, await this.connection(context, a), this.limits(context), this.sink(context, result, true), scope);
     } else {
       let table: BlazeTable;
       if (mode === 'BLAZE') {
         table = await this.cache!.read(scope, this.key(context, a.source.id), this.stamp(a)); scope.rows(table.rowCount);
       } else { table = new BlazeTable(this.limits(context)); await this.raw(context, a, table); }
-      const computed = await containedWork<TableResult>(scope, { kind: 'source', read,
-        table: await wireTable(scope, table, this.memory(a, table).source) }, this.limits(context));
-      const sink = this.sink(context, result); sink.start(computed.columns);
-      for (const [i, row] of computed.rows.entries()) { if (i % 256 === 0) await yieldTurn(); sink.row(row); }
+      result = await this.readMemory(context, table, read);
     }
     await this.finish(context, [a]); return result;
   }

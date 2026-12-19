@@ -174,14 +174,13 @@ authenticate the general API.
 
 ## Data and authoring authorization
 
-A dashboard/analysis binds one supported dataset through its durable `datasets`
-reference. That dataset's `sources` reference explicitly identifies one H3 source
+In a fixed dashboard, visual or console experience, a dashboard or analysis
+binds one supported dataset through its durable `datasets` reference. That dataset's `sources` reference explicitly identifies one H3 source
 and its owner: `{kind: "source", id, ownerId}`. This relationship is validated by
 H1 tenant-scoped foreign keys. The embed-only source adapter follows that link to
-encrypted source storage **after** asset authorization; it applies the viewer's
-security, never the owner's. General H3 source routes stay owner-only. No prepared
-dataset, protected pipeline, arbitrary secret or foreign-tenant traversal is added.
-Multi-source execution is refused until supported by an authorized dataset path.
+encrypted source storage **after** asset authorization and applies the viewer's
+security. General H3 source routes stay owner-only. The adapter cannot traverse
+prepared datasets or multi-source pipelines.
 
 Registered reads intersect source and dataset RLS, and union their CLS denials.
 Protected imported dataset metadata without a corresponding policy fails closed.
@@ -240,10 +239,54 @@ subject to normal authorization and revocation checks. Registered claimed
 legacy grants and already-redeemed anonymous claimed legacy grants require
 fresh issuance.
 
-Full-app dashboard and Ask O queries use the same dataset tag rules. Direct
-source reads and prepared pipelines lack a dataset tag-rule binding and deny
-access for sessions carrying claims. Cached query and AI retries are scoped
-to the claimed session.
+Full-app dashboard and Ask O queries use the same dataset tag rules.
+Cached query and AI retries are scoped to the claimed session.
+
+### Prepared datasets in full-app sessions (#502)
+
+A hosted author can include `RowLevelPermissionTagConfiguration` alongside
+`name`, `pipeline` and `expectedVersion` in `PUT /api/datasets/{id}/prep`.
+Use the column names **after** preparation. For example, if the pipeline
+renames `region` to `area`, use this configuration.
+
+```json
+{
+  "RowLevelPermissionTagConfiguration": {
+    "Status": "ENABLED",
+    "TagRules": [{ "TagKey": "region", "ColumnName": "area" }]
+  }
+}
+```
+
+Saving a pipeline without the field preserves its existing rules.
+`POST /api/prep-datasets/import` also accepts the configuration on the
+dataset resource, including the camelCase bundle spelling
+`rowLevelPermissionTagConfiguration`. Save and import validate the rules
+against the output schema. Imported row permission datasets and column
+permission rules still fail with `PREP_SECURITY_REJECTED`.
+
+For registered full-app sessions with claims, OpenSight checks the binding
+during catalog and schema reads. It filters the prepared output on each
+request before counting, limiting or aggregating rows for queries and
+dashboard visuals. Direct queries, shared BLAZE snapshots and STORED
+generations use the same filter. Catalog responses omit unfiltered STORED
+samples and counts. Pinned dashboards use the publisher's current rules
+with the pinned pipeline. Reader grants and source security still apply
+before preparation.
+
+Missing, disabled or invalid rules, an uncovered session key or a missing
+output column return HTTP 403 `EMBED_TAG_CONFIGURATION_REQUIRED`. If the
+session supplies no complete rule group, the response is HTTP 403
+`ROW_ACCESS_DENIED`. The catalog lists denied datasets as unavailable
+with the corresponding code.
+
+A nested dataset with its own tag rules is supported only through unchanged
+pass-through pipelines with identical outer rules. Other such reads fail
+with `EMBED_TAG_CONFIGURATION_REQUIRED` because an outer filter cannot
+enforce the nested rules across transformations. Claimed sessions still
+cannot read sources directly, save or preview pipelines, refresh shared
+data or download stored tables. Untagged sessions retain their existing
+access. Anonymous sessions continue to use the separate tag path above.
 
 ## Filtering and parameter controls (#335)
 

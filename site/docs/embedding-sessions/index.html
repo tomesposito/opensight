@@ -203,14 +203,13 @@ blocks renewal. Concurrent renewals have one winner and losing new grants are
 revoked. A frame credential can perform neither operation and cannot
 authenticate the general API.</p>
 <h2 id="data-and-authoring-authorization">Data and authoring authorization</h2>
-<p>A dashboard/analysis binds one supported dataset through its durable <code>datasets</code>
-reference. That dataset&#39;s <code>sources</code> reference explicitly identifies one H3 source
+<p>In a fixed dashboard, visual or console experience, a dashboard or analysis
+binds one supported dataset through its durable <code>datasets</code> reference. That dataset&#39;s <code>sources</code> reference explicitly identifies one H3 source
 and its owner: <code>{kind: &quot;source&quot;, id, ownerId}</code>. This relationship is validated by
 H1 tenant-scoped foreign keys. The embed-only source adapter follows that link to
-encrypted source storage <strong>after</strong> asset authorization; it applies the viewer&#39;s
-security, never the owner&#39;s. General H3 source routes stay owner-only. No prepared
-dataset, protected pipeline, arbitrary secret or foreign-tenant traversal is added.
-Multi-source execution is refused until supported by an authorized dataset path.</p>
+encrypted source storage <strong>after</strong> asset authorization and applies the viewer&#39;s
+security. General H3 source routes stay owner-only. The adapter cannot traverse
+prepared datasets or multi-source pipelines.</p>
 <p>Registered reads intersect source and dataset RLS, and union their CLS denials.
 Protected imported dataset metadata without a corresponding policy fails closed.
 Every visual is planned with security before source I/O or aggregation. Queries
@@ -259,10 +258,46 @@ Already-redeemed untagged legacy sessions can still be used until expiry,
 subject to normal authorization and revocation checks. Registered claimed
 legacy grants and already-redeemed anonymous claimed legacy grants require
 fresh issuance.</p>
-<p>Full-app dashboard and Ask O queries use the same dataset tag rules. Direct
-source reads and prepared pipelines lack a dataset tag-rule binding and deny
-access for sessions carrying claims. Cached query and AI retries are scoped
-to the claimed session.</p>
+<p>Full-app dashboard and Ask O queries use the same dataset tag rules.
+Cached query and AI retries are scoped to the claimed session.</p>
+<h3 id="prepared-datasets-in-full-app-sessions-502">Prepared datasets in full-app sessions (#502)</h3>
+<p>A hosted author can include <code>RowLevelPermissionTagConfiguration</code> alongside
+<code>name</code>, <code>pipeline</code> and <code>expectedVersion</code> in <code>PUT /api/datasets/{id}/prep</code>.
+Use the column names <strong>after</strong> preparation. For example, if the pipeline
+renames <code>region</code> to <code>area</code>, use this configuration.</p>
+<pre><code class="language-json">{
+  &quot;RowLevelPermissionTagConfiguration&quot;: {
+    &quot;Status&quot;: &quot;ENABLED&quot;,
+    &quot;TagRules&quot;: [{ &quot;TagKey&quot;: &quot;region&quot;, &quot;ColumnName&quot;: &quot;area&quot; }]
+  }
+}
+</code></pre>
+<p>Saving a pipeline without the field preserves its existing rules.
+<code>POST /api/prep-datasets/import</code> also accepts the configuration on the
+dataset resource, including the camelCase bundle spelling
+<code>rowLevelPermissionTagConfiguration</code>. Save and import validate the rules
+against the output schema. Imported row permission datasets and column
+permission rules still fail with <code>PREP_SECURITY_REJECTED</code>.</p>
+<p>For registered full-app sessions with claims, OpenSight checks the binding
+during catalog and schema reads. It filters the prepared output on each
+request before counting, limiting or aggregating rows for queries and
+dashboard visuals. Direct queries, shared BLAZE snapshots and STORED
+generations use the same filter. Catalog responses omit unfiltered STORED
+samples and counts. Pinned dashboards use the publisher&#39;s current rules
+with the pinned pipeline. Reader grants and source security still apply
+before preparation.</p>
+<p>Missing, disabled or invalid rules, an uncovered session key or a missing
+output column return HTTP 403 <code>EMBED_TAG_CONFIGURATION_REQUIRED</code>. If the
+session supplies no complete rule group, the response is HTTP 403
+<code>ROW_ACCESS_DENIED</code>. The catalog lists denied datasets as unavailable
+with the corresponding code.</p>
+<p>A nested dataset with its own tag rules is supported only through unchanged
+pass-through pipelines with identical outer rules. Other such reads fail
+with <code>EMBED_TAG_CONFIGURATION_REQUIRED</code> because an outer filter cannot
+enforce the nested rules across transformations. Claimed sessions still
+cannot read sources directly, save or preview pipelines, refresh shared
+data or download stored tables. Untagged sessions retain their existing
+access. Anonymous sessions continue to use the separate tag path above.</p>
 <h2 id="filtering-and-parameter-controls-335">Filtering and parameter controls (#335)</h2>
 <p>D-102 Q3 enables frame-local reader state for dashboard and visual sessions,
 including authorized anonymous sessions. The tenant must independently enable

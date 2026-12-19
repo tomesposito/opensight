@@ -37,34 +37,50 @@ export function grantAllows(grants: unknown, userId: string, groupIds: string[],
     return (!write || g.role === 'co-owner') && (p.type === 'user' ? p.id === userId : p.type === 'group' && groupIds.includes(String(p.id)));
   });
 }
+interface TagRule { TagKey: string; ColumnName: string; TagMultiValueDelimiter?: string; MatchAllValue?: string }
+export interface TagConfiguration { Status: 'ENABLED'; TagRules: TagRule[]; TagRuleConfigurations?: string[][] }
+
+/** Validate the dataset definition independently of the tags supplied by any one viewer. */
+export function tagConfiguration(raw: unknown): TagConfiguration {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  const config = object(raw, ['Status', 'TagRules', 'TagRuleConfigurations']);
+  if (config.Status !== 'ENABLED' || !Array.isArray(config.TagRules) || !config.TagRules.length || config.TagRules.length > 50) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  const declared = new Set<string>();
+  for (const value of config.TagRules) {
+    const r = object(value, ['TagKey', 'ColumnName', 'TagMultiValueDelimiter', 'MatchAllValue']);
+    if (typeof r.TagKey !== 'string' || !r.TagKey || r.TagKey.length > 128 || /[\x00-\x1f]/.test(r.TagKey) || declared.has(r.TagKey) || typeof r.ColumnName !== 'string' || !r.ColumnName) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+    declared.add(r.TagKey);
+    if (r.MatchAllValue !== undefined && typeof r.MatchAllValue !== 'string' || r.TagMultiValueDelimiter !== undefined && (typeof r.TagMultiValueDelimiter !== 'string' || !r.TagMultiValueDelimiter || r.TagMultiValueDelimiter.length > 10)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  }
+  const combinations = config.TagRuleConfigurations ?? [[...declared]];
+  if (!Array.isArray(combinations) || !combinations.length || combinations.length > 50) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  for (const group of combinations) {
+    if (!Array.isArray(group) || !group.length || group.length > 50 || group.some(k => typeof k !== 'string' || !declared.has(k))) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  }
+  return raw as TagConfiguration;
+}
+
 /** Resolve immutable issuance tags using the dataset's configured OR-of-AND rule groups. */
 export function tagSecurity(base: SecurityContext, dataset: JsonObject, tags: Record<string, string>, viewerPolicies?: ReturnType<typeof resolveSecurity>[]): SecurityContext {
   const definition = object(dataset.DataSet ?? dataset), raw = definition.RowLevelPermissionTagConfiguration;
   const required = base.policy.rowLevel || Object.keys(tags).length > 0 || raw !== undefined;
   let predicate: RowPredicate | undefined;
   if (required) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-    const config = object(raw, ['Status', 'TagRules', 'TagRuleConfigurations']);
-    if (config.Status !== 'ENABLED' || !Array.isArray(config.TagRules) || !config.TagRules.length || config.TagRules.length > 50) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-    const rules = new Map<string, RowPredicate>(), declared = new Set<string>();
-    for (const value of config.TagRules) {
-      const r = object(value, ['TagKey', 'ColumnName', 'TagMultiValueDelimiter', 'MatchAllValue']);
-      if (typeof r.TagKey !== 'string' || !r.TagKey || r.TagKey.length > 128 || /[\x00-\x1f]/.test(r.TagKey) || declared.has(r.TagKey) || typeof r.ColumnName !== 'string' || !r.ColumnName) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-      const name = r.TagKey, tag = Object.hasOwn(tags, name) ? tags[name] : undefined; declared.add(name);
-      if (r.MatchAllValue !== undefined && typeof r.MatchAllValue !== 'string' || r.TagMultiValueDelimiter !== undefined && (typeof r.TagMultiValueDelimiter !== 'string' || !r.TagMultiValueDelimiter || r.TagMultiValueDelimiter.length > 10)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+    const config = tagConfiguration(raw);
+    const rules = new Map<string, RowPredicate>();
+    for (const r of config.TagRules) {
+      const name = r.TagKey, tag = Object.hasOwn(tags, name) ? tags[name] : undefined;
       if (tag === undefined) continue;
       const column = r.ColumnName;
       rules.set(name, tag === r.MatchAllValue ? { any: [{ column, operator: 'is-null' }, { column, operator: 'is-not-null' }] }
         : r.TagMultiValueDelimiter ? { column, operator: 'in', values: tag.split(String(r.TagMultiValueDelimiter)) } : { column, operator: 'eq', value: tag });
     }
     if (Object.keys(tags).some(name => !rules.has(name))) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-    const combinations = config.TagRuleConfigurations ?? [config.TagRules.map(v => String(object(v).TagKey))];
-    if (!Array.isArray(combinations) || !combinations.length || combinations.length > 50) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+    const combinations = config.TagRuleConfigurations ?? [config.TagRules.map(r => r.TagKey)];
     const matches: RowPredicate[] = [], matchedKeys = new Set<string>();
     for (const group of combinations) {
-      if (!Array.isArray(group) || !group.length || group.length > 50 || group.some(k => typeof k !== 'string' || !declared.has(k))) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-      if (group.every(k => rules.has(String(k)))) {
-        matches.push({ all: group.map(k => rules.get(String(k))!) });
+      if (group.every(k => rules.has(k))) {
+        matches.push({ all: group.map(k => rules.get(k)!) });
         for (const key of group) matchedKeys.add(key);
       }
     }
