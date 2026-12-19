@@ -154,7 +154,8 @@ only when the compiler can resolve the mark and series to one original
 result row. Synthetic Other buckets and future forecasts have no such
 row. Histograms, box plots, treemaps, filled maps, Sankey diagrams and
 word clouds do not trigger chart click actions. Waterfall totals and
-radar polygon interiors also have no single row to select.
+radar polygon interiors also have no single row to select. See the
+[interaction comparison](issue-498-gap-notes.md).
 
 ### Fallbacks
 
