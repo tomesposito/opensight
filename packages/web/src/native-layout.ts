@@ -123,13 +123,23 @@ export function facetPanels(chart: NativeChart, width: number, height: number) {
 }
 
 /** Clamp centered labels to the viewport and suppress collisions. */
-export function axisLabels(labels: string[], centers: number[], left: number, right: number, size: number) {
+export function axisLabels(labels: string[], centers: number[], left: number, right: number, size: number, keepHorizon = false) {
+  // Reserve the final forecast date before thinning the other dates.
+  const last = labels.length - 1;
+  const endWidth = keepHorizon && last >= 0 ? textWidth(fitText(labels[last]!, right - left, size), size) : 0;
+  const limit = endWidth ? Math.min(right - endWidth, centers[last]! - endWidth / 2) - 8 : right;
   let edge = left;
+  let stride = 1;
   return labels.flatMap((label, i) => {
+    if (i !== last && i % stride) return [];
     const text = fitText(label, right - left, size);
     const half = textWidth(text, size) / 2;
     const x = Math.min(right - half, Math.max(left + half, centers[i]!));
-    if (x - half < edge) return [];
+    if (x - half < edge) {
+      if (keepHorizon && i === stride) stride++;
+      return [];
+    }
+    if (keepHorizon && i !== last && x + half > limit) return [];
     edge = x + half + 8;
     return [{ text, x, index: i }];
   });
@@ -155,6 +165,49 @@ export function pieSlices(values: number[], radius: number, hole: number) {
   return { total, slices };
 }
 
+/** Both scatter and category plots label the value line inside the plot.
+ * Switch sides at the edge so the line doesn't cut through its label. */
+function referenceLayout(chart: NativeChart, at: (value: number) => number,
+  left: number, right: number, top: number, bottom: number) {
+  const { model, theme: { size } } = chart;
+  const gap = 4;
+  return chart.referenceLines.flatMap(({ value, color, label }) => {
+    if (model.kind === 'bar100' && (value < 0 || value > 100)) return [];
+    const pos = at(value);
+    const line = model.horizontal ? { x1: pos, x2: pos, y1: top, y2: bottom }
+      : { x1: left, x2: right, y1: pos, y2: pos };
+    const text = bottom - top >= size + 2 * gap ? fitText(label, right - left - 2 * gap, size) : '';
+    const width = textWidth(text, size);
+    const after = model.horizontal && pos + width + 2 * gap <= right;
+    const x = after ? pos + gap : model.horizontal ? Math.max(left + gap + width, pos - gap) : right - gap;
+    const offset = size / 2 + gap;
+    const y = model.horizontal ? top + offset
+      : pos >= top + 2 * offset ? pos - offset : Math.min(bottom - offset, pos + offset);
+    const textAnchor: 'start' | 'end' = after ? 'start' : 'end';
+    return [{ color, line, label, text, x, y, textAnchor }];
+  });
+}
+
+/** A null breaks both edges of the interval, just as it breaks a line. */
+function forecastLayout(series: NativeChart['series'], bands: ReturnType<typeof categoryScale>, at: (value: number) => number) {
+  return series.flatMap(({ forecast }) => {
+    if (!forecast) return [];
+    const { points, band, dividerIndex, color } = forecast;
+    const segments = runs(points.map((p, i) => p && ({
+      i, x: bands[i]!.center, y: at(p.value), join: p.forecastKind === 'join',
+    })));
+    const edges = band ? runs(band.lower.map((low, i) => low === null ? null : ({
+      x: bands[i]!.center, lower: at(low), upper: at(band.upper[i]!),
+    }))) : [];
+    const polygons = edges.map(edge => [
+      ...edge.map(p => `${p.x},${p.lower}`),
+      ...edge.map(p => `${p.x},${p.upper}`).reverse(),
+    ].join(' '));
+    const divider = dividerIndex === undefined ? undefined : bands[dividerIndex]!.center;
+    return [{ color, segments, polygons, divider }];
+  });
+}
+
 /** Compute all band geometry in (category, value) space, then transpose it
  * once for horizontal bars. Leave room for the outermost tick labels. */
 export function cartesianLayout(chart: NativeChart, width: number, height: number) {
@@ -166,6 +219,16 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const bars = model.kind === 'box' || barCount > 0, horizontal = model.horizontal;
   const data = chart.waterfall ? [chart.waterfall] : barIntervals(series.map(s => s.values), stacked);
   const values = data.flatMap(group => group.flatMap(p => p ? [p.base, p.tip] : []));
+  for (const line of chart.referenceLines) values.push(line.value);
+  for (const { forecast } of series) {
+    if (!forecast) continue;
+    for (const p of forecast.points) if (p) values.push(p.value);
+    if (forecast.band) {
+      for (const edge of [forecast.band.lower, forecast.band.upper]) {
+        for (const value of edge) if (value !== null) values.push(value);
+      }
+    }
+  }
   // Small cells can be shorter than the normal axis margins. Give the marks
   // the available space instead of reversing an axis or losing the hit bands.
   const header = legend.length ? size + 20 : 0;
@@ -192,10 +255,11 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
     else edge = center + half + 4;
   }
   const bands = categoryScale(categories.length, horizontal ? top : left, horizontal ? bottom : right, bars);
+  const forecasts = forecastLayout(series, bands, scale.at);
   const labels = compact ? [] : horizontal
     ? categories.flatMap((label, i) => i % Math.max(1, Math.ceil((size + 5) * categories.length / (bottom - top))) ? []
       : [{ index: i, x: left - 10, text: fitText(label, left - 12, size) }])
-    : axisLabels(categories, bands.map(b => b.center), Math.max(2, left - 8), width - 2, size);
+    : axisLabels(categories, bands.map(b => b.center), Math.max(2, left - 8), width - 2, size, forecasts.length > 0);
 
   const groups = stacked ? 1 : Math.max(1, barCount);
   const band = (horizontal ? bottom - top : right - left) / Math.max(1, categories.length);
@@ -209,7 +273,20 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
       ? { x: start, y: center - thickness / 2, width: length, height: thickness }
       : { x: center - thickness / 2, y: start, width: thickness, height: length };
   }
-  return { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at: scale.at, showLabels };
+  const references = referenceLayout(chart, scale.at, left, right, top, bottom);
+  function barLabel(box: ReturnType<typeof bar>, label: string) {
+    const w = textWidth(label, size);
+    let x = horizontal ? box.x + box.width + 6 : box.x + box.width / 2;
+    let y = horizontal ? box.y + box.height / 2 : box.y - size;
+    for (const { line } of references) {
+      if (horizontal) {
+        if (x - 2 <= line.x1 && line.x1 <= x + w + 2) x = line.x1 + 4;
+      } else if (Math.abs(line.y1 - y) < size / 2 + 2) y = line.y1 - size / 2 - 4;
+    }
+    if (horizontal ? box.height < size || x + w > width : w > box.width) return;
+    return { x, y };
+  }
+  return { left, right, bottom, top, bands, ticks, labels, data, bar, barLabel, barCount, at: scale.at, showLabels, references, forecasts };
 }
 
 export function legendLayout(names: string[], width: number, size: number) {
@@ -277,13 +354,15 @@ export function scatterLayout(chart: NativeChart, width: number, height: number)
   });
   const pad = observations.reduce((n, p) => Math.max(n, p.r), 8) + 2;
   const top = size + pad, bottom = height - 2 * size - 10 - pad;
-  const y = valueScale(observations.map(p => p.y), bottom, top, Math.floor((bottom - top) / 40));
+  const values = observations.map(p => p.y).concat(chart.referenceLines.map(line => line.value));
+  const y = valueScale(values, bottom, top, Math.floor((bottom - top) / 40));
   const left = Math.min(width / 3, Math.max(...y.ticks.map(t => textWidth(String(t), size))) + pad + 6);
   const right = width - pad;
   const x = valueScale(observations.map(p => p.x), left, right, Math.floor((right - left) / 68));
   const labels = axisLabels(x.ticks.map(String), x.ticks.map(x.at), left - pad, width, size);
   const points = observations.map(p => ({ ...p, cx: x.at(p.x), cy: y.at(p.y) }));
-  return { x, y, points, left, right, top, bottom, pad, labels };
+  const references = referenceLayout(chart, y.at, left, right, top, bottom);
+  return { x, y, points, left, right, top, bottom, pad, labels, references };
 }
 
 /** Match the compiler's zero-inclusive visual map. A faint tint distinguishes

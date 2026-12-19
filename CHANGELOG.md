@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Native SVG now shows forecasts and prediction intervals on line and area charts, plus labeled reference lines on bar, 100% stacked bar, line, area, combo and scatter charts. Both features work in supported small multiples (#496).
 - Native SVG now draws small multiples for bar, 100% stacked bar, line, area, combo and pie charts. Panels share a legend, with independent value scales for cartesian charts and slice shares calculated per pie (#495).
 - Native SVG now draws funnels, gauges, 100% stacked bars, combo charts, waterfalls, histograms, scatter plots, heatmaps, treemaps, box plots, radar charts, Sankey diagrams, filled maps and point maps in dashboards and embeds (#494).
 - Self-hosted administrators can choose **Native SVG** for bar, line, area, pie and donut charts in dashboards and embeds. ECharts remains the default and handles unsupported configurations and row selection per visual (#493).

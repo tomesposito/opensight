@@ -163,13 +163,12 @@ test('tiny cells keep the marks and suppress overflowing text and pie label list
 
 test('native rejects a whole facet grid for an excluded feature, including a governed second axis', () => {
   for (const customize of [
-    body => { body.chartConfiguration.forecastConfigurations = [{ periodsForward: 2, seasonality: 'NONE' }]; },
-    body => { body.opensightReferenceLines = [{ value: 10, label: 'Goal', color: '#123456' }]; },
     body => { body.opensightFormatting = { rules: [{ fieldId: 'a', operator: 'gte', threshold: 100, color: '#123456', background: '#eeeeff' }] }; },
     body => { body.chartConfiguration.tooltip = { selectedTooltipType: 'DETAILED' }; },
     body => { body.opensightFormatting = { metricFormats: { a: { style: 'currency', currency: 'USD', decimalPlaces: 2 } } }; },
   ]) {
     const source = faceted('line', data, { gutter: true });
+    source.definition.lineChartVisual.opensightReferenceLines = [{ value: 10, label: 'Goal', color: '#123456' }];
     customize(source.definition.lineChartVisual);
     const compiled = compileVisual(source);
     assert.throws(() => nativeChart(compiled), /does not support/);

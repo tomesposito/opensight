@@ -33,7 +33,9 @@ function coverage(kind, mark) {
     assert.match(render({ ...source, rows: [] }), /No results/);
     assert.match(render({ ...source, rows: null }), /Needs data/);
     const facet = ['combo', 'bar100'].includes(kind) ? { facet: {}, forecast: { enabled: true } } : { facet: {} };
-    for (const excluded of [facet, { forecast: { enabled: true } }, { referenceLines: [{}] },
+    const references = { referenceLines: [{ value: 10, label: 'Goal', color: '#123456' }] };
+    if (['combo', 'bar100', 'scatter'].includes(kind)) references.tooltipDetail = { type: 'detailed' };
+    for (const excluded of [facet, { forecast: { enabled: true } }, references,
       { formatting: { rules: [{}] } }, { tooltipDetail: { type: 'detailed' } }]) {
       assert.throws(() => nativeChart({ ...result.compiled, model: { ...result.compiled.model, ...excluded } }), /does not support/);
     }

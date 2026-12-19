@@ -20,6 +20,15 @@ function Legend({ chart, width }: Pick<PlotProps, 'chart' | 'width'>) {
     </g>)}</>;
 }
 
+function ReferenceLines({ references, surface }: { references: ReturnType<typeof cartesianLayout>['references']; surface: string }) {
+  return <>{references.map(({ color, line, label, text, x, y, textAnchor }, i) =>
+    <g key={i} pointerEvents="none" aria-label={label}>
+      <line {...line} stroke={color} strokeDasharray="5 4" />
+      {text && <text x={x} y={y} textAnchor={textAnchor} fill={color} stroke={surface} strokeWidth="3"
+        paintOrder="stroke">{text}</text>}
+    </g>)}</>;
+}
+
 function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
   const { theme: { text, surface, size }, model, series } = chart;
   const { horizontal, kind } = model;
@@ -36,6 +45,10 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
+    {layout.forecasts.map(({ polygons, color, divider }, j) => <g key={j}>
+      {polygons.map((points, i) => <polygon key={i} points={points} fill={color} fillOpacity="0.16" />)}
+      {divider !== undefined && <line x1={divider} x2={divider} y1={top} y2={bottom} stroke="#98a4ab" strokeWidth="1" />}
+    </g>)}
     {guide && barCount < series.length && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
       stroke={text} strokeOpacity="0.35" strokeDasharray="3 3" />}
     {kind === 'box' ? boxLayout(chart, layout).map(({ i, whiskers, median, ...box }) =>
@@ -49,16 +62,13 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
           if (!p) return null;
           const box = bar(i, j, p.base, p.tip);
           const label = s.format(s.values[i]!);
-          const fits = horizontal
-            ? box.height >= size && box.x + box.width + 6 + textWidth(label, size) <= width
-            : textWidth(label, size) <= box.width;
+          const position = showLabels && layout.barLabel(box, label);
           return <g key={i}>
             <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
             {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
               <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
                 stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
-            {showLabels && fits && <text x={horizontal ? box.x + box.width + 6 : box.x + box.width / 2}
-              y={horizontal ? box.y + box.height / 2 : box.y - size} textAnchor={horizontal ? 'start' : 'middle'}
+            {position && <text {...position} textAnchor={horizontal ? 'start' : 'middle'}
               fontWeight="500">{label}</text>}
           </g>;
         })}
@@ -87,6 +97,15 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
         })}
       </g>;
     })}
+    {layout.forecasts.map(({ segments, color }, j) => <g key={j}>
+      {segments.map(segment => <g key={segment[0]!.i}>
+        <path d={'M' + segment.map(p => `${p.x},${p.y}`).join('L')} fill="none"
+          stroke={color} strokeWidth="2" strokeDasharray="6 4" strokeLinejoin="round" />
+        {segment.map(p => !p.join && <circle key={p.i} cx={p.x} cy={p.y} r={active === p.i ? 5 : 3}
+          fill={surface} stroke={color} strokeWidth="1.5" />)}
+      </g>)}
+    </g>)}
+    <ReferenceLines references={layout.references} surface={surface} />
     {model.tooltip && bands.map(({ from, to }, i) => <rect key={i} data-hit={i} fill="transparent"
       {...(horizontal ? { x: left, y: from, width: right - left, height: to - from }
         : { x: from, y: top, width: to - from, height: bottom - top })}
@@ -224,7 +243,7 @@ function Heatmap(props: PlotProps) {
 function Scatter(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { series, categories, model, theme: { size, text, surface } } = chart;
-  const { x, y, points, left, right, top, bottom, pad, labels } =
+  const { x, y, points, left, right, top, bottom, pad, labels, references } =
     useMemo(() => scatterLayout(chart, width, height), [chart, width, height]);
   return <>
     <text x={left} y={size / 2}>{fitText(series[1]!.name, width - left, size)}</text>
@@ -244,6 +263,7 @@ function Scatter(props: PlotProps) {
         {fitText(categories[i]!, Math.min(cx, width - cx) * 2, size)}
       </text>}
     </g>)}
+    <ReferenceLines references={references} surface={surface} />
   </>;
 }
 
@@ -323,11 +343,22 @@ function Tooltip({ chart, index, width, panel }: { chart: NativeChart; index: nu
   }}>
     <strong>{panel && `${panel} · `}{categories[index]}</strong>
     {series.map((s, i) => {
+      if (index >= s.values.length) return null;
       const value = s.values[index];
       return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.pointColors?.[index] ?? chart.waterfall?.[index]?.color ?? s.color }} />
         {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>{value == null ? 'No value' : s.format(value)}</b>
       </div>;
+    })}
+    {series.map((s, i) => {
+      const point = s.forecast?.points[index];
+      if (!point || point.forecastKind === 'join') return null;
+      // Match the compiler's forecast tooltip precision without rounding plot data.
+      const fmt = (v: number) => s.format(Math.round(v * 100) / 100);
+      const detail = point.forecastKind === 'future'
+        ? `(Forecast): ${fmt(point.value)} · ${model.forecast!.predictionInterval}% interval ${fmt(point.lower)}–${fmt(point.upper)}`
+        : `(Forecast fit): ${fmt(point.value)}`;
+      return <div key={i}>{`${s.name} ${detail}`}</div>;
     })}
   </div>;
 }
