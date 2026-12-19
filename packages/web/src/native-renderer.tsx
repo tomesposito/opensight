@@ -1,6 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Component, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { displayCell, richTextEscape } from './tooltip-content.js';
 import type { CompiledVisual } from './compiler.js';
-import { nativeChart, percent, type NativeChart } from './native-chart.js';
+import { NativeAxisError, nativeChart, percent, type NativeChart } from './native-chart.js';
 import { boxLayout, cartesianLayout, colorScale, facetPanels, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
 
 interface PlotProps {
@@ -37,10 +38,10 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
   const guide = active === null ? undefined : bands[active];
   return <>
     <Legend chart={chart} width={width} />
-    {ticks.map(({ value, text: label, pos }) => <g key={value}>
+    {ticks.map(({ value, text: label, pos, labelPos }) => <g key={value}>
       <line {...(horizontal ? { x1: pos, x2: pos, y1: top, y2: bottom } : { x1: left, x2: right, y1: pos, y2: pos })}
         stroke={text} strokeOpacity={value === 0 ? 0.28 : 0.1} shapeRendering="crispEdges" />
-      {label && <text x={horizontal ? pos : left - 10} y={horizontal ? bottom + size + 5 : pos}
+      {label && <text x={horizontal ? labelPos : left - 10} y={horizontal ? bottom + size + 5 : pos}
         textAnchor={horizontal ? 'middle' : 'end'} opacity="0.72">{label}</text>}
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
@@ -64,11 +65,12 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
           const label = s.format(s.values[i]!);
           const position = showLabels && layout.barLabel(box, label);
           return <g key={i}>
-            <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
+            <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.colors?.[i] ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
             {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
               <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
                 stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
-            {position && <text {...position} textAnchor={horizontal ? 'start' : 'middle'}
+            {position && <text x={position.x} y={position.y} textAnchor={position.inside ? 'end' : horizontal ? 'start' : 'middle'}
+              {...(position.inside && { stroke: surface, strokeWidth: 3, paintOrder: 'stroke' })}
               fontWeight="500">{label}</text>}
           </g>;
         })}
@@ -79,7 +81,7 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
         const { center: x, from, to } = bands[i]!;
         const label = showLabels ? s.format(value) : '';
         const space = 2 * Math.min(x, width - x, (to - from) / 2);
-        return { x, y: at(value), i, label: textWidth(label, size) + 2 <= space ? label : '' };
+        return { x, y: at(value), i, color: s.colors?.[i], label: textWidth(label, size) + 2 <= space ? label : '' };
       });
       return <g key={j}>
         {runs(points).map(segment => {
@@ -89,8 +91,8 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
             {kind === 'area' && <path d={`${d}L${last.x},${at(0)}L${first.x},${at(0)}Z`} fill={s.color} fillOpacity="0.14" />}
             <path d={d} fill="none" stroke={s.color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" />
             {segment.map(p => <g key={p.i}>
-              {(segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
-                fill={s.color} stroke={surface} strokeWidth="1.5" />}
+              {(p.color || segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
+                fill={p.color ?? s.color} stroke={surface} strokeWidth="1.5" />}
               {p.label && <text x={p.x} y={p.y - size - 2} textAnchor="middle">{p.label}</text>}
             </g>)}
           </g>;
@@ -164,9 +166,10 @@ function Sankey(props: PlotProps) {
       fillOpacity={active === i ? 0.7 : 0.32} {...hit(props, i)} />)}
     {nodes.map(node => {
       const end = node.x + bar + step > width + 0.1;
+      const value = Math.max(node.input, node.output);
       return <g key={node.i}>
         <rect x={node.x} y={node.y} width={bar} height={node.height} fill={color(node.i)}>
-          {model.tooltip && <title>{`${node.name} · ${chart.series[0]!.format(Math.max(node.input, node.output))}`}</title>}
+          {model.tooltip && <title>{chart.tooltips ? richTextEscape(`${node.name}: ${value}`) : `${node.name} · ${chart.series[0]!.format(value)}`}</title>}
         </rect>
         {node.height >= size && <text x={node.x + (end ? -5 : bar + 5)} y={node.y + node.height / 2}
           stroke={surface} strokeWidth="3" paintOrder="stroke" textAnchor={end ? 'end' : 'start'} pointerEvents="none">
@@ -180,21 +183,24 @@ function Sankey(props: PlotProps) {
 function Radar(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { theme: { text, size }, series } = chart;
+  // The detailed radar formatter describes a whole series polygon. Basic
+  // tooltips still group the measures at a single indicator.
+  const detailed = !!chart.tooltips;
   const { axes, polygons, cx, cy } = radarLayout(chart, width, height);
   return <>
     <Legend chart={chart} width={width} />
     {[0.25, 0.5, 0.75, 1].map(k => <polygon key={k} fill="none" stroke={text} strokeOpacity="0.13"
       points={axes.map(a => `${cx + (a.x - cx) * k},${cy + (a.y - cy) * k}`).join(' ')} />)}
     {axes.map((a, i) => <g key={i}>
-      <line x1={cx} y1={cy} x2={a.x} y2={a.y} stroke={text} opacity={active === i ? 0.6 : 0.18} />
-      <text {...a.label} textAnchor={a.anchor} {...hit(props, i)}>{a.name}</text>
+      <line x1={cx} y1={cy} x2={a.x} y2={a.y} stroke={text} opacity={!detailed && active === i ? 0.6 : 0.18} />
+      <text {...a.label} textAnchor={a.anchor} {...(!detailed && hit(props, i))}>{a.name}</text>
     </g>)}
     {polygons.map(({ points, path, complete }, j) => {
       const s = series[j]!;
-      return <g key={j} fill={s.color}>
+      return <g key={j} fill={s.color} {...(detailed && hit(props, j))}>
         <path d={path} stroke={s.color} strokeWidth="2" fill={complete ? s.color : 'none'} fillOpacity="0.12" />
-        {points.map((p, i) => p && <g key={i} {...hit(props, i)}>
-          <circle cx={p.x} cy={p.y} r={active === i ? 5 : 3.5} />
+        {points.map((p, i) => p && <g key={i} {...(!detailed && hit(props, i))}>
+          <circle cx={p.x} cy={p.y} r={active === (detailed ? j : i) ? 5 : 3.5} />
           {chart.model.labels && <text x={p.x} y={p.y + size} textAnchor="middle">{s.format(s.values[i]!)}</text>}
         </g>)}
       </g>;
@@ -243,14 +249,14 @@ function Heatmap(props: PlotProps) {
 function Scatter(props: PlotProps) {
   const { chart, width, height, active } = props;
   const { series, categories, model, theme: { size, text, surface } } = chart;
-  const { x, y, points, left, right, top, bottom, pad, labels, references } =
+  const { x, y, points, left, right, top, bottom, pad, labels, yLabels, yLabelX, references } =
     useMemo(() => scatterLayout(chart, width, height), [chart, width, height]);
   return <>
     <text x={left} y={size / 2}>{fitText(series[1]!.name, width - left, size)}</text>
     <text x={(left + right) / 2} y={height - size / 2} textAnchor="middle">{fitText(series[0]!.name, right - left, size)}</text>
-    {y.ticks.map(t => <g key={t}>
+    {y.ticks.map((t, i) => <g key={t}>
       <line x1={left} x2={right} y1={y.at(t)} y2={y.at(t)} stroke={text} opacity={t ? 0.1 : 0.3} />
-      <text x={left - pad} y={y.at(t)} textAnchor="end" opacity="0.72">{t}</text>
+      <text x={yLabelX} y={y.at(t)} textAnchor="end" opacity="0.72">{yLabels[i]}</text>
     </g>)}
     {labels.map(label => <g key={label.index}>
       <line x1={x.at(x.ticks[label.index]!)} x2={x.at(x.ticks[label.index]!)} y1={top} y2={bottom}
@@ -335,31 +341,44 @@ function Pie(props: PlotProps) {
 
 function Tooltip({ chart, index, width, panel }: { chart: NativeChart; index: number; width: number; panel?: string }) {
   const { categories, theme, series, model, color } = chart;
+  const detail = chart.tooltips?.[index];
+  // A detailed formatter supersedes the forecast formatter. A future
+  // period without a result row has no detail to display.
+  if (chart.tooltips && !detail) return null;
   const right = model.kind === 'pie' || index < categories.length / 2;
+  // The compiler's basic forecast tooltip rounds to two places even
+  // when the axis labels use a governed metric format.
+  const forecast = series.some(s => s.forecast);
+  const forecastValue = (value: number) => displayCell(Math.round(value * 100) / 100);
   return <div role="tooltip" style={{
     position: 'absolute', pointerEvents: 'none', top: 6, [right ? 'right' : 'left']: 6, maxWidth: width - 36,
     color: theme.text, background: theme.surface, border: `1px solid ${theme.text}33`,
     borderRadius: 5, padding: '9px 12px', boxShadow: '0 3px 10px #0002', lineHeight: 1.65, overflowWrap: 'anywhere',
   }}>
-    <strong>{panel && `${panel} · `}{categories[index]}</strong>
-    {series.map((s, i) => {
-      if (index >= s.values.length) return null;
-      const value = s.values[index];
-      return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.pointColors?.[index] ?? chart.waterfall?.[index]?.color ?? s.color }} />
-        {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>{value == null ? 'No value' : s.format(value)}</b>
-      </div>;
-    })}
-    {series.map((s, i) => {
-      const point = s.forecast?.points[index];
-      if (!point || point.forecastKind === 'join') return null;
-      // Match the compiler's forecast tooltip precision without rounding plot data.
-      const fmt = (v: number) => s.format(Math.round(v * 100) / 100);
-      const detail = point.forecastKind === 'future'
-        ? `(Forecast): ${fmt(point.value)} · ${model.forecast!.predictionInterval}% interval ${fmt(point.lower)}–${fmt(point.upper)}`
-        : `(Forecast fit): ${fmt(point.value)}`;
-      return <div key={i}>{`${s.name} ${detail}`}</div>;
-    })}
+    {detail ? <>
+      <strong>{detail.title}</strong>
+      {detail.lines.map((line, i) => <div key={i}>{line}</div>)}
+    </> : <>
+      <strong>{panel && `${panel} · `}{categories[index]}</strong>
+      {series.map((s, i) => {
+        if (index >= s.values.length) return null;
+        const value = s.values[index];
+        return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.pointColors?.[index] ?? chart.waterfall?.[index]?.color ?? s.colors?.[index] ?? s.color }} />
+          {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>
+            {value == null ? 'No value' : forecast ? forecastValue(value) : s.format(value)}
+          </b>
+        </div>;
+      })}
+      {series.map((s, i) => {
+        const point = s.forecast?.points[index];
+        if (!point || point.forecastKind === 'join') return null;
+        const label = point.forecastKind === 'future'
+          ? `(Forecast): ${forecastValue(point.value)} · ${model.forecast!.predictionInterval}% interval ${forecastValue(point.lower)}–${forecastValue(point.upper)}`
+          : `(Forecast fit): ${forecastValue(point.value)}`;
+        return <div key={i}>{`${richTextEscape(s.name)} ${label}`}</div>;
+      })}
+    </>}
   </div>;
 }
 
@@ -381,16 +400,17 @@ export function NativePlot({ compiled, chart: prepared, width, height }: NativeV
   const [selection, select] = useState<{ panel: number; index: number } | null>(null);
   const panel = panels ? selection?.panel ?? 0 : 0;
   const current = panels?.[panel]?.chart ?? chart;
-  const active = model.tooltip && selection && selection.index < current.categories.length ? selection.index : null;
+  const count = (plot: NativeChart) => plot.tooltips?.length ?? plot.categories.length;
+  const active = model.tooltip && selection && selection.index < count(current) ? selection.index : null;
   const highlight = (index: number | null, panel = 0) => select(index === null ? null : { panel, index });
   function move(step: 1 | -1) {
     const last = (panels?.length ?? 1) - 1;
     if (active === null) {
       if (step === 1) highlight(0);
-      else highlight((panels?.[last]?.chart ?? chart).categories.length - 1, last);
+      else highlight(count(panels?.[last]?.chart ?? chart) - 1, last);
     } else if (active + step < 0) {
-      if (panels && panel > 0) highlight(panels[panel - 1]!.chart.categories.length - 1, panel - 1);
-    } else if (active + step >= current.categories.length) {
+      if (panels && panel > 0) highlight(count(panels[panel - 1]!.chart) - 1, panel - 1);
+    } else if (active + step >= count(current)) {
       if (panel < last) highlight(0, panel + 1);
     } else highlight(active + step, panel);
   }
@@ -431,8 +451,22 @@ export function NativePlot({ compiled, chart: prepared, width, height }: NativeV
   </div>;
 }
 
+// The tick set depends on the measured size. A formatter that fails only on
+// a later tick must delegate the whole visual, including every facet.
+class AxisBoundary extends Component<React.PropsWithChildren<{ compiled: CompiledVisual; fallback: React.ReactNode }>> {
+  state = { failed: false, compiled: this.props.compiled };
+  static getDerivedStateFromProps(props: NativeVisualProps, state: { compiled: CompiledVisual }) {
+    return props.compiled === state.compiled ? null : { compiled: props.compiled, failed: false };
+  }
+  static getDerivedStateFromError(error: unknown) {
+    if (!(error instanceof NativeAxisError)) throw error;
+    return { failed: true };
+  }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
+
 /** Measure the chart host before paint, then reflow when it resizes. */
-export function NativeVisual(props: NativeVisualProps) {
+export function NativeVisual({ fallback, ...props }: NativeVisualProps & { fallback: React.ReactNode }) {
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
@@ -447,6 +481,8 @@ export function NativeVisual(props: NativeVisualProps) {
     return () => observer.disconnect();
   }, []);
   return <div className="chart" ref={host}>
-    {size.width > 0 && size.height > 0 && <NativePlot key={props.compiled.model.id} {...props} {...size} />}
+    {size.width > 0 && size.height > 0 && <AxisBoundary compiled={props.compiled} fallback={fallback}>
+      <NativePlot key={props.compiled.model.id} {...props} {...size} />
+    </AxisBoundary>}
   </div>;
 }

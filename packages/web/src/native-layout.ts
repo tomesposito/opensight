@@ -243,16 +243,30 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
   const scale = valueScale(percent ? [100] : values, horizontal ? leftMargin : bottom, horizontal ? right : top,
     percent ? (span < 180 ? 2 : 4) : Math.max(2, Math.floor(span / (horizontal ? 70 : 34))));
   const formatTick = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 }).format;
-  const ticks = scale.ticks.filter(n => !histogram || Number.isInteger(n)).map(value => ({ text: formatTick(value) + (percent ? '%' : ''), pos: scale.at(value), value }));
+  const governed = horizontal ? chart.formatX : chart.formatY;
+  const ticks = scale.ticks.filter(n => !histogram || Number.isInteger(n)).map((value, index) => {
+    const label = governed ? governed(value, index) : formatTick(value) + (percent ? '%' : '');
+    const text = governed && !horizontal ? fitText(label, width / 2 - 14, size) : label;
+    return { text, pos: scale.at(value), labelPos: scale.at(value), value };
+  });
   const tickWidth = Math.max(...ticks.map(t => textWidth(t.text, size)));
   const hideTicks = compact || (!horizontal && tickWidth + 14 > width / 2);
   const left = horizontal ? leftMargin : hideTicks ? pad : tickWidth + 14;
-  let edge = 0;
-  for (const tick of ticks) {
-    const half = horizontal ? textWidth(tick.text, size) / 2 : size / 2;
-    const center = horizontal ? tick.pos : height - tick.pos;
-    if (hideTicks || center - half < edge || center + half > (horizontal ? width : height)) tick.text = '';
-    else edge = center + half + 4;
+  if (horizontal && governed && !compact) {
+    const visible = axisLabels(ticks.map(t => t.text), ticks.map(t => t.pos), 2, width - 2, size);
+    for (const tick of ticks) tick.text = '';
+    for (const { index, text, x } of visible) {
+      ticks[index]!.text = text;
+      ticks[index]!.labelPos = x;
+    }
+  } else {
+    let edge = 0;
+    for (const tick of ticks) {
+      const half = horizontal ? textWidth(tick.text, size) / 2 : size / 2;
+      const center = horizontal ? tick.pos : height - tick.pos;
+      if (hideTicks || center - half < edge || center + half > (horizontal ? width : height)) tick.text = '';
+      else edge = center + half + 4;
+    }
   }
   const bands = categoryScale(categories.length, horizontal ? top : left, horizontal ? bottom : right, bars);
   const forecasts = forecastLayout(series, bands, scale.at);
@@ -283,8 +297,17 @@ export function cartesianLayout(chart: NativeChart, width: number, height: numbe
         if (x - 2 <= line.x1 && line.x1 <= x + w + 2) x = line.x1 + 4;
       } else if (Math.abs(line.y1 - y) < size / 2 + 2) y = line.y1 - size / 2 - 4;
     }
+    // A currency label can be wider than the outside gutter. Keep the
+    // value scale fixed and try the end of the bar, clear of reference lines.
+    if (horizontal && chart.formatX && x + w > width && box.height >= size + 4) {
+      let end = box.x + box.width - 6;
+      for (const pos of references.map(r => r.line.x1).sort((a, b) => b - a)) {
+        if (pos >= end - w - 2 && pos <= end + 2) end = pos - 4;
+      }
+      if (end - w >= box.x + 6) return { x: end, y, inside: true };
+    }
     if (horizontal ? box.height < size || x + w > width : w > box.width) return;
-    return { x, y };
+    return { x, y, inside: false };
   }
   return { left, right, bottom, top, bands, ticks, labels, data, bar, barLabel, barCount, at: scale.at, showLabels, references, forecasts };
 }
@@ -356,13 +379,17 @@ export function scatterLayout(chart: NativeChart, width: number, height: number)
   const top = size + pad, bottom = height - 2 * size - 10 - pad;
   const values = observations.map(p => p.y).concat(chart.referenceLines.map(line => line.value));
   const y = valueScale(values, bottom, top, Math.floor((bottom - top) / 40));
+  // Keep both value scales fixed. A long y label must not move the x ticks
+  // or change their interval count. Use the available gutter before fitting.
   const left = Math.min(width / 3, Math.max(...y.ticks.map(t => textWidth(String(t), size))) + pad + 6);
   const right = width - pad;
   const x = valueScale(observations.map(p => p.x), left, right, Math.floor((right - left) / 68));
-  const labels = axisLabels(x.ticks.map(String), x.ticks.map(x.at), left - pad, width, size);
+  const yLabelX = left - (chart.formatY ? Math.max(4, pad - 6) : pad);
+  const yLabels = chart.formatY ? y.ticks.map((t, i) => fitText(chart.formatY!(t, i), yLabelX, size)) : y.ticks.map(String);
+  const labels = axisLabels(x.ticks.map(chart.formatX ?? String), x.ticks.map(x.at), left - pad, width, size);
   const points = observations.map(p => ({ ...p, cx: x.at(p.x), cy: y.at(p.y) }));
   const references = referenceLayout(chart, y.at, left, right, top, bottom);
-  return { x, y, points, left, right, top, bottom, pad, labels, references };
+  return { x, y, points, left, right, top, bottom, pad, labels, yLabels, yLabelX, references };
 }
 
 /** Match the compiler's zero-inclusive visual map. A faint tint distinguishes

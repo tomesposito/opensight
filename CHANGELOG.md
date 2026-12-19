@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Native SVG now shows conditional chart colors, detailed tooltips with hidden and extra fields, and governed value-axis labels, including in supported small multiples (#497).
 - Native SVG now shows forecasts and prediction intervals on line and area charts, plus labeled reference lines on bar, 100% stacked bar, line, area, combo and scatter charts. Both features work in supported small multiples (#496).
 - Native SVG now draws small multiples for bar, 100% stacked bar, line, area, combo and pie charts. Panels share a legend, with independent value scales for cartesian charts and slice shares calculated per pie (#495).
 - Native SVG now draws funnels, gauges, 100% stacked bars, combo charts, waterfalls, histograms, scatter plots, heatmaps, treemaps, box plots, radar charts, Sankey diagrams, filled maps and point maps in dashboards and embeds (#494).
@@ -48,6 +49,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- In small multiples with forecasts, detailed tooltips now use the correct panel’s history and leave future periods without a result row blank. Hovering a forecast can no longer show an unrelated actual from another panel (#497).
 - Ask O’s default sales overview now publishes without execution diagnostics. Readers see the total, regional breakdown, monthly trend and category breakdown for the rows they can access (#483).
 - Reopening a saved hosted analysis now keeps Ask O’s calculated fields and chart edits. All four revenue visuals in Sales overview render again and can still be revised with Ask O (#482).
 - The static site's Content Security Policy now allows privacy-first PostHog pageviews on marketing and documentation pages. The demo and 404 page remain untracked (#477, #488).

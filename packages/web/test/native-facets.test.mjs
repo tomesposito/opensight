@@ -161,24 +161,16 @@ test('tiny cells keep the marks and suppress overflowing text and pie label list
   }
 });
 
-test('native rejects a whole facet grid for an excluded feature, including a governed second axis', () => {
-  for (const customize of [
-    body => { body.opensightFormatting = { rules: [{ fieldId: 'a', operator: 'gte', threshold: 100, color: '#123456', background: '#eeeeff' }] }; },
-    body => { body.chartConfiguration.tooltip = { selectedTooltipType: 'DETAILED' }; },
-    body => { body.opensightFormatting = { metricFormats: { a: { style: 'currency', currency: 'USD', decimalPlaces: 2 } } }; },
-  ]) {
-    const source = faceted('line', data, { gutter: true });
-    source.definition.lineChartVisual.opensightReferenceLines = [{ value: 10, label: 'Goal', color: '#123456' }];
-    customize(source.definition.lineChartVisual);
-    const compiled = compileVisual(source);
-    assert.throws(() => nativeChart(compiled), /does not support/);
-    assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
-  }
+test('native uses panel-local governed value axes and rejects a malformed second formatter', () => {
   const horizontal = faceted('bar');
   config(horizontal).orientation = 'HORIZONTAL';
   const compiled = compileVisual(horizontal);
   compiled.option.xAxis[1].axisLabel = { formatter: value => '$' + value };
-  assert.throws(() => nativeChart(compiled), /does not support/);
+  const [first, second] = nativeChart(compiled).panels.map(p => cartesianLayout(p.chart, 600, 260));
+  assert.equal(first.ticks[0].text, '0');
+  assert.equal(second.ticks[0].text, '$0');
+  compiled.option.xAxis[1].axisLabel.formatter = () => null;
+  assert.throws(() => nativeChart(compiled), /governed axis/);
 });
 
 test('unsupported kinds and incomplete panel data cannot render a partial native grid', () => {

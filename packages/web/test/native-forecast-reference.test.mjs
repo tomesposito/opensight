@@ -180,7 +180,10 @@ for (const kind of ['line', 'area']) {
 }
 
 test('native tooltip matches the compiler for fit, join and future periods without phantom actuals', async t => {
-  const compiled = compileVisual(forecast('line'));
+  const source = forecast('line');
+  body(source).opensightFormatting = { metricFormats: { a: { style: 'currency', currency: 'USD', decimalPlaces: 2 } } };
+  const { compiled, chart } = native(source);
+  assert.equal(chart.formatY(43), '$43.00');
   const { series, tooltip } = compiled.option;
   const seg = series.find(s => s.id === 'forecast-seg-0-0');
   const old = globalThis.IS_REACT_ACT_ENVIRONMENT;
@@ -290,22 +293,5 @@ test('incomplete, inconsistent and unpaired compiled forecast parts reject the w
     const compiled = compileVisual(forecast('line'));
     change(compiled.option);
     assert.throws(() => nativeChart(compiled), Error, String(change));
-  }
-});
-
-test('native declines rules, detailed tooltips and governed value axes with either overlay', () => {
-  for (const build of [() => reference('bar'), () => forecast('line'), () => forecast('area')]) {
-    for (const [reason, customize] of [
-      [/conditional formatting/, s => { body(s).opensightFormatting = { rules: [
-        { fieldId: 'a', operator: 'gte', threshold: 15, color: '#123456', background: '#eeeeff' },
-      ] }; }],
-      [/detailed tooltips/, s => { config(s).tooltip = { selectedTooltipType: 'DETAILED' }; }],
-      [/governed/, s => { body(s).opensightFormatting = { metricFormats: { a: { style: 'currency', currency: 'USD', decimalPlaces: 2 } } }; }],
-    ]) {
-      const source = build();
-      customize(source);
-      assert.throws(() => nativeChart(compileVisual(source)), reason);
-      assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
-    }
   }
 });

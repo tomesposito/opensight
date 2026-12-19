@@ -73,7 +73,7 @@ as the admin read: an external choice whose stored notice no longer matches
 the current license notice, or whose attribution is missing, falls back to
 ECharts until an administrator re-attests it (#439).
 
-## Native SVG (#493, #494, #495, #496)
+## Native SVG (#493, #494, #495, #496, #497)
 
 Native SVG draws 18 chart kinds using the shared compiler’s results and
 the visual’s theme. It needs no external scripts.
@@ -103,20 +103,43 @@ Small panels hide labels when space runs out.
 Line and area charts with a date dimension support [statistical forecasts](forecasting.md),
 including small multiples. Native SVG reads the fitted values, future periods
 and prediction intervals from the shared compiler. A dashed line shows the
-forecast and a shaded band shows the interval. Hover over a future period
-or use the arrow keys to read both bounds. Measures with too little history
-show only actuals.
+forecast and a shaded band shows the interval. With basic tooltips, hover
+over a future period or use the arrow keys to read both bounds. Detailed
+tooltips describe actual rows only. Measures with too little history show
+only actuals.
 
 Bar, 100% stacked bar, line, area, combo and scatter charts support labeled
 reference lines. They appear in every panel of a small multiple. The value
 axis expands to include the lines, except on 100% stacked bars, which hide
 lines outside 0–100%. Horizontal bars use the x-axis for values.
 
-Conditional formatting rules, detailed tooltips, governed value-axis
-formatters and row selection still use ECharts for the entire visual.
-An incomplete or inconsistent forecast also sends the whole visual to
-ECharts, including all its panels. The renderer choice does not change
-how tables, pivots, KPIs, insights or word clouds are displayed.
+**Conditional colors** apply to bars, 100% stacked bars, line and area
+markers, combos, scatter points, pie and donut slices, and funnel stages.
+Each panel uses the colors assigned by the compiler. A rule on a 100%
+stacked bar tests the original amount before normalization. Charts use
+the rule’s foreground color. Table cells can also use its background.
+
+**Detailed tooltips** work on all 18 native chart kinds. They respect
+the title setting, hidden fields, aggregation labels and governed formats.
+Extra measures use the query’s aggregation at the visual’s grain. A missing
+result column produces a warning. Box plots, histograms, radar polygons
+and Sankey links summarize multiple rows and warn when extra fields
+cannot be shown. Treemap leaves and waterfall deltas use their source
+rows. Waterfall totals, subtotals and grouped Other bars keep their
+single-line labels, as do Sankey nodes.
+
+**Governed value axes** use the compiler’s formatter for each axis and
+panel, including the x-axis on horizontal bars. Scatter plots can use
+independent x and y formatters. Native SVG keeps its own tick positions
+and fits long labels to the available space. The 100% scale keeps its
+percentage labels. See the [side-by-side comparison](issue-497-gap-notes.md).
+
+Row selection and interactive filtering still use ECharts. A rule on a
+kind without compiled conditional colors also delegates to ECharts.
+Invalid axis formatters, malformed color data and inconsistent forecast
+series send the entire visual to ECharts, including all its panels. The
+renderer choice does not change how tables, pivots, KPIs, insights or word
+clouds are displayed.
 
 Authors see `Renderer: Native`, `Renderer: ECharts` or `Renderer: External`
 on each visual card. Viewers see no renderer notices. Exports, snapshots

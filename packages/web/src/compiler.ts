@@ -1,5 +1,7 @@
 import { validOProvenance } from './o-provenance.js';
 import { formatMetric } from './governed-metrics.js';
+import { detailedTooltipKinds, displayCell, richTextEscape, TOOLTIP_AGGREGATION_WORD } from './tooltip-content.js';
+export { detailedTooltipKinds, displayCell } from './tooltip-content.js';
 import { parseKpiOptions, formatNumber, groupedPeriodDate, shiftDate, resultDate, metricCombination, parseMetricReference, resolveMetricPublication, type PublishedMetric } from '@opensight/query-engine/browser';
 import { computeForecast, forecastConfigValid, MIN_FORECAST_POINTS, prepareChronological, type ForecastConfig } from './forecast.js';
 import { convertDefinition } from './definition-converter.js';
@@ -7,7 +9,7 @@ import { InsightError, projectInsightBody, normalizeInsight, uniqueValuesOnly, t
 import { insightNarrative, type InsightNarrative } from './insight-narrative.js';
 import { insightGraphic } from './insight-graphic.js';
 import { LIGHT_THEME, themeValid, paletteValid } from './themes.js';
-import { formattingValid, fieldName, matchingRule, LEGEND_POSITIONS, type LegendPosition } from './formatting.js';
+import { formattingValid, fieldName, hasConditionalColors, matchingRule, LEGEND_POSITIONS, type LegendPosition } from './formatting.js';
 import type { EChartsOption, BarSeriesOption, LineSeriesOption, PieSeriesOption } from 'echarts';
 import type { Cell, Field, FixtureVisual, MultiplesOptions, Row, VisualModel } from './model.js';
 import { SORT_AGGREGATIONS } from './model.js';
@@ -29,6 +31,9 @@ export interface CompiledVisual<Option = EChartsOption> {
   model: VisualModel;
   /** A single query result behind a selectable point or detail row. */
   resultRow?: (index: number, seriesIndex?: number) => Row | undefined;
+  /** Query-aggregated tooltip cells by ordered table row. Kept out of the
+   * accessible table and exports, including when a binding aliases a field. */
+  tooltipExtras?: (index: number) => { field: Field; value: Cell }[];
   narrative?: InsightNarrative;
   kpiTrendArrow?: { direction: 'up' | 'down'; label: string };
   kpiTarget?: { value: number | null; label: string; progress?: { ratio: number; percent: number; label: string } };
@@ -1126,11 +1131,13 @@ export function compileVisual(input: Input): CompiledVisual {
 
   }
   applyDisplayOptions(model, option, theme);
+  let tooltipRowsBySeries: Row[][] | undefined;
   if (model.tooltip && model.tooltipDetail?.type === 'detailed') {
+    tooltipRowsBySeries = facetSeriesMap?.map(entry => entry.rows);
     if (['box', 'histogram', 'sankey', 'radar'].includes(model.kind) && model.tooltipExtraFields?.length) {
       model.warnings.push(`Extra fields are not shown in ${model.kind} detailed tooltips because each datum aggregates multiple rows.`);
     }
-    if (DETAILED_TOOLTIP_KINDS.includes(model.kind)) {
+    if (detailedTooltipKinds(model.kind)) {
       option.tooltip = { ...(typeof option.tooltip === 'object' && !Array.isArray(option.tooltip) ? option.tooltip : {}),
         ...(model.kind === 'radar' ? { trigger: 'item' as const } : {}),
         formatter: ['treemap', 'wordCloud'].includes(model.kind)
@@ -1143,7 +1150,7 @@ export function compileVisual(input: Input): CompiledVisual {
                 ? sankeyTooltipFormatter(model, option)
                 : model.kind === 'radar'
                   ? radarTooltipFormatter(model, option)
-                  : detailedTooltipFormatter(model, rows, cell, availableExtras, facetSeriesMap) };
+                  : detailedTooltipFormatter(model, rows, cell, availableExtras, tooltipRowsBySeries) };
     } else {
       model.warnings.push(`detailed tooltips are not rendered for ${model.kind} visuals; using basic tooltips.`);
     }
@@ -1163,7 +1170,7 @@ export function compileVisual(input: Input): CompiledVisual {
     }
   }
   // Rules evaluate supplied measures, before chart-specific transforms such as percentages.
-  if (model.formatting?.rules?.length && ['bar', 'line', 'pie', 'scatter', 'funnel', 'area', 'combo', 'bar100'].includes(model.kind) && Array.isArray(option.series)) {
+  if (model.formatting?.rules?.length && hasConditionalColors(model.kind) && Array.isArray(option.series)) {
     option.series.forEach((series, index) => {
       if (!('data' in series) || !Array.isArray(series.data)) return;
       const facetEntry = facetSeriesMap?.[index];
@@ -1263,7 +1270,15 @@ export function compileVisual(input: Input): CompiledVisual {
       });
       if (axis && extended.length !== labels.length) axis.data = extended;
     }
-    if (extras.length) option.series = [...option.series, ...extras];
+    if (extras.length) {
+      option.series = [...option.series, ...extras];
+      // A fit can point to an actual in its panel. A future period has no
+      // row there, even when its index is valid in the full result table.
+      // Keep the selection map limited to the original measure series.
+      if (tooltipRowsBySeries) {
+        for (const extra of extras) tooltipRowsBySeries.push(forecastPanels[extra.xAxisIndex!]!.rows);
+      }
+    }
     if (anyInapplicable) model.warnings.push(`${input.path}: forecast was not rendered because the category values are not dates at the chart grain.`);
     if (!anyApplied && anyInsufficient) forecastNote = 'Not enough history to forecast — showing actuals. A forecast needs at least 4 data points.';
     else if (anySeasonalSkipped) forecastNote = 'Seasonality was skipped: a seasonal forecast needs at least 2 full cycles of history. Showing a trend forecast instead.';
@@ -1296,27 +1311,16 @@ export function compileVisual(input: Input): CompiledVisual {
     const row = seriesIndex !== undefined && facetSeriesMap ? facetSeriesMap[seriesIndex]?.rows[index] : rows[index];
     return row && original?.has(row) ? row : undefined;
   };
-  return { model, option, state, ...(selectRows ? { resultRow } : {}), ...(kpiTrendArrow ? { kpiTrendArrow } : {}), ...(kpiTarget ? { kpiTarget } : {}), ...(forecastNote ? { forecastNote } : {}), ...(narrative ? { narrative } : {}), table: { ...(model.trendDimension ? { dimensionCount: 1 } : {}), columns: fields.map(f => f === model.targetMeasure ? `Target: ${fieldName(f, model.formatting)}` : fieldName(f, model.formatting)), rows: rows.map(row => fields.map(field => cell(row, field))),
+  const tooltipExtras = model.tooltip && model.tooltipDetail?.type === 'detailed' && model.tooltipExtraFields?.length
+    ? (index: number) => availableExtras.map(field => ({ field, value: cell(rows[index]!, field) }))
+    : undefined;
+  return { model, option, state, ...(tooltipExtras ? { tooltipExtras } : {}), ...(selectRows ? { resultRow } : {}), ...(kpiTrendArrow ? { kpiTrendArrow } : {}), ...(kpiTarget ? { kpiTarget } : {}), ...(forecastNote ? { forecastNote } : {}), ...(narrative ? { narrative } : {}), table: { ...(model.trendDimension ? { dimensionCount: 1 } : {}), columns: fields.map(f => f === model.targetMeasure ? `Target: ${fieldName(f, model.formatting)}` : fieldName(f, model.formatting)), rows: rows.map(row => fields.map(field => cell(row, field))),
     ...(model.formatting ? { visibleColumns: fields.map(f => (model.measures.includes(f) ? model.formatting?.valueNamesVisible : model.formatting?.rowNamesVisible) === false ? '' : fieldName(f, model.formatting)) } : {}),
   } };
 }
 
-/** Kinds with exact detailed tooltips, either per-row or from compiled datums.
- *  scatter, funnel, heatmap, filledMap and pointMap build their series with rows.map
- *  (index-preserving); gauge renders a single datum from the single aggregate row.
- *  treemap and wordCloud retain leaf/word source indices for extra fields;
- *  box/histogram resolve compiled statistics/bins, radar resolves polygons and
- *  sankey resolves links (nodes stay basic), all without source-row extras;
- *  waterfall delta bars retain their source row, while subtotal/Other/Total
- *  bars (compiled aggregates) keep the basic tooltip. */
-const DETAILED_TOOLTIP_KINDS = ['bar', 'line', 'pie', 'combo', 'area', 'bar100', 'scatter', 'funnel', 'gauge', 'heatmap', 'filledMap', 'pointMap', 'treemap', 'wordCloud', 'box', 'histogram', 'waterfall', 'radar', 'sankey'];
 /** Kinds whose tooltip config accepts the detailed keys (mirrors the chartConfiguration gate). */
 export const tooltipDetailKinds = (kind: VisualKind): boolean => !['insight', 'kpi', 'table', 'pivot'].includes(kind);
-/** All config-accepting kinds now render detailed tooltips. */
-export const detailedTooltipKinds = (kind: VisualKind): boolean => DETAILED_TOOLTIP_KINDS.includes(kind);
-
-/** Escape richText markup characters in dynamic tooltip text (display encoding; table data stays exact). */
-const richTextEscape = (value: string): string => value.replace(/[{}]/g, ch => ch === '{' ? '｛' : '｝');
 
 /**
  * Detailed tooltip: title line plus one row per visible field (QuickSight parity).
@@ -1326,9 +1330,7 @@ const richTextEscape = (value: string): string => value.replace(/[{}]/g, ch => c
  * aggregation from the model. Plain text: the richText parser only treats
  * `{name|...}` as markup, and dynamic braces are escaped below.
  */
-const TOOLTIP_AGGREGATION_WORD: Record<'SUM' | 'AVG' | 'MIN' | 'MAX' | 'COUNT', string> =
-  { SUM: 'Sum', AVG: 'Avg', MIN: 'Min', MAX: 'Max', COUNT: 'Count' };
-function detailedTooltipFormatter(model: VisualModel, rows: Row[], cell: (row: Row, field: Field) => Cell, extraFields: Field[], facetSeries?: { rows: Row[]; measureIndex: number }[]): (params: unknown) => string {
+function detailedTooltipFormatter(model: VisualModel, rows: Row[], cell: (row: Row, field: Field) => Cell, extraFields: Field[], rowsBySeries?: Row[][]): (params: unknown) => string {
   const detail = model.tooltipDetail!;
   const fields = [...model.dimensions, ...(model.facet ? [model.facet] : []), ...model.measures].filter(f => !detail.hiddenFields.includes(f.id));
   const extras = (model.tooltipExtraFields ?? []).flatMap(e => {
@@ -1340,8 +1342,8 @@ function detailedTooltipFormatter(model: VisualModel, rows: Row[], cell: (row: R
     // Faceted series report a per-series dataIndex; resolve it against that
     // series' own facet rows via the explicit series map (#125), never by
     // indexing per-panel groups with the global series index.
-    const pool = facetSeries && typeof first?.seriesIndex === 'number' ? facetSeries[first.seriesIndex]?.rows ?? rows : rows;
-    const row = typeof first?.dataIndex === 'number' ? pool[first.dataIndex] : undefined;
+    const pool = rowsBySeries && typeof first?.seriesIndex === 'number' ? rowsBySeries[first.seriesIndex] : rows;
+    const row = typeof first?.dataIndex === 'number' ? pool?.[first.dataIndex] : undefined;
     if (!row) return '';
     const titleField = model.dimensions[0] ?? model.measures[0];
     const title = detail.titleType === 'primaryValue' && model.dimensions[0]
@@ -1562,10 +1564,6 @@ function distributionTooltipFormatter(model: VisualModel, option: EChartsOption)
     }
     return lines.join('\n');
   };
-}
-
-export function displayCell(value: Cell): string {
-  return value === null ? '(null)' : typeof value === 'number' ? formatNumber(value) : String(value);
 }
 
 /** Step a period-start date by whole grain units (forecast axis extension). */

@@ -1,9 +1,12 @@
 import type { LineSeriesOption } from 'echarts';
 import type { CompiledVisual } from './compiler.js';
 import { FACETED_KINDS, facetLayout, groupRowsByFacet, type FacetLayout } from './facet-layout.js';
-import { hasReferenceLines } from './formatting.js';
+import { fieldName, hasConditionalColors, hasReferenceLines } from './formatting.js';
+import { formatMetric } from './governed-metrics.js';
+import type { Cell, Field } from './model.js';
+import { detailedTooltipKinds, displayCell, richTextEscape, TOOLTIP_AGGREGATION_WORD } from './tooltip-content.js';
 import { countryNames } from './geo/world.js';
-import { LIGHT_THEME } from './themes.js';
+import { colorValid, LIGHT_THEME } from './themes.js';
 
 // Match displayCell's precision without pulling the compiler into this bundle.
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 });
@@ -26,12 +29,31 @@ function finite(value: unknown): number {
 function waterfallBars(option: CompiledVisual['option']) {
   const bases = seriesData(option, 'bar');
   return seriesData(option, 'bar', 1).map((item, i) => {
-    const { name, delta, itemStyle, value } = item as Record<string, unknown>;
+    const { name, delta, itemStyle, value, sourceRowIndex } = item as Record<string, unknown>;
     const color = (itemStyle as { color?: unknown })?.color;
     if (typeof name !== 'string' || typeof color !== 'string') throw new Error('Expected a waterfall bar');
     const base = finite(bases[i]);
-    return { name, delta: finite(delta), base, tip: base + finite(value), color };
+    return { name, delta: finite(delta), base, tip: base + finite(value), color, sourceRowIndex };
   });
+}
+
+export class NativeAxisError extends Error {}
+
+function axisFormatter(axis: CompiledVisual['option']['xAxis'] | CompiledVisual['option']['yAxis']) {
+  if (!axis || Array.isArray(axis) || axis.type !== 'value') return;
+  const formatter = axis.axisLabel?.formatter;
+  if (typeof formatter !== 'function') return;
+  const format = (value: number, index = 0) => {
+    let label: unknown;
+    try { label = formatter(value, index, undefined); }
+    catch (cause) { throw new NativeAxisError('Governed axis formatter failed', { cause }); }
+    if (typeof label !== 'string' && typeof label !== 'number') throw new NativeAxisError('Invalid governed axis label');
+    return String(label);
+  };
+  // Every native value scale includes zero. Check it at the renderer seam,
+  // then validate every size-dependent tick as the host is measured/resized.
+  format(0);
+  return format;
 }
 
 function axisCategories(axis: CompiledVisual['option']['xAxis'] | CompiledVisual['option']['yAxis'], count: number) {
@@ -52,10 +74,11 @@ export interface TreeNode {
 
 function treeData(option: CompiledVisual['option']) {
   const labels: string[] = [], values: number[] = [];
+  const leaves: { path: string[]; sourceRowIndex: unknown }[] = [];
   // Walk the compiler's tree so duplicate display paths have one winning leaf.
   function visit(items: unknown[], path: string[]): TreeNode[] {
     return items.map(item => {
-      const { name, children, value } = item as Record<string, unknown>;
+      const { name, children, value, sourceRowIndex } = item as Record<string, unknown>;
       if (typeof name !== 'string') throw new Error('Expected treemap label');
       const names = [...path, name];
       if (Array.isArray(children)) {
@@ -64,12 +87,13 @@ function treeData(option: CompiledVisual['option']) {
       }
       const index = labels.length;
       labels.push(names.join(' / '));
+      leaves.push({ path: names, sourceRowIndex });
       values.push(finite(value));
       return { index, value: values[index]! };
     });
   }
   const nodes = visit(seriesData(option, 'treemap'), []);
-  return { nodes, labels, values };
+  return { nodes, labels, values, leaves };
 }
 
 function sankeyData(option: CompiledVisual['option']) {
@@ -104,7 +128,36 @@ interface NativeSeries {
   color: string;
   values: (number | null)[];
   format: (value: number) => string;
+  /** Compiled itemStyle overrides, in the same order as the displayed values. */
+  colors?: (string | undefined)[];
   forecast?: NativeForecast;
+}
+
+function datumValue(datum: unknown): unknown {
+  return datum && typeof datum === 'object' && 'value' in datum ? datum.value : datum;
+}
+
+// Rules have already run on source amounts. Only inspect the parent series
+// for this panel, never the appended forecast segments or interval widths.
+function conditionalColors(option: CompiledVisual['option'], kind: CompiledVisual['model']['kind'], series: NativeSeries[]) {
+  const parents = kind === 'scatter' ? series.slice(0, 1) : series;
+  parents.forEach((s, index) => {
+    const type = kind === 'bar100' ? 'bar' : kind === 'area' ? 'line' : kind === 'combo' ? index ? 'line' : 'bar' : kind;
+    const data = seriesData(option, type, index);
+    if (data.length !== s.values.length) throw new Error('Expected one conditional datum per row');
+    s.colors = Array.from(data, (datum, i) => {
+      const value = datumValue(datum);
+      if (kind === 'scatter' ? !Array.isArray(value) || series.some((m, j) => value[j] !== m.values[i]) : value !== s.values[i]) {
+        throw new Error('Misaligned conditional datum');
+      }
+      if (!datum || typeof datum !== 'object' || !('itemStyle' in datum)) return;
+      const style = datum.itemStyle;
+      if (!style || typeof style !== 'object' || !('color' in style) || !colorValid(style.color)) {
+        throw new Error('Invalid conditional color');
+      }
+      return style.color;
+    });
+  });
 }
 
 /** Keep display indices from the post-pass. The chronological join can be
@@ -234,6 +287,93 @@ function attachForecasts({ model, option }: CompiledVisual, plots: PlotData[]) {
   if (extras.size) throw new Error('Unpaired or unknown forecast series');
 }
 
+interface NativeTooltip {
+  title: string;
+  lines: string[];
+}
+
+/** Build text from the ordered cells, or from the exact aggregate the user
+ * can point to. Panel rows retain their identities in the full table. */
+function detailedTooltips({ model, table, tooltipExtras }: CompiledVisual, plot: PlotData,
+  rows: Cell[][], indices?: Map<Cell[], number>): NativeTooltip[] | undefined {
+  const { kind, tooltipDetail: detail, formatting, measures, dimensions } = model;
+  if (!model.tooltip || detail?.type !== 'detailed' || !detailedTooltipKinds(kind)) return;
+  const measure = measures[0]!, dimension = dimensions[0];
+  const fields = [...dimensions, ...(model.breakdown ? [model.breakdown] : []), ...(model.facet ? [model.facet] : []), ...measures];
+  const visible = (field: Field) => !detail.hiddenFields.includes(field.id);
+  const name = (field: Field) => fieldName(field, formatting);
+  const primary = detail.titleType === 'primaryValue';
+  const title = (value: string, field = dimension ?? measure) => richTextEscape(primary ? value : name(field));
+  const line = (label: string, value: Cell, field?: Field) => {
+    const metric = field && formatting?.metricFormats?.[field.column];
+    const text = formatMetric(value, metric) ?? displayCell(value);
+    return `${richTextEscape(label)}: ${richTextEscape(text)}`;
+  };
+  const fieldLines = (values: Cell[], sourceIndex?: number) => {
+    const lines = fields.flatMap((field, i) => {
+      if (!visible(field)) return [];
+      const sum = detail.aggregations && measures.includes(field) && !formatting?.metricFormats?.[field.column];
+      return [line((sum ? 'Sum of ' : '') + name(field), values[i]!, field)];
+    });
+    if (sourceIndex !== undefined && model.tooltipExtraFields?.length) {
+      if (!tooltipExtras || !table.rows[sourceIndex]) throw new Error('Missing compiled tooltip cells');
+      // The compiler has already warned about unavailable columns. Only
+      // available, query-aggregated cells are supplied, in declaration order.
+      for (const { field, value } of tooltipExtras(sourceIndex)) {
+        const extra = model.tooltipExtraFields.find(e => e.id === field.id);
+        if (!extra) throw new Error('Unexpected tooltip field');
+        const prefix = detail.aggregations ? TOOLTIP_AGGREGATION_WORD[extra.aggregation] + ' of ' : '';
+        lines.push(line(prefix + (extra.label ?? name(field)), value, kind === 'treemap' ? undefined : field));
+      }
+    }
+    return lines;
+  };
+  if (plot.tree) return plot.tree.leaves.map(({ path, sourceRowIndex }, i) => {
+    if (typeof sourceRowIndex !== 'number' || !Number.isInteger(sourceRowIndex) || !rows[sourceRowIndex]
+      || path.length !== dimensions.length) throw new Error('Missing treemap tooltip source');
+    return { title: title(path[0]!), lines: fieldLines([...path, plot.tree!.values[i]!], sourceRowIndex) };
+  });
+  if (plot.waterfall) return plot.waterfall.map(({ name, delta, sourceRowIndex }) => {
+    if (sourceRowIndex === undefined) return { title: richTextEscape(`${name}: ${delta}`), lines: [] };
+    if (typeof sourceRowIndex !== 'number' || !Number.isInteger(sourceRowIndex) || !rows[sourceRowIndex]) {
+      throw new Error('Missing waterfall tooltip source');
+    }
+    return { title: title(name), lines: fieldLines(rows[sourceRowIndex], sourceRowIndex) };
+  });
+  if (plot.sankey) {
+    const { links, nodes } = plot.sankey;
+    return links.map(({ source, target, value }, i) => ({
+      title: title(plot.categories[i]!), lines: fieldLines([nodes[source]!, nodes[target]!, value]),
+    }));
+  }
+  if (plot.radar) return plot.series.map((polygon, j) => {
+    const metric = measures[j % measures.length]!, group = dimensions[1];
+    const label = group && !visible(group) ? name(metric) : polygon.name;
+    const lines = visible(dimension!) && visible(metric)
+      ? polygon.values.map((v, i) => line(plot.radar![i]!.name, v, metric)) : [];
+    return { title: title(label), lines };
+  });
+  if (kind === 'histogram') return plot.categories.map((bin, i) => ({
+    title: title(bin, measure), lines: [
+      ...(visible(measure) ? [line(name(measure), bin)] : []),
+      line('Frequency', plot.series[0]!.values[i]!),
+    ],
+  }));
+  if (kind === 'box') return plot.categories.map((category, i) => {
+    const lines = dimension && visible(dimension) ? [line(name(dimension), category)] : [];
+    if (visible(measure)) ['min', 'Q1', 'median', 'Q3', 'max'].forEach((stat, j) => {
+      const value = plot.series[j]!.values[i];
+      if (value != null) lines.push(line(name(measure) + ' ' + stat, value, measure));
+    });
+    return { title: title(category), lines };
+  });
+  return rows.map((row, i) => {
+    const index = indices ? indices.get(row) : i;
+    if (index === undefined || row.length !== fields.length) throw new Error('Misaligned detailed tooltip row');
+    return { title: title(dimension ? displayCell(row[0]!) : name(measure)), lines: fieldLines(row, index) };
+  });
+}
+
 function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
   const d = dimensions.length, m = measures.length;
   switch (kind) {
@@ -256,14 +396,10 @@ function supported({ kind, dimensions, measures }: CompiledVisual['model']) {
 export function nativeChart(compiled: CompiledVisual): NativeChart {
   const { model, option, table } = compiled;
   const { kind, formatting } = model;
-  // A governed value axis has a compiler formatter that plain native ticks
-  // cannot reproduce. The percent axis uses a literal format instead.
-  const governed = [option.xAxis, option.yAxis].flat().some(axis =>
-    axis?.type === 'value' && typeof axis.axisLabel?.formatter === 'function');
   const unsupportedFacet = (model.facet || model.multiplesOptions) && !FACETED_KINDS.includes(kind);
-  if (governed) throw new Error('Native SVG does not support governed value-axis formatters');
-  if (formatting?.rules?.length) throw new Error('Native SVG does not support conditional formatting rules');
-  if (model.tooltipDetail?.type === 'detailed') throw new Error('Native SVG does not support detailed tooltips');
+  if (formatting?.rules?.length && !hasConditionalColors(kind)) {
+    throw new Error(`Native SVG does not support conditional formatting on ${kind}`);
+  }
   if (model.forecast?.enabled && kind !== 'line' && kind !== 'area') {
     throw new Error(`Native SVG does not support forecasts on ${kind}`);
   }
@@ -277,7 +413,8 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   const offset = model.dimensions.length + (model.breakdown ? 1 : 0);
   const { facet, multiplesOptions, ...plain } = model;
   if (!facet) {
-    const chart = plotData(compiled, offset);
+    const chart: PlotData = plotData(compiled, offset);
+    chart.tooltips = detailedTooltips(compiled, chart, table.rows);
     attachForecasts(compiled, [chart]);
     return chart;
   }
@@ -304,6 +441,8 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   }
   const root = plotData({ ...compiled, table: { columns: table.columns, rows: [] } }, offset + 1);
   const colors = new Map<string, string>();
+  const pieLegend = new Map<string, string>();
+  const indices = compiled.tooltipExtras ? new Map(table.rows.map((row, i) => [row, i])) : undefined;
   const panels = shown.map(({ rows }, i) => {
     const name = title[i]?.text;
     if (typeof name !== 'string') throw new Error('Expected a panel title');
@@ -311,15 +450,18 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
     if (measures.some(s => !('data' in s) || !Array.isArray(s.data) || s.data.length !== rows.length)) {
       throw new Error('Expected one datum per panel row');
     }
-    const chart = plotData({
+    const chart: PlotData = plotData({
       ...compiled, model: { ...plain, legend: false }, table: { columns: table.columns, rows },
-      option: { ...option, series: measures },
-    }, offset + 1);
+      option: { ...option, series: measures,
+        xAxis: Array.isArray(option.xAxis) ? option.xAxis[i] : option.xAxis,
+        yAxis: Array.isArray(option.yAxis) ? option.yAxis[i] : option.yAxis,
+      },
+    }, offset + 1, colors);
+    chart.tooltips = detailedTooltips(compiled, chart, rows, indices);
     if (kind === 'pie') {
-      for (const category of chart.categories) {
-        if (!colors.has(category)) colors.set(category, root.color(colors.size));
-      }
-      chart.color = index => colors.get(chart.categories[index]!)!;
+      chart.categories.forEach((category, index) => {
+        if (!pieLegend.has(category)) pieLegend.set(category, chart.color(index));
+      });
     } else if (!model.forecast?.enabled) {
       // The two compiler paths format numeric categories differently. Read
       // their exact display strings and verify every axis before rendering.
@@ -330,11 +472,11 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
     return { title: name, chart };
   });
   attachForecasts(compiled, panels.map(panel => panel.chart));
-  if (kind === 'pie' && model.legend) root.legend = Array.from(colors, ([name, color]) => ({ name, color }));
+  if (kind === 'pie' && model.legend) root.legend = Array.from(pieLegend, ([name, color]) => ({ name, color }));
   return { ...root, grid, panels };
 }
 
-function plotData({ model, option, table, state }: CompiledVisual, offset: number) {
+function plotData({ model, option, table, state }: CompiledVisual, offset: number, sharedPalette?: Map<string, string>) {
   const { kind, formatting } = model;
   // A markLine is repeated on every compiled measure. Draw it once per plot.
   const referenceLines = (model.referenceLines ?? []).map(({ value, label, color }) => ({
@@ -342,7 +484,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   }));
   const palette = Array.isArray(option.color) && option.color.length && option.color.every(c => typeof c === 'string')
     ? option.color : LIGHT_THEME.palette;
-  const color = (index: number) => palette[index % palette.length]!;
+  const paletteColor = (index: number) => palette[index % palette.length]!;
   const style = option.textStyle;
   const theme = {
     text: typeof style?.color === 'string' ? style.color : LIGHT_THEME.textColor,
@@ -359,7 +501,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
       currency: metric?.currency, minimumFractionDigits: decimals, maximumFractionDigits: decimals ?? 12,
     });
     return {
-      name: table.columns[index + offset]!, color: color(index), format: format.format,
+      name: table.columns[index + offset]!, color: paletteColor(index), format: format.format,
       values: table.rows.map(row => {
         const value = row[index + offset];
         if (typeof value !== 'number' && value !== null) throw new Error('Expected a numeric measure');
@@ -370,7 +512,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   if (kind === 'histogram') {
     const counts = seriesData(option, 'bar').map(finite);
     categories = axisCategories(option.xAxis, counts.length);
-    series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
+    series[0] = { name: 'Frequency', values: counts, color: paletteColor(0), format: number.format };
   }
   const coordinates = kind === 'pointMap' ? table.rows.map(([lat, lon]) => ({
     lat: finite(lat), lon: finite(lon),
@@ -397,7 +539,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
       if (typeof polygon.name !== 'string' || !Array.isArray(polygon.value) || polygon.value.length !== radar.length) {
         throw new Error('Expected a value per radar axis');
       }
-      return { ...metrics[i % metrics.length]!, color: color(i), name: polygon.name,
+      return { ...metrics[i % metrics.length]!, color: paletteColor(i), name: polygon.name,
         values: polygon.value.map(v => v === null ? null : finite(v)) };
     });
   }
@@ -422,12 +564,6 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   const heatmap = kind === 'heatmap' ? table.rows.map(([row, column]) =>
     [String(row ?? '(null)'), String(column ?? '(null)')] as const) : undefined;
   if (heatmap) categories = heatmap.map(pair => pair.join(' · '));
-  const groups = new Map<unknown, number>();
-  const pointColors = kind === 'scatter' ? table.rows.map(row => {
-    const key = offset ? row[0] : null;
-    if (!groups.has(key)) groups.set(key, groups.size);
-    return color(groups.get(key)!);
-  }) : undefined;
   const waterfall = kind === 'waterfall' ? waterfallBars(option) : undefined;
   if (waterfall) {
     categories = waterfall.map(bar => bar.name);
@@ -441,20 +577,44 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
     series.forEach((s, i) => {
       const stack = stacks[i];
       if (stack?.type !== 'bar' || stack.data?.length !== categories.length) throw new Error('Expected percent bars');
-      s.values = stack.data.map(n => {
+      s.values = stack.data.map(datum => {
+        const n = datumValue(datum);
         if (typeof n !== 'number' || !(n >= 0 && n <= 100)) throw new Error('Expected percentage');
         return n;
       });
       s.format = value => percent(value / 100);
     });
   }
+  if (formatting?.rules?.length && !model.facet) conditionalColors(option, kind, series);
+  const groups = new Map<unknown, number>();
+  const pointColors = kind === 'scatter' ? table.rows.map((row, i) => {
+    if (series[0]!.colors) return series[0]!.colors[i] ?? series[0]!.color;
+    const key = offset ? row[0] : null;
+    if (!groups.has(key)) groups.set(key, groups.size);
+    return paletteColor(groups.get(key)!);
+  }) : undefined;
+  // Pie and funnel pick a palette entry by name only for unstyled
+  // datums. A rule on one slice must not shift the remaining palette.
+  let color = paletteColor;
+  if ((kind === 'pie' || kind === 'funnel') && (sharedPalette || series[0]!.colors)) {
+    const byName = sharedPalette ?? new Map<string, string>();
+    const fills = categories.map((name, i) => {
+      const override = series[0]!.colors?.[i];
+      if (override) return override;
+      const key = name || String(i);
+      if (!byName.has(key)) byName.set(key, paletteColor(byName.size));
+      return byName.get(key)!;
+    });
+    color = index => fills[index]!;
+  }
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;
   const legend = kind === 'pie' ? categories.map((name, i) => ({ name, color: color(i) })) : series;
-  return { model, state, theme, categories, series, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
+  const formatX = axisFormatter(option.xAxis), formatY = axisFormatter(option.yAxis);
+  return { model, state, theme, categories, series, formatX, formatY, referenceLines, hole, waterfall, pointColors, heatmap, tree, radar, sankey, countries, coordinates, legend: model.legend && !waterfall && kind !== 'box' ? legend : [], color };
 }
 
-type PlotData = ReturnType<typeof plotData>;
+type PlotData = ReturnType<typeof plotData> & { tooltips?: NativeTooltip[] };
 export type NativeChart = PlotData & {
   grid?: Omit<FacetLayout, 'shown'>;
   panels?: { title: string; chart: PlotData }[];

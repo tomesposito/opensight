@@ -34,13 +34,13 @@ function coverage(kind, mark) {
     assert.match(render({ ...source, rows: null }), /Needs data/);
     const facet = ['combo', 'bar100'].includes(kind) ? { facet: {}, forecast: { enabled: true } } : { facet: {} };
     const references = { referenceLines: [{ value: 10, label: 'Goal', color: '#123456' }] };
-    if (['combo', 'bar100', 'scatter'].includes(kind)) references.tooltipDetail = { type: 'detailed' };
-    for (const excluded of [facet, { forecast: { enabled: true } }, references,
-      { formatting: { rules: [{}] } }, { tooltipDetail: { type: 'detailed' } }]) {
-      assert.throws(() => nativeChart({ ...result.compiled, model: { ...result.compiled.model, ...excluded } }), /does not support/);
+    const excluded = [facet, { forecast: { enabled: true } }];
+    if (!['combo', 'bar100', 'scatter'].includes(kind)) excluded.push(references);
+    for (const override of excluded) {
+      assert.throws(() => nativeChart({ ...result.compiled, model: { ...result.compiled.model, ...override } }), /does not support/);
     }
     config(source).tooltip = { selectedTooltipType: 'DETAILED' };
-    assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
+    assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'native');
   });
 }
 
@@ -266,15 +266,20 @@ test('point map projects latitude north, longitude east and fits sized points at
   assert.doesNotMatch(render(source), /<image|href=/);
 });
 
-test('native uses compiler axis formatters as a fallback boundary', () => {
+test('native uses the compiled currency formatter for waterfall ticks', () => {
   const source = input('waterfall');
   source.definition.waterfallChartVisual.opensightFormatting = {
     metricFormats: { a: { style: 'currency', currency: 'USD', decimalPlaces: 2 } },
   };
   const compiled = compileVisual(source);
   assert.equal(compiled.option.yAxis.axisLabel.formatter(7), '$7.00');
-  assert.throws(() => nativeChart(compiled), /does not support/);
-  assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
+  assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'native');
+  const { ticks } = cartesianLayout(nativeChart(compiled), 520, 260);
+  const svg = render(source);
+  for (const { value, text } of ticks) {
+    assert.equal(text, compiled.option.yAxis.axisLabel.formatter(value));
+    assert.ok(svg.includes('>' + text + '</text>'));
+  }
 });
 
 test('word cloud and narrative insights stay outside chart coverage', () => {
