@@ -71,6 +71,15 @@ test('native preserves row selection and render-time callbacks (#498)', () => {
   assert.equal(late.type, NativeVisual);
   assert.equal(late.props.onResultSelect, onResultSelect);
   assert.deepEqual(late.props.compiled.resultRow(0), visual.rows[0]);
+  assert.equal(late.props.fallback.type, EChartsVisual);
+  assert.equal(late.props.fallback.props.compiled, late.props.compiled);
+  assert.equal(late.props.fallback.props.onResultSelect, onResultSelect);
+  assert.equal(interactive.props.fallback.props.interaction, interaction);
+  assert.equal(covered.renderChart({ onResultSelect }).props.compiled, late.props.compiled);
+  const unsupported = renderer.compile(authorVisual('kpi')).renderChart({ onResultSelect });
+  assert.equal(unsupported.type, EChartsVisual);
+  assert.equal(unsupported.props.onResultSelect, onResultSelect);
+  assert.equal(typeof unsupported.props.compiled.resultRow, 'function');
   assert.equal(covered.renderChart({}).type, NativeVisual);
 });
 

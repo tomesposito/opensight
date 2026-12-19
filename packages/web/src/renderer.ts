@@ -30,21 +30,26 @@ const echarts: VisualRenderer = {
 const native: VisualRenderer = {
   compile(input) {
     const compiled = compileVisual(input);
-    let chart: NativeChart;
+    let chart: NativeChart | undefined;
     try { chart = nativeChart(compiled); }
-    catch { return echartsResult(compiled); }
+    catch {
+      // Unsupported kinds, invalid formatters or misaligned compiled data
+      // cannot be drawn reliably. Delegate the whole visual, facets included.
+      chart = undefined;
+    }
 
     let selectable: CompiledVisual | undefined;
     return {
       compiled,
-      rendererUsed: 'native',
+      rendererUsed: chart ? 'native' : 'echarts',
       renderChart(props) {
         // A callback supplied after compilation still needs the compiler's row map.
         const source = props.onResultSelect && !compiled.resultRow
           ? selectable ??= compileVisual({ ...input, selectRows: true })
           : compiled;
-        return createElement(NativeVisual, { ...props, compiled: source, chart,
-          fallback: createElement(EChartsVisual, { ...props, compiled: source }) });
+        // The same callbacks and source also apply if a measured tick fails.
+        const fallback = createElement(EChartsVisual, { ...props, compiled: source });
+        return chart ? createElement(NativeVisual, { ...props, compiled: source, chart, fallback }) : fallback;
       },
     };
   },
