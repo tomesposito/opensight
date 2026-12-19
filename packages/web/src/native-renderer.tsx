@@ -2,7 +2,8 @@ import { Component, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { displayCell, richTextEscape } from './tooltip-content.js';
 import type { CompiledVisual } from './compiler.js';
 import type { ChartInteractionProps } from './renderer.js';
-import { rowSelection, supportsPointSelection } from './visual-selection.js';
+import { NativeBrush, type BrushEnd } from './native-brush.js';
+import { brushSelection, rowSelection, supportsPointSelection } from './visual-selection.js';
 import { NativeAxisError, nativeChart, visibleChart, percent, type NativeChart } from './native-chart.js';
 import { boxLayout, cartesianLayout, colorScale, facetPanels, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
 
@@ -19,6 +20,7 @@ interface PlotProps extends LegendControls {
   highlight: (index: number | null) => void;
   select?: (index: number, series: number) => void;
   requireSeries: boolean;
+  onBrush?: BrushEnd;
 }
 
 function legendButton({ hidden, toggle }: LegendControls, name: string) {
@@ -79,79 +81,84 @@ function Cartesian(props: PlotProps) {
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
-    {series.length > 0 && (model.tooltip || select) && bands.map(({ from, to }, i) => <rect key={i} data-hit={i} fill="transparent"
-      {...(horizontal ? { x: left, y: from, width: right - left, height: to - from }
-        : { x: from, y: top, width: to - from, height: bottom - top })}
-      {...hover(props, i)} {...bandTarget(i)} />)}
-    {layout.forecasts.map(({ polygons, color, divider }, j) => <g key={j} pointerEvents="none">
-      {polygons.map((points, i) => <polygon key={i} points={points} fill={color} fillOpacity="0.16" />)}
-      {divider !== undefined && <line x1={divider} x2={divider} y1={top} y2={bottom} stroke="#98a4ab" strokeWidth="1" />}
-    </g>)}
-    {guide && barCount < series.length && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
-      stroke={text} strokeOpacity="0.35" strokeDasharray="3 3" pointerEvents="none" />}
-    {kind === 'box' ? boxLayout(chart, layout).map(({ i, whiskers, median, ...box }) =>
-      <g key={i} pointerEvents="none" stroke={series[0]!.color} strokeWidth="1.5" opacity={active === null || active === i ? 1 : 0.55}>
-        <path d={whiskers} fill="none" />
-        <rect {...box} fill={series[0]!.color} fillOpacity="0.2" />
-        <line x1={box.x} x2={box.x + box.width} y1={median} y2={median} strokeWidth="3" />
-      </g>) : series.map((s, j) => {
-      if (j < barCount) return <g key={j}>
-        {data[j]!.map((p, i) => {
-          if (!p) return null;
-          const box = bar(i, j, p.base, p.tip);
-          const label = s.format(s.values[i]!);
-          const position = showLabels && layout.barLabel(box, label);
-          return <g key={i} {...hover(props, i)} {...point(props, i, s.index)}>
-            <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.colors?.[i] ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
-            {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
-              <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
-                stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
-            {position && <text x={position.x} y={position.y} textAnchor={position.inside ? 'end' : horizontal ? 'start' : 'middle'}
-              {...(position.inside && { stroke: surface, strokeWidth: 3, paintOrder: 'stroke' })}
-              fontWeight="500">{label}</text>}
-          </g>;
-        })}
-      </g>;
-
-      const points = s.values.map((value, i) => {
-        if (value === null) return null;
-        const { center: x, from, to } = bands[i]!;
-        const label = showLabels ? s.format(value) : '';
-        const space = 2 * Math.min(x, width - x, (to - from) / 2);
-        return { x, y: at(value), i, color: s.colors?.[i], label: textWidth(label, size) + 2 <= space ? label : '' };
-      });
-      return <g key={j}>
-        {runs(points).map(segment => {
-          const first = segment[0]!, last = segment.at(-1)!;
-          const d = 'M' + segment.map(p => `${p.x},${p.y}`).join('L');
-          return <g key={first.i}>
-            {kind === 'area' && <path d={`${d}L${last.x},${at(0)}L${first.x},${at(0)}Z`} fill={s.color} fillOpacity="0.14" pointerEvents="none" />}
-            <path d={d} fill="none" stroke={s.color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" pointerEvents="none" />
-            {segment.map(p => <g key={p.i} {...hover(props, p.i)} {...point(props, p.i, s.index)}>
-              {select && <circle cx={p.x} cy={p.y} r="7" fill="transparent" />}
-              {(p.color || segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
-                fill={p.color ?? s.color} stroke={surface} strokeWidth="1.5" />}
-              {p.label && <text x={p.x} y={p.y - size - 2} textAnchor="middle">{p.label}</text>}
-            </g>)}
-          </g>;
-        })}
-      </g>;
-    })}
-    {layout.forecasts.map(({ segments, color }, j) => <g key={j} pointerEvents="none">
-      {segments.map(segment => <g key={segment[0]!.i}>
-        <path d={'M' + segment.map(p => `${p.x},${p.y}`).join('L')} fill="none"
-          stroke={color} strokeWidth="2" strokeDasharray="6 4" strokeLinejoin="round" />
-        {segment.map(p => !p.join && <circle key={p.i} cx={p.x} cy={p.y} r={active === p.i ? 5 : 3}
-          fill={surface} stroke={color} strokeWidth="1.5" />)}
+    <NativeBrush layout={layout} horizontal={horizontal} onBrush={props.onBrush} highlight={props.highlight}>
+      {series.length > 0 && (model.tooltip || select) && bands.map(({ from, to }, i) => <rect key={i} data-hit={i} fill="transparent"
+        {...(horizontal ? { x: left, y: from, width: right - left, height: to - from }
+          : { x: from, y: top, width: to - from, height: bottom - top })}
+        {...hover(props, i)} {...bandTarget(i)} />)}
+      {layout.forecasts.map(({ polygons, color, divider }, j) => <g key={j} pointerEvents="none">
+        {polygons.map((points, i) => <polygon key={i} points={points} fill={color} fillOpacity="0.16" />)}
+        {divider !== undefined && <line x1={divider} x2={divider} y1={top} y2={bottom} stroke="#98a4ab" strokeWidth="1" />}
       </g>)}
-    </g>)}
+      {guide && barCount < series.length && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
+        stroke={text} strokeOpacity="0.35" strokeDasharray="3 3" pointerEvents="none" />}
+      {kind === 'box' ? boxLayout(chart, layout).map(({ i, whiskers, median, ...box }) =>
+        <g key={i} pointerEvents="none" stroke={series[0]!.color} strokeWidth="1.5" opacity={active === null || active === i ? 1 : 0.55}>
+          <path d={whiskers} fill="none" />
+          <rect {...box} fill={series[0]!.color} fillOpacity="0.2" />
+          <line x1={box.x} x2={box.x + box.width} y1={median} y2={median} strokeWidth="3" />
+        </g>) : series.map((s, j) => {
+        if (j < barCount) return <g key={j}>
+          {data[j]!.map((p, i) => {
+            if (!p) return null;
+            const box = bar(i, j, p.base, p.tip);
+            const label = s.format(s.values[i]!);
+            const position = showLabels && layout.barLabel(box, label);
+            return <g key={i} {...hover(props, i)} {...point(props, i, s.index)}>
+              <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.colors?.[i] ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
+              {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
+                <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
+                  stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
+              {position && <text x={position.x} y={position.y} textAnchor={position.inside ? 'end' : horizontal ? 'start' : 'middle'}
+                {...(position.inside && { stroke: surface, strokeWidth: 3, paintOrder: 'stroke' })}
+                fontWeight="500">{label}</text>}
+            </g>;
+          })}
+        </g>;
+
+        const points = s.values.map((value, i) => {
+          if (value === null) return null;
+          const { center: x, from, to } = bands[i]!;
+          const label = showLabels ? s.format(value) : '';
+          const space = 2 * Math.min(x, width - x, (to - from) / 2);
+          return { x, y: at(value), i, color: s.colors?.[i], label: textWidth(label, size) + 2 <= space ? label : '' };
+        });
+        return <g key={j}>
+          {runs(points).map(segment => {
+            const first = segment[0]!, last = segment.at(-1)!;
+            const d = 'M' + segment.map(p => `${p.x},${p.y}`).join('L');
+            return <g key={first.i}>
+              {kind === 'area' && <path d={`${d}L${last.x},${at(0)}L${first.x},${at(0)}Z`} fill={s.color} fillOpacity="0.14" pointerEvents="none" />}
+              <path d={d} fill="none" stroke={s.color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" pointerEvents="none" />
+              {segment.map(p => <g key={p.i} {...hover(props, p.i)} {...point(props, p.i, s.index)}>
+                {select && <circle cx={p.x} cy={p.y} r="7" fill="transparent" />}
+                {(p.color || segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
+                  fill={p.color ?? s.color} stroke={surface} strokeWidth="1.5" />}
+                {p.label && <text x={p.x} y={p.y - size - 2} textAnchor="middle">{p.label}</text>}
+              </g>)}
+            </g>;
+          })}
+        </g>;
+      })}
+      {layout.forecasts.map(({ segments, color }, j) => <g key={j} pointerEvents="none">
+        {segments.map(segment => <g key={segment[0]!.i}>
+          <path d={'M' + segment.map(p => `${p.x},${p.y}`).join('L')} fill="none"
+            stroke={color} strokeWidth="2" strokeDasharray="6 4" strokeLinejoin="round" />
+          {segment.map(p => !p.join && <circle key={p.i} cx={p.x} cy={p.y} r={active === p.i ? 5 : 3}
+            fill={surface} stroke={color} strokeWidth="1.5" />)}
+        </g>)}
+      </g>)}
+    </NativeBrush>
     <ReferenceLines references={layout.references} surface={surface} />
   </>;
 }
 
-function hover({ chart, highlight }: PlotProps, index: number) {
+function hover({ chart, highlight, onBrush }: PlotProps, index: number) {
   return chart.model.tooltip ? {
-    onPointerEnter: () => highlight(index), onPointerLeave: () => highlight(null),
+    onPointerEnter: (event: React.PointerEvent) => {
+      if (!onBrush || !event?.buttons) highlight(index);
+    },
+    onPointerLeave: () => highlight(null),
   } : {};
 }
 
@@ -487,7 +494,15 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
       }
     }
     const enabled = supportsPointSelection(model.kind) && (interaction || onResultSelect);
-    return { hidden, toggle, select: enabled ? select : undefined, requireSeries: !!onResultSelect };
+    // Only ordered category bands have a continuous row range. Bins,
+    // summaries and waterfall breakdowns may reorder or combine rows.
+    const brushable = enabled && interaction?.brush && plot.series.length && !model.breakdown;
+    const onBrush: BrushEnd | undefined = brushable ? range => {
+      const value = range && brushSelection(source, range);
+      if (value) interaction.onSelect(value);
+      else interaction.onClear?.();
+    } : undefined;
+    return { hidden, toggle, select: enabled ? select : undefined, requireSeries: !!onResultSelect, onBrush };
   }
   function move(step: 1 | -1) {
     const last = (panels?.length ?? 1) - 1;
