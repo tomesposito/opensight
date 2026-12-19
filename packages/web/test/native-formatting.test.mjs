@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { compileVisual } from '../build/test/compiler.js';
+import { init } from '../build/test/echarts.js';
 import { nativeChart } from '../build/test/native-chart.js';
 import { cartesianLayout, scatterLayout, textWidth } from '../build/test/native-layout.js';
 import { NativePlot } from '../build/test/native-renderer.js';
@@ -98,4 +99,87 @@ test('native rejects broken governed formatters at preparation and on size-depen
   compiled.option.yAxis.axisLabel = { formatter: n => n === 0 ? 0 : null };
   const chart = nativeChart(compiled);
   assert.throws(() => cartesianLayout(chart, 450, 250), /governed axis/);
+});
+
+const rule = { fieldId: 'a', operator: 'lt', threshold: 15, color: '#ab1436', background: '#ffeedd' };
+const other = { ...rule, fieldId: 'b', operator: 'eq', threshold: 20, color: '#13715b' };
+
+function compareColors(source) {
+  const { compiled, chart } = native(source);
+  const ec = init(null, undefined, { renderer: 'svg', ssr: true, width: 760, height: 300 });
+  try {
+    ec.setOption(compiled.option);
+    const markup = svg(compiled);
+    assert.ok(!markup.includes(rule.background));
+    const plots = chart.panels?.map(p => p.chart) ?? [chart];
+    compiled.option.series.forEach(({ data, type }, seriesIndex) => {
+      const count = type === 'scatter' ? 1 : chart.model.measures.length;
+      const plot = plots[Math.floor(seriesIndex / count)];
+      const series = plot.series[seriesIndex % count];
+      assert.deepEqual(series.colors, data.map(item => item?.itemStyle?.color));
+      data.forEach((_, dataIndex) => {
+        const color = type === 'scatter' ? plot.pointColors[dataIndex]
+          : type === 'pie' || type === 'funnel' ? plot.color(dataIndex)
+          : series.colors[dataIndex] ?? series.color;
+        assert.equal(color, ec.getVisual({ seriesIndex, dataIndex }, 'color'));
+        assert.ok(markup.includes('fill="' + color + '"'), type + ' ' + color);
+      });
+    });
+    return chart;
+  } finally {
+    ec.dispose();
+  }
+}
+
+for (const kind of ['bar', 'line', 'area', 'combo', 'bar100', 'scatter', 'pie', 'funnel']) {
+  test('native ' + kind + ' matches ECharts datum colors and unstyled palette entries', () => {
+    const source = visual(kind);
+    body(source).opensightFormatting = { rules: [rule, ...(kind === 'scatter' ? [] : [other])] };
+    const chart = compareColors(source);
+    assert.deepEqual(chart.series[0].colors, [rule.color, undefined]);
+    if (kind === 'bar100') {
+      // 10 out of 40 matches < 15 on the supplied value, never on its share.
+      assert.deepEqual(chart.series[0].values, [25, 50]);
+    }
+    if (kind === 'combo' || kind === 'bar100') assert.deepEqual(chart.series[1].colors, [undefined, other.color]);
+  });
+}
+
+test('native uses the right series and local row in every conditional panel', () => {
+  for (const kind of ['bar', 'line', 'area', 'combo', 'bar100', 'pie']) {
+    const source = visual(kind, [
+      { group: 'A', region: 'West', a: 10, b: 30 }, { group: 'B', region: 'East', a: 20, b: 20 },
+      { group: 'B', region: 'West', a: 32, b: 20 }, { group: 'A', region: 'East', a: 12, b: 14 },
+    ]);
+    Object.values(config(source).fieldWells)[0].smallMultiples = [dim('region')];
+    body(source).opensightFormatting = { rules: [rule, other] };
+    const { panels } = compareColors(source);
+    assert.deepEqual(panels.map(p => p.chart.series[0].colors), [[rule.color, undefined], [undefined, rule.color]]);
+  }
+});
+
+test('native retains conditional markers in dense lines and handles rules on the scatter y measure', () => {
+  const source = visual('line', Array.from({ length: 40 }, (_, i) => ({ group: String(i), a: i })));
+  body(source).opensightFormatting = { rules: [rule] };
+  const { compiled } = native(source);
+  assert.equal(svg(compiled).match(/<circle[^>]+fill="#ab1436"/g).length, 15);
+  const scatter = visual('scatter');
+  body(scatter).opensightFormatting = { rules: [other] };
+  assert.equal(compareColors(scatter).pointColors[1], other.color);
+});
+
+test('native refuses missing or malformed conditional data and kinds without compiled rule colors', () => {
+  const source = visual('bar');
+  body(source).opensightFormatting = { rules: [rule] };
+  for (const corrupt of [data => data.pop(), data => data.reverse(), data => { data[0].itemStyle.color = null; }]) {
+    const compiled = compileVisual(source);
+    corrupt(compiled.option.series[0].data);
+    assert.throws(() => nativeChart(compiled), /conditional/);
+  }
+  for (const kind of ['gauge', 'waterfall', 'treemap', 'radar', 'box', 'histogram', 'sankey', 'heatmap', 'filledMap', 'pointMap']) {
+    const source = visual(kind);
+    body(source).opensightFormatting = { rules: [rule] };
+    assert.throws(() => nativeChart(compileVisual(source)), /conditional formatting/);
+    assert.equal(resolveRenderer('native').compile(source).rendererUsed, 'echarts');
+  }
 });

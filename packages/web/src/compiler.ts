@@ -7,7 +7,7 @@ import { InsightError, projectInsightBody, normalizeInsight, uniqueValuesOnly, t
 import { insightNarrative, type InsightNarrative } from './insight-narrative.js';
 import { insightGraphic } from './insight-graphic.js';
 import { LIGHT_THEME, themeValid, paletteValid } from './themes.js';
-import { formattingValid, fieldName, matchingRule, LEGEND_POSITIONS, type LegendPosition } from './formatting.js';
+import { formattingValid, fieldName, hasConditionalColors, matchingRule, LEGEND_POSITIONS, type LegendPosition } from './formatting.js';
 import type { EChartsOption, BarSeriesOption, LineSeriesOption, PieSeriesOption } from 'echarts';
 import type { Cell, Field, FixtureVisual, MultiplesOptions, Row, VisualModel } from './model.js';
 import { SORT_AGGREGATIONS } from './model.js';
@@ -1163,7 +1163,7 @@ export function compileVisual(input: Input): CompiledVisual {
     }
   }
   // Rules evaluate supplied measures, before chart-specific transforms such as percentages.
-  if (model.formatting?.rules?.length && ['bar', 'line', 'pie', 'scatter', 'funnel', 'area', 'combo', 'bar100'].includes(model.kind) && Array.isArray(option.series)) {
+  if (model.formatting?.rules?.length && hasConditionalColors(model.kind) && Array.isArray(option.series)) {
     option.series.forEach((series, index) => {
       if (!('data' in series) || !Array.isArray(series.data)) return;
       const facetEntry = facetSeriesMap?.[index];

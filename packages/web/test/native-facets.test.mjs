@@ -163,7 +163,6 @@ test('tiny cells keep the marks and suppress overflowing text and pie label list
 
 test('native rejects a whole facet grid for an excluded feature', () => {
   for (const customize of [
-    body => { body.opensightFormatting = { rules: [{ fieldId: 'a', operator: 'gte', threshold: 100, color: '#123456', background: '#eeeeff' }] }; },
     body => { body.chartConfiguration.tooltip = { selectedTooltipType: 'DETAILED' }; },
   ]) {
     const source = faceted('line', data, { gutter: true });

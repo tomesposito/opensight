@@ -36,7 +36,7 @@ function coverage(kind, mark) {
     const references = { referenceLines: [{ value: 10, label: 'Goal', color: '#123456' }] };
     if (['combo', 'bar100', 'scatter'].includes(kind)) references.tooltipDetail = { type: 'detailed' };
     for (const excluded of [facet, { forecast: { enabled: true } }, references,
-      { formatting: { rules: [{}] } }, { tooltipDetail: { type: 'detailed' } }]) {
+      { tooltipDetail: { type: 'detailed' } }]) {
       assert.throws(() => nativeChart({ ...result.compiled, model: { ...result.compiled.model, ...excluded } }), /does not support/);
     }
     config(source).tooltip = { selectedTooltipType: 'DETAILED' };

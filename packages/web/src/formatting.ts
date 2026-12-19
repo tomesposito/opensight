@@ -6,6 +6,7 @@ import type { VisualKind } from './visual-catalog.js';
 import type { CSSProperties } from 'react';
 export const hasLegend = (kind: VisualKind): boolean => ['bar', 'line', 'pie', 'combo', 'area', 'bar100', 'radar', 'sankey', 'waterfall'].includes(kind);
 export const hasDataLabels = (kind: VisualKind): boolean => !['insight', 'table', 'pivot', 'kpi', 'gauge', 'box', 'wordCloud', 'pointMap'].includes(kind);
+export const hasConditionalColors = (kind: VisualKind): boolean => ['bar', 'line', 'pie', 'scatter', 'funnel', 'area', 'combo', 'bar100'].includes(kind);
 export const hasReferenceLines = (kind: VisualKind): boolean => ['bar', 'bar100', 'line', 'area', 'combo', 'scatter'].includes(kind);
 export const LEGEND_POSITIONS = ['AUTO', 'TOP', 'BOTTOM', 'LEFT', 'RIGHT'] as const;
 export type LegendPosition = typeof LEGEND_POSITIONS[number];

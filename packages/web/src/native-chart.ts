@@ -1,9 +1,9 @@
 import type { LineSeriesOption } from 'echarts';
 import type { CompiledVisual } from './compiler.js';
 import { FACETED_KINDS, facetLayout, groupRowsByFacet, type FacetLayout } from './facet-layout.js';
-import { hasReferenceLines } from './formatting.js';
+import { hasConditionalColors, hasReferenceLines } from './formatting.js';
 import { countryNames } from './geo/world.js';
-import { LIGHT_THEME } from './themes.js';
+import { colorValid, LIGHT_THEME } from './themes.js';
 
 // Match displayCell's precision without pulling the compiler into this bundle.
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 12 });
@@ -123,7 +123,36 @@ interface NativeSeries {
   color: string;
   values: (number | null)[];
   format: (value: number) => string;
+  /** Compiled itemStyle overrides, in the same order as the displayed values. */
+  colors?: (string | undefined)[];
   forecast?: NativeForecast;
+}
+
+function datumValue(datum: unknown): unknown {
+  return datum && typeof datum === 'object' && 'value' in datum ? datum.value : datum;
+}
+
+// Rules have already run on source amounts. Only inspect the parent series
+// for this panel, never the appended forecast segments or interval widths.
+function conditionalColors(option: CompiledVisual['option'], kind: CompiledVisual['model']['kind'], series: NativeSeries[]) {
+  const parents = kind === 'scatter' ? series.slice(0, 1) : series;
+  parents.forEach((s, index) => {
+    const type = kind === 'bar100' ? 'bar' : kind === 'area' ? 'line' : kind === 'combo' ? index ? 'line' : 'bar' : kind;
+    const data = seriesData(option, type, index);
+    if (data.length !== s.values.length) throw new Error('Expected one conditional datum per row');
+    s.colors = Array.from(data, (datum, i) => {
+      const value = datumValue(datum);
+      if (kind === 'scatter' ? !Array.isArray(value) || series.some((m, j) => value[j] !== m.values[i]) : value !== s.values[i]) {
+        throw new Error('Misaligned conditional datum');
+      }
+      if (!datum || typeof datum !== 'object' || !('itemStyle' in datum)) return;
+      const style = datum.itemStyle;
+      if (!style || typeof style !== 'object' || !('color' in style) || !colorValid(style.color)) {
+        throw new Error('Invalid conditional color');
+      }
+      return style.color;
+    });
+  });
 }
 
 /** Keep display indices from the post-pass. The chronological join can be
@@ -276,7 +305,9 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   const { model, option, table } = compiled;
   const { kind, formatting } = model;
   const unsupportedFacet = (model.facet || model.multiplesOptions) && !FACETED_KINDS.includes(kind);
-  if (formatting?.rules?.length) throw new Error('Native SVG does not support conditional formatting rules');
+  if (formatting?.rules?.length && !hasConditionalColors(kind)) {
+    throw new Error(`Native SVG does not support conditional formatting on ${kind}`);
+  }
   if (model.tooltipDetail?.type === 'detailed') throw new Error('Native SVG does not support detailed tooltips');
   if (model.forecast?.enabled && kind !== 'line' && kind !== 'area') {
     throw new Error(`Native SVG does not support forecasts on ${kind}`);
@@ -318,6 +349,7 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
   }
   const root = plotData({ ...compiled, table: { columns: table.columns, rows: [] } }, offset + 1);
   const colors = new Map<string, string>();
+  const pieLegend = new Map<string, string>();
   const panels = shown.map(({ rows }, i) => {
     const name = title[i]?.text;
     if (typeof name !== 'string') throw new Error('Expected a panel title');
@@ -331,12 +363,11 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
         xAxis: Array.isArray(option.xAxis) ? option.xAxis[i] : option.xAxis,
         yAxis: Array.isArray(option.yAxis) ? option.yAxis[i] : option.yAxis,
       },
-    }, offset + 1);
+    }, offset + 1, colors);
     if (kind === 'pie') {
-      for (const category of chart.categories) {
-        if (!colors.has(category)) colors.set(category, root.color(colors.size));
-      }
-      chart.color = index => colors.get(chart.categories[index]!)!;
+      chart.categories.forEach((category, index) => {
+        if (!pieLegend.has(category)) pieLegend.set(category, chart.color(index));
+      });
     } else if (!model.forecast?.enabled) {
       // The two compiler paths format numeric categories differently. Read
       // their exact display strings and verify every axis before rendering.
@@ -347,11 +378,11 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
     return { title: name, chart };
   });
   attachForecasts(compiled, panels.map(panel => panel.chart));
-  if (kind === 'pie' && model.legend) root.legend = Array.from(colors, ([name, color]) => ({ name, color }));
+  if (kind === 'pie' && model.legend) root.legend = Array.from(pieLegend, ([name, color]) => ({ name, color }));
   return { ...root, grid, panels };
 }
 
-function plotData({ model, option, table, state }: CompiledVisual, offset: number) {
+function plotData({ model, option, table, state }: CompiledVisual, offset: number, sharedPalette?: Map<string, string>) {
   const { kind, formatting } = model;
   // A markLine is repeated on every compiled measure. Draw it once per plot.
   const referenceLines = (model.referenceLines ?? []).map(({ value, label, color }) => ({
@@ -359,7 +390,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   }));
   const palette = Array.isArray(option.color) && option.color.length && option.color.every(c => typeof c === 'string')
     ? option.color : LIGHT_THEME.palette;
-  const color = (index: number) => palette[index % palette.length]!;
+  const paletteColor = (index: number) => palette[index % palette.length]!;
   const style = option.textStyle;
   const theme = {
     text: typeof style?.color === 'string' ? style.color : LIGHT_THEME.textColor,
@@ -376,7 +407,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
       currency: metric?.currency, minimumFractionDigits: decimals, maximumFractionDigits: decimals ?? 12,
     });
     return {
-      name: table.columns[index + offset]!, color: color(index), format: format.format,
+      name: table.columns[index + offset]!, color: paletteColor(index), format: format.format,
       values: table.rows.map(row => {
         const value = row[index + offset];
         if (typeof value !== 'number' && value !== null) throw new Error('Expected a numeric measure');
@@ -387,7 +418,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   if (kind === 'histogram') {
     const counts = seriesData(option, 'bar').map(finite);
     categories = axisCategories(option.xAxis, counts.length);
-    series[0] = { name: 'Frequency', values: counts, color: color(0), format: number.format };
+    series[0] = { name: 'Frequency', values: counts, color: paletteColor(0), format: number.format };
   }
   const coordinates = kind === 'pointMap' ? table.rows.map(([lat, lon]) => ({
     lat: finite(lat), lon: finite(lon),
@@ -414,7 +445,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
       if (typeof polygon.name !== 'string' || !Array.isArray(polygon.value) || polygon.value.length !== radar.length) {
         throw new Error('Expected a value per radar axis');
       }
-      return { ...metrics[i % metrics.length]!, color: color(i), name: polygon.name,
+      return { ...metrics[i % metrics.length]!, color: paletteColor(i), name: polygon.name,
         values: polygon.value.map(v => v === null ? null : finite(v)) };
     });
   }
@@ -439,12 +470,6 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   const heatmap = kind === 'heatmap' ? table.rows.map(([row, column]) =>
     [String(row ?? '(null)'), String(column ?? '(null)')] as const) : undefined;
   if (heatmap) categories = heatmap.map(pair => pair.join(' · '));
-  const groups = new Map<unknown, number>();
-  const pointColors = kind === 'scatter' ? table.rows.map(row => {
-    const key = offset ? row[0] : null;
-    if (!groups.has(key)) groups.set(key, groups.size);
-    return color(groups.get(key)!);
-  }) : undefined;
   const waterfall = kind === 'waterfall' ? waterfallBars(option) : undefined;
   if (waterfall) {
     categories = waterfall.map(bar => bar.name);
@@ -458,12 +483,35 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
     series.forEach((s, i) => {
       const stack = stacks[i];
       if (stack?.type !== 'bar' || stack.data?.length !== categories.length) throw new Error('Expected percent bars');
-      s.values = stack.data.map(n => {
+      s.values = stack.data.map(datum => {
+        const n = datumValue(datum);
         if (typeof n !== 'number' || !(n >= 0 && n <= 100)) throw new Error('Expected percentage');
         return n;
       });
       s.format = value => percent(value / 100);
     });
+  }
+  if (formatting?.rules?.length && !model.facet) conditionalColors(option, kind, series);
+  const groups = new Map<unknown, number>();
+  const pointColors = kind === 'scatter' ? table.rows.map((row, i) => {
+    if (series[0]!.colors) return series[0]!.colors[i] ?? series[0]!.color;
+    const key = offset ? row[0] : null;
+    if (!groups.has(key)) groups.set(key, groups.size);
+    return paletteColor(groups.get(key)!);
+  }) : undefined;
+  // Pie and funnel pick a palette entry by name only for unstyled
+  // datums. A rule on one slice must not shift the remaining palette.
+  let color = paletteColor;
+  if ((kind === 'pie' || kind === 'funnel') && (sharedPalette || series[0]!.colors)) {
+    const byName = sharedPalette ?? new Map<string, string>();
+    const fills = categories.map((name, i) => {
+      const override = series[0]!.colors?.[i];
+      if (override) return override;
+      const key = name || String(i);
+      if (!byName.has(key)) byName.set(key, paletteColor(byName.size));
+      return byName.get(key)!;
+    });
+    color = index => fills[index]!;
   }
   // In the compiler both radii are percentages of the same half-dimension.
   const hole = Number.parseFloat(model.innerRadius) / 70;

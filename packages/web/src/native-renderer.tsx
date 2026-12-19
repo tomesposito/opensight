@@ -64,7 +64,7 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
           const label = s.format(s.values[i]!);
           const position = showLabels && layout.barLabel(box, label);
           return <g key={i}>
-            <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
+            <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.colors?.[i] ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
             {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
               <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
                 stroke={surface} strokeWidth="3" paintOrder="stroke">{label}</text>}
@@ -79,7 +79,7 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
         const { center: x, from, to } = bands[i]!;
         const label = showLabels ? s.format(value) : '';
         const space = 2 * Math.min(x, width - x, (to - from) / 2);
-        return { x, y: at(value), i, label: textWidth(label, size) + 2 <= space ? label : '' };
+        return { x, y: at(value), i, color: s.colors?.[i], label: textWidth(label, size) + 2 <= space ? label : '' };
       });
       return <g key={j}>
         {runs(points).map(segment => {
@@ -89,8 +89,8 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
             {kind === 'area' && <path d={`${d}L${last.x},${at(0)}L${first.x},${at(0)}Z`} fill={s.color} fillOpacity="0.14" />}
             <path d={d} fill="none" stroke={s.color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" />
             {segment.map(p => <g key={p.i}>
-              {(segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
-                fill={s.color} stroke={surface} strokeWidth="1.5" />}
+              {(p.color || segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
+                fill={p.color ?? s.color} stroke={surface} strokeWidth="1.5" />}
               {p.label && <text x={p.x} y={p.y - size - 2} textAnchor="middle">{p.label}</text>}
             </g>)}
           </g>;
@@ -346,7 +346,7 @@ function Tooltip({ chart, index, width, panel }: { chart: NativeChart; index: nu
       if (index >= s.values.length) return null;
       const value = s.values[index];
       return <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.pointColors?.[index] ?? chart.waterfall?.[index]?.color ?? s.color }} />
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: model.kind === 'pie' || model.kind === 'funnel' ? color(index) : chart.pointColors?.[index] ?? chart.waterfall?.[index]?.color ?? s.colors?.[index] ?? s.color }} />
         {s.name}<b style={{ marginLeft: 'auto', paddingLeft: 12 }}>{value == null ? 'No value' : s.format(value)}</b>
       </div>;
     })}

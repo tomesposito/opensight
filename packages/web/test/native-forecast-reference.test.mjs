@@ -293,12 +293,9 @@ test('incomplete, inconsistent and unpaired compiled forecast parts reject the w
   }
 });
 
-test('native declines rules and detailed tooltips with either overlay', () => {
+test('native declines detailed tooltips with either overlay', () => {
   for (const build of [() => reference('bar'), () => forecast('line'), () => forecast('area')]) {
     for (const [reason, customize] of [
-      [/conditional formatting/, s => { body(s).opensightFormatting = { rules: [
-        { fieldId: 'a', operator: 'gte', threshold: 15, color: '#123456', background: '#eeeeff' },
-      ] }; }],
       [/detailed tooltips/, s => { config(s).tooltip = { selectedTooltipType: 'DETAILED' }; }],
     ]) {
       const source = build();
