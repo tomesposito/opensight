@@ -124,6 +124,10 @@ interface NativeForecast {
 }
 
 interface NativeSeries {
+  /** Original position within this panel, retained through legend filtering. */
+  index: number;
+  /** A radar vertex, unlike its polygon, identifies a single table row. */
+  rowIndices?: (number | undefined)[];
   name: string;
   color: string;
   values: (number | null)[];
@@ -469,7 +473,7 @@ export function nativeChart(compiled: CompiledVisual): NativeChart {
       if (!Array.isArray(axes)) throw new Error('Expected panel category axes');
       chart.categories = axisCategories(axes[i], rows.length);
     }
-    return { title: name, chart };
+    return { title: name, chart, rows };
   });
   attachForecasts(compiled, panels.map(panel => panel.chart));
   if (kind === 'pie' && model.legend) root.legend = Array.from(pieLegend, ([name, color]) => ({ name, color }));
@@ -501,7 +505,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
       currency: metric?.currency, minimumFractionDigits: decimals, maximumFractionDigits: decimals ?? 12,
     });
     return {
-      name: table.columns[index + offset]!, color: paletteColor(index), format: format.format,
+      index: kind === 'waterfall' ? 1 : index, name: table.columns[index + offset]!, color: paletteColor(index), format: format.format,
       values: table.rows.map(row => {
         const value = row[index + offset];
         if (typeof value !== 'number' && value !== null) throw new Error('Expected a numeric measure');
@@ -512,7 +516,7 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   if (kind === 'histogram') {
     const counts = seriesData(option, 'bar').map(finite);
     categories = axisCategories(option.xAxis, counts.length);
-    series[0] = { name: 'Frequency', values: counts, color: paletteColor(0), format: number.format };
+    series[0] = { index: 0, name: 'Frequency', values: counts, color: paletteColor(0), format: number.format };
   }
   const coordinates = kind === 'pointMap' ? table.rows.map(([lat, lon]) => ({
     lat: finite(lat), lon: finite(lon),
@@ -533,13 +537,23 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
   if (kind === 'radar') {
     if (!radar || !Array.isArray(option.series)) throw new Error('Expected radar axes and polygons');
     categories = radar.map(axis => axis.name);
+    // Match the compiler's typed first-appearance order on both axes.
+    const axes = [...new Set(table.rows.map(row => row[0]!))];
+    const groups = new Map<Cell, Map<Cell, number>>();
+    table.rows.forEach((row, index) => {
+      const group = model.dimensions.length > 1 ? row[1]! : null;
+      if (!groups.has(group)) groups.set(group, new Map());
+      groups.get(group)!.set(row[0]!, index);
+    });
+    const byGroup = [...groups.values()];
     const metrics = series;
     series = option.series.map((_, i) => {
       const polygon = seriesData(option, 'radar', i)[0] as Record<string, unknown>;
       if (typeof polygon.name !== 'string' || !Array.isArray(polygon.value) || polygon.value.length !== radar.length) {
         throw new Error('Expected a value per radar axis');
       }
-      return { ...metrics[i % metrics.length]!, color: paletteColor(i), name: polygon.name,
+      const byAxis = byGroup[Math.floor(i / metrics.length)];
+      return { ...metrics[i % metrics.length]!, index: i, rowIndices: axes.map(axis => byAxis?.get(axis)), color: paletteColor(i), name: polygon.name,
         values: polygon.value.map(v => v === null ? null : finite(v)) };
     });
   }
@@ -617,5 +631,5 @@ function plotData({ model, option, table, state }: CompiledVisual, offset: numbe
 type PlotData = ReturnType<typeof plotData> & { tooltips?: NativeTooltip[] };
 export type NativeChart = PlotData & {
   grid?: Omit<FacetLayout, 'shown'>;
-  panels?: { title: string; chart: PlotData }[];
+  panels?: { title: string; chart: PlotData; rows: Cell[][] }[];
 };

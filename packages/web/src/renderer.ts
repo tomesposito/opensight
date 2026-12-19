@@ -30,7 +30,6 @@ const echarts: VisualRenderer = {
 const native: VisualRenderer = {
   compile(input) {
     const compiled = compileVisual(input);
-    if (input.selectRows === true) return echartsResult(compiled);
     let chart: NativeChart;
     try { chart = nativeChart(compiled); }
     catch { return echartsResult(compiled); }
@@ -40,14 +39,12 @@ const native: VisualRenderer = {
       compiled,
       rendererUsed: 'native',
       renderChart(props) {
-        // A late selection callback also needs the ECharts row mapping (#437).
-        if (props.onResultSelect) {
-          selectable ??= compileVisual({ ...input, selectRows: true });
-          return createElement(EChartsVisual, { ...props, compiled: selectable });
-        }
-        return props.interaction
-          ? createElement(EChartsVisual, { ...props, compiled })
-          : createElement(NativeVisual, { compiled, chart, fallback: createElement(EChartsVisual, { compiled }) });
+        // A callback supplied after compilation still needs the compiler's row map.
+        const source = props.onResultSelect && !compiled.resultRow
+          ? selectable ??= compileVisual({ ...input, selectRows: true })
+          : compiled;
+        return createElement(NativeVisual, { ...props, compiled: source, chart,
+          fallback: createElement(EChartsVisual, { ...props, compiled: source }) });
       },
     };
   },

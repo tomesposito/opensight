@@ -97,13 +97,13 @@ export function compileExtra(model: VisualModel, rows: Row[], cell: CellReader, 
     const assist: number[] = [];
     const axisNames: string[] = [];
     let running = 0;
-    // Detailed tooltips resolve a bar back to its result row; only bars that are
+    // Clicks and detailed tooltips need a source row. Only bars that are
     // exactly one row carry an index (treemap/wordCloud precedent). Subtotal,
     // Other and Total bars aggregate rows and keep the basic tooltip.
     const detailed = model.tooltipDetail?.type === 'detailed';
     const pushBar = (name: string, base: number, height: number, delta: number, color: string, sourceRowIndex?: number) => {
       assist.push(base); axisNames.push(name);
-      return { name, value: height, delta, itemStyle: { color }, ...(detailed && sourceRowIndex !== undefined ? { sourceRowIndex } : {}) };
+      return { name, value: height, delta, itemStyle: { color }, ...(sourceRowIndex !== undefined ? { sourceRowIndex } : {}) };
     };
     const finite = (value: number) => { if (!Number.isFinite(value)) fail('WATERFALL_TOTAL_OVERFLOW: running totals must be finite'); };
     let data: { name: string; value: number; delta: number; itemStyle: { color: string }; sourceRowIndex?: number }[];

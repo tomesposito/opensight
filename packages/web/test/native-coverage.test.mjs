@@ -29,7 +29,7 @@ function coverage(kind, mark) {
     assert.match(render(source), mark);
     const narrow = render({ ...source, theme: DARK_THEME }, 220, 170);
     assert.ok(narrow.includes(DARK_THEME.surface));
-    assert.equal(resolveRenderer('native').compile({ ...source, selectRows: true }).rendererUsed, 'echarts');
+    assert.equal(resolveRenderer('native').compile({ ...source, selectRows: true }).rendererUsed, 'native');
     assert.match(render({ ...source, rows: [] }), /No results/);
     assert.match(render({ ...source, rows: null }), /Needs data/);
     const facet = ['combo', 'bar100'].includes(kind) ? { facet: {}, forecast: { enabled: true } } : { facet: {} };

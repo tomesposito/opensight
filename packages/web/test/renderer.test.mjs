@@ -52,23 +52,23 @@ test('native is built in and resolves coverage independently for each visual', (
   assert.equal(kpi.renderChart({}).type, EChartsVisual);
 });
 
-test('native delegates row selection and render-time callbacks to ECharts (#437)', () => {
+test('native preserves row selection and render-time callbacks (#498)', () => {
   const renderer = resolveRenderer('native');
   const visual = authorVisual('bar');
   const selectable = renderer.compile({ ...visual, selectRows: true });
-  assert.equal(selectable.rendererUsed, 'echarts');
-  assert.equal(selectable.renderChart({}).type, EChartsVisual);
+  assert.equal(selectable.rendererUsed, 'native');
+  assert.equal(selectable.renderChart({}).type, NativeVisual);
   assert.deepEqual(selectable.compiled.resultRow(0), visual.rows[0]);
 
   const covered = renderer.compile(visual);
   const interaction = { onSelect() {} };
   const interactive = covered.renderChart({ interaction });
-  assert.equal(interactive.type, EChartsVisual);
+  assert.equal(interactive.type, NativeVisual);
   assert.equal(interactive.props.interaction, interaction);
   assert.equal(interactive.props.compiled, covered.compiled);
   const onResultSelect = () => {};
   const late = covered.renderChart({ onResultSelect });
-  assert.equal(late.type, EChartsVisual);
+  assert.equal(late.type, NativeVisual);
   assert.equal(late.props.onResultSelect, onResultSelect);
   assert.deepEqual(late.props.compiled.resultRow(0), visual.rows[0]);
   assert.equal(covered.renderChart({}).type, NativeVisual);
@@ -80,6 +80,6 @@ test('only authors see the native and fallback indicators on a mixed sheet', () 
       createElement(VisualCard, { visual: authorVisual('bar') }),
       createElement(VisualCard, { visual: authorVisual('kpi') }),
       createElement(VisualCard, { visual: authorVisual('bar'), interaction: { onSelect() {} } }))));
-  assert.deepEqual(render(true).match(/Renderer: \w+/g), ['Renderer: Native', 'Renderer: ECharts', 'Renderer: ECharts']);
+  assert.deepEqual(render(true).match(/Renderer: \w+/g), ['Renderer: Native', 'Renderer: ECharts', 'Renderer: Native']);
   assert.doesNotMatch(render(false), /Renderer:/);
 });

@@ -1,6 +1,8 @@
 import { Component, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { displayCell, richTextEscape } from './tooltip-content.js';
 import type { CompiledVisual } from './compiler.js';
+import type { ChartInteractionProps } from './renderer.js';
+import { rowSelection, supportsPointSelection } from './visual-selection.js';
 import { NativeAxisError, nativeChart, percent, type NativeChart } from './native-chart.js';
 import { boxLayout, cartesianLayout, colorScale, facetPanels, fitText, heatmapLayout, funnelLayout, gaugeLayout, legendLayout, mapLayout, pieLayout, pieSlices, radarLayout, runs, sankeyLayout, scatterLayout, textWidth, treemapLayout, worldPaths } from './native-layout.js';
 
@@ -10,6 +12,8 @@ interface PlotProps {
   height: number;
   active: number | null;
   highlight: (index: number | null) => void;
+  select?: (index: number, series: number) => void;
+  requireSeries: boolean;
 }
 
 function Legend({ chart, width }: Pick<PlotProps, 'chart' | 'width'>) {
@@ -30,11 +34,20 @@ function ReferenceLines({ references, surface }: { references: ReturnType<typeof
     </g>)}</>;
 }
 
-function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
+function Cartesian(props: PlotProps) {
+  const { chart, width, height, active, select, requireSeries } = props;
   const { theme: { text, surface, size }, model, series } = chart;
   const { horizontal, kind } = model;
   const layout = useMemo(() => cartesianLayout(chart, width, height), [chart, width, height]);
   const { left, right, bottom, top, bands, ticks, labels, data, bar, barCount, at, showLabels } = layout;
+  // Bands sit behind the marks. A category alone is enough for an app
+  // action, but an embed click must identify the actual compiled series.
+  function bandTarget(i: number) {
+    if (!select) return;
+    const visible = series.filter(s => s.values[i] != null);
+    if (!visible.length || (requireSeries && visible.length !== 1)) return;
+    return point(props, i, visible[0]!.index);
+  }
   const guide = active === null ? undefined : bands[active];
   return <>
     <Legend chart={chart} width={width} />
@@ -46,14 +59,18 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
     </g>)}
     {labels.map(label => <text key={label.index} x={label.x} y={horizontal ? bands[label.index]!.center : bottom + size + 5}
       textAnchor={horizontal ? 'end' : 'middle'} opacity="0.82">{label.text}</text>)}
-    {layout.forecasts.map(({ polygons, color, divider }, j) => <g key={j}>
+    {(model.tooltip || select) && bands.map(({ from, to }, i) => <rect key={i} data-hit={i} fill="transparent"
+      {...(horizontal ? { x: left, y: from, width: right - left, height: to - from }
+        : { x: from, y: top, width: to - from, height: bottom - top })}
+      {...hover(props, i)} {...bandTarget(i)} />)}
+    {layout.forecasts.map(({ polygons, color, divider }, j) => <g key={j} pointerEvents="none">
       {polygons.map((points, i) => <polygon key={i} points={points} fill={color} fillOpacity="0.16" />)}
       {divider !== undefined && <line x1={divider} x2={divider} y1={top} y2={bottom} stroke="#98a4ab" strokeWidth="1" />}
     </g>)}
     {guide && barCount < series.length && <line x1={guide.center} x2={guide.center} y1={top} y2={bottom}
-      stroke={text} strokeOpacity="0.35" strokeDasharray="3 3" />}
+      stroke={text} strokeOpacity="0.35" strokeDasharray="3 3" pointerEvents="none" />}
     {kind === 'box' ? boxLayout(chart, layout).map(({ i, whiskers, median, ...box }) =>
-      <g key={i} stroke={series[0]!.color} strokeWidth="1.5" opacity={active === null || active === i ? 1 : 0.55}>
+      <g key={i} pointerEvents="none" stroke={series[0]!.color} strokeWidth="1.5" opacity={active === null || active === i ? 1 : 0.55}>
         <path d={whiskers} fill="none" />
         <rect {...box} fill={series[0]!.color} fillOpacity="0.2" />
         <line x1={box.x} x2={box.x + box.width} y1={median} y2={median} strokeWidth="3" />
@@ -64,7 +81,7 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
           const box = bar(i, j, p.base, p.tip);
           const label = s.format(s.values[i]!);
           const position = showLabels && layout.barLabel(box, label);
-          return <g key={i}>
+          return <g key={i} {...hover(props, i)} {...point(props, i, s.index)}>
             <rect {...box} rx={model.stacked || kind === 'bar100' || kind === 'histogram' ? 0 : 2} fill={chart.waterfall?.[i]?.color ?? s.colors?.[i] ?? s.color} opacity={active === null || active === i ? 1 : 0.55} />
             {kind === 'bar100' && model.labels && box.width > textWidth(label, size) + 4 && box.height > size + 4 &&
               <text x={box.x + box.width / 2} y={box.y + box.height / 2} textAnchor="middle"
@@ -88,9 +105,10 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
           const first = segment[0]!, last = segment.at(-1)!;
           const d = 'M' + segment.map(p => `${p.x},${p.y}`).join('L');
           return <g key={first.i}>
-            {kind === 'area' && <path d={`${d}L${last.x},${at(0)}L${first.x},${at(0)}Z`} fill={s.color} fillOpacity="0.14" />}
-            <path d={d} fill="none" stroke={s.color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" />
-            {segment.map(p => <g key={p.i}>
+            {kind === 'area' && <path d={`${d}L${last.x},${at(0)}L${first.x},${at(0)}Z`} fill={s.color} fillOpacity="0.14" pointerEvents="none" />}
+            <path d={d} fill="none" stroke={s.color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" pointerEvents="none" />
+            {segment.map(p => <g key={p.i} {...hover(props, p.i)} {...point(props, p.i, s.index)}>
+              {select && <circle cx={p.x} cy={p.y} r="7" fill="transparent" />}
               {(p.color || segment.length <= 16 || active === p.i) && <circle cx={p.x} cy={p.y} r={active === p.i ? 5 : 3.5}
                 fill={p.color ?? s.color} stroke={surface} strokeWidth="1.5" />}
               {p.label && <text x={p.x} y={p.y - size - 2} textAnchor="middle">{p.label}</text>}
@@ -99,7 +117,7 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
         })}
       </g>;
     })}
-    {layout.forecasts.map(({ segments, color }, j) => <g key={j}>
+    {layout.forecasts.map(({ segments, color }, j) => <g key={j} pointerEvents="none">
       {segments.map(segment => <g key={segment[0]!.i}>
         <path d={'M' + segment.map(p => `${p.x},${p.y}`).join('L')} fill="none"
           stroke={color} strokeWidth="2" strokeDasharray="6 4" strokeLinejoin="round" />
@@ -108,17 +126,22 @@ function Cartesian({ chart, width, height, active, highlight }: PlotProps) {
       </g>)}
     </g>)}
     <ReferenceLines references={layout.references} surface={surface} />
-    {model.tooltip && bands.map(({ from, to }, i) => <rect key={i} data-hit={i} fill="transparent"
-      {...(horizontal ? { x: left, y: from, width: right - left, height: to - from }
-        : { x: from, y: top, width: to - from, height: bottom - top })}
-      onPointerEnter={() => highlight(i)} onPointerLeave={() => highlight(null)} />)}
   </>;
 }
 
-function hit({ chart, highlight }: PlotProps, index: number) {
+function hover({ chart, highlight }: PlotProps, index: number) {
   return chart.model.tooltip ? {
-    'data-hit': index, onPointerEnter: () => highlight(index), onPointerLeave: () => highlight(null),
+    onPointerEnter: () => highlight(index), onPointerLeave: () => highlight(null),
   } : {};
+}
+
+function point({ select }: PlotProps, index: number | undefined, series = 0) {
+  if (!select || index === undefined) return;
+  return { cursor: 'pointer', 'data-series': series, 'data-point': index, onClick: () => select(index, series) };
+}
+
+function hit(props: PlotProps, index: number) {
+  return { 'data-hit': index, ...hover(props, index), ...point(props, index) };
 }
 
 function ColorKey({ chart, width, scale }: { chart: NativeChart; width: number; scale: ReturnType<typeof colorScale> }) {
@@ -193,13 +216,13 @@ function Radar(props: PlotProps) {
       points={axes.map(a => `${cx + (a.x - cx) * k},${cy + (a.y - cy) * k}`).join(' ')} />)}
     {axes.map((a, i) => <g key={i}>
       <line x1={cx} y1={cy} x2={a.x} y2={a.y} stroke={text} opacity={!detailed && active === i ? 0.6 : 0.18} />
-      <text {...a.label} textAnchor={a.anchor} {...(!detailed && hit(props, i))}>{a.name}</text>
+      <text {...a.label} textAnchor={a.anchor} {...(!detailed && hover(props, i))}>{a.name}</text>
     </g>)}
     {polygons.map(({ points, path, complete }, j) => {
       const s = series[j]!;
-      return <g key={j} fill={s.color} {...(detailed && hit(props, j))}>
+      return <g key={j} fill={s.color} {...(detailed && { 'data-hit': j, ...hover(props, j) })}>
         <path d={path} stroke={s.color} strokeWidth="2" fill={complete ? s.color : 'none'} fillOpacity="0.12" />
-        {points.map((p, i) => p && <g key={i} {...(!detailed && hit(props, i))}>
+        {points.map((p, i) => p && <g key={i} {...(!detailed && { 'data-hit': i, ...hover(props, i) })} {...point(props, s.rowIndices?.[i], s.index)}>
           <circle cx={p.x} cy={p.y} r={active === (detailed ? j : i) ? 5 : 3.5} />
           {chart.model.labels && <text x={p.x} y={p.y + size} textAnchor="middle">{s.format(s.values[i]!)}</text>}
         </g>)}
@@ -386,23 +409,43 @@ const plots: Partial<Record<NativeChart['model']['kind'], (props: PlotProps) => 
   pie: Pie, funnel: Funnel, gauge: Gauge, scatter: Scatter, heatmap: Heatmap, treemap: Treemap, radar: Radar, sankey: Sankey, filledMap: WorldMap, pointMap: WorldMap,
 };
 
-interface NativeVisualProps {
+interface NativeVisualProps extends ChartInteractionProps {
   compiled: CompiledVisual;
   /** Reuse the chart prepared when the renderer checked coverage. */
   chart?: NativeChart;
 }
 
 /** Fixed-size surface, also usable in an SVG smoke test without a browser. */
-export function NativePlot({ compiled, chart: prepared, width, height }: NativeVisualProps & { width: number; height: number }) {
+export function NativePlot({ compiled, chart: prepared, width, height, interaction, onResultSelect }: NativeVisualProps & { width: number; height: number }) {
   const chart = useMemo(() => prepared ?? nativeChart(compiled), [compiled, prepared]);
   const { theme, model, categories, state, panels } = chart;
   const cells = useMemo(() => facetPanels(chart, width, height), [chart, width, height]);
-  const [selection, select] = useState<{ panel: number; index: number } | null>(null);
+  const [selection, setHover] = useState<{ panel: number; index: number } | null>(null);
   const panel = panels ? selection?.panel ?? 0 : 0;
   const current = panels?.[panel]?.chart ?? chart;
   const count = (plot: NativeChart) => plot.tooltips?.length ?? plot.categories.length;
   const active = model.tooltip && selection && selection.index < count(current) ? selection.index : null;
-  const highlight = (index: number | null, panel = 0) => select(index === null ? null : { panel, index });
+  const highlight = (index: number | null, panel = 0) => setHover(index === null ? null : { panel, index });
+  function actions(panelIndex = 0) {
+    const item = panels?.[panelIndex];
+    const plot = item?.chart ?? chart;
+    // Use the exact ordered cells for this panel. Its local row zero can
+    // be anywhere in the full table, including after interleaved facets.
+    const source = item ? { ...compiled, table: { ...compiled.table, rows: item.rows } } : compiled;
+    function select(index: number, series: number) {
+      if (onResultSelect) {
+        const row = compiled.resultRow?.(index, panelIndex * model.measures.length + series);
+        if (row) onResultSelect(row, compiled);
+      } else if (interaction) {
+        const rowIndex = plot.waterfall ? plot.waterfall[index]?.sourceRowIndex : index;
+        if (typeof rowIndex !== 'number') return;
+        const value = rowSelection(source, rowIndex);
+        if (value) interaction.onSelect(value);
+      }
+    }
+    const enabled = supportsPointSelection(model.kind) && (interaction || onResultSelect);
+    return { select: enabled ? select : undefined, requireSeries: !!onResultSelect };
+  }
   function move(step: 1 | -1) {
     const last = (panels?.length ?? 1) - 1;
     if (active === null) {
@@ -436,7 +479,7 @@ export function NativePlot({ compiled, chart: prepared, width, height }: NativeV
               {frame && <rect {...frame} />}
               {title && <text {...title} />}
               <svg {...plot} overflow="hidden">
-                <Plot chart={item.chart} width={plot.width} height={plot.height}
+                <Plot {...actions(i)} chart={item.chart} width={plot.width} height={plot.height}
                   active={panel === i ? active : null} highlight={index => highlight(index, i)} />
               </svg>
             </svg>;
@@ -445,7 +488,7 @@ export function NativePlot({ compiled, chart: prepared, width, height }: NativeV
             <Legend chart={chart} width={width} />
           </g>
         </>
-        : <Plot {...{ chart, width, height, active, highlight }} />}
+        : <Plot {...actions()} {...{ chart, width, height, active, highlight }} />}
     </svg>
     {!message && active !== null && <Tooltip chart={current} panel={panels?.[panel]?.title} index={active} width={width} />}
   </div>;
