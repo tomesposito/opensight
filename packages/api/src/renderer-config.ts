@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -51,7 +50,7 @@ export class TenantRenderers {
 
   // A recreated namespace gets a fresh tenant key even when its display ID is reused.
   scope(namespaceId: string): string | undefined {
-    return this.security.store.project(s => s.rendererScopes?.find(s => s.namespaceId === namespaceId)?.tenantId);
+    return this.security.settingsScope(namespaceId);
   }
 
   /**
@@ -105,15 +104,7 @@ export class TenantRenderers {
     let scope = this.scope(identity.namespaceId);
     if (!scope) {
       if (expected !== 0) throw new MetadataError('RENDERER_CONFIG_REVISION_CONFLICT', 412);
-      scope = await this.security.store.change(state => {
-        this.security.admin(identity, state);
-        const scopes = state.rendererScopes ??= [];
-        const existing = scopes.find(s => s.namespaceId === identity.namespaceId);
-        if (existing) return existing.tenantId;
-        const tenantId = randomUUID();
-        scopes.push({ namespaceId: identity.namespaceId, tenantId });
-        return tenantId;
-      });
+      scope = await this.security.createSettingsScope(identity);
     }
     const tenantId = scope;
     return this.db.transaction(async c => {
