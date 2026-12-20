@@ -2,11 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { authFixture, database } from './hosted-helpers.mjs';
+import { initializeAuth } from '../dist/auth-schema.js';
 import { HostedAuth, activateAuthKey } from '../dist/hosted-auth.js';
 import { digest } from '../dist/auth-crypto.js';
 import { HostedProvisioning } from '../dist/hosted-provisioning.js';
 import { SqliteMetadataDatabase } from '../dist/metadata-db.js';
 import { StubMailTransport } from '../dist/mail.js';
+
+test('Issue #503: new and upgraded memberships start with null activity and reinitialization preserves recorded times', async t => {
+  const f = await authFixture(t);
+  const membership = async () => (await f.db.transaction(c => c.query('SELECT * FROM h2_memberships')))[0];
+  const original = await membership();
+  assert.equal(original.last_activity_at, null);
+  await f.db.transaction(c => c.query('ALTER TABLE h2_memberships DROP COLUMN last_activity_at'));
+  await initializeAuth(f.db);
+  assert.deepEqual(await membership(), original);
+  await f.db.transaction(c => c.query('UPDATE h2_memberships SET last_activity_at = ?', [f.clock()]));
+  await initializeAuth(f.db);
+  assert.equal((await membership()).last_activity_at, f.clock());
+});
 
 test('H2 preprovisioned enrollment is confirmed by MFA, cannot reset credentials and replays without issuing sessions', async t => {
   const f = await authFixture(t);
