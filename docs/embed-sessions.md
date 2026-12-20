@@ -14,8 +14,9 @@ ceiling of at least 900 seconds; 36,000 permits the default ten-hour session.
 Existing lower H5 ceilings remain valid configuration but cannot authorize an H6
 session. Set `features.anonymous` and/or `features.authoring` explicitly to enable
 those experiences; both default to false. Registered consumption flags retain
-their meaning. Filtering and parameter controls are opt-in. Export, download and persistent
-reader state remain unsupported.
+their meaning. Filtering and parameter controls are opt-in. Readers can
+[bookmark their selections](#durable-reader-bookmarks-505) across sessions.
+Export and download remain unsupported.
 
 Two additional environment variables configure the shared embed signing key:
 
@@ -30,8 +31,8 @@ from `@opensight/api/metadata` after validating that a key is configured. Rotati
 retires the previous version immediately, invalidating its bootstraps and sessions.
 Start serving nodes with the new environment; stale nodes cannot issue or validate
 retired keys, and retired IDs cannot be reused. No key material is stored in SQL.
-Keep `h6_keys`, `h6_sessions` and the v1 `h6_embed_urls` table private to the
-operator SQL role.
+Keep `h6_keys`, `h6_sessions`, `h6_reader_bookmarks` and the v1 `h6_embed_urls`
+table private to the operator SQL role.
 
 ### Tenant design tokens (#339, D-102 Q5)
 
@@ -351,6 +352,96 @@ retain the planner's concealed `UNRESOLVED_BINDING` diagnostic. A selection for 
 RLS-denied region yields no authorized matching rows and cannot widen access.
 H4 budgets, contained workers, and revision checks before publication still apply.
 
+## Durable reader bookmarks (#505)
+
+In a hosted dashboard or single visual, apply the filters and parameters you
+want, open **Bookmarks**, enter a name and choose **Save current view**.
+The frame saves the selections used by the displayed view. Edits still waiting
+for **Apply** stay in the form. Choose a saved name and **Apply bookmark** to
+refresh the view, or choose **Delete** and **Confirm delete** to remove it.
+A new session starts at the asset defaults until you apply a bookmark.
+
+Bookmarks use the existing `filtering` and `parameterControls` flags independently.
+The frame shows Bookmarks when at least one control is editable. With both
+features off, save and apply are unavailable. A bookmark containing a disabled
+or hidden control group cannot be partly applied. Q, console, FullApp, v1
+snapshots and the static demo do not provide these controls.
+
+### Storage and identity
+
+Run the normal metadata migration on upgrade. The operator-owned
+`h6_reader_bookmarks` table holds an opaque ID, name, state JSON, creation
+and update timestamps, tenant, namespace and scoped subject and asset keys.
+It participates in backup, restore and tenant erasure. Ending or revoking
+a session leaves its bookmarks available to an authorized future session.
+
+The server derives both keys from the verified grant. A registered bookmark
+belongs to the viewer's user ID, including when an administrator issued the
+session for that viewer. An anonymous subject combines the virtual namespace
+and the entire session tag map, sorted by key. Reordering tags preserves access.
+Identical virtual namespaces and tags, including empty tag maps, identify the
+same anonymous reader within a tenant and namespace. Use distinct grant
+identities for readers who must keep separate selections. A dashboard key uses
+the dashboard ID. A visual key also includes the sheet and visual IDs, so a
+dashboard and its individual visuals have separate lists.
+
+Each reader can keep **25 bookmarks per asset**. Names are 1–40 Unicode code
+points of plain text. Blank names, markup delimiters, control characters and
+line breaks are invalid. Names are trimmed and compared case-sensitively.
+The compact UTF-8 JSON encoding of `state` can occupy **64 KiB** (65,536 bytes).
+Only selections are stored. Rows, credentials and permission grants are excluded.
+
+### Session API
+
+Use the redeemed frame's `Authorization: Embed …` credential. All paths below
+are relative to `/api/embed/sessions/{sessionId}`. Responses use `no-store`.
+Metadata consists of `id`, `name`, `createdAt` and `updatedAt` (UTC timestamps).
+
+| Method and path | Result |
+| --- | --- |
+| `POST /bookmarks` | Send `{"name":"East","state":{"filters":{"region-filter":["east"]},"parameters":{"Minimum":[25]}}}` to create a bookmark and receive its metadata. |
+| `GET /bookmarks` | Returns `{"bookmarks":[…]}` with metadata only for this reader and asset. |
+| `GET /bookmarks/{id}` | Returns metadata and the revalidated `state`. The frame applies it by posting that state to `/content`. |
+| `DELETE /bookmarks/{id}` | Deletes one owned bookmark and returns `{"deleted":true}`. |
+
+Every operation checks session expiry, revocation, configuration, membership
+and asset access. The server accepts no caller-supplied subject or asset in the
+save body. Missing IDs and IDs belonging to another reader, tenant, namespace,
+dashboard or visual return the same 404 `RESOURCE_NOT_FOUND` for lookup and
+deletion. List and delete remain available when a saved selection can no
+longer be applied.
+
+Save and apply both validate the [reader state](#filtering-and-parameter-controls-335)
+against the current features, issued surface and authorized visual plans.
+A disabled group returns 403 `EMBED_FEATURE_DISABLED`. An obsolete binding or
+invalid value returns 422 `EMBED_STATE_INVALID`. The frame never restores
+cached query results. Applying runs the usual content request with current
+row and column security. Invalid names return 422 `EMBED_BOOKMARK_NAME_INVALID`,
+duplicate names 409 `EMBED_BOOKMARK_NAME_CONFLICT`, a full list 422
+`EMBED_BOOKMARK_LIMIT_EXCEEDED` and oversized state 413
+`EMBED_BOOKMARK_STATE_TOO_LARGE`.
+
+### Mounted SDK
+
+After `onReady`, use the handle returned by `createSessionEmbeddingClient`'s
+`mount`. The SDK exports the `EmbedBookmark` metadata type.
+
+```ts
+const saved = await handle.saveBookmark('East');
+const bookmarks = await handle.listBookmarks();
+await handle.applyBookmark(saved.id);
+await handle.deleteBookmark(saved.id);
+```
+
+Save resolves to one metadata record and list resolves to an array. Apply and
+delete resolve to `void`. Await one request before starting the next. The v2
+channel checks the sending window, origin, session, channel and request ID.
+Bookmark replies carry metadata or a result code. The credential and saved
+parameter values stay inside the frame. Normal `filterState` events still fire
+when applied filters change. A refresh, disconnect, expiry, revocation or
+destroy rejects pending requests. A timeout after 30 seconds rejects the
+request without retrying a write. List again to check whether a save succeeded.
+
 ## Per-embed surface control (#337)
 
 Both issuance endpoints accept an optional `Surface` object. A v2 SDK client
@@ -437,7 +528,8 @@ v2 SDK entry point. The trusted application supplies exact embed origins and a
 callback to its own authenticated backend; the SDK does not receive the backend's
 API credential. `mount(container, options)` accepts lifecycle callbacks,
 `onHeight`, `autoResize`, `onDataEvent`, `surface`, `appearancePreset` and `customActions`. It returns
-`{iframe, refresh, sendAction, destroy}`.
+`iframe`, `refresh`, `sendAction`, `destroy` and the
+[bookmark methods](#mounted-sdk).
 
 The v1 `createEmbeddingClient` keeps its signed URL format and 60–900 second
 TTL. Each URL loads one snapshot. Reusing it returns the same
@@ -606,6 +698,9 @@ filter scope, reset/default isolation, frame refresh behavior, RLS intersection,
 anonymous-tag bypass attempts and direct/calculated CLS-denied bindings rejected
 before source I/O. The browser harness also changes live dashboard/visual controls,
 checks resulting totals and flags-off behavior, and captures narrow-screen layouts.
+Issue #505 tests cover reopening bookmarks in new sessions, reader and asset
+isolation, changed permissions and control bindings, concurrent saves, count
+and size limits, and the mounted SDK's request and response checks.
 The live Postgres test uses independent pools to prove atomic consumption and
 revocation across service instances.
 

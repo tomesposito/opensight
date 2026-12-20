@@ -200,6 +200,19 @@ these previews. Extra tooltip measures aggregate within the existing groups
 and cannot enable an unavailable preview. The sample dashboard and definition
 explorer keep their separate precomputed results.
 
+### Embedded reader bookmarks (#505)
+
+In Chromium against a local HTTPS host and PostgreSQL 16, a new session
+started at 40. Applying the saved East and minimum-25 selections brought the
+synthetic dashboard KPI back to 30. The visual had its own bookmark list.
+The controls below Reset all fit at 1280 and 390 pixels without horizontal
+scrolling.
+
+The rebuilt static demo still opens the pinned dashboard at East 500. The
+editor keeps the Data, Visuals and sheet order of the QuickSight reference.
+The offline notice and dotted canvas remain visible differences. The demo
+has no hosted reader sessions. Visual fidelity was not measured.
+
 ### Visual query timing and preview check (#504)
 
 The card footer shows `elapsedMs` for the current result and `queueMs` when

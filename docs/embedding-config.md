@@ -261,9 +261,11 @@ fields. Both use the existing planner with the viewer's RLS/CLS. See the
 A disabled flag hides its controls and rejects even an empty submitted state map
 with 403 `EMBED_FEATURE_DISABLED`. Replacing config invalidates existing sessions,
 including when a flag is turned off. Appearance never changes this authority.
+[Named reader bookmarks](embed-sessions.md#durable-reader-bookmarks-505) use
+these same two control flags. Leave `persistentReaderState`, `export` and
+`download` false. Automatic persistence of the last view is unavailable.
 Unsupported true flags and unknown flag names return 422
-`EMBED_FEATURE_UNSUPPORTED`; export, download and persistent reader state must
-remain false. Phase 3c snapshots and the H5 offline preview have no live data
+`EMBED_FEATURE_UNSUPPORTED`. Phase 3c snapshots and the H5 offline preview have no live data
 session and do not display simulated filtering or parameter controls.
 
 ## Decided scope and remaining boundaries
@@ -271,8 +273,8 @@ session and do not display simulated filtering or parameter controls.
 HQ-5 permits narrow appearance/chrome changes; required OpenSight notices remain
 except inside the embeds of fully branded tenants, per the D-102 Q7 amendment
 in [Branding removal](#branding-removal-341-d-102-q7) above.
-HQ-6 enables anonymous embedding and registered authoring in H6. Export/download
-and persistent reader state remain rejected. HQ-7/HQ-12 session lifetimes, native
+HQ-6 enables anonymous embedding, registered authoring and reader bookmarks in
+H6. Export and download remain unavailable. HQ-7/HQ-12 session lifetimes, native
 issuance shapes, single-use bootstrap and versioned browser transport are
 implemented in [H6](embed-sessions.md). The historical H5-only refusal of session
 issuance no longer describes current behavior.

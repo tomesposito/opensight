@@ -65,8 +65,9 @@ ceiling of at least 900 seconds; 36,000 permits the default ten-hour session.
 Existing lower H5 ceilings remain valid configuration but cannot authorize an H6
 session. Set <code>features.anonymous</code> and/or <code>features.authoring</code> explicitly to enable
 those experiences; both default to false. Registered consumption flags retain
-their meaning. Filtering and parameter controls are opt-in. Export, download and persistent
-reader state remain unsupported.</p>
+their meaning. Filtering and parameter controls are opt-in. Readers can
+<a href="#durable-reader-bookmarks-505">bookmark their selections</a> across sessions.
+Export and download remain unsupported.</p>
 <p>Two additional environment variables configure the shared embed signing key:</p>
 <ul>
 <li><code>OPENSIGHT_EMBED_SESSION_KEY_ID</code>: a unique immutable version identifier.</li>
@@ -80,8 +81,8 @@ from <code>@opensight/api/metadata</code> after validating that a key is configu
 retires the previous version immediately, invalidating its bootstraps and sessions.
 Start serving nodes with the new environment; stale nodes cannot issue or validate
 retired keys, and retired IDs cannot be reused. No key material is stored in SQL.
-Keep <code>h6_keys</code>, <code>h6_sessions</code> and the v1 <code>h6_embed_urls</code> table private to the
-operator SQL role.</p>
+Keep <code>h6_keys</code>, <code>h6_sessions</code>, <code>h6_reader_bookmarks</code> and the v1 <code>h6_embed_urls</code>
+table private to the operator SQL role.</p>
 <h3 id="tenant-design-tokens-339-d-102-q5">Tenant design tokens (#339, D-102 Q5)</h3>
 <p>Fixed dashboard, visual, Q and console frames and registered full-app sessions
 read <code>appearance.tokens</code> from the API-served shell. The session&#39;s configuration
@@ -351,6 +352,84 @@ still intersect; CLS denials include calculated-field dependencies. Denied colum
 retain the planner&#39;s concealed <code>UNRESOLVED_BINDING</code> diagnostic. A selection for an
 RLS-denied region yields no authorized matching rows and cannot widen access.
 H4 budgets, contained workers, and revision checks before publication still apply.</p>
+<h2 id="durable-reader-bookmarks-505">Durable reader bookmarks (#505)</h2>
+<p>In a hosted dashboard or single visual, apply the filters and parameters you
+want, open <strong>Bookmarks</strong>, enter a name and choose <strong>Save current view</strong>.
+The frame saves the selections used by the displayed view. Edits still waiting
+for <strong>Apply</strong> stay in the form. Choose a saved name and <strong>Apply bookmark</strong> to
+refresh the view, or choose <strong>Delete</strong> and <strong>Confirm delete</strong> to remove it.
+A new session starts at the asset defaults until you apply a bookmark.</p>
+<p>Bookmarks use the existing <code>filtering</code> and <code>parameterControls</code> flags independently.
+The frame shows Bookmarks when at least one control is editable. With both
+features off, save and apply are unavailable. A bookmark containing a disabled
+or hidden control group cannot be partly applied. Q, console, FullApp, v1
+snapshots and the static demo do not provide these controls.</p>
+<h3 id="storage-and-identity">Storage and identity</h3>
+<p>Run the normal metadata migration on upgrade. The operator-owned
+<code>h6_reader_bookmarks</code> table holds an opaque ID, name, state JSON, creation
+and update timestamps, tenant, namespace and scoped subject and asset keys.
+It participates in backup, restore and tenant erasure. Ending or revoking
+a session leaves its bookmarks available to an authorized future session.</p>
+<p>The server derives both keys from the verified grant. A registered bookmark
+belongs to the viewer&#39;s user ID, including when an administrator issued the
+session for that viewer. An anonymous subject combines the virtual namespace
+and the entire session tag map, sorted by key. Reordering tags preserves access.
+Identical virtual namespaces and tags, including empty tag maps, identify the
+same anonymous reader within a tenant and namespace. Use distinct grant
+identities for readers who must keep separate selections. A dashboard key uses
+the dashboard ID. A visual key also includes the sheet and visual IDs, so a
+dashboard and its individual visuals have separate lists.</p>
+<p>Each reader can keep <strong>25 bookmarks per asset</strong>. Names are 1–40 Unicode code
+points of plain text. Blank names, markup delimiters, control characters and
+line breaks are invalid. Names are trimmed and compared case-sensitively.
+The compact UTF-8 JSON encoding of <code>state</code> can occupy <strong>64 KiB</strong> (65,536 bytes).
+Only selections are stored. Rows, credentials and permission grants are excluded.</p>
+<h3 id="session-api">Session API</h3>
+<p>Use the redeemed frame&#39;s <code>Authorization: Embed …</code> credential. All paths below
+are relative to <code>/api/embed/sessions/{sessionId}</code>. Responses use <code>no-store</code>.
+Metadata consists of <code>id</code>, <code>name</code>, <code>createdAt</code> and <code>updatedAt</code> (UTC timestamps).</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Method and path</th><th scope="col">Result</th></tr></thead>
+<tbody>
+<tr><td><code>POST /bookmarks</code></td><td>Send <code>{&quot;name&quot;:&quot;East&quot;,&quot;state&quot;:{&quot;filters&quot;:{&quot;region-filter&quot;:[&quot;east&quot;]},&quot;parameters&quot;:{&quot;Minimum&quot;:[25]}}}</code> to create a bookmark and receive its metadata.</td></tr>
+<tr><td><code>GET /bookmarks</code></td><td>Returns <code>{&quot;bookmarks&quot;:[…]}</code> with metadata only for this reader and asset.</td></tr>
+<tr><td><code>GET /bookmarks/{id}</code></td><td>Returns metadata and the revalidated <code>state</code>. The frame applies it by posting that state to <code>/content</code>.</td></tr>
+<tr><td><code>DELETE /bookmarks/{id}</code></td><td>Deletes one owned bookmark and returns <code>{&quot;deleted&quot;:true}</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Every operation checks session expiry, revocation, configuration, membership
+and asset access. The server accepts no caller-supplied subject or asset in the
+save body. Missing IDs and IDs belonging to another reader, tenant, namespace,
+dashboard or visual return the same 404 <code>RESOURCE_NOT_FOUND</code> for lookup and
+deletion. List and delete remain available when a saved selection can no
+longer be applied.</p>
+<p>Save and apply both validate the <a href="#filtering-and-parameter-controls-335">reader state</a>
+against the current features, issued surface and authorized visual plans.
+A disabled group returns 403 <code>EMBED_FEATURE_DISABLED</code>. An obsolete binding or
+invalid value returns 422 <code>EMBED_STATE_INVALID</code>. The frame never restores
+cached query results. Applying runs the usual content request with current
+row and column security. Invalid names return 422 <code>EMBED_BOOKMARK_NAME_INVALID</code>,
+duplicate names 409 <code>EMBED_BOOKMARK_NAME_CONFLICT</code>, a full list 422
+<code>EMBED_BOOKMARK_LIMIT_EXCEEDED</code> and oversized state 413
+<code>EMBED_BOOKMARK_STATE_TOO_LARGE</code>.</p>
+<h3 id="mounted-sdk">Mounted SDK</h3>
+<p>After <code>onReady</code>, use the handle returned by <code>createSessionEmbeddingClient</code>&#39;s
+<code>mount</code>. The SDK exports the <code>EmbedBookmark</code> metadata type.</p>
+<pre><code class="language-ts">const saved = await handle.saveBookmark(&#39;East&#39;);
+const bookmarks = await handle.listBookmarks();
+await handle.applyBookmark(saved.id);
+await handle.deleteBookmark(saved.id);
+</code></pre>
+<p>Save resolves to one metadata record and list resolves to an array. Apply and
+delete resolve to <code>void</code>. Await one request before starting the next. The v2
+channel checks the sending window, origin, session, channel and request ID.
+Bookmark replies carry metadata or a result code. The credential and saved
+parameter values stay inside the frame. Normal <code>filterState</code> events still fire
+when applied filters change. A refresh, disconnect, expiry, revocation or
+destroy rejects pending requests. A timeout after 30 seconds rejects the
+request without retrying a write. List again to check whether a save succeeded.</p>
 <h2 id="per-embed-surface-control-337">Per-embed surface control (#337)</h2>
 <p>Both issuance endpoints accept an optional <code>Surface</code> object. A v2 SDK client
 can mount multiple frames for the same tenant and principal with different
@@ -430,7 +509,8 @@ v2 SDK entry point. The trusted application supplies exact embed origins and a
 callback to its own authenticated backend; the SDK does not receive the backend&#39;s
 API credential. <code>mount(container, options)</code> accepts lifecycle callbacks,
 <code>onHeight</code>, <code>autoResize</code>, <code>onDataEvent</code>, <code>surface</code>, <code>appearancePreset</code> and <code>customActions</code>. It returns
-<code>{iframe, refresh, sendAction, destroy}</code>.</p>
+<code>iframe</code>, <code>refresh</code>, <code>sendAction</code>, <code>destroy</code> and the
+<a href="#mounted-sdk">bookmark methods</a>.</p>
 <p>The v1 <code>createEmbeddingClient</code> keeps its signed URL format and 60–900 second
 TTL. Each URL loads one snapshot. Reusing it returns the same
 <code>401 INVALID_EMBED_TOKEN</code> as an expired URL. Call <code>refresh()</code> for a fresh URL
@@ -577,6 +657,9 @@ filter scope, reset/default isolation, frame refresh behavior, RLS intersection,
 anonymous-tag bypass attempts and direct/calculated CLS-denied bindings rejected
 before source I/O. The browser harness also changes live dashboard/visual controls,
 checks resulting totals and flags-off behavior, and captures narrow-screen layouts.
+Issue #505 tests cover reopening bookmarks in new sessions, reader and asset
+isolation, changed permissions and control bindings, concurrent saves, count
+and size limits, and the mounted SDK&#39;s request and response checks.
 The live Postgres test uses independent pools to prove atomic consumption and
 revocation across service instances.</p>
 <p>The separate real-browser harness uses only local HTTPS servers, synthetic data,

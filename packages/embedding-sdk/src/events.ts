@@ -109,3 +109,44 @@ export function isActionMessage(value: unknown, sessionId: string, channelId: st
   return record(value) && exact(value, 'version', 'type', 'sessionId', 'channelId', 'payload') && value.version === 2
     && value.type === 'opensight:action' && value.sessionId === sessionId && value.channelId === channelId && isHostAction(value.payload);
 }
+
+/** Bookmarks carry only metadata across the frame boundary. Selections stay
+ * on the authenticated reader's /bookmarks and /content paths. */
+export interface EmbedBookmark { id: string; name: string; createdAt: string; updatedAt: string }
+export type BookmarkCommand = { action: 'list' } | { action: 'save'; name: string } | { action: 'apply' | 'delete'; id: string };
+export type BookmarkResult = { action: 'list'; bookmarks: EmbedBookmark[] } | { action: 'save'; bookmark: EmbedBookmark }
+  | { action: 'apply' | 'delete' } | { action: 'error'; code: string };
+
+export function isBookmarkName(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim() && [...value].length <= 40 && !/[<>\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(value);
+}
+export function isBookmarkCommand(value: unknown): value is BookmarkCommand {
+  if (!record(value)) return false;
+  switch (value.action) {
+    case 'list': return exact(value, 'action');
+    case 'save': return exact(value, 'action', 'name') && isBookmarkName(value.name);
+    case 'apply': case 'delete': return exact(value, 'action', 'id') && id(value.id);
+    default: return false;
+  }
+}
+function bookmark(value: unknown): value is EmbedBookmark {
+  const timestamp = (v: unknown) => typeof v === 'string' && v.length === 24 && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
+  return record(value) && exact(value, 'id', 'name', 'createdAt', 'updatedAt') && id(value.id) && isBookmarkName(value.name)
+    && timestamp(value.createdAt) && timestamp(value.updatedAt);
+}
+export function isBookmarkResult(value: unknown): value is BookmarkResult {
+  if (!record(value)) return false;
+  switch (value.action) {
+    case 'list': return exact(value, 'action', 'bookmarks') && list(value.bookmarks, 25, bookmark);
+    case 'save': return exact(value, 'action', 'bookmark') && bookmark(value.bookmark);
+    case 'apply': case 'delete': return exact(value, 'action');
+    case 'error': return exact(value, 'action', 'code') && typeof value.code === 'string' && /^[A-Z][A-Z0-9_]{1,95}$/.test(value.code);
+    default: return false;
+  }
+}
+export function isBookmarkMessage(value: unknown, sessionId: string, channelId: string, type: 'opensight:bookmark' | 'opensight:bookmarkResult'):
+  value is { requestId: number; payload: unknown } {
+  return record(value) && exact(value, 'version', 'type', 'sessionId', 'channelId', 'requestId', 'payload') && value.version === 2
+    && value.type === type && value.sessionId === sessionId && value.channelId === channelId
+    && Number.isSafeInteger(value.requestId) && Number(value.requestId) > 0;
+}
