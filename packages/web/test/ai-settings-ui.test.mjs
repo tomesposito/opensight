@@ -7,6 +7,7 @@ import { AISettings } from '../build/test/AISettings.js';
 import { AccessProvider } from '../build/test/access.js';
 import { createApiClient } from '../build/test/api-client.js';
 const access = role => ({ mode: 'hosted', session: { id: 'u', namespaceId: 'default', name: 'User', role } });
+const getQueryTimeoutSettings = async () => ({ configuredMs: null, defaultMs: 30000, deploymentMaximumMs: 120000, effectiveMs: 30000, revision: 0 });
 const initial = { provider: null, model: '', configured: false, state: 'not-configured', hasKey: false, keyStorage: 'encrypted-file', canSaveKey: true, compatibleBaseUrls: [] };
 
 test('settings page gates all non-admin roles and static demo before fetching configuration', () => {
@@ -22,7 +23,7 @@ test('settings page gates all non-admin roles and static demo before fetching co
 test('admin settings save provider/model, clear key entry, test connection and show Bedrock approval state', async t => {
   const before = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   let renderer, config = initial; const calls = [];
-  const client = { async getAnalyticsConfig() { return { enabled: false, override: null, defaultEnabled: false, configured: false }; }, async getAIConfig() { return config; }, async saveAIConfig(value) { calls.push(value); return config = { ...config, ...value }; }, async saveAIKey(key) { calls.push({ key }); return config = { ...config, hasKey: true, configured: true, state: 'configured' }; }, async testAIConnection() { calls.push('test'); } };
+  const client = { getQueryTimeoutSettings, async getAnalyticsConfig() { return { enabled: false, override: null, defaultEnabled: false, configured: false }; }, async getAIConfig() { return config; }, async saveAIConfig(value) { calls.push(value); return config = { ...config, ...value }; }, async saveAIKey(key) { calls.push({ key }); return config = { ...config, hasKey: true, configured: true, state: 'configured' }; }, async testAIConnection() { calls.push('test'); } };
   await act(() => { renderer = create(createElement(AccessProvider, { access: access('administrator') }, createElement(AISettings, { client }))); });
   t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = before; });
   await act(() => renderer.root.findAllByType('input').find(i => i.props.maxLength === 256).props.onChange({ target: { value: 'selected-model' } }));
@@ -49,10 +50,11 @@ test('client sends keys only to the write-only route and surfaces named failures
 test('analytics toggle loads the server preference and saves the off switch; failures stay visible', async t => {
   const before = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   let renderer; const saved = [];
-  const client = { async getAIConfig() { return initial; }, async getAnalyticsConfig() { return { enabled: true, override: null, defaultEnabled: true, configured: true }; },
+  const client = { getQueryTimeoutSettings, async getAIConfig() { return initial; }, async getAnalyticsConfig() { return { enabled: true, override: null, defaultEnabled: true, configured: true }; },
     async saveAnalyticsConfig(enabled) { saved.push(enabled); if (enabled) throw Error('Save failed'); return { enabled, override: enabled, defaultEnabled: true, configured: true }; } };
   await act(() => { renderer = create(createElement(AccessProvider, { access: access('administrator') }, createElement(AISettings, { client }))); });
   t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = before; });
+  assert.equal(renderer.root.findByProps({ type: 'number' }).props.value, '30');
   assert.equal(renderer.root.findByProps({ type: 'checkbox' }).props.checked, true);
   await act(() => renderer.root.findByProps({ type: 'checkbox' }).props.onChange({ target: { checked: false } }));
   assert.deepEqual(saved, [false]); assert.equal(renderer.root.findByProps({ type: 'checkbox' }).props.checked, false);
@@ -64,13 +66,13 @@ test('#190 hosted managed, BYO and off modes save explicitly; managed requires n
   const before = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   let renderer; const calls = [];
   const config = { ...initial, provider: 'bedrock', model: 'managed-model', configured: true, state: 'configured', mode: 'managed', managedAvailable: true, keyStorage: 'encrypted-metadata', credits: { period: '2026-11', remaining: 10, limit: 10, used: 0, resetsAt: '2026-12-01T00:00:00Z' } };
-  const client = { async getAnalyticsConfig() { return { configured: false, defaultEnabled: false }; }, async getAIConfig() { return config; }, async saveAIConfig(value) { calls.push(value); return { ...config, ...value }; }, async testAIConnection() {} };
+  const client = { getQueryTimeoutSettings, async getAnalyticsConfig() { return { configured: false, defaultEnabled: false }; }, async getAIConfig() { return config; }, async saveAIConfig(value) { calls.push(value); return { ...config, ...value }; }, async testAIConnection() {} };
   await act(() => { renderer = create(createElement(AccessProvider, { access: access('administrator') }, createElement(AISettings, { client }))); });
   t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = before; });
   assert.equal(renderer.root.findByProps({ value: 'managed', type: 'radio' }).props.checked, true);
   assert.equal(renderer.root.findAllByProps({ type: 'password' }).length, 0);
   await act(() => renderer.root.findByProps({ value: 'off', type: 'radio' }).props.onChange());
-  await act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await act(() => renderer.root.findAllByType('form')[0].props.onSubmit({ preventDefault() {} }));
   assert.deepEqual(calls[0], { mode: 'off' });
   await act(() => renderer.root.findByProps({ value: 'byo', type: 'radio' }).props.onChange());
   await act(() => renderer.root.findByProps({ maxLength: 256 }).props.onChange({ target: { value: 'own-model' } }));
