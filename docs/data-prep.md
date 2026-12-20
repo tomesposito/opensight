@@ -1,4 +1,4 @@
-# Dataset preparation (issues #9, #11, #14, #17, #18, #58, #278, and #279)
+# Dataset preparation (issues #9, #11, #14, #17, #18, #58, #278, #279, and #507)
 
 The Preview tab also offers [spreadsheet-style column actions](familiar-surface.md)
 for formula columns, filters, and renames (#156), all using the operations below.
@@ -18,9 +18,11 @@ Downstream schema errors remain visible.
 
 Join configuration shows left/right table column lists with type icons and
 column search, a keyboard-operable Venn picker labeled left/inner/right/full, and
-paired key selectors. Click a column or choose a dashed “Add a column from
-left/right table” placeholder to add a key. A partially filled key blocks Apply;
-remove the pair or choose both columns to continue. Right output columns expands
+paired key selectors. **Add range condition** lets you compare a left value
+with two right bounds, with or without equality keys. Click a column or choose
+a dashed “Add a column from left/right table” placeholder to add a key.
+A partially filled key blocks Apply. Remove the pair or choose both columns
+to continue. Right output columns expands
 the existing prefix/explicit-alias controls. Arrow keys and Home/End work in both
 the join selector and Configure/Preview tabs. Live rows and saves require an API;
 the static demo retains its schema-only preview. Dataset execution controls remain
@@ -63,7 +65,7 @@ for supported hosted connectors), not necessarily the upstream connector's SQL.
 ### Preview-based join diagnostics (#286)
 
 Configured joins show matched output rows, unmatched rows on each side, and a
-fan-out warning with maximum matched-key multiplicities. The editor updates
+fan-out warning when a row matches multiple rows on the other side. The editor updates
 these diagnostics for unapplied edits and clears stale counts immediately.
 Every result is explicitly **preview-based**, never a whole-source count.
 The static demo shows an unavailable/schema-only notice and no fabricated counts.
@@ -72,7 +74,7 @@ The local and hosted APIs expose the same operation:
 `POST /api/datasets/:id/prep/join-diagnostics` with
 `{ pipeline, through: "join-step-id" }`. The pipeline may be omitted to use the
 saved definition. `through` must name a configured join. Unknown columns,
-missing keys, incompatible types and unauthorized sources keep the existing
+missing conditions, incompatible types and unauthorized sources keep the existing
 named compiler/admission errors. Caller-supplied limits, SQL, source bindings
 and security assertions are not accepted.
 
@@ -87,7 +89,7 @@ Sampling uses the shared query-engine constant `PREP_JOIN_SAMPLE_LIMIT = 10000`:
   these bounded source samples. Each left/right join input is then capped at
   10,000 rows, again with a probe. Sampling has unspecified source order; it is
   not random or statistically representative and does not sort whole sources.
-- Both inputs, staging and the shared TypeScript count computation use **one
+- Both inputs, staging, in-engine counting and result decoding share **one
   ten-second deadline**. DuckDB interrupt, the remaining PostgreSQL
   `statement_timeout`, and hosted cancellation/worker containment enforce it.
   A timeout returns a named execution error (`PREP_EXECUTION_FAILED` locally,
@@ -96,17 +98,18 @@ Sampling uses the shared query-engine constant `PREP_JOIN_SAMPLE_LIMIT = 10000`:
 
 Count semantics are independent of the selected inner/left/right/full join:
 
-- A key is the composite of all configured key pairs. NULL in any component
-  never matches and the row counts as unmatched on its own side.
-- `matchedRows` is the matched join output cardinality from the samples:
-  the sum of **leftCount × rightCount** over matched keys. Outer-join null
-  extensions are counted separately as unmatched rows.
-- `unmatchedLeft` and `unmatchedRight` count sampled rows with no matching key
-  in the other sample, including NULL keys.
-- `fanOut` is true if any matched key appears more than once on either side.
-  `maxLeftMultiplicity` and `maxRightMultiplicity` are the maxima over matched
-  keys on each side (zero if none match). The two maxima can belong to different
-  keys; they are not another output-count estimate.
+- The engine evaluates every condition together on the original column values.
+  A NULL key, range value or bound prevents a match.
+- `matchedRows` counts matching pairs. Outer joins report unmatched rows
+  separately in `unmatchedLeft` and `unmatchedRight`.
+- Equality joins count matching key groups. For ranges, the engine counts
+  matches per sampled row on each side using the same comparisons as the join.
+  Identical rows still count separately.
+- `maxLeftMultiplicity` is the largest number of left rows matching a single
+  right row. `maxRightMultiplicity` is the largest number of right rows matching
+  a single left row. Both are zero if no rows match. Either maximum above one
+  sets `fanOut` to true. For example, a date inside three overlapping periods
+  produces three matches and a warning even if all period boundaries differ.
 - Every result includes `basis: "bounded-preview"`, `sampleLimit`,
   `leftRowsSampled`, `rightRowsSampled`, `leftTruncated` and `rightTruncated`.
   A side is truncated if its join input **or any physical leaf feeding it**
@@ -239,6 +242,7 @@ with named errors (`INVALID_PREP_PIPELINE`, `UNSUPPORTED_PREP_STEP`,
 | Import steps (source tables) per workflow | 32 | 32 | Each top-level input, join dataset/table source, and append source counts; step references reuse earlier results and do not count |
 | Columns / list entries per step | 256 | 2048 per step, 2000 in final output | Applies to all bounded lists (columns, measures, values, steps lists) |
 | Name length | 128 characters | — | Names must be non-blank, trimmed, and free of control characters |
+| Generated dates per `dateSpine` step | 10,000 | — | Counts both endpoints when the series lands on the end date |
 | Calculated expression length | 10,000 characters | — | Expressions must be non-blank |
 | Dataset-as-source nesting depth | 16 levels | 10 levels | Cycle-checked at save/refresh; unavailable or cyclic references fail with named errors |
 | Direct downstream consumers per step | 5 | 5 divergent paths | Resolved left inputs plus join right-side step references; a step using the same result on both sides counts once. Exceeding the cap raises `PREP_LIMIT_EXCEEDED` |
@@ -264,10 +268,79 @@ expressions use the Phase 2c parser, type system, and per-dialect function libra
 | `calculate` | `name`, `expression` | Add a typed row expression. Visual aggregation, level-aware and table calculations are rejected here; their existing visual post-processing is unchanged. |
 | `window` | Structured `{name, function, valueColumn?, partitionBy, orderBy, frameBefore?, frameAfter?, buckets?, offset?}` or advanced `{name, expression}` | Adds one typed window column, retaining all input columns. Explicit step-local ordering is required; see below. |
 | `aggregate` | `groupBy`, `measures` | Measures are `{column, name, aggregation}`; SUM, AVG, COUNT, MIN, MAX. Empty group list aggregates the full input. COUNT counts nonnull column values. SUM/AVG require numeric input. Empty/all-null input follows SQL aggregate semantics. |
-| `join` | `source`, `joinType`, `keys`, exactly one of `columns` or `prefix` | inner/left/right/full equijoin. Keys are `{left,right}`, combined with AND and requiring identical types. All left columns are retained; outer joins extend unmatched sides with nulls. Null keys do not match; duplicate keys multiply rows. Right keys are not coalesced into left keys. |
+| `dateSpine` | `start`, `end`, `grain`, `column` | Replaces the input with a single DATETIME column of generated dates at midnight UTC. |
+| `join` | `source`, `joinType`, `keys` and/or `range`, exactly one of `columns` or `prefix` | Inner, left, right or full join. All conditions must match. All left columns are retained. Outer joins extend unmatched sides with nulls. Right keys remain separate. |
 | `append` | `source`, optional `duplicates: "keep" \| "dedupe"` | Absent/keep uses UNION ALL; dedupe uses UNION over all output columns, including nulls. Identical names and types are required in both modes, aligned by name. |
 | `pivot` | `groupBy`, `column`, `value`, `aggregation`, `values` | Values are explicit `{value,name}` output definitions with unique typed keys. Conditional aggregation produces a stable schema. Unlisted/null keys contribute no measure; their groups can still appear. No data-dependent column discovery. |
 | `unpivot` | `columns`, `nameColumn`, `valueColumn` | Selected columns must share a type. Each input row produces one row per selected column. Names become values, null cells are kept, and unselected columns repeat. |
+
+### Date spines and range joins (#507)
+
+To keep days with no sales, choose **Other → Generate date spine** and use the
+result as the left side of a left join. The step creates a calendar table with
+one `DATETIME` column. It replaces all input rows and columns, even when the input
+is empty. The pipeline still needs an authorized input. Choose a new column name
+that differs from all input names, including case variants. A collision raises
+`PREP_SCHEMA_MISMATCH`.
+
+Use real `YYYY-MM-DD` dates from year 0001 through 9999. The start must be on
+or before the end. The editor defaults to the current UTC month. The first row
+is the start date at midnight UTC. Each successive date must be on or before
+the end date.
+
+| Grain | Step from the preceding date |
+| --- | --- |
+| `day` | One calendar day |
+| `week` | Seven days, retaining the starting weekday |
+| `month` | One calendar month, clamping to the last day of a shorter month. For example, January 31, 2024 advances to February 29 and then March 29. |
+
+Validation and compilation reject more than 10,000 generated rows per spine
+with `PREP_LIMIT_EXCEEDED`. The usual preview limit still applies to the rows
+shown. To keep one row per day, aggregate multiple matching facts before
+joining or group the result by the calendar column.
+
+For example, this pipeline keeps every January date and adds each promotion
+active on that date. A day without a promotion has a null `promotion_name`.
+
+```json
+{
+  "version": 1,
+  "input": "promotions",
+  "steps": [
+    {
+      "id": "calendar", "kind": "dateSpine",
+      "config": { "start": "2024-01-01", "end": "2024-01-31", "grain": "day", "column": "calendar_day" }
+    },
+    {
+      "id": "active", "kind": "join",
+      "config": {
+        "source": "promotions", "joinType": "left",
+        "range": { "left": "calendar_day", "rightLow": "starts_on", "rightHigh": "ends_on" },
+        "columns": [{ "column": "name", "name": "promotion_name" }]
+      }
+    }
+  ]
+}
+```
+
+A join requires at least one equality key pair `{left, right}` or a `range`.
+With a range, `keys` may be omitted or empty. Every key comparison and the
+range must hold for the same pair of rows. The left value and both right
+bounds must have identical prep types, as must the two columns of each key.
+Use **Change data type** first to compare INTEGER with DECIMAL. A NULL value,
+bound or key never matches. Reversed bounds match no values.
+
+| `range.inclusive` | Required comparison |
+| --- | --- |
+| `both` (default) | `rightLow <= left <= rightHigh` |
+| `low` | `rightLow <= left < rightHigh` |
+| `high` | `rightLow < left <= rightHigh` |
+| `neither` | `rightLow < left < rightHigh` |
+
+Overlapping ranges can multiply rows. Check the preview-based fan-out warning
+before saving. PostgreSQL needs an equality key for a native full join, so a
+range-only full join combines a left join with all unmatched right rows using
+`UNION ALL`. Both engines preserve duplicates.
 
 ### Window configuration (#278)
 
