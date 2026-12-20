@@ -45,7 +45,10 @@ function error(result, code, status) {
 test('MCP query uses real hosted HTTP validation: SQL, envelopes, extra fields, unknown operators and forged identity', async t => {
   const f = await fixture(t), client = await f.clientFor();
   const expected = (await f.request(queryPath, { method: 'POST', body: query })).body;
-  assert.deepEqual((await call(client, 'run_dataset_query', { id: 'sales', query })).structuredContent, expected);
+  // #504: each response carries its own measured timing, so compare the untimed shape and validate the timing fields separately.
+  const untimed = ({ elapsedMs, queueMs, ...rest }) => rest;
+  for (const timing of [expected]) { assert.ok(Number.isInteger(timing.elapsedMs) && timing.elapsedMs >= 0); assert.equal(timing.queueMs, 0); }
+  assert.deepEqual(untimed((await call(client, 'run_dataset_query', { id: 'sales', query })).structuredContent), untimed(expected));
   const sql = 'SELECT * FROM sales; DROP TABLE sales; --';
   for (const body of [sql, { sql }, { query: sql }, { ...query, sql }, { ...query, extra: true }, { ...query, filters: [{ columnName: 'region', value: 'east', operator: 'OR 1=1' }] },
     { ...query, dimensions: [{ ...query.dimensions[0], sql }] }, { ...query, measures: [{ ...query.measures[0], aggregation: 'SUM); DROP TABLE sales; --' }] },
@@ -62,7 +65,7 @@ test('MCP query uses real hosted HTTP validation: SQL, envelopes, extra fields, 
   // Identity-like parameter names are data; they do not become assertions.
   const binding = { ...query, filters: [{ columnName: 'region', parameterName: 'userId' }], parameterDeclarations: [{ name: 'userId', type: 'string', multiple: false }], parameterBindings: { userId: ['east'] } };
   assert.equal((await call(client, 'run_dataset_query', { id: 'sales', query: binding })).structuredContent.rows.length, 1);
-  assert.deepEqual((await call(client, 'run_dataset_query', { id: 'sales', query })).structuredContent, expected);
+  assert.deepEqual(untimed((await call(client, 'run_dataset_query', { id: 'sales', query })).structuredContent), untimed(expected));
 });
 
 test('real hosted idempotency prevents duplicate writes; delete preconditions and pagination survive', async t => {
