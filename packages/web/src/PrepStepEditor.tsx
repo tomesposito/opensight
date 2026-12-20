@@ -33,6 +33,17 @@ export function PrepStepEditor({ diagnosticsClient, datasetId, step, columns: in
   }}><option value="">{earlier.length ? `Previous step · ${prepStepLabel(earlier.at(-1)!)} (default)` : `${prepRefLabel(pipeline.input)} (default)`}</option>{edited.from && !earlier.some(s => s.id === edited.from) && <option value={edited.from}>Invalid reference · {edited.from}</option>}{earlier.map(s => <option key={s.id} value={s.id}>{prepLabel(s.kind)} · {s.name ?? s.id}</option>)}</select></label> : <span>Left table</span>;
   let fields: ReactNode;
   switch (edited.kind) {
+    case 'dateSpine': {
+      const c = edited.config;
+      fields = <>
+        <p>This step replaces the input rows with a single date column. Join it to your data to keep dates with no matches.</p>
+        <label>Start date<input type="date" value={c.start} onChange={e => setEdited({ ...edited, config: { ...c, start: e.target.value } })} /></label>
+        <label>End date<input type="date" value={c.end} onChange={e => setEdited({ ...edited, config: { ...c, end: e.target.value } })} /></label>
+        <Select label="Grain" value={c.grain} values={['day', 'week', 'month']} change={grain => setEdited({ ...edited, config: { ...c, grain: grain as typeof c.grain } })} />
+        <Text label="Column name" value={c.column} change={column => setEdited({ ...edited, config: { ...c, column } })} />
+        <p>Dates start at midnight UTC and include the end date if a step lands on it. Limit of 10,000 rows.</p>
+      </>; break;
+    }
     case 'changeType': { const c = edited.config; fields = <><Select label="Column" value={c.column} values={names} change={column => setEdited({ ...edited, config: { ...c, column } })} /><Select label="New type" value={c.type} values={prepTypes} change={type => setEdited({ ...edited, config: { ...c, type: type as typeof c.type } })} /><p>Invalid text conversions become null. Integer conversion truncates decimals.</p></>; break; }
     case 'rename': { const c = edited.config; fields = <><Select label="Column" value={c.column} values={names} change={column => setEdited({ ...edited, config: { ...c, column } })} /><Text label="New name" value={c.name} change={name => setEdited({ ...edited, config: { ...c, name } })} /></>; break; }
     case 'select': { const c = edited.config; fields = <Columns label="Keep columns" columns={columns} selected={c.columns} change={columns => setEdited({ ...edited, config: { columns } })} />; break; }
@@ -58,11 +69,12 @@ export function PrepStepEditor({ diagnosticsClient, datasetId, step, columns: in
       const c = edited.config, rightColumns = sources.find(s => prepRefKey(prepSourceRef(s)) === prepRefKey(c.source))?.columns ?? [], right = rightColumns.map(c => c.name);
       const rightSourceName = pipeline ? prepInstanceLabel(prepRefLabel(c.source), prepStepSourceInstance(pipeline, edited)) : prepRefLabel(c.source);
       const outputs = c.columns ?? right.map(column => ({ column, name: `${c.prefix}${column}` }));
-      const explicit = (columns: { column: string; name: string }[]) => setEdited({ ...edited, config: { source: c.source, joinType: c.joinType, keys: c.keys, columns } });
+      const { columns: _columns, prefix: _prefix, ...conditions } = c;
+      const explicit = (columns: { column: string; name: string }[]) => setEdited({ ...edited, config: { ...conditions, columns } });
       fields = <PrepJoinEditor key={JSON.stringify([left, c.source])} config={c} leftColumns={columns} rightColumns={rightColumns} leftInput={leftInput}
         rightInput={<PrepSourcePicker label={`Right table · ${rightSourceName}`} value={c.source} sources={sources} change={source => setEdited({ ...edited, config: { ...c, source } })} />}
         change={config => setEdited({ ...edited, config })} outputs={<>
-      <Select label="Right output mode" value={c.columns ? 'Explicit aliases' : 'All columns with prefix'} values={['All columns with prefix', 'Explicit aliases']} change={mode => mode === 'Explicit aliases' ? explicit(outputs) : setEdited({ ...edited, config: { source: c.source, joinType: c.joinType, keys: c.keys, prefix: 'joined_' } })} />
+      <Select label="Right output mode" value={c.columns ? 'Explicit aliases' : 'All columns with prefix'} values={['All columns with prefix', 'Explicit aliases']} change={mode => mode === 'Explicit aliases' ? explicit(outputs) : setEdited({ ...edited, config: { ...conditions, prefix: 'joined_' } })} />
       {c.columns ? <>{c.columns.map((col, i) => {
         const update = (next: typeof col) => explicit(outputs.map((v, n) => n === i ? next : v));
         return <fieldset key={i}><legend>Right output {i + 1}</legend><Select label="Right column to include" value={col.column} values={right} change={column => update({ ...col, column })} /><Text label="Output name" value={col.name} change={name => update({ ...col, name })} /><button type="button" onClick={() => explicit(outputs.filter((_, n) => n !== i))}>Remove output</button></fieldset>;

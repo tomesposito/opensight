@@ -26,10 +26,21 @@ function KeyColumn({ side, value, columns, change, index, drag, accepts, drop }:
     {columns.map(c => <option key={c.name} value={c.name}>{c.name} · {c.type}</option>)}
   </select></label>;
 }
-export function PrepJoinEditor({ config, leftColumns, rightColumns, leftInput, rightInput, outputs, change }: {
+export function PrepJoinEditor({ config: draft, leftColumns, rightColumns, leftInput, rightInput, outputs, change }: {
   config: JoinConfig; leftColumns: readonly PrepColumn[]; rightColumns: readonly PrepColumn[];
   leftInput: ReactNode; rightInput: ReactNode; outputs: ReactNode; change: (config: JoinConfig) => void;
 }) {
+  const config = { ...draft, keys: draft.keys ?? [] };
+  const { range, ...withoutRange } = config;
+  const rangeField = (field: 'left' | 'rightLow' | 'rightHigh', label: string) => {
+    if (!range) return null;
+    const columns = field === 'left' ? leftColumns : rightColumns, value = range[field];
+    return <label>{label}<select aria-label={label} value={value} onChange={e => change({ ...config, range: { ...range, [field]: e.target.value } })}>
+      <option value="" disabled>Choose a column</option>
+      {value && !columns.some(c => c.name === value) && <option value={value}>{value} (missing)</option>}
+      {columns.map(c => <option key={c.name} value={c.name}>{c.name} · {c.type}</option>)}
+    </select></label>;
+  };
   const suggestions = suggestPrepJoinKeys(leftColumns, rightColumns).filter(key => !config.keys.some(k => k.left === key.left && k.right === key.right));
   const drag = usePrepColumnDrag(JSON.stringify([config, leftColumns, rightColumns]));
   const choose = (side: 'left' | 'right', value: string, position?: number) => {
@@ -75,6 +86,14 @@ export function PrepJoinEditor({ config, leftColumns, rightColumns, leftInput, r
         {i < config.keys.length && <button type="button" className="prep-remove-key" aria-label={`Remove key ${i + 1}`} title="Remove key" onClick={() => change({ ...config, keys: config.keys.filter((_, n) => n !== i) })}>×</button>}
       </div>)}</fieldset>
       <p className="prep-drag-help">Drag table columns onto the matching side of a join key. Drag a key handle to reorder pairs. Table list order is for browsing only.</p>
+      {range ? <fieldset><legend>Range condition</legend>
+        <p>The left value must fall between the right bounds and satisfy any join keys. All three range columns must have the same type.</p>
+        {rangeField('left', 'Left value')}{rangeField('rightLow', 'Right lower bound')}{rangeField('rightHigh', 'Right upper bound')}
+        <label>Include bounds<select aria-label="Include bounds" value={range.inclusive ?? 'both'} onChange={e => change({ ...config, range: { ...range, inclusive: e.target.value as typeof range.inclusive } })}>
+          <option value="both">Both</option><option value="low">Lower only</option><option value="high">Upper only</option><option value="neither">Neither</option>
+        </select></label>
+        <button type="button" onClick={() => change(withoutRange)}>Remove range condition</button>
+      </fieldset> : <button type="button" onClick={() => change({ ...config, range: { left: '', rightLow: '', rightHigh: '' } })}>Add range condition</button>}
       <details className="prep-join-outputs"><summary>Right output columns</summary>{outputs}</details>
       <p>Key types must match exactly; use Change data type to convert them. Null keys do not match; duplicate keys multiply rows. Output names must be unique, including letter case.</p>
     </div>
