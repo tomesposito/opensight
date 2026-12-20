@@ -34,3 +34,14 @@ test('#505 durable scope uses the grant, canonical anonymous tags and the entire
     assert.deepEqual(await store.list(), []);
   });
 });
+
+test('#505 expiry before bookmark commit rolls back the write', async t => {
+  const f = await sessionFixture(t);
+  const { sessionId, credential, expiresAt } = await f.redeem(await f.issue());
+  await assert.rejects(f.sessions.writeBookmarks(sessionId, credential, async store => {
+    const saved = await store.save('East', { filters: {} }, f.clock());
+    f.advance(expiresAt - f.clock());
+    return saved;
+  }), { code: 'EMBED_SESSION_EXPIRED' });
+  assert.deepEqual(await f.db.transaction(c => c.query('SELECT * FROM h6_reader_bookmarks')), []);
+});

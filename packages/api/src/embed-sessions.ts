@@ -1,4 +1,4 @@
-import { initializeReaderBookmarks } from './embed-bookmarks.js';
+import { initializeReaderBookmarks, ReaderBookmarks } from './embed-bookmarks.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { EmbedSurface } from '@opensight/embedding-sdk/surface';
 import { embedOriginFilter } from '@opensight/embedding-sdk/origins';
@@ -374,18 +374,35 @@ export class EmbedSessions {
       return { credential, expiresAt, sessionId: id, experience: g.experience };
     });
   }
+  private async activeSession(c: SqlConnection, id: string, credential: string): Promise<EmbedSession> {
+    const row = await this.load(c, id), g = await this.check(c, row);
+    if (!/^[A-Za-z0-9_-]{43}$/.test(credential) || !row.credential_hash || !equal(credentialHash(credential, g, row), String(row.credential_hash))) embedFailure('INVALID_EMBED_TOKEN', 401);
+    if (!Number(row.redeemed) || Number(row.expires_at) <= this.clock()) embedFailure('EMBED_SESSION_EXPIRED', 401);
+    return { ...g, id, expiresAt: Number(row.expires_at), parentOrigin: String(row.parent_origin), channelId: String(row.channel_id) };
+  }
   async verify(id: string, credential: string): Promise<{ session: EmbedSession; context: TenantContext }> {
-    const session = await this.database.transaction(async c => {
-      const row = await this.load(c, id), g = await this.check(c, row);
-      if (!/^[A-Za-z0-9_-]{43}$/.test(credential) || !row.credential_hash || !equal(credentialHash(credential, g, row), String(row.credential_hash))) embedFailure('INVALID_EMBED_TOKEN', 401);
-      if (!Number(row.redeemed) || Number(row.expires_at) <= this.clock()) embedFailure('EMBED_SESSION_EXPIRED', 401);
-      return { ...g, id, expiresAt: Number(row.expires_at), parentOrigin: String(row.parent_origin), channelId: String(row.channel_id) };
-    });
+    const session = await this.database.transaction(c => this.activeSession(c, id, credential));
     const context = await this.context(session);
     if (session.experience.kind === 'full-app' && Object.keys(session.tags).length) {
       claimedApps.set(context, { id, tags: Object.freeze({ ...session.tags }), anonymous: false });
     }
     await this.authorize(context, session); return { session, context };
+  }
+  private async lockSession(c: SqlConnection, id: string): Promise<void> {
+    await c.query(this.database.dialect === 'postgres' ? 'SELECT key_id FROM h6_keys WHERE key_id = ? FOR SHARE'
+      : 'UPDATE h6_keys SET active = active WHERE key_id = ?', [this.configured().id]);
+    await c.query('UPDATE h6_sessions SET revoked = revoked WHERE session_id = ?', [id]);
+  }
+  /** After asset authorization, serialize the mutation with key retirement,
+   * revocation and tenant revisions. An expiry during the write rolls it back. */
+  async writeBookmarks<T>(id: string, credential: string, write: (store: ReaderBookmarks) => Promise<T>): Promise<T> {
+    return this.database.transaction(async c => {
+      await this.lockSession(c, id);
+      const session = await this.activeSession(c, id, credential);
+      const result = await write(new ReaderBookmarks(c, session));
+      if (session.expiresAt <= this.clock()) embedFailure('EMBED_SESSION_EXPIRED', 401);
+      return result;
+    });
   }
   /** Full-app author writes use the standalone CAS path (no security revision
    * bump). Still check embed revocation/config/key/expiry in the commit transaction;
@@ -399,9 +416,7 @@ export class EmbedSessions {
     this.metadata.guardWrites(context, write => this.database.transaction(async c => {
       // Hold the operator-owned key/session rows until the tenant write commits.
       // The real metadata mutation still uses the restricted tenant pool on PG.
-      await c.query(this.database.dialect === 'postgres' ? 'SELECT key_id FROM h6_keys WHERE key_id = ? FOR SHARE'
-        : 'UPDATE h6_keys SET active = active WHERE key_id = ?', [this.configured().id]);
-      await c.query('UPDATE h6_sessions SET revoked = revoked WHERE session_id = ?', [id]);
+      await this.lockSession(c, id);
       const validate = async () => {
         // checked() already holds the tenant row lock. Reacquiring it through the
         // operator pool would deadlock; all validation predicates remain identical.

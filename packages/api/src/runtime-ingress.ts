@@ -42,7 +42,7 @@ export function publicPath(path: unknown): string {
   let internal: string;
   // Embed routes have literal public paths and cannot be namespace-scoped.
   if (/^\/embed\/sessions\/[A-Za-z0-9_-]+(?:\/assets\/(?:[A-Za-z0-9_-]{1,512}|[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]+\.(?:js|css)))?$/.test(path)
-    || /^\/api\/embed\/sessions\/[A-Za-z0-9_-]+\/(redeem|status|content|question|analysis|save|app\/[A-Za-z0-9_/-]+)$/.test(path)) return path;
+    || /^\/api\/embed\/sessions\/[A-Za-z0-9_-]+\/(redeem|status|content|question|analysis|save|bookmarks(?:\/[A-Za-z0-9_-]{1,512})?|app\/[A-Za-z0-9_/-]+)$/.test(path)) return path;
   if (path === '/api/access-requests' || isMcpPublicPath(path)) internal = path;
   else if (path.startsWith('/api/api/')) internal = path.slice(4);
   else throw new MetadataError('RESOURCE_NOT_FOUND', 404);
@@ -71,6 +71,7 @@ function routeMethod(path: string, method: string): void {
   let allowed: readonly string[] = ['GET'];
   if (isMcpPublicPath(path)) allowed = path.startsWith('/.well-known/') ? ['GET'] : path.endsWith('/connections') ? ['GET', 'POST'] : path === '/api/mcp' ? ['POST', 'GET', 'DELETE'] : ['POST'];
   else if (/^\/api\/embed\/sessions\/[^/]+\/app\//.test(p)) allowed = fullAppMethods(p);
+  else if (/^\/api\/embed\/sessions\/[^/]+\/bookmarks(?:\/|$)/.test(p)) allowed = p.includes('/bookmarks/') ? ['GET', 'DELETE'] : ['GET', 'POST'];
   else if (serverlessV1Methods(p)) allowed = serverlessV1Methods(p)!;
   else if (p === '/api/connectors/s3/browse') allowed = ['POST'];
   else if (path === '/api/access-requests') allowed = ['POST', 'OPTIONS'];
