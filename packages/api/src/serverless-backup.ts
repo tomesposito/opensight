@@ -5,7 +5,7 @@ import { MetadataError, type Database, type SqlConnection, type SqlRow } from '.
 import { checksum } from './metadata-operator.js';
 import { coordinationNow, type CoordinationDialect } from './coordination-schema.js';
 import { appendOperatorAudit } from './operator-audit.js';
-import { databaseInventory, inventoryTables, snapshotInventory, upgradedAudit, currentInventory, namedWorkspaces, aiWarnings, usageTracking, monthlyBilling, durableAuthoring, accessRequestCapture, ideaCapture, egressReservations, aiReceipts, connectableMcp, refreshSessions, retainedGenerations, computeReceipts, embedUrls } from './serverless-backup-schema.js';
+import { databaseInventory, inventoryTables, snapshotInventory, upgradedAudit, currentInventory, namedWorkspaces, aiWarnings, usageTracking, monthlyBilling, durableAuthoring, accessRequestCapture, ideaCapture, egressReservations, aiReceipts, connectableMcp, refreshSessions, retainedGenerations, computeReceipts, embedUrls, readerBookmarks } from './serverless-backup-schema.js';
 
 export interface CloudSnapshot {
   version: 1; id: string; deployment: string; epoch: number; createdAt: number; expiresAt: number;
@@ -222,6 +222,7 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
       }
       if (upgraded && !namedWorkspaces(sourceInventory) && (await c.query('SELECT 1 FROM h2_login_selections LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');
       if (upgraded && !computeReceipts(sourceInventory) && (await c.query('SELECT 1 FROM h8_compute_receipts LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');
+      if (upgraded && !readerBookmarks(sourceInventory) && (await c.query('SELECT 1 FROM h6_reader_bookmarks LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');
       if (upgraded && !embedUrls(sourceInventory) && (await c.query('SELECT 1 FROM h6_embed_urls LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');
       if (upgraded && !retainedGenerations(sourceInventory) && (await c.query('SELECT 1 FROM h1_retained_generations LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');
       if (upgraded && !refreshSessions(sourceInventory) && (await c.query('SELECT 1 FROM h2_refresh_tokens LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');

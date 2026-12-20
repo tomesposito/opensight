@@ -1,3 +1,4 @@
+import { initializeReaderBookmarks } from './embed-bookmarks.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { EmbedSurface } from '@opensight/embedding-sdk/surface';
 import { embedOriginFilter } from '@opensight/embedding-sdk/origins';
@@ -45,6 +46,7 @@ export function embedSessionKey(env: NodeJS.ProcessEnv): EmbedKey | undefined {
 export async function initializeEmbedSessions(database: Database): Promise<void> {
   await database.transaction(async c => {
     await initializeEmbedUrls(c);
+    await initializeReaderBookmarks(c);
     await c.query('CREATE TABLE IF NOT EXISTS h6_keys (key_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, active INTEGER NOT NULL)');
     await c.query(`CREATE TABLE IF NOT EXISTS h6_sessions (
       session_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, issuer_id TEXT NOT NULL,

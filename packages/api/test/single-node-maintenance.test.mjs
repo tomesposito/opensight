@@ -27,6 +27,7 @@ test('H8 fresh install, migration, restart and encrypted held restore drill', as
   const f = await fixture(t), start = performance.now();
   await migrateReference(f.db, referenceEnv, 'sqlite'); // maintenance rerun is safe
   await hostedReadiness(f.db, f.db);
+  await f.db.transaction(c => c.query("INSERT INTO h6_reader_bookmarks VALUES ('id','tenant-one','one','reader','asset','East','{}','start','start')"));
   const backup = await f.maintenance.backup(), data = await readFile(join(f.backups, `${backup.id}.backup`), 'utf8');
   assert.equal(data.includes('one@example.test'), false); assert.equal((await stat(join(f.backups, `${backup.id}.backup`))).mode & 0o777, 0o600);
   const target = new SqliteMetadataDatabase(join(f.dir, 'restore.sqlite'));
@@ -39,6 +40,7 @@ test('H8 fresh install, migration, restart and encrypted held restore drill', as
   await target.close();
   const restart = new SqliteMetadataDatabase(join(f.dir, 'restore.sqlite')); t.after(() => restart.close());
   await hostedReadiness(restart, restart);
+  assert.deepEqual(await restart.transaction(c => c.query('SELECT * FROM h6_reader_bookmarks')), await f.db.transaction(c => c.query('SELECT * FROM h6_reader_bookmarks')));
   const reopened = await ReferenceMaintenance.open(restart, f.backups, f.key, 'frozen');
   await assert.rejects(reopened.review('tenant-one', ['foreign']), { code: 'RESTORE_REVIEW_INVALID' });
   await reopened.review('tenant-one', ['admin']);

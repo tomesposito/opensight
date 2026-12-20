@@ -84,6 +84,7 @@ test('115 purges every asset kind, uploads, embedding state, AI warnings, and te
         await insertResource(c, scope, { kind, id: kind, ...(['source', 'secret', 'prepared-dataset'].includes(kind) ? { ownerId: 'admin' } : {}) },
           kind === 'source' ? { binding: { version: 3, connectorId: 'file' } } : { synthetic: `private-${ns}` });
       }
+      await c.query("INSERT INTO h6_reader_bookmarks VALUES (?,?,?,'reader','asset','East','{}','start','start')", [ns, scope.tenantId, ns]);
       await c.query('INSERT INTO h5_embedding_config VALUES (?,?,1,?)', [scope.tenantId, ns, '{}']);
       await c.query('INSERT INTO h8_ai_warnings VALUES (?,?,?,?,?,NULL)', [scope.tenantId, ns, '2026-10-28', '{}', '2026-10-28T00:00:00.000Z']);
       await c.query('INSERT INTO h2_login_selections (selection_id, subject, expires_at, consumed) VALUES (?,?,1000000,0)', [`selection-${ns}`, ns]);
@@ -95,6 +96,7 @@ test('115 purges every asset kind, uploads, embedding state, AI warnings, and te
   });
   const before = await snapshot(f.db), plan = await f.maintenance.deleteTenant('erase-one');
   for (const kind of ['dataset', 'prepared-dataset', 'analysis', 'dashboard', 'source', 'secret']) assert.equal(count(plan, `h1_resources.${kind}`), 1);
+  assert.equal(count(plan, 'h6_reader_bookmarks'), 1);
   assert.equal(count(plan, 'h8_ai_warnings'), 1); assert.equal(count(plan, 'h6_sessions'), 1); assert.equal(count(plan, 'h2_login_selections'), 1);
   const result = await f.maintenance.deleteTenant('erase-one', 'none', execute);
   assert.equal(result.status, 'deleted');
