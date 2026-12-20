@@ -1,11 +1,10 @@
 import { unresolvedVisualFieldDiagnostics, unresolvedFieldMessage } from './unresolved-fields.js';
 import type { AnalysisTheme } from './themes.js';
 import type { VisualInteraction } from './visual-selection.js';
-import { executeFixtureQuery } from './fixture-query.js';
 import type { AuthorParameter } from './parameters.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { VisualCard, type RowGroupToggle } from './VisualCard.js';
-import { buildAuthorVisual } from './author-preview.js';
+import { buildAuthorVisual, executeFixturePreview } from './author-preview.js';
 import { buildAuthorQuery, loadAuthorRows } from './author-query.js';
 import type { AuthorRows, QueryClient } from './author-query.js';
 import { kpiTrendAggregationProblem, type AuthorVisual, type CalculatedField } from './authoring.js';
@@ -36,7 +35,7 @@ export function LiveAuthorVisual({ visual, theme, client, calculations, paramete
     if (timer === undefined) run();
     return () => { clearTimeout(timer); controller.abort(); };
   }, [request, client, interactive]);
-  const fixture = useMemo(() => !client && request ? executeFixtureQuery(request) : undefined, [client, request]);
+  const fixture = useMemo(() => !client && request ? executeFixturePreview(request) : undefined, [client, request]);
   const current = client ? state?.request === request && state.client === client ? state.result : undefined : fixture;
   // Report the governed-metric versions bound to the result actually displayed, so callers
   // (Ask O grounding) name the version that executed, not the one known at interpretation time.

@@ -19,6 +19,20 @@ const unassign = field => ({ type: 'unassign', field });
 const visual = draft => activeSheet(draft).visuals.find(v => v.id === activeSheet(draft).selectedId);
 const body = definition => Object.values(definition)[0];
 
+test('#504 author previews measure only executed fixture queries and have no queue', t => {
+  const item = visual(add());
+  let now = 100;
+  t.mock.method(performance, 'now', () => (now += 7.6));
+  const preview = buildAuthorPreview(item);
+  assert.equal(preview.elapsedMs, 8);
+  assert.ok(!('queueMs' in preview));
+  for (const measures of [[], ['profit']]) {
+    const skipped = buildAuthorPreview({ ...item, measures });
+    assert.equal(skipped.rows, null);
+    assert.ok(!('elapsedMs' in skipped));
+  }
+});
+
 test('first dimension or measure assignment creates and selects one bar with only that field', () => {
   for (const [field, well] of [['region', 'rows'], ['category', 'columns'], ['order_date', 'dimension'], ['profit', 'values']]) {
     const before = emptyDraft(), snapshot = structuredClone(before);

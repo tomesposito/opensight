@@ -7,10 +7,10 @@ import { authorVisualProblem, insightMeasureId, kpiTargetFieldId, kpiTrendAggreg
 import { FACETED_KINDS } from './facet-layout.js';
 import type { createApiClient, QueryRequest, QueryResponse } from './api-client.js';
 import { ApiError } from './api-client.js';
-import type { Field, Row } from './model.js';
+import type { Field, QueryTiming, Row } from './model.js';
 
 export type QueryClient = Pick<ReturnType<typeof createApiClient>, 'queryDataset'> & Partial<Pick<ReturnType<typeof createApiClient>, 'listMetrics' | 'getDatasetRefreshStatus' | 'queryO' | 'getDatasetExecution' | 'setDatasetExecution' | 'refreshBlaze' | 'getPreparedRows' | 'listPrepSources' | 'onDemand'>> & { dataset?: AuthorDataset };
-export interface AuthorRows { metrics?: QueryResponse['metrics']; rows: Row[] | null; message?: string; provenance?: QueryResponse['provenance'] }
+export interface AuthorRows extends QueryTiming { metrics?: QueryResponse['metrics']; rows: Row[] | null; message?: string; provenance?: QueryResponse['provenance'] }
 
 /** Dimension well for one author field, mirroring serializeVisual's dimensionField. */
 function insightDimensionWell(name: string, visual: AuthorVisual, calculations: readonly CalculatedField[], dataset?: AuthorDataset): unknown {
