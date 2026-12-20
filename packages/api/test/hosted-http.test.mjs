@@ -165,6 +165,44 @@ test('H2 CLI refuses accidental fixture fallback, malformed config and unsupport
   }
 });
 
+test('Issue #503: GET /api/users shows lastActivityAt null before activity, set on admission, unchanged inside five minutes, then updated', async t => {
+  const f = await authFixture(t), { request } = await serving(t, f, { clock: f.clock });
+  const input = { email: 'reader@example.test', name: 'Reader', role: 'reader' };
+  await f.provisioning.inviteMember('invite-reader', f.tenant.tenantId, input);
+  const invitation = f.mail.messages.at(-1).html.match(/<code>([^<]+)<\/code>/)[1], password = randomBytes(24).toString('base64');
+  const secret = decode32((await f.auth.enroll(invitation, password, 'local')).secret);
+  const code = () => totp(secret, Math.floor(f.clock() / 30000));
+  await f.auth.accept(invitation, password, code(), 'local');
+  const admin = await f.login();
+  const reader = await f.auth.login(input.email, password, code(), f.tenant.tenantId, 'local');
+  const headers = { authorization: `Bearer ${reader.token}` };
+  const listed = async () => {
+    const response = await request('/api/users', { headers: { authorization: `Bearer ${admin.token}` } });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.length, 2);
+    return response.body.find(user => user.role === 'reader').lastActivityAt;
+  };
+  const stored = async () => (await f.db.transaction(c => c.query(`SELECT m.last_activity_at FROM h2_memberships m
+    JOIN h2_identities i ON m.subject = i.subject WHERE i.email = ?`, [input.email])))[0].last_activity_at;
+  assert.equal((await request('/api/session')).status, 401);
+  assert.equal((await request('/api/session', { headers: { authorization: headers.authorization + 'x' } })).status, 401);
+  assert.equal(await stored(), null);
+  assert.equal(await listed(), null);
+  const first = f.clock();
+  assert.equal((await request('/api/session', { headers })).status, 200);
+  assert.equal(await stored(), first);
+  assert.equal(await listed(), new Date(first).toISOString());
+  f.advance(299999);
+  assert.equal((await request('/api/session', { headers })).status, 200);
+  assert.equal(await stored(), first);
+  assert.equal(await listed(), new Date(first).toISOString());
+  f.advance(1);
+  assert.equal((await request('/api/session', { headers })).status, 200);
+  assert.equal(await stored(), f.clock());
+  assert.equal(await listed(), new Date(f.clock()).toISOString());
+  assert.equal((await request('/api/users', { headers })).body.errorCode, 'SECURITY_ADMIN_REQUIRED');
+});
+
 test('H2 operator invitations preprovision users, revoke stale sessions, and preserve global idempotency across routes', async t => {
   const f = await authFixture(t), { request, operator } = await serving(t, f), old = await f.login();
   const path = `/api/host/tenants/${f.tenant.tenantId}/invitations`, headers = { ...operator, 'idempotency-key': 'additional-member' };

@@ -65,7 +65,21 @@ test('H2 live Postgres: private credentials, concurrent onboarding/MFA/switch, c
   await auth.accept(invitation, password, code(), 'local'); now += 30000;
   const logins = await Promise.allSettled([auth, second].map(a => a.login(input.administrator.email, password, code(), tenant.tenantId, 'local')));
   assert.equal(logins.filter(r => r.status === 'fulfilled').length, 1); assert.equal(logins.find(r => r.status === 'rejected').reason.code, 'AUTHENTICATION_FAILED');
-  const session = logins.find(r => r.status === 'fulfilled').value;
+  let session = logins.find(r => r.status === 'fulfilled').value;
+  await t.test('Issue #503: Postgres upgrades existing memberships and recovers from a rejected activity write', async () => {
+    const activity = async () => (await adminPool.query('SELECT last_activity_at FROM h2_memberships')).rows[0].last_activity_at;
+    await adminPool.query('ALTER TABLE h2_memberships DROP COLUMN last_activity_at');
+    await initializeAuth(db);
+    assert.equal(await activity(), null);
+    await adminPool.query('ALTER TABLE h2_memberships ADD CONSTRAINT reject_activity CHECK (last_activity_at IS NULL)');
+    // Rotation must commit even though the optional UPDATE aborts its statement.
+    session = await auth.restore(session.refreshToken);
+    assert.equal((await auth.verify(session.token)).namespaceId, tenant.namespaceId);
+    assert.equal(await activity(), null);
+    await adminPool.query('ALTER TABLE h2_memberships DROP CONSTRAINT reject_activity');
+    await Promise.all([auth.verify(session.token), second.verify(session.token)]);
+    assert.equal(Number(await activity()), now);
+  });
   const repository = new TenantMetadata(new PostgresMetadataDatabase(tenantPool, true), db);
   const context = await repository.authenticate(session.token, token => auth.verify(token));
   assert.equal((await repository.get(context, { kind: 'user', id: context.userId })).body.role, 'administrator');
