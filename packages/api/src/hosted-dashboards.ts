@@ -13,6 +13,7 @@ import type { AssetGrant } from './organization.js';
 import type { JsonObject } from './mapping.js';
 import { containedWork, wireTable, type QueryResult } from './contained-work.js';
 import type { RetryCommit } from './retry-store.js';
+import { startQueryTimer } from './query.js';
 
 export class HostedDashboards implements DashboardBackend {
   readonly analyses: HostedAnalyses;
@@ -128,9 +129,10 @@ export class HostedDashboards implements DashboardBackend {
     const a = await data.admit(context, source.id, 'query', { definition: wire, policy: policies[0]?.body });
     const plan = planPreparedVisual(a.physical.columns, analysis, visualId, dataSetArn, a.security);
     return data.work(context, false, [a], async () => {
+      const scope = data.scope(context), timing = startQueryTimer(scope.queueMs);
       const table = await data.table(context, a, data.read(a).columns);
-      const result = await containedWork<QueryResult>(data.scope(context), { kind: 'visual', table: await wireTable(data.scope(context), table, { ...a.physical, columns: table.columns }), analysis, visualId, dataSetArn }, data.limits(context));
-      return { ...result, ...(metrics ? { metrics } : {}), ...visualBindings(plan, includeContext) };
+      const result = await containedWork<QueryResult>(scope, { kind: 'visual', table: await wireTable(scope, table, { ...a.physical, columns: table.columns }), analysis, visualId, dataSetArn }, data.limits(context));
+      return { ...result, ...timing(), ...(metrics ? { metrics } : {}), ...visualBindings(plan, includeContext) };
     });
   }
 }

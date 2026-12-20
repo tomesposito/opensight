@@ -17,7 +17,7 @@ import { PrepError, prepFail, prepName, prepObject, validatePrepPipeline, type P
 import { compilePrep, prepSource, previewPrepPostgres, QueryEngineError, validateConnectorConfig, type PrepSource, type PrepPreviewOptions, type PrepDataset } from '@opensight/query-engine';
 import { AutomationStore } from './automation-store.js';
 import type { ConnectorRoutes } from './connector-routes.js';
-import { readBody, readQuery, RequestError, SecurityError } from './query.js';
+import { readBody, readQuery, RequestError, SecurityError, startQueryTimer } from './query.js';
 import { method } from './automation-routes.js';
 import type { Identity } from './security.js';
 import { RESOURCE_ID } from './store.js';
@@ -253,8 +253,10 @@ export class PrepRoutes {
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
     let body = action === 'query' ? await readQuery(request) : undefined;
     if (body && this.metricLookup) body = await metricQuery(body, { kind: 'prepared-dataset', id, ownerId: identity.userId }, this.metricLookup(identity), value => { metrics = value; });
+    const timing = body && startQueryTimer();
     const use = (table: BlazeTable, refreshedAt: string | null) => ({
       ...(body ? queryPrepared(table.columns, table.rowCount, table.value, body) : { columns: table.columns, rows: table.rows(100), rowCount: table.rowCount, truncated: table.rowCount > 100 }),
+      ...timing?.(),
       ...(metrics ? { metrics } : {}),
       execution: { mode: refreshedAt ? existing.execution?.mode ?? 'BLAZE' : 'DIRECT_QUERY', cached: !!refreshedAt, refreshedAt, cachedInputs: table.cachedInputs },
     });
