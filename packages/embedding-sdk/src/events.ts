@@ -109,3 +109,10 @@ export function isActionMessage(value: unknown, sessionId: string, channelId: st
   return record(value) && exact(value, 'version', 'type', 'sessionId', 'channelId', 'payload') && value.version === 2
     && value.type === 'opensight:action' && value.sessionId === sessionId && value.channelId === channelId && isHostAction(value.payload);
 }
+
+/** Bookmarks carry only metadata across the frame boundary. Selections stay
+ * on the authenticated reader's /bookmarks and /content paths. */
+export interface EmbedBookmark { id: string; name: string; createdAt: string; updatedAt: string }
+export type BookmarkCommand = { action: 'list' } | { action: 'save'; name: string } | { action: 'apply' | 'delete'; id: string };
+export type BookmarkResult = { action: 'list'; bookmarks: EmbedBookmark[] } | { action: 'save'; bookmark: EmbedBookmark }
+  | { action: 'apply' | 'delete' } | { action: 'error'; code: string };

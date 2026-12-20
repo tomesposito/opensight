@@ -1,3 +1,5 @@
+import type { BookmarkCommand, BookmarkResult, EmbedBookmark } from '@opensight/embedding-sdk/events';
+import { BookmarkError, readerBookmark } from './embed-bookmarks.js';
 import type { EmbedSurface } from '@opensight/embedding-sdk/surface';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { parameterValueError, type ParameterDeclaration, type ParameterValue } from '@opensight/query-engine/parameters';
@@ -24,14 +26,16 @@ export function EmbeddedDashboard({ initial, transport, onState, onContent, acti
 }) {
   const [content, setContent] = useState(initial), [drafts, setDrafts] = useState(() => draftsFor(initial));
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [failed, setFailed] = useState(false);
+  const [bookmarks, setBookmarks] = useState<EmbedBookmark[]>(), [name, setName] = useState(''), [selected, setSelected] = useState('');
+  const [pending, setPending] = useState(false), [notice, setNotice] = useState(''), [confirmDelete, setConfirmDelete] = useState(false);
   const flight = useRef(false), generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
   const change = (kind: keyof Drafts, id: string, values: string[]) => {
     setDrafts(current => ({ ...current, [kind]: { ...current[kind], [id]: values } })); setError('');
   };
-  const refresh = async (state: EmbedReaderState) => {
-    if (flight.current) return;
-    const current = generation.current; flight.current = true; setBusy(true); setError(''); setFailed(false); onState(state);
+  const updateView = async (state: EmbedReaderState) => {
+    const current = generation.current;
+    setBusy(true); setError(''); setNotice(''); setFailed(false); onState(state);
     try {
       const result = await transport.request<DashboardContent>('content', state);
       if (current !== generation.current) return;
@@ -42,18 +46,59 @@ export function EmbeddedDashboard({ initial, transport, onState, onContent, acti
       setContent(result); setDrafts(draftsFor(result)); onContent?.(result);
     } catch {
       if (current === generation.current) { setFailed(true); setError('Unable to update this view. Reconnect to check access and try again.'); }
-    } finally { if (current === generation.current) { flight.current = false; setBusy(false); } }
+      throw new Error('EMBED_UNAVAILABLE');
+    } finally { if (current === generation.current) setBusy(false); }
+  };
+  const refresh = async (state: EmbedReaderState) => {
+    if (flight.current) return;
+    flight.current = true;
+    try { await updateView(state); } catch { /* updateView displays the failure. */ }
+    finally { flight.current = false; }
   };
   const groups = { filters: actions?.filtering ?? 'visible', parameters: actions?.parameterControls ?? 'visible' };
   const hasControls = (kind: keyof Drafts) => groups[kind] !== 'hidden' && content.controls[kind].length > 0;
   const editable = (kind: keyof Drafts) => groups[kind] === 'visible' && hasControls(kind);
   const canApply = editable('filters') || editable('parameters');
-  useLayoutEffect(() => transport.events?.onAction(action => {
-    if (action.type === 'navigate' || flight.current) return;
+  const appliedState = () => {
     const state: EmbedReaderState = {};
     for (const kind of ['filters', 'parameters'] as const) {
       if (editable(kind)) state[kind] = Object.fromEntries(content.controls[kind].map(c => [c.id, c.values]));
     }
+    return state;
+  };
+  const bookmark = async (command: BookmarkCommand): Promise<BookmarkResult> => {
+    if (flight.current) return { action: 'error', code: 'EMBED_BUSY' };
+    if (!canApply && (command.action === 'save' || command.action === 'apply')) return { action: 'error', code: 'EMBED_FEATURE_DISABLED' };
+    const current = generation.current;
+    flight.current = true; setPending(true); setError(''); setNotice(''); setConfirmDelete(false);
+    try {
+      const result = await readerBookmark(transport, command, appliedState(), async state => {
+        if (current !== generation.current) throw new Error('EMBED_UNAVAILABLE');
+        await updateView(state);
+      });
+      if (current !== generation.current) return { action: 'error', code: 'EMBED_UNAVAILABLE' };
+      if (result.action === 'list') {
+        setBookmarks(result.bookmarks); setSelected(result.bookmarks[0]?.id ?? '');
+      } else if (result.action === 'save') {
+        setBookmarks(list => list && [...list, result.bookmark]); setSelected(result.bookmark.id);
+        setName(''); setNotice('Bookmark saved.');
+      } else if (command.action === 'delete') {
+        setBookmarks(list => list?.filter(item => item.id !== command.id)); setSelected(''); setNotice('Bookmark deleted.');
+      } else if (command.action === 'apply') {
+        setSelected(command.id); setNotice('Bookmark applied.');
+      }
+      return result;
+    } catch (error) {
+      if (current === generation.current) setError(error instanceof BookmarkError ? error.message : 'Unable to use this bookmark.');
+      return { action: 'error', code: error instanceof BookmarkError ? error.code : 'EMBED_UNAVAILABLE' };
+    } finally {
+      flight.current = false;
+      if (current === generation.current) setPending(false);
+    }
+  };
+  useLayoutEffect(() => transport.events?.onAction(action => {
+    if (action.type === 'navigate' || flight.current) return;
+    const state = appliedState();
     if (action.type === 'setFilter') {
       const control = content.controls.filters.find(c => c.id === action.filterId);
       if (!state.filters || !control || parameterValueError(control, action.values)) return;
@@ -80,13 +125,13 @@ export function EmbeddedDashboard({ initial, transport, onState, onContent, acti
     void refresh(state);
   };
   const showControls = hasControls('filters') || hasControls('parameters');
-  return <section className={`embed-dashboard${showControls ? ' embed-dashboard-controls' : ''}`} aria-busy={busy}>
+  return <section className={`embed-dashboard${showControls ? ' embed-dashboard-controls' : ''}`} aria-busy={busy || pending}>
     {showControls && <form className="embed-reader-controls" onSubmit={event => event.preventDefault()} onKeyDown={event => {
       // The embed sandbox intentionally omits allow-forms. Use explicit handlers,
       // as Q does, so neither click nor Enter depends on native form submission.
       if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') { event.preventDefault(); apply(); }
     }}>
-      <fieldset disabled={busy || !canApply}>
+      <fieldset disabled={busy || pending || !canApply}>
         <legend>View controls</legend>
         {(['filters', 'parameters'] as const).map(kind => hasControls(kind) && <section key={kind} aria-disabled={!editable(kind) || undefined} aria-label={kind === 'filters' ? 'Filters' : 'Parameters'}>
           <h2>{kind === 'filters' ? 'Filters' : 'Parameters'}</h2>
@@ -109,6 +154,34 @@ export function EmbeddedDashboard({ initial, transport, onState, onContent, acti
         </section>)}
         <p className="embed-control-help">Apply to update the view with your current selections.</p>
         <button type="button" onClick={apply}>Apply</button><button type="button" onClick={() => { void refresh({}); }}>Reset all</button>
+        {canApply && <section className="embed-bookmarks" aria-label="Bookmarks">
+          <button type="button" aria-expanded={!!bookmarks} onClick={() => {
+            if (bookmarks) { setBookmarks(undefined); setNotice(''); setError(''); }
+            else void bookmark({ action: 'list' });
+          }}>Bookmarks</button>
+          {bookmarks && <>
+            <label>Bookmark name
+              <input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => {
+                if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (name.trim()) void bookmark({ action: 'save', name }); }
+              }} />
+            </label>
+            <button type="button" disabled={!name.trim()} onClick={() => void bookmark({ action: 'save', name })}>Save current view</button>
+            <p>Only applied selections are saved.</p>
+            {bookmarks.length > 0 ? <>
+              <label>Saved bookmarks
+                <select value={selected} onChange={e => { setSelected(e.target.value); setConfirmDelete(false); setNotice(''); }}>
+                  <option value="">Choose a bookmark</option>
+                  {bookmarks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              </label>
+              <button type="button" disabled={!selected} onClick={() => void bookmark({ action: 'apply', id: selected })}>Apply bookmark</button>
+              <button type="button" disabled={!selected} onClick={() => {
+                if (confirmDelete) void bookmark({ action: 'delete', id: selected }); else setConfirmDelete(true);
+              }}>{confirmDelete ? 'Confirm delete' : 'Delete'}</button>
+            </> : <p>No saved bookmarks.</p>}
+            {notice && <p role="status">{notice}</p>}
+          </>}
+        </section>}
       </fieldset>
       {error && <p role="alert">{error}</p>}
     </form>}

@@ -53,7 +53,10 @@ html:has(.embed-frame), body:has(.embed-frame) { margin: 0; background: #f7f9fc;
 .embed-reader-control > span { display: block; font-weight: 600; margin-bottom: 8px; }
 .embed-reader-value { display: flex; align-items: end; gap: 4px; margin-bottom: 8px; }
 .embed-reader-value label { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
-.embed-reader-controls input { width: 100%; padding: 8px; border: 1px solid #bac6d3; border-radius: var(--embed-radius, 4px); background: var(--embed-surface, #fff); color: var(--embed-text, #172c45); font: inherit; }
+.embed-bookmarks { border-top: 1px solid #dbe3eb; margin-top: 16px; padding-top: 12px; }
+.embed-bookmarks label { display: grid; gap: 4px; margin: 12px 0 8px; }
+.embed-bookmarks select { min-width: 0; }
+.embed-reader-controls input, .embed-bookmarks select { width: 100%; padding: 8px; border: 1px solid #bac6d3; border-radius: var(--embed-radius, 4px); background: var(--embed-surface, #fff); color: var(--embed-text, #172c45); font: inherit; }
 .embed-reader-controls button { padding: 8px; margin: 0 4px 0 0; border: 1px solid #bac6d3; border-radius: var(--embed-radius, 4px); background: var(--embed-surface, #eef3f8); color: var(--embed-text, #172c45); cursor: pointer; font: inherit; }
 .embed-reader-controls button:hover:not(:disabled) { background: var(--embed-hover, #d7e0ee); }
 .embed-reader-controls input:hover:not(:disabled), .embed-reader-controls label:hover { background: var(--embed-hover, #eef3fd); }

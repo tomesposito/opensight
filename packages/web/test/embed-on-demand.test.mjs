@@ -91,3 +91,18 @@ test('#340 host refresh cannot wake an idle frame or renew an expired display le
   t.mock.timers.setTime(150000); refresh(); assert.equal(f.states.at(-1), 'idle');
   assert.deepEqual(actions, [{ type: 'refresh' }]); assert.equal(f.calls.length, 4);
 });
+
+test('#505 on-demand bookmark errors preserve a live view and idle frames cannot mutate bookmarks', async t => {
+  const f = fixture(t, (url, options) => {
+    if (url.endsWith('/bookmarks/id')) return options.method === 'DELETE' ? Response.json({ deleted: true }) : Response.json({ errorCode: 'RESOURCE_NOT_FOUND' }, { status: 404 });
+  });
+  f.initialize(); await f.transport.connect();
+  await assert.rejects(f.transport.request('bookmarks/id'), { code: 'RESOURCE_NOT_FOUND' });
+  assert.equal(f.states.at(-1), 'ready');
+  await f.transport.request('bookmarks/id', undefined, 'DELETE');
+  assert.equal(f.calls.at(-1).options.method, 'DELETE');
+  assert.equal(f.calls.at(-1).options.headers.Authorization, 'Embed ' + credential);
+  f.hidden(true);
+  await assert.rejects(f.transport.request('bookmarks', { name: 'East', state: {} }));
+  assert.equal(f.calls.length, 6);
+});

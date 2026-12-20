@@ -173,3 +173,26 @@ test('#340 malformed initialization cannot bind custom actions and later message
   transport.events.emit(payload);
   assert.deepEqual(b.events.filter(e => e.data.payload).map(e => e.data.payload), [payload]);
 });
+
+test('#505 bookmark validation is recoverable but revocation still clears the frame', async t => {
+  const b = browser(), calls = [], states = [], expiresAt = Date.now() + 900000;
+  const transport = startEmbedTransport({ sessionId: id, allowedDomains: [parentOrigin] }, bootstrap, s => states.push(s), async t => t.ready(), b.view,
+    async (url, options) => {
+      if (url.includes('/bookmarks')) {
+        calls.push({ url, options });
+        if (options.method === 'POST') return Response.json({ errorCode: 'EMBED_BOOKMARK_NAME_CONFLICT' }, { status: 409 });
+        if (options.method === 'DELETE') return Response.json({ deleted: true });
+        return Response.json({ errorCode: 'EMBED_SESSION_REVOKED' }, { status: 401 });
+      }
+      return Response.json(url.endsWith('/redeem') ? { credential, expiresAt } : { expiresAt });
+    });
+  t.after(() => transport.destroy());
+  b.emit(event(b)); await settle();
+  await assert.rejects(transport.request('bookmarks', { name: 'East', state: {} }), { code: 'EMBED_BOOKMARK_NAME_CONFLICT' });
+  assert.deepEqual(states, ['ready']);
+  await transport.request('bookmarks/id', undefined, 'DELETE');
+  assert.equal(calls[1].options.method, 'DELETE');
+  assert.ok(calls.every(c => c.options.headers.Authorization === 'Embed ' + credential && c.options.credentials === 'omit'));
+  await assert.rejects(transport.request('bookmarks'));
+  assert.equal(states.at(-1), 'revoked');
+});

@@ -194,3 +194,54 @@ test('#340 reader ignores unknown and invalid filters, applies declared filters,
   assert.deepEqual(emitted, [{ type: 'filterState', filters: state.filters }]);
   assert.equal(ui.root.findByProps({ 'aria-label': 'Regions 1', type: 'text' }).props.value, 'west');
 });
+
+test('#505 reader saves applied selections, lists by name and applies through the normal content refresh', async t => {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  let ui;
+  t.after(async () => { await act(() => ui.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = previous; });
+  const calls = [], states = [], events = [], initial = interactiveContent();
+  const saved = { id: 'b'.repeat(32), name: 'Current' }, prior = { id: 'a'.repeat(32), name: 'Prior' };
+  const state = { filters: { 'region-filter': ['west'] }, parameters: { Minimum: [25] } };
+  const transport = {
+    events: { onAction() {}, emit: e => events.push(e) },
+    async request(path, body, method) {
+      calls.push({ path, body, method });
+      if (path === 'bookmarks') return body ? saved : { bookmarks: [prior] };
+      if (method === 'DELETE') return { deleted: true };
+      if (path === 'bookmarks/' + prior.id) return { ...prior, state };
+      assert.equal(path, 'content');
+      const next = structuredClone(initial);
+      next.controls.filters[0].values = body.filters['region-filter'];
+      next.controls.parameters[0].values = body.parameters.Minimum;
+      next.visuals[0].rows = [{ amount: 20 }];
+      return next;
+    },
+  };
+  await act(() => { ui = create(createElement(EmbeddedDashboard, { initial, transport, onState: s => states.push(s) })); });
+  const click = name => act(async () => ui.root.findAllByType('button').find(b => b.children.join('') === name).props.onClick());
+  const input = label => ui.root.findAllByType('input').find(i => i.props['aria-label'] === label);
+  assert.equal(calls.length, 0);
+  await act(() => input('Minimum amount').props.onChange({ target: { value: '99' } }));
+  await click('Bookmarks');
+  assert.deepEqual(calls.map(r => r.path), ['bookmarks']);
+  await act(() => input(undefined).props.onChange({ target: { value: saved.name } }));
+  await click('Save current view');
+  assert.deepEqual(calls[1].body, { name: saved.name, state: { filters: { 'region-filter': ['east'] }, parameters: { Minimum: [0] } } });
+  assert.deepEqual(ui.root.findAllByType('option').map(o => o.children.join('')), ['Choose a bookmark', prior.name, saved.name]);
+  await act(() => ui.root.findByType('select').props.onChange({ target: { value: prior.id } }));
+  await click('Apply bookmark');
+  assert.deepEqual(calls.slice(2).map(r => r.path), ['bookmarks/' + prior.id, 'content']);
+  assert.deepEqual(calls[3].body, state); assert.deepEqual(states, [state]);
+  assert.deepEqual(events, [{ type: 'filterState', filters: state.filters }]);
+  assert.equal(input('Minimum amount').props.value, '25');
+  assert.deepEqual(ui.root.findByType(VisualCard).props.visual.rows, [{ amount: 20 }]);
+  await click('Delete'); assert.equal(calls.length, 4);
+  await click('Confirm delete');
+  assert.deepEqual(calls[4], { path: 'bookmarks/' + prior.id, body: undefined, method: 'DELETE' });
+  assert.equal(ui.root.findAllByType('option').length, 2);
+  for (const filtering of ['disabled', 'hidden']) {
+    const markup = renderToStaticMarkup(createElement(EmbeddedDashboard, { initial, actions: { filtering, parameterControls: 'hidden' }, transport, onState() {} }));
+    assert.doesNotMatch(markup, /Bookmarks/);
+  }
+});
