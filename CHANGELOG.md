@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Authors can see how long each visual query took. Dashboard and dataset query responses report execution and queue time separately, and local fixture previews show execution time alone (#504).
 - Workspace administrators can review each member’s last activity in Users and invitations and through `GET /api/users` to help identify unused seats (#503).
 - Native SVG charts now announce individual points to screen readers and show keyboard controls for inspecting and selecting them. Line and area charts use matching stroke patterns and marker shapes in the plot and legend (#499).
 - Native SVG now supports interactive legends, point and range selection, drill and filter actions, and result selection for embed hosts (#498).
