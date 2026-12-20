@@ -84,6 +84,13 @@ export interface AIStatus { configured: boolean; state: 'configured' | 'not-conf
 export interface OPlanTile { question: string; status: 'ok' | 'failed' | 'credit-limited'; result?: InterpretationResult; code?: string; message?: string }
 export interface OPlan { sheetTitle: string; tiles: OPlanTile[]; delivered: number }
 export interface ORequest { question: string; dashboardId?: string; datasetId?: string; calculatedFields?: readonly CalculatedField[] }
+export interface QueryTimeoutConfig {
+  configuredMs: number | null;
+  defaultMs: number;
+  deploymentMaximumMs: number;
+  effectiveMs: number;
+  revision: number;
+}
 export interface AnalyticsConfig { enabled: boolean; override: boolean | null; defaultEnabled: boolean; configured: boolean }
 export interface AIConfig extends AIStatus {
   provider: 'openai' | 'anthropic' | 'openai-compatible' | 'bedrock' | null;
@@ -460,6 +467,9 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const getRendererSettings = (signal?: AbortSignal) => resource<RendererSettings>('/api/renderer/config', 'GET', undefined, signal);
   const saveRendererSettings = (update: RendererUpdate, revision: number) =>
     rawResource('/api/renderer/config', 'PUT', update, undefined, undefined, { 'If-Match': '"' + revision + '"' }) as Promise<RendererSettings>;
+  const getQueryTimeoutSettings = (signal?: AbortSignal) => resource<QueryTimeoutConfig>('/api/query-timeout/config', 'GET', undefined, signal);
+  const saveQueryTimeoutSettings = (update: { queryTimeoutMs: number | null }, revision: number) =>
+    rawResource('/api/query-timeout/config', 'PUT', update, undefined, undefined, { 'If-Match': '"' + revision + '"' }) as Promise<QueryTimeoutConfig>;
   const getAnalyticsConfig = () => resource<AnalyticsConfig>('/api/admin/analytics');
   const saveAnalyticsConfig = (enabled: boolean) => resource<AnalyticsConfig>('/api/admin/analytics', 'POST', { enabled });
   const getAIConfig = () => resource<AIConfig>('/api/admin/ai');
@@ -744,7 +754,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     checkout, requestPaidPlan, withdrawPaidRequest, exportWorkspace, closeWorkspace, enroll, acceptEnrollment, login, selectWorkspace, restoreSession, logout, clearSession, getTransportCapabilities, uploadDirectFile, getOperation, getUploadReservation, cancelOperation, cancelUploadReservation,
     listJobs, jobRecipients, jobHistory, jobDeliveries, runJob, retryJobDelivery,
     mcpInteraction, mcpAuthorize, mcpConnections, revokeMcpConnection,
-    listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
+    listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getQueryTimeoutSettings, saveQueryTimeoutSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
     listNotebooks, getNotebook, createNotebook, updateNotebook, deleteNotebook, runNotebook, notebookDatasets, notebookRuns, snapshotNotebookCell,
     listInputTables, getInputTable, createInputTable, updateInputTable, deleteInputTable, setInputTableEditors, addInputTableRow, updateInputTableRow, deleteInputTableRow, getInputTableAudit,
     queryDataset,

@@ -5,6 +5,11 @@ import { metricRecord } from './metric-model.js';
 import { analyticsSettingsRoute } from './analytics-settings.js';
 import { localAnalytics } from './analytics-local.js';
 import type { Analytics } from './analytics.js';
+import { TenantQueryTimeouts } from './query-timeout-config.js';
+import { budgetEnvironment } from './budget-store.js';
+import { TenantBudgets } from './budgets.js';
+import { blazeLimits } from './blaze.js';
+import { localBudgetConfig } from './local-table-download.js';
 import { TenantRenderers } from './renderer-config.js';
 import { LocalAssets } from './local-assets.js';
 import type { Identity } from './security.js';
@@ -176,7 +181,17 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
     const analyses = new LocalAnalyses(scopedStore, scopedSales, prepRoutes, identity, recheck, organization, root, !!options.security?.storePath);
     return new LocalDashboards(analyses, scopedStore, scopedSales, prepRoutes, identity, recheck, organization, root, !!options.security?.storePath);
   };
-  const renderers = security && !options.hostedUsage && process.env.OPENSIGHT_MODE !== 'hosted' ? await TenantRenderers.open(security, options.security?.storePath) : undefined;
+  const settings = security && !options.hostedUsage && process.env.OPENSIGHT_MODE !== 'hosted' ? security : undefined;
+  const queryTimeouts = settings ? await TenantQueryTimeouts.open(settings, options.security?.storePath) : undefined;
+  const queryBudgets = settings && queryTimeouts ? new TenantBudgets(
+    [process.env.OPENSIGHT_NODE_LIMITS, process.env.OPENSIGHT_TENANT_LIMIT_DEFAULTS, process.env.OPENSIGHT_TENANT_LIMIT_OVERRIDES].some(v => v !== undefined)
+      ? budgetEnvironment() : localBudgetConfig(blazeLimits()),
+    context => settings.user(context),
+    (id, defaultMs) => queryTimeouts.effectiveMs(id, defaultMs),
+  ) : undefined;
+  prepRoutes.queryBudgets = queryBudgets;
+  for (const query of namespaceQueries.values()) if (query) query.queryBudgets = queryBudgets;
+  const renderers = settings ? await TenantRenderers.open(settings, options.security?.storePath) : undefined;
   const localUrls = options.embedding && !options.hostedUsage ? await localEmbedUrls(options.security?.storePath) : undefined;
   const embedding = organization ? new EmbeddingService(options.embedding, organization, options.hostedUsage?.db ?? localUrls, dashboardBackend, analytics, renderers) : undefined;
   const v1 = new V1Routes(undefined, process.env, { analytics, auditDatabase: renderers?.db });
@@ -267,6 +282,10 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
         if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Hosted authentication required');
         if (await invitationRoute(request, response, path, query, identity, security, analytics)) return;
       }
+      if (path === '/api/query-timeout/config') {
+        if (!queryTimeouts || !queryBudgets || !identity) throw new MetadataError('QUERY_TIMEOUT_UNAVAILABLE', 409);
+        await queryTimeouts.route(request, response, identity, query, queryBudgets.limits(namespaceId).executionMs); return;
+      }
       if (path === '/api/renderer/config') {
         if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Authenticated administrator required');
         if (!renderers) throw new MetadataError('RENDERER_SELF_HOSTED_ONLY', 409);
@@ -353,7 +372,7 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
           } catch (cause) {
             request.resume();
             if (cause instanceof QueryEngineError) send(response, 422, { errorCode: cause.code, message: cause.message, path: cause.path });
-            else if (cause instanceof SecurityError) send(response, cause.status, { errorCode: cause.code, Message: cause.message });
+            else if (cause instanceof SecurityError || cause instanceof MetadataError) send(response, cause.status, { errorCode: cause.code, Message: cause.message });
             else if (cause instanceof RequestError) send(response, cause.status, { Message: cause.message });
             else send(response, 500, { Message: 'Unable to execute local query' });
           }
@@ -417,7 +436,7 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
     });
   });
   server.once('listening', () => scheduler.start());
-  server.once('close', () => { v1.close(); void localUrls?.close(); void renderers?.db.close(); scheduler.stop(); void scheduler.idle().then(async () => { await analytics.close(); await localTracking?.close(); await connectorRoutes.close(); }); });
+  server.once('close', () => { v1.close(); void localUrls?.close(); void renderers?.db.close(); void queryTimeouts?.db.close(); queryBudgets?.close(); scheduler.stop(); void scheduler.idle().then(async () => { await analytics.close(); await localTracking?.close(); await connectorRoutes.close(); }); });
   return server;
 }
 

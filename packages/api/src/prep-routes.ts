@@ -17,7 +17,8 @@ import { PrepError, prepFail, prepName, prepObject, validatePrepPipeline, type P
 import { compilePrep, prepSource, previewPrepPostgres, QueryEngineError, validateConnectorConfig, type PrepSource, type PrepPreviewOptions, type PrepDataset } from '@opensight/query-engine';
 import { AutomationStore } from './automation-store.js';
 import type { ConnectorRoutes } from './connector-routes.js';
-import { readBody, readQuery, RequestError, SecurityError, startQueryTimer } from './query.js';
+import type { TenantBudgets, WorkScope } from './budgets.js';
+import { localQuery, readBody, readQuery, RequestError, SecurityError, startQueryTimer } from './query.js';
 import { method } from './automation-routes.js';
 import type { Identity } from './security.js';
 import { RESOURCE_ID } from './store.js';
@@ -52,6 +53,7 @@ function send(response: ServerResponse, status: number, body: unknown): void {
 export class PrepRoutes {
   analytics = disabledAnalytics;
   downloadsEnabled = true;
+  queryBudgets?: TenantBudgets;
   downloadUsage?: HostedUsage;
   /** Same entitlement snapshot supplied to the local composition; absent means unlimited. */
   storageLimit: (identity: Identity) => number = () => Number.MAX_SAFE_INTEGER;
@@ -196,13 +198,14 @@ export class PrepRoutes {
     for (const table of (budget ? [] : this.inputTableTables?.(identity)) ?? []) if (referenced.has(table.source.id) && !tables.some(t => t.source.id === table.source.id)) tables.push(table);
     return { ...await this.context(identity, pipeline.input, datasets), datasets, tables, cachedInputs: [...cachedInputs.values()] };
   }
-  private async materialize(identity: Identity, id: string, table: BlazeTable, pins?: DashboardPins): Promise<void> {
+  private async materialize(identity: Identity, id: string, table: BlazeTable, pins?: DashboardPins, scope?: WorkScope): Promise<void> {
     const pipeline = pins ? recipeRevision(pins, id).pipeline : this.find(identity, id).resource.opensightPrep!;
     const context = await this.resolve(identity, pipeline, id, undefined, pins);
     const options = { datasets: context.datasets, datasetId: id };
     const limits = this.blaze.limits;
-    if (context.binding) await streamPrepPostgres(pipeline, context.sources, context.binding.config, options, limits, table);
-    else await this.connectors.streamPrep(identity, pipeline, options, limits, table, context.tables);
+    scope?.check();
+    if (context.binding) await streamPrepPostgres(pipeline, context.sources, context.binding.config, options, limits, table, scope?.signal);
+    else await this.connectors.streamPrep(identity, pipeline, options, limits, table, context.tables, scope?.signal);
     table.setCachedInputs(context.cachedInputs);
   }
   async tick(authorize: (identity: Identity) => void): Promise<void> {
@@ -260,14 +263,19 @@ export class PrepRoutes {
       ...(metrics ? { metrics } : {}),
       execution: { mode: refreshedAt ? existing.execution?.mode ?? 'BLAZE' : 'DIRECT_QUERY', cached: !!refreshedAt, refreshedAt, cachedInputs: table.cachedInputs },
     });
-    if (existing.execution?.mode === 'STORED') {
-      const table = await this.files.read(key, existing.materialization, this.blaze.limits); send(response, 200, use(table, existing.materialization!.lastRefreshedAt));
-    } else if (this.blaze.status(key).mode === 'BLAZE') {
-      const { table, refreshedAt } = this.blaze.read(key); send(response, 200, use(table, refreshedAt));
-    } else {
+    const result = await localQuery(body ? this.queryBudgets : undefined, identity, async scope => {
+      if (existing.execution?.mode === 'STORED') {
+        const table = await this.files.read(key, existing.materialization, this.blaze.limits);
+        return use(table, existing.materialization!.lastRefreshedAt);
+      }
+      if (this.blaze.status(key).mode === 'BLAZE') {
+        const { table, refreshedAt } = this.blaze.read(key);
+        return use(table, refreshedAt);
+      }
       this.requireDirect(identity, id);
-      send(response, 200, await this.blaze.transient(table => this.materialize(identity, existing.resource.dataSetId, table), table => use(table, null)));
-    }
+      return this.blaze.transient(table => this.materialize(identity, existing.resource.dataSetId, table, undefined, scope), table => use(table, null));
+    });
+    send(response, 200, result);
   }
 
   async dashboardVisual(identity: Identity, id: string, definition: unknown, visualId: string, dataSetArn: string, pins?: DashboardPins) {
@@ -282,12 +290,15 @@ export class PrepRoutes {
       const plan = planPreparedVisual(table.columns, analysis, visualId, dataSetArn);
       return { ...(metrics ? { metrics } : {}), ...queryPreparedVisual(table.columns, table.rowCount, table.value, analysis, visualId, dataSetArn), bindings: Object.fromEntries([...plan.dimensions, ...plan.measures].map(f => [f.fieldId, f.outputName])) };
     };
-    if (pins) return this.blaze.transient(table => this.materialize(identity, id, table, pins), run);
-    const entry = this.find(identity, id);
-    if (entry.execution?.mode === 'STORED') return run(await this.files.read(this.key(identity, id), entry.materialization, this.blaze.limits));
-    if (this.blaze.status(this.key(identity, id)).mode === 'BLAZE') return run(this.blaze.read(this.key(identity, id)).table);
-    this.requireDirect(identity, id);
-    return this.blaze.transient(table => this.materialize(identity, id, table), run);
+    return localQuery(this.queryBudgets, identity, async scope => {
+      const direct = () => this.blaze.transient(table => this.materialize(identity, id, table, pins, scope), run);
+      if (pins) return direct();
+      const entry = this.find(identity, id);
+      if (entry.execution?.mode === 'STORED') return run(await this.files.read(this.key(identity, id), entry.materialization, this.blaze.limits));
+      if (this.blaze.status(this.key(identity, id)).mode === 'BLAZE') return run(this.blaze.read(this.key(identity, id)).table);
+      this.requireDirect(identity, id);
+      return direct();
+    });
   }
 
   private constructor(private readonly store: AutomationStore<State>, private readonly connectors: ConnectorRoutes, private readonly bindings: readonly PrepPostgresBinding[], private readonly persistent: boolean, private readonly files: StoredTableFiles) {}
