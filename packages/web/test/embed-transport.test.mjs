@@ -196,3 +196,38 @@ test('#505 bookmark validation is recoverable but revocation still clears the fr
   await assert.rejects(transport.request('bookmarks'));
   assert.equal(states.at(-1), 'revoked');
 });
+
+test('#505 the bookmark channel rejects forged, replayed and hidden-frame requests and sends metadata only', async t => {
+  const b = browser(), expiresAt = Date.now() + 900000, init = event(b), calls = [];
+  const surface = { menus: { navigation: 'hidden', account: 'hidden' }, actions: { filtering: 'visible', authoring: 'hidden', question: 'hidden', parameterControls: 'hidden' }, chrome: { header: 'visible' } };
+  const transport = startEmbedTransport({ sessionId: id, allowedDomains: [parentOrigin], surface }, bootstrap, () => {}, async t => t.ready(), b.view,
+    async url => Response.json(url.endsWith('/redeem') ? { credential, expiresAt } : { expiresAt }));
+  t.after(() => transport.destroy());
+  b.emit(init); await settle();
+  const remove = transport.events.onBookmark(async command => {
+    calls.push(command);
+    return command.action === 'list' ? { action: 'list', bookmarks: [] } : { action: 'apply', state: { private: true } };
+  });
+  const data = { ...init.data, type: 'opensight:bookmark', requestId: 1, payload: { action: 'list' } };
+  const valid = { ...init, data };
+  for (const change of [{ origin: 'https://other.example' }, { source: {} }]) b.emit({ ...valid, ...change });
+  for (const change of [{ sessionId: 'other' }, { channelId: 'other' }, { version: 1 }, { extra: true },
+    { payload: { action: 'save', name: 'Other', state: {} } }, { payload: { action: 'delete', id: '../content' } }]) {
+    b.emit({ ...init, data: { ...data, ...change } });
+  }
+  b.visibility('hidden'); b.emit(valid); assert.equal(calls.length, 0);
+  b.visibility('visible'); await settle();
+  b.emit(valid); b.emit(valid); await settle();
+  assert.deepEqual(calls, [{ action: 'list' }]);
+  assert.deepEqual(b.events.at(-1), { target: parentOrigin, data: { ...data, type: 'opensight:bookmarkResult', payload: { action: 'list', bookmarks: [] } } });
+  const count = b.events.length;
+  b.emit({ ...init, data: { ...data, requestId: 2, payload: { action: 'apply', id: 'item' } } }); await settle();
+  assert.equal(b.events.length, count, 'extra fields never reach the host');
+  surface.actions.filtering = 'disabled';
+  b.emit({ ...init, data: { ...data, requestId: 3, payload: { action: 'apply', id: 'item' } } });
+  assert.deepEqual(b.events.at(-1).data.payload, { action: 'error', code: 'EMBED_FEATURE_DISABLED' });
+  assert.equal(calls.length, 2);
+  remove();
+  b.emit({ ...init, data: { ...data, requestId: 4 } });
+  assert.deepEqual(b.events.at(-1).data.payload, { action: 'error', code: 'EMBED_SCOPE_DENIED' });
+});

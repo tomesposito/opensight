@@ -1,3 +1,4 @@
+import { isBookmarkName } from '@opensight/embedding-sdk/events';
 import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { gzip } from 'node:zlib';
@@ -95,8 +96,7 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
     if (session.experience.kind !== 'dashboard' && session.experience.kind !== 'visual') embedFailure('EMBED_SCOPE_DENIED', 403);
     if (request.method === 'POST') {
       const input = object(await readBody(request), ['name', 'state']);
-      if (typeof input.name !== 'string' || !input.name.trim() || [...input.name].length > 40
-        || /[<>\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(input.name)) embedFailure('EMBED_BOOKMARK_NAME_INVALID', 422);
+      if (!isBookmarkName(input.name)) embedFailure('EMBED_BOOKMARK_NAME_INVALID', 422);
       const name = input.name.trim(), state = await content.bookmarkState(context, session, input.state);
       await recheck(); await content.data.publication(context, revisions);
       send(response, 200, await sessions.writeBookmarks(id, credential, store => store.save(name, state, sessions.clock())));

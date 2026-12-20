@@ -11,7 +11,7 @@ export type EmbedRequestAction = 'content' | 'question' | 'analysis' | 'save' | 
 export interface EmbedTransport {
   app?(path: string, init?: RequestInit): Promise<Response>;
   request<T>(action: EmbedRequestAction, body?: unknown, method?: 'DELETE'): Promise<T>;
-  events: Pick<ReturnType<typeof createEmbedChannel>, 'emit' | 'height' | 'onAction' | 'live' | 'customActions'>;
+  events: Pick<ReturnType<typeof createEmbedChannel>, 'emit' | 'height' | 'onAction' | 'onBookmark' | 'live' | 'customActions'>;
   ready(): void; saved(): void; destroy(): void;
   connect?(): Promise<void>;
 }

@@ -66,7 +66,7 @@ export function EmbeddedDashboard({ initial, transport, onState, onContent, acti
     }
     return state;
   };
-  const bookmark = async (command: BookmarkCommand): Promise<BookmarkResult> => {
+  const bookmark = async (command: BookmarkCommand, fromHost = false): Promise<BookmarkResult> => {
     if (flight.current) return { action: 'error', code: 'EMBED_BUSY' };
     if (!canApply && (command.action === 'save' || command.action === 'apply')) return { action: 'error', code: 'EMBED_FEATURE_DISABLED' };
     const current = generation.current;
@@ -78,10 +78,13 @@ export function EmbeddedDashboard({ initial, transport, onState, onContent, acti
       });
       if (current !== generation.current) return { action: 'error', code: 'EMBED_UNAVAILABLE' };
       if (result.action === 'list') {
-        setBookmarks(result.bookmarks); setSelected(result.bookmarks[0]?.id ?? '');
+        if (!fromHost || bookmarks) {
+          setBookmarks(result.bookmarks); setSelected(result.bookmarks[0]?.id ?? '');
+        }
       } else if (result.action === 'save') {
         setBookmarks(list => list && [...list, result.bookmark]); setSelected(result.bookmark.id);
-        setName(''); setNotice('Bookmark saved.');
+        if (!fromHost) setName('');
+        setNotice('Bookmark saved.');
       } else if (command.action === 'delete') {
         setBookmarks(list => list?.filter(item => item.id !== command.id)); setSelected(''); setNotice('Bookmark deleted.');
       } else if (command.action === 'apply') {
@@ -96,6 +99,7 @@ export function EmbeddedDashboard({ initial, transport, onState, onContent, acti
       if (current === generation.current) setPending(false);
     }
   };
+  useLayoutEffect(() => transport.events?.onBookmark?.(command => bookmark(command, true)));
   useLayoutEffect(() => transport.events?.onAction(action => {
     if (action.type === 'navigate' || flight.current) return;
     const state = appliedState();
