@@ -52,14 +52,21 @@ test('SR2c prepared dataset hydration preserves transitive provenance and matche
     await local.configure(context, id, { expectedVersion: 1, mode: 'BLAZE', intervalMinutes: null });
   }
   await local.execute(context, 'first', 'refresh'); await local.execute(context, 'second', 'refresh');
-  const expected = await local.execute(context, 'second', 'query', query); await budgets.shutdown();
+  const { elapsedMs: localMs, ...expected } = await local.execute(context, 'second', 'query', query);
+  assert.ok(Number.isInteger(localMs) && localMs >= 0);
+  assert.equal(expected.queueMs, 0);
+  await budgets.shutdown();
   await f.open(); const first = { kind: 'prepared-dataset', id: 'first', version: 2 }, second = { ...first, id: 'second' };
   await invoke(f, storage, first, ({ data }) => new HostedPrep(data).execute(context, 'first', 'refresh'), { definitions: [f.target()] });
   const firstManifest = JSON.parse((await f.rows('sr_manifest')).find(r => r.resource_id === 'first').body);
   await invoke(f, storage, second, ({ data }) => new HostedPrep(data).execute(context, 'second', 'refresh'), { definitions: [f.target(), first] });
   const secondManifest = JSON.parse((await f.rows('sr_manifest')).find(r => r.resource_id === 'second').body);
   assert.deepEqual(secondManifest.reference.descriptor.cachedInputs, [{ datasetId: 'first', refreshedAt: firstManifest.refreshedAt }]);
-  await invoke(f, storage, undefined, async ({ data }) => { assert.deepEqual(await new HostedPrep(data).execute(context, 'second', 'query', query), expected); });
+  await invoke(f, storage, undefined, async ({ data }) => {
+    const { elapsedMs, ...hydrated } = await new HostedPrep(data).execute(context, 'second', 'query', query);
+    assert.ok(Number.isInteger(elapsedMs) && elapsedMs >= 0);
+    assert.deepEqual(hydrated, expected);
+  });
 });
 
 test('SR2c missing or failed recovery preparation prevents any object write', async t => {

@@ -42,7 +42,7 @@ export class WorkScope {
   private readonly rollback: (() => void)[] = [];
   onFailure(work: () => void): void { this.rollback.push(work); }
   failed(): void { for (const work of this.rollback) work(); }
-  constructor(readonly tenantId: string, readonly limits: WorkLimits, private readonly account: Usage) {}
+  constructor(readonly tenantId: string, readonly limits: WorkLimits, private readonly account: Usage, readonly queueMs: number) {}
   get signal(): AbortSignal { return this.controller.signal; }
   cancel(): void { this.controller.abort(); this.failed(); }
   check(): void {
@@ -147,10 +147,11 @@ export class TenantBudgets {
         },
         start: () => {
           remove(); state = 'running'; this.lastTenant = id;
-          a.maxQueueMs = Math.max(a.maxQueueMs, performance.now() - job.enqueued);
+          const wait = performance.now() - job.enqueued;
+          a.maxQueueMs = Math.max(a.maxQueueMs, wait);
           a.running++; this.running++; if (!refresh) this.queries++;
           a.peakRunning = Math.max(a.peakRunning, a.running);
-          scope = new WorkScope(id, limits, a); this.scopes.add(scope);
+          scope = new WorkScope(id, limits, a, immediate ? 0 : Math.round(wait)); this.scopes.add(scope);
           timer = setTimeout(() => scope!.cancel(), limits.executionMs);
           void this.local.run(scope, async () => {
             try { scope!.check(); await recheck(); scope!.check(); const result = await work(); scope!.check(); await recheck(); scope!.check(); a.completed++; resolve(result); }

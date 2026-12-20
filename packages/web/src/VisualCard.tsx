@@ -109,6 +109,9 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
         </div>}
       </div>
       <footer className="card-footer">
+        {!loading && visual.rows !== null && visual.elapsedMs !== undefined && <span className="query-timing">
+          Query took {visual.elapsedMs} ms{visual.queueMs !== undefined && ` · Queued ${visual.queueMs} ms`}
+        </span>}
         {!loading && visual.rows !== null && (provenance?.source === 'cache' || provenance?.source === 'aggregate') && <span className="query-provenance">{provenance.source === 'cache' ? 'Cached result' : `Aggregate: ${provenance.aggregateName}`}</span>}
         {compiled.forecastNote && <p className="forecast-note">{compiled.forecastNote}</p>}
         {compiled.model.facet && <p className="facet-caption">Group by: {fieldName(compiled.model.facet, compiled.model.formatting)}</p>}

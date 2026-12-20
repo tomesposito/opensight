@@ -3616,6 +3616,14 @@ components:
       additionalProperties: false
       required: [columns, rows]
       properties:
+        elapsedMs:
+          type: integer
+          minimum: 0
+          description: Query execution time in milliseconds, excluding admission wait.
+        queueMs:
+          type: integer
+          minimum: 0
+          description: Milliseconds in the admission queue. Zero for immediate execution.
         columns:
           type: array
           items:

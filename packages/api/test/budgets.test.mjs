@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import { TenantBudgets, validateBudgets } from '../dist/budgets.js';
 import { migrateBudgets, readBudgets } from '../dist/budget-store.js';
 import { sourceFixture } from './source-helpers.mjs';
@@ -7,6 +8,23 @@ import { budgetConfig } from './budget-helpers.mjs';
 const deferred = () => { let resolve; return { promise: new Promise(r => { resolve = r; }), resolve }; };
 const turn = () => new Promise(r => setImmediate(r));
 const gate = (f, config = budgetConfig) => new TenantBudgets(config, c => f.metadata.assertContext(c));
+
+test('#504 each work scope records its own wait and starts its execution clock at admission', async t => {
+  const f = await sourceFixture(t), context = await f.login(), budgets = gate(f), hold = deferred();
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  const run = () => budgets.run(context, false, async () => {}, async () => {
+    const scope = budgets.current(context);
+    await hold.promise;
+    return { wait: scope.queueMs, started: scope.started };
+  });
+  const first = run(), queued = run();
+  now += 37.6;
+  hold.resolve();
+  assert.deepEqual(await first, { wait: 0, started: 100 });
+  assert.deepEqual(await queued, { wait: 38, started: now });
+  assert.deepEqual(await run(), { wait: 0, started: now });
+});
 
 test('H4 queue bounds reject before callbacks; copied or absent tenant contexts cannot allocate', async t => {
   const f = await sourceFixture(t), a = await f.login(), b = await f.login('two'), g = gate(f), hold = deferred(); let io = 0;

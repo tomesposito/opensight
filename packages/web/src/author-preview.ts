@@ -1,6 +1,7 @@
 import { kpiTargetFieldId, dataFields, serializeVisual, visualDimensions } from './authoring.js';
 import type { AuthorVisual, AuthorDataset, CalculatedField } from './authoring.js';
-import { buildAuthorQuery } from './author-query.js';
+import { buildAuthorQuery, type AuthorRows } from './author-query.js';
+import type { QueryRequest } from './api-client.js';
 import { executeFixtureQuery, supportsFixturePreview } from './fixture-query.js';
 import { topBottomMoversTimeColumn } from './insight-configuration.js';
 import { FACETED_KINDS } from './facet-layout.js';
@@ -8,8 +9,17 @@ import type { FixtureVisual } from './model.js';
 
 export function buildAuthorPreview(visual: AuthorVisual): FixtureVisual {
   const request = buildAuthorQuery(visual);
-  const rows = request && supportsFixturePreview(visual) ? executeFixtureQuery(request).rows : null;
-  return { ...buildAuthorVisual(visual), rows };
+  const preview = buildAuthorVisual(visual);
+  if (!request || !supportsFixturePreview(visual)) return preview;
+  const { rows, elapsedMs } = executeFixturePreview(request);
+  return rows === null ? preview : { ...preview, rows, elapsedMs };
+}
+
+/** Both the direct preview and interactive cards execute fixtures synchronously. */
+export function executeFixturePreview(request: QueryRequest): AuthorRows {
+  const started = performance.now();
+  const result = executeFixtureQuery(request);
+  return result.rows === null ? result : { ...result, elapsedMs: Math.round(performance.now() - started) };
 }
 
 /** A row-free definition shared by the fixture and live previews. */

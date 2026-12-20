@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
+import { TenantBudgets } from '../dist/budgets.js';
+import { HostedData } from '../dist/hosted-data.js';
 import { randomBytes } from 'node:crypto';
 import { authFixture, decode32 } from './hosted-helpers.mjs';
 import { totp } from '../dist/auth-crypto.js';
@@ -37,8 +40,13 @@ function error(r, status, code) {
   assert.equal(typeof r.body.errorCode, 'string');
   assert.equal('rows' in r.body, false);
 }
+function assertResult({ elapsedMs, queueMs, ...result }, expectedResult, message) {
+  assert.ok(Number.isInteger(elapsedMs) && elapsedMs >= 0);
+  assert.equal(queueMs, 0);
+  assert.deepEqual(result, expectedResult, message);
+}
 function shape(body, cached = false) {
-  assert.deepEqual(Object.keys(body).sort(), cached ? ['columns', 'execution', 'rows'] : ['columns', 'rows']);
+  assert.deepEqual(Object.keys(body).sort(), cached ? ['columns', 'elapsedMs', 'execution', 'queueMs', 'rows'] : ['columns', 'elapsedMs', 'queueMs', 'rows']);
   for (const c of body.columns) {
     assert.deepEqual(Object.keys(c).sort(), ['name', 'type']);
     assert.equal(typeof c.name, 'string');
@@ -51,14 +59,35 @@ function shape(body, cached = false) {
   if (cached) assert.deepEqual(body.execution, { mode: 'BLAZE', cached: true });
 }
 
-test('v1 querying: exact direct result shape and unchanged unversioned endpoint', async t => {
+test('#504 hosted preview reports queue wait separately from execution', async t => {
+  const f = await fixture(t);
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  // The tenant has one slot. Enqueue the HTTP query behind a job that
+  // advances the clock while it owns that slot.
+  const run = TenantBudgets.prototype.run, compute = HostedData.prototype.computeQuery;
+  t.mock.method(TenantBudgets.prototype, 'run', function (context, ...args) {
+    const blocker = run.call(this, context, false, async () => {}, async () => { now += 40; });
+    const pending = run.call(this, context, ...args);
+    return Promise.all([blocker, pending]).then(([, result]) => result);
+  });
+  t.mock.method(HostedData.prototype, 'computeQuery', function (...args) {
+    now += 12.6;
+    return compute.apply(this, args);
+  });
+  const r = await f.request('/api/datasets/sales/query', { method: 'POST', body: query });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { ...expected, elapsedMs: 13, queueMs: 40 });
+});
+
+test('v1 querying: exact direct result shape and matching unversioned endpoint', async t => {
   const f = await fixture(t), r = await f.run();
-  assert.equal(r.status, 200); shape(r.body); assert.deepEqual(r.body, expected);
-  assert.deepEqual((await f.request('/api/datasets/sales/query', { method: 'POST', body: query })).body, expected);
+  assert.equal(r.status, 200); shape(r.body); assertResult(r.body, expected);
+  assertResult((await f.request('/api/datasets/sales/query', { method: 'POST', body: query })).body, expected);
   const filtered = await f.run({ ...query, filters: [{ columnName: 'region', value: 'east' }] });
-  assert.deepEqual(filtered.body, { ...expected, rows: [expected.rows[0]] });
+  assertResult(filtered.body, { ...expected, rows: [expected.rows[0]] });
   // Queries do not gain the list endpoint's pagination envelope.
-  assert.deepEqual((await f.run(query, { headers: { Limit: '1' } })).body, expected);
+  assertResult((await f.run(query, { headers: { Limit: '1' } })).body, expected);
 });
 
 test('v1 querying: BLAZE provenance and cold/stale cache fail closed', async t => {
@@ -67,8 +96,8 @@ test('v1 querying: BLAZE provenance and cold/stale cache fail closed', async t =
   error(await f.run(), 429, 'BLAZE_NOT_READY');
   assert.equal((await f.request('/api/datasets/sales/refresh', { method: 'POST', body: {} })).status, 200);
   const r = await f.run(); assert.equal(r.status, 200); shape(r.body, true);
-  assert.deepEqual(r.body, { ...expected, execution: { mode: 'BLAZE', cached: true } });
-  assert.deepEqual((await f.request('/api/datasets/sales/query', { method: 'POST', body: query })).body, expected);
+  assertResult(r.body, { ...expected, execution: { mode: 'BLAZE', cached: true } });
+  assertResult((await f.request('/api/datasets/sales/query', { method: 'POST', body: query })).body, expected);
   await f.mutate(`/api/sources/${f.source.id}/bind`, { method: 'POST', body: { expectedVersion: 1, policy: { rowLevel: false, rowRules: [] } } });
   error(await f.run(), 429, 'BLAZE_NOT_READY');
 });
@@ -96,18 +125,18 @@ test('v1 querying: SQL payloads and nested injection attempts are rejected with 
     assert.equal(typeof r.body.path, 'string'); assert.equal('rows' in r.body, false);
   }
   error(await f.run(query, { rawBody: sql, headers: { 'Content-Type': 'text/plain' } }), 400, 'HOSTED_REQUEST_INVALID');
-  assert.deepEqual((await f.run()).body, expected, 'injections cannot change data or the query engine');
+  assertResult((await f.run()).body, expected, 'injections cannot change data or the query engine');
 });
 
 test('v1 querying: parameter filters bind values as data and retain shared query semantics', async t => {
   const f = await fixture(t), selection = { ...query, filters: [{ columnName: 'region', parameterName: 'Region' }],
     parameterDeclarations: [{ name: 'Region', type: 'string', multiple: false }], parameterBindings: { Region: ['east'] } };
-  assert.deepEqual((await f.run(selection)).body, { ...expected, rows: [expected.rows[0]] });
+  assertResult((await f.run(selection)).body, { ...expected, rows: [expected.rows[0]] });
   // SQL-looking literals are valid data: neither concatenated SQL nor a blacklist.
   for (const filters of [[{ columnName: 'region', value: "east' OR 1=1 --" }], [{ columnName: 'region', values: ["east' OR 1=1 --"] }]]) {
-    assert.deepEqual((await f.run({ ...query, filters })).body, { ...expected, rows: [] });
+    assertResult((await f.run({ ...query, filters })).body, { ...expected, rows: [] });
   }
-  assert.deepEqual((await f.run({ ...selection, parameterBindings: { Region: ["east' OR 1=1 --"] } })).body, { ...expected, rows: [] });
+  assertResult((await f.run({ ...selection, parameterBindings: { Region: ["east' OR 1=1 --"] } })).body, { ...expected, rows: [] });
   error(await f.run({ ...selection, parameterBindings: {} }), 400, 'HOSTED_REQUEST_INVALID');
   error(await f.run({ ...selection, parameterBindings: { Region: ['east'], SQL: ['SELECT *'] } }), 400, 'HOSTED_REQUEST_INVALID');
   const range = { ...query, filters: [{ columnName: 'amount', parameterName: 'Minimum', operator: 'GREATER_THAN_OR_EQUAL_TO' }],
@@ -126,20 +155,20 @@ test('v1 querying: null cells and empty results preserve declared column types',
   assert.ok(r.body.rows.some(row => row.region === null));
   assert.ok(r.body.rows.some(row => row.total === null));
   const empty = await f.run({ ...query, filters: [{ columnName: 'region', values: [] }] });
-  assert.deepEqual(empty.body, { ...expected, rows: [] }); shape(empty.body);
+  assertResult(empty.body, { ...expected, rows: [] }); shape(empty.body);
 });
 
 test('v1 querying: read POST idempotency rechecks admission and invalidates revised data', async t => {
   const f = await fixture(t), headers = { 'Idempotency-Key': 'query-once' };
   const first = await f.run(query, { headers }), replay = await f.run(query, { headers });
-  assert.deepEqual(first.body, expected); assert.deepEqual(replay.body, expected);
+  assertResult(first.body, expected); assert.deepEqual(replay.body, first.body);
   assert.equal(replay.headers['idempotent-replayed'], 'true');
   error(await f.run({ ...query, sql: 'SELECT *' }, { headers }), 400, 'HOSTED_REQUEST_INVALID');
   error(await f.run(query, { headers: { 'Idempotency-Key': 'invalid key' } }), 400, 'METADATA_INVALID');
   await f.mutate('/api/datasets/sales/prep', { method: 'PUT', body: { name: 'Sales', expectedVersion: 1,
     pipeline: { version: 1, input: f.source.id, steps: [{ id: 'west', kind: 'filter', config: { filters: [{ columnName: 'region', value: 'west' }] } }] } } });
   const revised = await f.run(query, { headers });
-  assert.deepEqual(revised.body, { ...expected, rows: [expected.rows[1]] });
+  assertResult(revised.body, { ...expected, rows: [expected.rows[1]] });
   assert.equal(revised.headers['idempotent-replayed'], undefined);
   await f.mutate(`/api/sources/${f.source.id}/bind`, { method: 'POST', body: { expectedVersion: 1,
     policy: { rowLevel: true, rowRules: [] } } });
@@ -151,7 +180,7 @@ test('v1 querying: retry keys reject different queries without replacing the ori
   const east = { ...query, filters: [{ columnName: 'region', value: 'east' }] };
   const west = { ...query, filters: [{ columnName: 'region', value: 'west' }] };
   const first = await f.run(east, { headers });
-  assert.equal(first.status, 200); assert.deepEqual(first.body, { ...expected, rows: [expected.rows[0]] });
+  assert.equal(first.status, 200); assertResult(first.body, { ...expected, rows: [expected.rows[0]] });
   assert.equal(first.headers['idempotent-replayed'], undefined);
   const conflict = await f.run(west, { headers });
   error(conflict, 409, 'IDEMPOTENCY_CONFLICT');
@@ -165,14 +194,14 @@ test('v1 querying: concurrent identical retries execute once and replay the same
   const f = await fixture(t), headers = { 'Idempotency-Key': 'concurrent-same' };
   const execute = t.mock.method(HostedPrep.prototype, 'execute');
   const replies = await Promise.all([f.run(query, { headers }), f.run(query, { headers })]);
-  for (const r of replies) { assert.equal(r.status, 200, JSON.stringify(r.body)); assert.deepEqual(r.body, expected); }
+  for (const r of replies) { assert.equal(r.status, 200, JSON.stringify(r.body)); assertResult(r.body, expected); }
   assert.equal(replies.filter(r => r.headers['idempotent-replayed'] === 'true').length, 1);
   assert.equal(execute.mock.callCount(), 1);
 });
 
 for (const budget of ['OPENSIGHT_RETRY_CACHE_MAX_BYTES', 'OPENSIGHT_RETRY_CACHE_PER_TENANT_MAX_BYTES']) {
   test(`v1 querying: ${budget} rejects oversized results without retaining a receipt`, async t => {
-    const size = Buffer.byteLength(JSON.stringify({ fingerprint: '0'.repeat(64), status: 200, body: expected }));
+    const size = Buffer.byteLength(JSON.stringify({ fingerprint: '0'.repeat(64), status: 200, body: { ...expected, elapsedMs: 0, queueMs: 0 } }));
     const f = await fixture(t, { [budget]: String(size - 1) }), headers = { 'Idempotency-Key': 'oversize' };
     const execute = t.mock.method(HostedPrep.prototype, 'execute');
     for (let i = 0; i < 2; i++) {
@@ -190,14 +219,17 @@ for (const budget of ['OPENSIGHT_RETRY_CACHE_MAX_BYTES', 'OPENSIGHT_RETRY_CACHE_
 }
 
 test('v1 querying: exhausted byte headroom rejects new execution while the stored result replays', async t => {
-  const size = Buffer.byteLength(JSON.stringify({ fingerprint: '0'.repeat(64), status: 200, body: expected }));
+  const size = Buffer.byteLength(JSON.stringify({ fingerprint: '0'.repeat(64), status: 200, body: { ...expected, elapsedMs: 0, queueMs: 0 } }));
   const f = await fixture(t, { OPENSIGHT_RETRY_CACHE_MAX_BYTES: String(size) }), headers = { 'Idempotency-Key': 'fits-exactly' };
+  // Freeze the monotonic clock so the elapsed field occupies exactly one byte.
+  const now = performance.now();
+  t.mock.method(performance, 'now', () => now);
   const execute = t.mock.method(HostedPrep.prototype, 'execute');
   assert.equal((await f.run(query, { headers })).status, 200);
   const blocked = await f.run(query, { headers: { 'Idempotency-Key': 'second' } });
   error(blocked, 429, 'IDEMPOTENCY_CAPACITY_EXCEEDED'); assert.equal(blocked.headers['retry-after'], '60');
   const replay = await f.run(query, { headers });
-  assert.equal(replay.status, 200); assert.equal(replay.headers['idempotent-replayed'], 'true'); assert.deepEqual(replay.body, expected);
+  assert.equal(replay.status, 200); assert.equal(replay.headers['idempotent-replayed'], 'true'); assertResult(replay.body, expected);
   assert.equal(execute.mock.callCount(), 1);
 });
 
@@ -225,7 +257,7 @@ test('v1 querying: concurrent different queries sharing a retry key conflict', a
   assert.deepEqual(replies.map(r => r.status).sort(), [200, 409]);
   for (const [i, r] of replies.entries()) {
     assert.equal(r.headers['idempotent-replayed'], undefined);
-    if (r.status === 200) assert.deepEqual(r.body, { ...expected, rows: [expected.rows[i]] });
+    if (r.status === 200) assertResult(r.body, { ...expected, rows: [expected.rows[i]] });
     else error(r, 409, 'IDEMPOTENCY_CONFLICT');
   }
   assert.equal(execute.mock.callCount(), 1);
@@ -243,11 +275,11 @@ test('v1 querying: failed execution leaves its retry key available to queued req
   assert.deepEqual(replies.map(r => r.status).sort(), [200, 500]);
   for (const r of replies) {
     assert.equal(r.headers['idempotent-replayed'], undefined);
-    if (r.status === 200) assert.deepEqual(r.body, expected);
+    if (r.status === 200) assertResult(r.body, expected);
     else error(r, 500, 'HOSTED_INTERNAL_ERROR');
   }
   const replay = await f.run(query, { headers });
-  assert.equal(replay.status, 200); assert.deepEqual(replay.body, expected);
+  assert.equal(replay.status, 200); assertResult(replay.body, expected);
   assert.equal(replay.headers['idempotent-replayed'], 'true');
   assert.equal(execute.mock.callCount(), 2);
 });
@@ -291,7 +323,7 @@ async function otherTenant(f) {
 
 test('v1 querying: dataset and replay data cannot cross owner or tenant boundaries', async t => {
   const f = await fixture(t), member = await otherMember(f), tenant = await otherTenant(f), headers = { 'Idempotency-Key': 'private-result' };
-  assert.deepEqual((await f.run(query, { headers })).body, expected);
+  assertResult((await f.run(query, { headers })).body, expected);
   for (const token of [member, tenant]) error(await f.call(path, { method: 'POST', body: query, token, headers }), 404, 'RESOURCE_NOT_FOUND');
 });
 
@@ -312,7 +344,7 @@ test('v1 querying: one tenant exhausting receipts does not block a second tenant
   assert.equal((await f.run(query, { headers })).status, 200);
   error(await f.run(query, { headers: { 'Idempotency-Key': 'overflow' } }), 429, 'IDEMPOTENCY_CAPACITY_EXCEEDED');
   const other = await f.call(path, { token, method: 'POST', body: query, headers });
-  assert.equal(other.status, 200, JSON.stringify(other.body)); assert.deepEqual(other.body, expected);
+  assert.equal(other.status, 200, JSON.stringify(other.body)); assertResult(other.body, expected);
   const replay = await f.call(path, { token, method: 'POST', body: query, headers });
   assert.equal(replay.headers['idempotent-replayed'], 'true');
 });
@@ -326,7 +358,7 @@ test('v1 querying: rate limit is shared across users and v1 resources, isolated 
   assert.ok(Number(r.headers['retry-after']) >= 1 && Number(r.headers['retry-after']) <= 60);
   error(await f.call(path, { method: 'POST', body: query, token: member }), 429, 'RATE_LIMIT_EXCEEDED');
   assert.equal((await f.call('/api/v1/datasets', { token: tenant })).status, 200);
-  assert.deepEqual((await f.request('/api/datasets/sales/query', { method: 'POST', body: query })).body, expected);
+  assertResult((await f.request('/api/datasets/sales/query', { method: 'POST', body: query })).body, expected);
 });
 
 test('v1 querying: policy revision during execution prevents publication', async t => {
@@ -375,7 +407,7 @@ test('v1 querying: PII result aliases and calculated-field dependencies stop wit
   // brace-delimited reference inside the quotes.
   const literal = await f.run({ ...query, calculatedFields: [{ name: 'label', expression: `'{${pii}}'` }] });
   assert.equal(literal.status, 200, JSON.stringify(literal.body));
-  assert.deepEqual(literal.body, expected);
+  assertResult(literal.body, expected);
 });
 
 test('v1 datasets: describe stops with AI_FIELD_NAME_PII when the permitted schema carries a sensitive name (#370)', async t => {

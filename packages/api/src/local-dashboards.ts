@@ -4,7 +4,7 @@ import { MetadataError } from './metadata-db.js';
 import { changeDashboard, changeDashboardGrants, checkPublishSource, describeDashboard, type DashboardBackend, type DashboardChange, type DashboardRecord, type DashboardVersion } from './dashboard-model.js';
 import type { AnalysisBackend } from './analysis-model.js';
 import type { DefinitionStore } from './store.js';
-import type { SalesQuery } from './query.js';
+import { startQueryTimer, type SalesQuery } from './query.js';
 import type { PrepRoutes } from './prep-routes.js';
 import { validateOrganization, validateGrants, type OrganizationService, type OrganizedAsset } from './organization.js';
 import type { Identity, SecurityState } from './security.js';
@@ -103,13 +103,15 @@ export class LocalDashboards implements DashboardBackend {
     const bindings = Object.values(v.datasetBindings);
     if (bindings.length !== 1) throw new MetadataError('DASHBOARD_DATASET_UNSUPPORTED', 422);
     const binding = bindings[0]!, pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
+    const timing = startQueryTimer();
     if (binding.kind === 'prepared-dataset') {
       if (v.bindingOwnerId !== this.identity.userId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
-      return this.prep.dashboardVisual(this.identity, binding.id, definition, visualId, v.definition.dataSetIdentifierDeclarations[0]!.dataSetArn, pins);
+      const result = await this.prep.dashboardVisual(this.identity, binding.id, definition, visualId, v.definition.dataSetIdentifierDeclarations[0]!.dataSetArn, pins);
+      return { ...result, ...timing() };
     }
     if (binding.id !== 'sales' || !this.sales) throw new MetadataError('UNRESOLVED_BINDING', 422);
     const { plan, rows, metrics } = await this.sales.executeVisual(definition, visualId, undefined, this.organization ? this.identity : undefined, pins);
     return { columns: [...plan.dimensions.map(f => ({ name: f.outputName, type: 'string' as const })), ...plan.measures.map(f => ({ name: f.outputName, type: 'number' as const }))], rows, ...(metrics ? { metrics } : {}),
-      bindings: Object.fromEntries([...plan.dimensions, ...plan.measures].map(f => [f.fieldId, f.outputName])) };
+      bindings: Object.fromEntries([...plan.dimensions, ...plan.measures].map(f => [f.fieldId, f.outputName])), ...timing() };
   }
 }

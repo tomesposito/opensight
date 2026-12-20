@@ -213,9 +213,15 @@ test('Issue 155 HTTP: reader query/export use independent source rows, isolate r
   good(await f.request(`${path}/shares/user/${c.userId}`, { method: 'PUT', body: { role: 'viewer' }, headers: at(1) }));
   token = (await reader.login()).token;
   const queryPath = `${path}/versions/1/visuals/total/query`, query = { method: 'POST', body: {}, headers: { 'Idempotency-Key': 'same-owner-reader-key' } };
-  assert.deepEqual(good(await f.request(queryPath, query)).body.rows, [{ value: 60 }]);
-  assert.deepEqual(good(await f.call(queryPath, { ...query, token })).body.rows, [{ value: 3 }]);
-  assert.deepEqual(good(await f.call(queryPath, { ...query, token })).body.rows, [{ value: 3 }]);
+  const ownerResult = good(await f.request(queryPath, query)).body;
+  const readerResult = good(await f.call(queryPath, { ...query, token })).body;
+  for (const result of [ownerResult, readerResult]) {
+    assert.ok(Number.isInteger(result.elapsedMs) && result.elapsedMs >= 0);
+    assert.equal(result.queueMs, 0);
+  }
+  assert.deepEqual(ownerResult.rows, [{ value: 60 }]);
+  assert.deepEqual(readerResult.rows, [{ value: 3 }]);
+  assert.deepEqual(good(await f.call(queryPath, { ...query, token })).body, readerResult);
   const attempts = () => f.db.transaction(c => c.query("SELECT * FROM h8_usage_events WHERE metric = 'computeAttempts'"));
   assert.equal((await attempts()).length, 2, 'one charge per principal even when the reader query is rechecked on replay');
   const artifact = { method: 'POST', body: { format: 'csv' }, headers: { 'Idempotency-Key': 'reader-export' }, token };
@@ -450,6 +456,8 @@ test('v1 dashboards local legacy: live query/export, maintenance fencing and tra
   good(await f.request(analyses, { method: 'POST', body }), 201);
   const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}`;
   const result = good(await f.request(`${path}/versions/1/visuals/total/query`, { method: 'POST', body: {} })); assert.ok(result.body.rows[0].value > 0);
+  assert.ok(Number.isInteger(result.body.elapsedMs) && result.body.elapsedMs >= 0);
+  assert.equal(result.body.queueMs, 0);
   const before = await readFile(join(f.root, '.opensight-analyses.json'), 'utf8');
   const csv = good(await f.request(`${path}/exports`, { method: 'POST', body: { format: 'csv' } })); assert.match(csv.body, /^revenue\r\n900\r\n$/);
   const legacyCsv = good(await f.request(`${path}/exports`, { method: 'POST', body: { format: 'csv', exportKind: 'whole-dashboard-legacy' } })); assert.match(legacyCsv.body, /sheetId,visualId,row,column,value/);

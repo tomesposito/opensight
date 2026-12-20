@@ -200,6 +200,19 @@ these previews. Extra tooltip measures aggregate within the existing groups
 and cannot enable an unavailable preview. The sample dashboard and definition
 explorer keep their separate precomputed results.
 
+### Visual query timing and preview check (#504)
+
+The card footer shows `elapsedMs` for the current result and `queueMs` when
+the API supplies it. Fixture previews measure local execution only. Loading
+a replacement clears the previous timing along with the rows.
+
+In the rebuilt demo, the regional bar retained East 500 and West 400. The
+timing line fits above View data in both editor themes at 1440 and 390 pixels.
+The empty editor and pinned dashboard matched their pre-change captures.
+The QuickSight AutoGraph reference has the same Data, Visuals and sheet
+order. The offline notice and dotted canvas remain visible differences.
+Visual fidelity was not measured.
+
 ### Offline preview check (#463)
 
 In the rebuilt static demo, adding and then removing average profit from the

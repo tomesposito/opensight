@@ -4,6 +4,7 @@ import { streamLocalSource, resolveSecurity, type PrepSource, type PrepMemoryTab
 import { metricQuery, metricDefinition, type MetricLookup } from './metric-consumption.js';
 import { validateParameters } from '@opensight/query-engine/parameters';
 import type { IncomingMessage } from 'node:http';
+import { performance } from 'node:perf_hooks';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { bindMetadata, executeLocal, refreshLocal, planVisual, interactiveRequest, type InteractiveQuery, type PlanRequest } from '@opensight/query-engine';
@@ -23,6 +24,14 @@ export class SecurityError extends RequestError {
 }
 
 type QueryBody = InteractiveQuery;
+
+export interface QueryTiming { elapsedMs: number; queueMs: number }
+
+/** Start inside admitted work, before reading the data. Local queries have no admission queue. */
+export function startQueryTimer(queueMs = 0): () => QueryTiming {
+  const started = performance.now();
+  return () => ({ elapsedMs: Math.round(performance.now() - started), queueMs });
+}
 
 function invalid(path: string): never { throw new RequestError(400, `${path}: invalid query body`); }
 function record(value: unknown, allowed: string[], path: string): Record<string, unknown> {
@@ -161,11 +170,12 @@ export class SalesQuery {
   async execute(body: QueryBody, identity?: Identity, pins?: DashboardPins) {
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
     if (this.metricLookup) body = await metricQuery(body, { kind: 'dataset', id: 'sales' }, this.metricLookup(identity), value => { metrics = value; }, pins);
+    const timing = startQueryTimer();
     const { plan, rows, provenance } = await executeLocal(this.secured(interactiveRequest(body, this.metadata), identity), { dataRoot: this.dataRoot });
     return {
       columns: [...plan.dimensions.map(field => ({ name: field.outputName, type: 'string' as const })),
         ...plan.measures.map(field => ({ name: field.outputName, type: 'number' as const }))],
-      rows, provenance, ...(metrics ? { metrics } : {}),
+      rows, provenance, ...(metrics ? { metrics } : {}), ...timing(),
     };
   }
 

@@ -40,7 +40,12 @@ test('durable local routes restore upload → prepare → chart across close/reo
   await connectors.close(); await open();
   assert.equal((await call('/api/datasets/chart/prep')).headers.ETag, saved.headers.ETag);
   assert.deepEqual((await call(`/api/uploads/${uploaded.body.id}`)).body.upload, uploaded.body);
-  assert.deepEqual(await call('/api/datasets/chart/query', 'POST', query), before);
+  const after = await call('/api/datasets/chart/query', 'POST', query);
+  for (const { body } of [before, after]) {
+    assert.ok(Number.isInteger(body.elapsedMs) && body.elapsedMs >= 0);
+    assert.equal(body.queueMs, 0);
+  }
+  assert.deepEqual(after, { ...before, body: { ...before.body, elapsedMs: after.body.elapsedMs } });
   assert.equal((await call('/api/datasets/chart/prep/preview', 'POST', { pipeline })).status, 200);
   assert.equal((await call('/api/prep-sources')).body.find(s => s.id === 'chart').available, true);
   assert.equal((await call(`/api/uploads/${uploaded.body.id}`, 'GET', undefined, { namespaceId: 'other', userId: 'local' })).body.errorCode, 'UPLOAD_NOT_FOUND');

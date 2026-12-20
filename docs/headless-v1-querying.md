@@ -8,8 +8,7 @@ IDD D-37). Machine-readable contract: `docs/api/openapi-v1.yaml`.
 
 - `POST /datasets/{id}/query` — query an owner-scoped prepared dataset
   through the same `HostedPrep.execute` / `HostedData.computeQuery` path
-  as `POST /api/datasets/{id}/query`. Existing unversioned routes retain
-  their request and response shapes.
+  as `POST /api/datasets/{id}/query`. Both return query timing.
 
 The body is the existing `InteractiveQuery` from the web client:
 
@@ -35,14 +34,20 @@ unrecognized operators fail with named errors. SQL-looking filter values
 are ordinary data; they cannot become executable statements. Principal
 and policy assertions in the body are rejected with `FORGED_PRINCIPAL`.
 
-Successful direct queries return exactly:
+A successful direct query can return the following result.
 
 ```json
 {
   "columns": [{ "name": "region", "type": "string" }, { "name": "total", "type": "number" }],
-  "rows": [{ "region": "east", "total": 40 }]
+  "rows": [{ "region": "east", "total": 40 }],
+  "elapsedMs": 42,
+  "queueMs": 0
 }
 ```
+
+`elapsedMs` measures execution including data loading. `queueMs` measures
+the separate wait for admission and is zero for immediate execution.
+Both are nonnegative whole milliseconds. Replays retain the original timing.
 
 Rows are objects keyed by the returned column names. Each value matches
 its column's `string`/`number` type or is `null`. Empty results retain

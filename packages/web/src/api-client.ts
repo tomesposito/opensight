@@ -25,7 +25,7 @@ import { isRole, type Role } from '@opensight/query-engine/browser';
 import type { Session } from './access.js';
 import type { BundleDefinition } from '@opensight/bundle-parser';
 import { convertDefinition, object } from './definition-converter.js';
-import type { Row } from './model.js';
+import type { QueryTiming, Row } from './model.js';
 import { transportCapabilities, assembleResult, directUpload, operationStatus, reservationStatus, type TransportCapabilities, type UploadProgress } from './object-transfers.js';
 import { createWorkspaceStartup } from './workspace-startup.js';
 import { hostedExecution, prepSources, type HostedPrepDataset, type PrepDatasetsResponse, type PrepSaveResponse } from './prep-contracts.js';
@@ -33,7 +33,7 @@ import { hostedExecution, prepSources, type HostedPrepDataset, type PrepDatasets
 /** OpenSight HTTP projection; the API supplies the engine's trusted metadata. */
 export type { InteractiveQuery as QueryRequest } from '@opensight/query-engine/browser';
 import type { InteractiveQuery as QueryRequest } from '@opensight/query-engine/browser';
-export interface QueryResponse {
+export interface QueryResponse extends QueryTiming {
   contextColumns?: Record<string, string>;
   metrics?: readonly import('@opensight/query-engine/browser').PublishedMetric[];
   columns: { name: string; type: 'string' | 'number' }[];
@@ -601,7 +601,14 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
       }
       contextColumns = Object.fromEntries(mapped);
     }
-    return { columns, rows, ...(contextColumns ? { contextColumns } : {}), ...(Array.isArray(body.metrics) ? { metrics: body.metrics as QueryResponse['metrics'] } : {}), ...(provenance ? { provenance } : {}), ...(body.execution ? { execution: body.execution as ExecutionProvenance } : {}) };
+    const timing: QueryTiming = {};
+    for (const field of ['elapsedMs', 'queueMs'] as const) {
+      const value = body[field];
+      if (value === undefined) continue;
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new ApiError(`Invalid query result ${field}.`);
+      timing[field] = value;
+    }
+    return { columns, rows, ...timing, ...(contextColumns ? { contextColumns } : {}), ...(Array.isArray(body.metrics) ? { metrics: body.metrics as QueryResponse['metrics'] } : {}), ...(provenance ? { provenance } : {}), ...(body.execution ? { execution: body.execution as ExecutionProvenance } : {}) };
   }
   async function getDefinition(kind: ResourceKind, id: string, signal?: AbortSignal): Promise<DefinitionResponse> {
     if (!/^[A-Za-z0-9_-]{1,512}$/.test(id)) throw new ApiError('Resource ID must contain 1–512 letters, digits, underscores or hyphens.');

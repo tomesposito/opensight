@@ -23,7 +23,7 @@ import { MetadataError } from './metadata-db.js';
 import { sourceError } from './source-schema.js';
 import { BlazeTable, executionSettings, directSettings, type ExecutionSettings } from './blaze.js';
 import { materializationReason } from './blaze-policy.js';
-import { validateQuery } from './query.js';
+import { startQueryTimer, validateQuery, type QueryTiming } from './query.js';
 import type { JobStore } from './job-store.js';
 
 interface GraphOptions {
@@ -396,7 +396,7 @@ export class HostedPrep {
     await this.data.cache?.invalidate(this.cacheKey(context, id)); return settings;
   }
   async dashboardVisual(context: TenantContext, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false) {
-    return await this.execute(context, id, 'rows', {}, { analysis, visualId, dataSetArn, includeContext }) as QueryResult & ReturnType<typeof visualBindings>;
+    return await this.execute(context, id, 'rows', {}, { analysis, visualId, dataSetArn, includeContext }) as QueryResult & QueryTiming & ReturnType<typeof visualBindings>;
   }
   /** Recompute all prepared stages in request-local memory, even across
    * BLAZE/STORED boundaries. Verify the complete grant before any payload I/O. */
@@ -423,14 +423,16 @@ export class HostedPrep {
       const graph = await this.dashboardGraph(context, recipeOwner, id, use, pins);
       const plan = planPreparedVisual(this.plan(graph, id).columns, analysis, visualId, dataSetArn, graph.tags?.security);
       return await this.data.work(context, false, graph.leaves, async () => {
-        const scope = this.data.scope(context), output = new BlazeTable(this.data.limits(context));
+        const scope = this.data.scope(context), timing = startQueryTimer(scope.queueMs);
+        const output = new BlazeTable(this.data.limits(context));
         await this.load(context, id, graph, output);
         const table = await this.filteredOutput(context, id, output, graph.tags);
         const result = await containedWork<QueryResult>(scope, { kind: 'visual', table: await wireTable(scope, table,
           { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'unrestricted' }), analysis, visualId, dataSetArn,
           omitEmptyFilteredGroup: graph.leaves.some(a => a.promoted) }, this.data.limits(context));
+        const measured = timing();
         await this.data.finish(context, graph.leaves, graph.revisions);
-        return { ...result, ...visualBindings(plan, includeContext) };
+        return { ...result, ...measured, ...visualBindings(plan, includeContext) };
       }, graph.revisions);
     } catch (error) { if (recipeOwner === context.userId) throw error; return this.readerError(error); }
   }
@@ -544,6 +546,7 @@ export class HostedPrep {
         });
         return { mode: 'BLAZE', state: 'ready' };
       }
+      const timing = visual || query ? startQueryTimer(scope.queueMs) : undefined;
       if (stored.execution.mode === 'STORED') {
         await this.storedState(context, id, stored, graph);
         table = await this.readStored(context, id); scope.rows(table.rowCount);
@@ -555,7 +558,9 @@ export class HostedPrep {
       }
       table = await this.filteredOutput(context, id, table, graph.tags);
       const result = visual ? await containedWork<QueryResult>(scope, { kind: 'visual', table: await wireTable(scope, table, { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'unrestricted' }), ...visual }, this.data.limits(context)) : query ? await this.data.computeQuery(context, table, query) : { columns: table.columns, rows: table.rows(100), rowCount: table.rowCount, truncated: table.rowCount > 100 };
-      await this.data.finish(context, graph.leaves, graph.revisions); return { ...result, ...bindings, ...(metrics ? { metrics } : {}) };
+      const measured = timing?.();
+      await this.data.finish(context, graph.leaves, graph.revisions);
+      return { ...result, ...measured, ...bindings, ...(metrics ? { metrics } : {}) };
     }, graph.revisions, path === 'refresh' ? {
       claim: { kind: 'prepared-dataset', id, version: stored.version },
       definitions: [...[...graph.modes].map(([id, mode]) => ({ kind: 'prepared-dataset' as const, id, version: mode.version })),
