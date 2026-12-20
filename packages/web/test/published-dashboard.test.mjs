@@ -58,9 +58,11 @@ test('published heading claims no unconditional live data (#466)', async t => {
 });
 test('reader clears old rows immediately and retains named access failures', async t => {
   const value = published(); let reject, calls = 0;
-  const client = { async getPublishedDashboard() { return value; }, queryDashboardVisual() { return ++calls === 1 ? Promise.resolve({ rows: [{ region: 'east', revenue: 40 }] }) : new Promise((_, r) => { reject = r; }); } };
+  const client = { async getPublishedDashboard() { return value; }, queryDashboardVisual() { return ++calls === 1 ? Promise.resolve({ rows: [{ region: 'east', revenue: 40 }], elapsedMs: 42, queueMs: 7 }) : new Promise((_, r) => { reject = r; }); } };
   const ui = await mount(t, h(PublishedDashboard, { id: 'daily', client, navigate() {} }));
+  assert.equal(ui.root.findByProps({ className: 'query-timing' }).children.join(''), 'Query took 42 ms · Queued 7 ms');
   await act(() => ui.root.findByType(ControlInput).props.onChange(['west']));
+  assert.equal(ui.root.findAllByProps({ className: 'query-timing' }).length, 0);
   assert.equal(ui.root.findByType(VisualCard).props.visual.rows, null);
   await act(() => reject(new Error('DASHBOARD_DATASET_ACCESS_DENIED')));
   assert.equal(ui.root.findByType(VisualCard).props.visual.rows, null);

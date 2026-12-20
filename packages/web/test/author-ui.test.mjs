@@ -72,6 +72,15 @@ test('Data hints name the actual dimension well, including specialized visual ty
   }
 });
 
+test('#504 author cards show elapsed time only for a measured result, including zero', () => {
+  assert.match(renderCanvas(add()), /Query took \d+ ms/);
+  const { elapsedMs, ...untimed } = buildAuthorPreview(activeSheet(add()).visuals[0]);
+  assert.doesNotMatch(renderCard(untimed), /query-timing|Query took|Queued/);
+  assert.match(renderCard({ ...untimed, elapsedMs: 0 }), /Query took 0 ms<\/span>/);
+  assert.match(renderCard({ ...untimed, rows: [], elapsedMs, queueMs: 0 }), /Query took \d+ ms · Queued 0 ms/);
+  assert.doesNotMatch(renderCard({ ...untimed, rows: null, elapsedMs }), /query-timing/);
+});
+
 test('shared VisualCard shows ready, unavailable, empty and compiler error states', () => {
   const preview = buildAuthorPreview(activeSheet(add()).visuals[0]);
   assert.match(renderCard(preview), /View data · 2 rows/);

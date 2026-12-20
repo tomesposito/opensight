@@ -58,7 +58,10 @@ export function LiveAuthorVisual({ visual, theme, client, calculations, paramete
     if (lastExecutedRows.current === rows) return;
     lastExecutedRows.current = rows; callback(rows);
   }, [current, request, fieldProblem]);
-  const preview = useMemo(() => ({ ...buildAuthorVisual(visual, calculations, client?.dataset && current && 'metrics' in current && current.metrics ? { ...client.dataset, metrics: current.metrics } : client?.dataset), theme, rows: current?.rows ?? null }), [visual, current, calculations, theme, client?.dataset]);
+  const preview = useMemo(() => ({
+    ...buildAuthorVisual(visual, calculations, client?.dataset && current?.metrics ? { ...client.dataset, metrics: current.metrics } : client?.dataset),
+    theme, rows: current?.rows ?? null, elapsedMs: current?.elapsedMs, queueMs: current?.queueMs,
+  }), [visual, current, calculations, theme, client?.dataset]);
   // Exports must match what the visual shows (issues #314, #363): register the
   // displayed preview's compiled data-view table. If the preview cannot compile
   // (the card shows the error), exportability is cleared — never fall back to

@@ -16,6 +16,21 @@ const visual = kind => activeSheet(draft(kind)).visuals[0];
 const render = (item, data, props = {}) => renderToStaticMarkup(createElement(VisualCard, { visual: { ...buildAuthorVisual(item), rows: data.rows }, dataMessage: data.message, provenance: data.provenance, ...props }));
 const controller = () => new AbortController();
 
+test('#504 HTTP and author loading preserve valid times and reject malformed timing', async () => {
+  const request = buildAuthorQuery(visual('kpi'));
+  const load = timing => loadAuthorRows(createApiClient('/', async () => Response.json({
+    columns: [{ name: 'revenue', type: 'number' }], rows: [{ revenue: 900 }], ...timing,
+  })), request, controller().signal);
+  for (const timing of [{}, { elapsedMs: 0 }, { elapsedMs: 25, queueMs: 0 }, { elapsedMs: 1, queueMs: 83 }]) {
+    assert.deepEqual(await load(timing), { rows: [{ revenue: 900 }], ...timing });
+  }
+  for (const timing of [{ elapsedMs: -1 }, { elapsedMs: '3' }, { queueMs: 1.5 }, { queueMs: null }]) {
+    const result = await load(timing);
+    assert.equal(result.rows, null);
+    assert.match(result.message, /Invalid query result (elapsedMs|queueMs)/);
+  }
+});
+
 test('query provenance survives HTTP and author loading, with labels only for cache or aggregate results', async () => {
   const item = visual('kpi');
   for (const [provenance, label] of [

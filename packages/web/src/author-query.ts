@@ -115,7 +115,13 @@ export async function loadAuthorRows(client: QueryClient, request: QueryRequest,
       try {
         const result = await client.queryDataset(client.dataset?.id ?? 'sales', request, signal);
         signal.throwIfAborted();
-        return { rows: result.rows, ...(result.metrics ? { metrics: result.metrics } : {}), ...(result.provenance ? { provenance: result.provenance } : {}) };
+        return {
+          rows: result.rows,
+          ...(result.elapsedMs !== undefined ? { elapsedMs: result.elapsedMs } : {}),
+          ...(result.queueMs !== undefined ? { queueMs: result.queueMs } : {}),
+          ...(result.metrics ? { metrics: result.metrics } : {}),
+          ...(result.provenance ? { provenance: result.provenance } : {}),
+        };
       } catch (error) {
         // A reopened visual can arrive before the cancelled previous read has
         // released the local prepared-data gate. Retry only that named conflict.
