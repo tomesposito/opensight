@@ -417,9 +417,9 @@ export class UploadStaging {
     await this.expire();
     return withPrepTables(this.connection, tables, () => previewPrepDuckDb(this.connection, raw, [...this.prepSources(), ...tables.map(t => t.source)], options));
   }
-  async streamPrep(raw: unknown, options: PrepPreviewOptions, limits: PrepReadLimits, sink: PrepSink, tables: readonly PrepMemoryTable[] = []): Promise<void> {
+  async streamPrep(raw: unknown, options: PrepPreviewOptions, limits: PrepReadLimits, sink: PrepSink, tables: readonly PrepMemoryTable[] = [], signal?: AbortSignal): Promise<void> {
     await this.expire();
-    return withPrepTables(this.connection, tables, () => streamPrepDuckDb(this.connection, raw, [...this.prepSources(), ...tables.map(t => t.source)], options, limits, sink));
+    return withPrepTables(this.connection, tables, () => streamPrepDuckDb(this.connection, raw, [...this.prepSources(), ...tables.map(t => t.source)], options, limits, sink, signal), () => signal?.throwIfAborted());
   }
   close(): void { this.connection.closeSync(); this.instance.closeSync(); this.uploads.clear(); }
 }

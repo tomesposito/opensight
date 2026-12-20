@@ -182,12 +182,15 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
     return new LocalDashboards(analyses, scopedStore, scopedSales, prepRoutes, identity, recheck, organization, root, !!options.security?.storePath);
   };
   const settings = security && !options.hostedUsage && process.env.OPENSIGHT_MODE !== 'hosted' ? security : undefined;
-  const queryBudgets = settings ? new TenantBudgets(
+  const queryTimeouts = settings ? await TenantQueryTimeouts.open(settings, options.security?.storePath) : undefined;
+  const queryBudgets = settings && queryTimeouts ? new TenantBudgets(
     [process.env.OPENSIGHT_NODE_LIMITS, process.env.OPENSIGHT_TENANT_LIMIT_DEFAULTS, process.env.OPENSIGHT_TENANT_LIMIT_OVERRIDES].some(v => v !== undefined)
       ? budgetEnvironment() : localBudgetConfig(blazeLimits()),
     context => settings.user(context),
+    (id, defaultMs) => queryTimeouts.effectiveMs(id, defaultMs),
   ) : undefined;
-  const queryTimeouts = settings ? await TenantQueryTimeouts.open(settings, options.security?.storePath) : undefined;
+  prepRoutes.queryBudgets = queryBudgets;
+  for (const query of namespaceQueries.values()) if (query) query.queryBudgets = queryBudgets;
   const renderers = settings ? await TenantRenderers.open(settings, options.security?.storePath) : undefined;
   const localUrls = options.embedding && !options.hostedUsage ? await localEmbedUrls(options.security?.storePath) : undefined;
   const embedding = organization ? new EmbeddingService(options.embedding, organization, options.hostedUsage?.db ?? localUrls, dashboardBackend, analytics, renderers) : undefined;
@@ -369,7 +372,7 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
           } catch (cause) {
             request.resume();
             if (cause instanceof QueryEngineError) send(response, 422, { errorCode: cause.code, message: cause.message, path: cause.path });
-            else if (cause instanceof SecurityError) send(response, cause.status, { errorCode: cause.code, Message: cause.message });
+            else if (cause instanceof SecurityError || cause instanceof MetadataError) send(response, cause.status, { errorCode: cause.code, Message: cause.message });
             else if (cause instanceof RequestError) send(response, cause.status, { Message: cause.message });
             else send(response, 500, { Message: 'Unable to execute local query' });
           }

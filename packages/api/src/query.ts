@@ -1,3 +1,4 @@
+import type { TenantBudgets, WorkScope } from './budgets.js';
 import type { DashboardPins } from './dashboard-revisions.js';
 import { BlazeTable, blazeLimits } from './blaze.js';
 import { streamLocalSource, resolveSecurity, type PrepSource, type PrepMemoryTable } from '@opensight/query-engine';
@@ -24,6 +25,11 @@ export class SecurityError extends RequestError {
 }
 
 type QueryBody = InteractiveQuery;
+
+export function localQuery<T>(budgets: TenantBudgets | undefined, identity: Identity | undefined, work: (scope?: WorkScope) => Promise<T>) {
+  if (!budgets || !identity) return work();
+  return budgets.runLocalQuery({ tenantId: identity.namespaceId, namespaceId: identity.namespaceId, userId: identity.userId, authorizationRevision: 0 }, work);
+}
 
 export interface QueryTiming { elapsedMs: number; queueMs: number }
 
@@ -123,6 +129,7 @@ export async function readBody(request: IncomingMessage, maxBytes = BODY_BYTES):
 /** Only the caller-selected sales fixture binding is eligible; request IDs never form paths. */
 export class SalesQuery {
   security?: SecurityService;
+  queryBudgets?: TenantBudgets;
   metricLookup?: (identity?: Identity) => MetricLookup;
   metricDefinition() { return this.metadata.dataSet; }
   securitySchema() { return bindMetadata(this.metadata.dataSet, this.metadata.dataSource, this.metadata.localData, true); }
@@ -171,7 +178,8 @@ export class SalesQuery {
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
     if (this.metricLookup) body = await metricQuery(body, { kind: 'dataset', id: 'sales' }, this.metricLookup(identity), value => { metrics = value; }, pins);
     const timing = startQueryTimer();
-    const { plan, rows, provenance } = await executeLocal(this.secured(interactiveRequest(body, this.metadata), identity), { dataRoot: this.dataRoot });
+    const { plan, rows, provenance } = await localQuery(this.queryBudgets, identity, scope =>
+      executeLocal(this.secured(interactiveRequest(body, this.metadata), identity), { dataRoot: this.dataRoot, signal: scope?.signal }));
     return {
       columns: [...plan.dimensions.map(field => ({ name: field.outputName, type: 'string' as const })),
         ...plan.measures.map(field => ({ name: field.outputName, type: 'number' as const }))],
@@ -193,7 +201,8 @@ export class SalesQuery {
   async executeVisual(definition: unknown, visualId: string, window?: { columnName: string; start: string; end: string }, identity?: Identity, pins?: DashboardPins) {
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
     if (this.metricLookup && isObject(definition)) definition = await metricDefinition(definition, Object.fromEntries(((definition.DataSetIdentifierDeclarations ?? []) as { Identifier: string }[]).map(d => [d.Identifier, { kind: 'dataset', id: 'sales' }])), this.metricLookup(identity), value => { metrics = value; }, pins);
-    const result = await executeLocal(this.secured(this.visualRequest(definition, visualId, window), identity), { dataRoot: this.dataRoot });
+    const result = await localQuery(this.queryBudgets, identity, scope =>
+      executeLocal(this.secured(this.visualRequest(definition, visualId, window), identity), { dataRoot: this.dataRoot, signal: scope?.signal }));
     return { ...result, ...(metrics ? { metrics } : {}) };
   }
 

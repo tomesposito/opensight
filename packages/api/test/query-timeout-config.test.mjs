@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { performance } from 'node:perf_hooks';
+import { UploadStaging } from '@opensight/query-engine';
 import { join } from 'node:path';
 import { readOperatorAudit } from '../dist/operator-audit.js';
 import { TenantQueryTimeouts } from '../dist/query-timeout-config.js';
@@ -176,4 +178,48 @@ test('#506 the API fails closed without an authenticated self-hosted store', asy
     assert.equal(hosted.status, 409);
     assert.equal(hosted.body.errorCode, 'QUERY_TIMEOUT_UNAVAILABLE');
   }
+});
+
+test('#506 a saved timeout applies to an author query immediately, with no late result after expiry', async t => {
+  const { api } = await organizationApi(t);
+  const author = (route, method, body) => api(route, method, body, 'default-alice');
+  const uploaded = await author('/api/uploads', 'POST', { config: { format: 'csv' }, base64: Buffer.from('amount\n2\n3\n').toString('base64') });
+  assert.equal(uploaded.status, 201);
+  const dataset = '/api/datasets/amounts';
+  assert.equal((await author(dataset + '/prep', 'PUT', { name: 'Amounts', pipeline: { version: 1, input: uploaded.body.id, steps: [] } })).status, 201);
+  const query = () => author(dataset + '/query', 'POST', { dimensions: [], measures: [{ fieldId: 'total', columnName: 'amount', aggregation: 'SUM' }], filters: [] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const stream = UploadStaging.prototype.streamPrep;
+  t.mock.method(UploadStaging.prototype, 'streamPrep', async function (...args) {
+    await stream.apply(this, args);
+    now += 1500;
+  });
+  assert.deepEqual((await query()).body.rows, [{ total: 5 }]);
+  assert.equal((await update(api, 1000, 0)).status, 200);
+  const cancelled = await query();
+  assert.equal(cancelled.status, 409);
+  assert.equal(cancelled.body.errorCode, 'EXECUTION_CANCELLED');
+  assert.equal(cancelled.body.rows, undefined);
+  assert.equal((await update(api, null, 1)).status, 200);
+  assert.deepEqual((await query()).body.rows, [{ total: 5 }]);
+});
+
+test('#506 a sales query can run past its budget default only with a longer saved timeout', async t => {
+  const { api } = await organizationApi(t);
+  const query = () => api('/api/datasets/sales/query', 'POST', {
+    dimensions: [], measures: [{ fieldId: 'total', columnName: 'revenue', aggregation: 'SUM' }], filters: [],
+  }, 'default-alice');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const { DuckDBConnection } = await import('@duckdb/node-api');
+  const read = DuckDBConnection.prototype.runAndReadAll;
+  t.mock.method(DuckDBConnection.prototype, 'runAndReadAll', async function (...args) {
+    const result = await read.apply(this, args);
+    if (args[0].includes('read_csv')) now += 35000;
+    return result;
+  });
+  assert.equal((await query()).body.errorCode, 'EXECUTION_CANCELLED');
+  assert.equal((await update(api, 45000, 0)).body.effectiveMs, 45000);
+  assert.equal((await query()).status, 200);
 });

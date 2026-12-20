@@ -64,9 +64,13 @@ function intake(plan: Pick<PrepPlan, 'columns'>, raw: readonly unknown[], sink: 
   if (raw[plan.columns.length] === true || raw[plan.columns.length] === 't') sink.oversized();
   sink.row(plan.columns.map((c, i) => normalizePrepScalar(raw[i], c)));
 }
-export async function streamPrepDuckDb(connection: DuckDBConnection, raw: unknown, sources: readonly PrepSource[], options: PrepPreviewOptions, limits: PrepReadLimits, sink: PrepSink): Promise<void> {
+export async function streamPrepDuckDb(connection: DuckDBConnection, raw: unknown, sources: readonly PrepSource[], options: PrepPreviewOptions, limits: PrepReadLimits, sink: PrepSink, signal?: AbortSignal): Promise<void> {
   const plan = compilePrep(raw, sources, { ...options, dialect: 'duckdb', executionLimit: limits.maxRows + 1 });
-  return streamDuckDbPlan(connection, plan, limits, sink);
+  signal?.throwIfAborted();
+  const interrupt = () => connection.interrupt();
+  signal?.addEventListener('abort', interrupt, { once: true });
+  try { await streamDuckDbPlan(connection, plan, limits, sink); }
+  finally { signal?.removeEventListener('abort', interrupt); }
 }
 export async function streamDuckDbPlan(connection: DuckDBConnection, plan: Pick<PrepPlan, 'columns' | 'sql' | 'parameters'>, limits: PrepReadLimits, sink: PrepSink): Promise<void> {
   sink.start(plan.columns);
@@ -86,11 +90,11 @@ export async function streamDuckDbPlan(connection: DuckDBConnection, plan: Pick<
     prepFail('PREP_EXECUTION_FAILED', '$.materialize', 'DuckDB preparation failed or exceeded its memory/time limit');
   } finally { clearTimeout(timer); }
 }
-export async function streamPrepPostgres(raw: unknown, sources: readonly PrepSource[], config: unknown, options: PrepPreviewOptions, limits: PrepReadLimits, sink: PrepSink): Promise<void> {
+export async function streamPrepPostgres(raw: unknown, sources: readonly PrepSource[], config: unknown, options: PrepPreviewOptions, limits: PrepReadLimits, sink: PrepSink, signal?: AbortSignal): Promise<void> {
   const plan = compilePrep(raw, sources, { ...options, dialect: 'postgres', executionLimit: limits.maxRows + 1 });
   const validated = validateConnectorConfig('postgresql', config), connectionString = process.env[validated.connectionEnv!];
   if (!connectionString) prepFail('PREP_SOURCE_NOT_FOUND', '$.source', 'Postgres connection environment variable is not configured');
-  return streamPostgresPlan(plan, { connectionString }, limits, sink);
+  return streamPostgresPlan(plan, { connectionString }, limits, sink, { signal });
 }
 export async function streamPostgresPlan(plan: Pick<PrepPlan, 'columns' | 'sql' | 'parameters'>, config: ClientConfig, limits: PrepReadLimits, sink: PrepSink, control?: ExecutionControl): Promise<void> {
   check(control);

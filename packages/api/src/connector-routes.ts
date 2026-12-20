@@ -106,10 +106,10 @@ export class ConnectorRoutes {
     this.queues.set(owner, operation);
     try { return await operation; } finally { if (this.queues.get(owner) === operation) this.queues.delete(owner); }
   }
-  async streamPrep(identity: Identity, raw: unknown, options: PrepPreviewOptions, limits: PrepReadLimits, sink: PrepSink, tables: readonly PrepMemoryTable[]): Promise<void> {
+  async streamPrep(identity: Identity, raw: unknown, options: PrepPreviewOptions, limits: PrepReadLimits, sink: PrepSink, tables: readonly PrepMemoryTable[], signal?: AbortSignal): Promise<void> {
     const owner = JSON.stringify([identity.namespaceId, identity.userId]), session = this.sessions.get(owner);
-    if (!session) return withPrepMemory(tables, c => streamPrepDuckDb(c, raw, tables.map(t => t.source), options, limits, sink));
-    const operation = (this.queues.get(owner) ?? Promise.resolve()).catch(() => undefined).then(async () => (await session).streamPrep(raw, options, limits, sink, tables));
+    if (!session) return withPrepMemory(tables, c => streamPrepDuckDb(c, raw, tables.map(t => t.source), options, limits, sink, signal), { signal });
+    const operation = (this.queues.get(owner) ?? Promise.resolve()).catch(() => undefined).then(async () => (await session).streamPrep(raw, options, limits, sink, tables, signal));
     this.queues.set(owner, operation);
     try { await operation; } finally { if (this.queues.get(owner) === operation) this.queues.delete(owner); }
   }
