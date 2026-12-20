@@ -1,6 +1,6 @@
 import { PREP_JOIN_SAMPLE_LIMIT } from './prep-join-diagnostics.js';
 import { rowFilterSql } from './row-filter.js';
-import { validatePrepPipeline, prepFail, prepName, prepTypes, type PrepColumn, type PrepPipeline, type PrepType, type PrepJoinInput } from '@opensight/bundle-parser/prep';
+import { validatePrepPipeline, validatePrepDateSpineConfig, prepFail, prepName, prepTypes, type PrepColumn, type PrepPipeline, type PrepType, type PrepJoinInput, type PrepJoinKey } from '@opensight/bundle-parser/prep';
 import { connectorDefinition, connectorDialect } from './connectors.js';
 import { parseExpression, expressionSql } from './expressions.js';
 import { compilePrepWindow } from './prep-window.js';
@@ -75,7 +75,7 @@ function compile(raw: unknown, sources: readonly PrepSource[], options: PrepComp
   const bind = (value: string | number): string => { parameters.push(value); return `$${parameters.length}`; };
   let selectedParameters = 0, selectedCtes = 0;
   const sampled = new Map<string, { source: PrepSource; from: string }>();
-  let diagnostic: { left: Stage; right: Stage; keys: { left: string; right: string }[]; ctes: number; parameters: number } | undefined;
+  let diagnostic: { left: Stage; right: Stage; keys: PrepJoinKey[]; ctes: number; parameters: number } | undefined;
   const physical = (source: PrepSource, path: string): Stage => {
     let from = relation(source);
     if (diagnosticStep !== undefined) {
@@ -183,19 +183,46 @@ function compile(raw: unknown, sources: readonly PrepSource[], options: PrepComp
           sql = `SELECT ${projections.join(', ')} FROM ${from}${groups.length ? ` GROUP BY ${groups.map(g => q(g.name)).join(', ')}` : ''}`;
           columns = [...groups, ...measures]; break;
         }
+        case 'dateSpine': {
+          const c = step.config;
+          validatePrepDateSpineConfig(c, path);
+          if (columns.some(col => col.name.toLowerCase() === c.column.toLowerCase())) prepFail('PREP_SCHEMA_MISMATCH', `${path}.column`, 'Date spine column conflicts with an input column');
+          const interval = { day: '1 day', week: '7 days', month: '1 month' }[c.grain];
+          sql = `SELECT spine.dt AS ${q(c.column)} FROM generate_series(CAST(${bind(c.start)} AS TIMESTAMP), CAST(${bind(c.end)} AS TIMESTAMP), INTERVAL '${interval}') AS spine(dt)`;
+          columns = [{ name: c.column, type: 'DATETIME' }];
+          inputs = []; // Generated rows cannot inherit truncation from the preceding source.
+          break;
+        }
         case 'join': {
           const c = step.config, right = resolve(c.source, previous, `${path}.source`, depth);
           nesting = Math.max(nesting, right.nesting);
-          const keys = c.keys.map((k, n) => {
+          const keys = c.keys ?? [];
+          const predicates = keys.map((k, n) => {
             const leftCol = column(k.left), rightCol = column(k.right, right.columns);
             if (leftCol.type !== rightCol.type) prepFail('PREP_SCHEMA_MISMATCH', `${path}.keys[${n}]`, `Join keys must have identical types: ${k.left} (${leftCol.type}) and ${k.right} (${rightCol.type})`);
             return `l.${q(k.left)} = r.${q(k.right)}`;
           });
-          if (root && step.id === diagnosticStep) diagnostic = { left: { from, columns, nesting, inputs }, right, keys: c.keys, ctes: ctes.length, parameters: parameters.length };
+          if (c.range) {
+            const { left, rightLow, rightHigh, inclusive = 'both' } = c.range;
+            const value = column(left), low = column(rightLow, right.columns), high = column(rightHigh, right.columns);
+            if (value.type !== low.type || value.type !== high.type) prepFail('PREP_SCHEMA_MISMATCH', `${path}.range`, `Range columns must have identical types: ${left} (${value.type}), ${rightLow} (${low.type}) and ${rightHigh} (${high.type})`);
+            predicates.push(`l.${q(left)} ${inclusive === 'both' || inclusive === 'low' ? '>=' : '>'} r.${q(rightLow)}`,
+              `l.${q(left)} ${inclusive === 'both' || inclusive === 'high' ? '<=' : '<'} r.${q(rightHigh)}`);
+          }
+          const on = predicates.join(' AND ');
+          if (root && step.id === diagnosticStep) {
+            if (c.range) prepFail('UNSUPPORTED_PREP_STEP', path, 'Range join diagnostics unavailable');
+            diagnostic = { left: { from, columns, nesting, inputs }, right, keys, ctes: ctes.length, parameters: parameters.length };
+          }
           inputs = [...new Set([...inputs, ...right.inputs])];
           const outputs = c.columns ?? right.columns.map(col => ({ column: col.name, name: `${c.prefix}${col.name}` }));
           const added = outputs.map(c => ({ ...column(c.column, right.columns), name: c.name }));
-          sql = `SELECT ${[...columns.map(c => `l.${q(c.name)}`), ...outputs.map(c => `r.${q(c.column)} AS ${q(c.name)}`)].join(', ')} FROM ${from} l ${c.joinType.toUpperCase()} JOIN ${right.from} r ON ${keys.join(' AND ')}`;
+          const rightFields = outputs.map(c => `r.${q(c.column)} AS ${q(c.name)}`);
+          // Postgres requires a hashable or mergeable key for native FULL JOIN.
+          const fullRange = dialect === 'postgres' && c.joinType === 'full' && !keys.length;
+          const joinType = fullRange ? 'LEFT' : c.joinType.toUpperCase();
+          sql = `SELECT ${[...columns.map(c => `l.${q(c.name)}`), ...rightFields].join(', ')} FROM ${from} l ${joinType} JOIN ${right.from} r ON ${on}`;
+          if (fullRange) sql += ` UNION ALL SELECT ${[...columns.map(() => 'NULL'), ...rightFields].join(', ')} FROM ${right.from} r WHERE NOT EXISTS (SELECT 1 FROM ${from} l WHERE ${on})`;
           columns = [...columns, ...added]; break;
         }
         case 'append': {
