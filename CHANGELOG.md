@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Self-hosted workspace administrators can set a query timeout in seconds, restore the default, and see the effective timeout and deployment maximum (#506).
 - Readers can save named filter and parameter selections in embedded dashboards and visuals, then apply them in later sessions. The embedding SDK can also list, save, apply and delete bookmarks for the current reader and asset (#505).
 - Authors can see how long each visual query took. Dashboard and dataset query responses report execution and queue time separately, and local fixture previews show execution time alone (#504).
 - Workspace administrators can review each member’s last activity in Users and invitations and through `GET /api/users` to help identify unused seats (#503).
