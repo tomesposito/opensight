@@ -1,8 +1,11 @@
 import { mkdir } from 'node:fs/promises';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname } from 'node:path';
+import { method, send } from './automation-routes.js';
 import { isObject } from './mapping.js';
 import { MetadataError, SqliteMetadataDatabase, type SqlConnection } from './metadata-db.js';
 import { appendOperatorAudit, initializeAudit } from './operator-audit.js';
+import { readBody } from './query.js';
 import type { Identity, SecurityService } from './security.js';
 
 function maximum(): number {
@@ -61,7 +64,11 @@ export class TenantQueryTimeouts {
   // the registry can translate it to the non-reusable settings key.
   effectiveMs(tenantId: string, defaultMs: number): number {
     const scope = this.scope(tenantId);
-    return Math.min((scope ? this.configuredMs(scope) : undefined) ?? defaultMs, this.deploymentMaximumMs);
+    return this.bounded(scope ? this.configuredMs(scope) : undefined, defaultMs);
+  }
+
+  private bounded(configuredMs: number | null | undefined, defaultMs: number) {
+    return Math.min(configuredMs ?? defaultMs, this.deploymentMaximumMs);
   }
 
   private async current(c: SqlConnection, scope?: string) {
@@ -100,5 +107,16 @@ export class TenantQueryTimeouts {
     if (configuredMs === null) this.values.delete(tenantId);
     else this.values.set(tenantId, configuredMs);
     return { configuredMs, revision };
+  }
+
+  async route(request: IncomingMessage, response: ServerResponse, identity: Identity, query: string, defaultMs: number) {
+    this.security.admin(identity);
+    if (query) throw new MetadataError('QUERY_TIMEOUT_INVALID', 400);
+    const verb = method(request, response, ['GET', 'PUT']);
+    const { configuredMs, revision } = verb === 'GET' ? await this.read(identity)
+      : await this.replace(identity, await readBody(request), request.headers['if-match']);
+    response.setHeader('ETag', '"' + revision + '"');
+    send(response, 200, { configuredMs, defaultMs, deploymentMaximumMs: this.deploymentMaximumMs,
+      effectiveMs: this.bounded(configuredMs, defaultMs), revision });
   }
 }

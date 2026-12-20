@@ -5,16 +5,20 @@ import type { TenantContext } from './metadata.js';
 import { MetadataError } from './metadata-db.js';
 import type { Identity } from './security.js';
 
+export function localBudgetConfig(limits: BlazeLimits) {
+  const defaults = { running: 1, queued: 0, executionMs: 30000, queueMs: 1,
+    sourceRows: limits.maxRows, resultBytes: limits.maxBytes, workingBytes: limits.maxBytes, cacheBytes: limits.maxBytes,
+    workerRssBytes: 512 * 1048576, workerHeapMb: 128, duckdbMemoryMb: 64, cellChars: limits.cellChars };
+  return { defaults, tenants: {}, node: { ...defaults, running: 2, refreshSlots: 1 } };
+}
+
 /** Local prep has no hosted scheduler. Reserve its full BLAZE memory envelope
  * for one download, including transmission, and refuse excess work before I/O. */
 export class LocalTableDownloads {
   private readonly contexts = new WeakSet<TenantContext>();
   private readonly budgets: TenantBudgets;
   constructor(limits: BlazeLimits) {
-    const defaults = { running: 1, queued: 0, executionMs: 30000, queueMs: 1,
-      sourceRows: limits.maxRows, resultBytes: limits.maxBytes, workingBytes: limits.maxBytes, cacheBytes: limits.maxBytes,
-      workerRssBytes: 512 * 1048576, workerHeapMb: 128, duckdbMemoryMb: 64, cellChars: limits.cellChars };
-    this.budgets = new TenantBudgets({ defaults, tenants: {}, node: { ...defaults, running: 2, refreshSlots: 1 } }, context => {
+    this.budgets = new TenantBudgets(localBudgetConfig(limits), context => {
       if (!this.contexts.has(context)) throw new MetadataError('TENANT_CONTEXT_REQUIRED', 403);
     });
   }

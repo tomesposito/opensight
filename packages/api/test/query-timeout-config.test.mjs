@@ -6,19 +6,22 @@ import { join } from 'node:path';
 import { readOperatorAudit } from '../dist/operator-audit.js';
 import { TenantQueryTimeouts } from '../dist/query-timeout-config.js';
 import { SecurityService } from '../dist/security.js';
-import { registry } from './organization-helpers.mjs';
+import { startApi } from './automation-helpers.mjs';
+import { budgetConfig } from './budget-helpers.mjs';
+import { organizationApi, registry } from './organization-helpers.mjs';
 
 const admin = { namespaceId: 'default', userId: 'admin' };
 const securityFor = storePath => SecurityService.load({ storePath, initialState: registry(), authenticate: () => admin }, [], '');
-function setMaximum(t, value) {
-  const previous = process.env.OPENSIGHT_QUERY_TIMEOUT_MAX_MS;
+function setEnv(t, key, value) {
+  const previous = process.env[key];
   const set = ms => {
-    if (ms === undefined) delete process.env.OPENSIGHT_QUERY_TIMEOUT_MAX_MS;
-    else process.env.OPENSIGHT_QUERY_TIMEOUT_MAX_MS = ms;
+    if (ms === undefined) delete process.env[key];
+    else process.env[key] = ms;
   };
   t.after(() => set(previous));
   set(value);
 }
+const setMaximum = (t, value) => setEnv(t, 'OPENSIGHT_QUERY_TIMEOUT_MAX_MS', value);
 
 test('#506 deployment maximum is validated at open and defaults to two minutes', async t => {
   const security = await securityFor();
@@ -72,4 +75,105 @@ test('#506 audit failure rolls back the setting, revision and synchronous view',
   assert.deepEqual(await store.read(admin), saved);
   assert.equal(store.configuredMs(store.scope('default')), 1000);
   assert.equal((await readOperatorAudit(store.db)).length, 1);
+});
+
+const path = '/api/query-timeout/config';
+const update = (api, queryTimeoutMs, revision, user) => api(path, 'PUT', { queryTimeoutMs }, user, { 'If-Match': '"' + revision + '"' });
+const initial = { configuredMs: null, defaultMs: 30000, deploymentMaximumMs: 120000, effectiveMs: 30000, revision: 0 };
+
+test('#506 GET and PUT show the configured timeout and the correct tenant budget before and after reset', async t => {
+  setEnv(t, 'OPENSIGHT_NODE_LIMITS', JSON.stringify(budgetConfig.node));
+  setEnv(t, 'OPENSIGHT_TENANT_LIMIT_DEFAULTS', JSON.stringify(budgetConfig.defaults));
+  setEnv(t, 'OPENSIGHT_TENANT_LIMIT_OVERRIDES', JSON.stringify({ tenant: { ...budgetConfig.defaults, executionMs: 7500 } }));
+  const { api } = await organizationApi(t);
+  const current = await api(path);
+  const base = { ...initial, defaultMs: 10000, effectiveMs: 10000 };
+  assert.deepEqual(current.body, base);
+  assert.equal(current.headers.get('etag'), '"0"');
+  const saved = await update(api, 45000, 0);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.headers.get('etag'), '"1"');
+  assert.deepEqual(saved.body, { ...base, configuredMs: 45000, effectiveMs: 45000, revision: 1 });
+  assert.deepEqual((await api(path)).body, saved.body);
+  assert.deepEqual((await api(path, 'GET', undefined, 'tenant-admin')).body, { ...initial, defaultMs: 7500, effectiveMs: 7500 });
+  assert.equal((await update(api, 120000, 0, 'tenant-admin')).body.effectiveMs, 120000);
+  const cleared = await update(api, null, 1);
+  assert.equal(cleared.headers.get('etag'), '"2"');
+  assert.deepEqual(cleared.body, { ...base, revision: 2 });
+  assert.deepEqual((await api(path)).body, cleared.body);
+  assert.equal((await api(path, 'GET', undefined, 'tenant-admin')).body.configuredMs, 120000);
+});
+
+test('#506 rejects malformed values, selectors, and unquoted or stale revisions without changing the setting', async t => {
+  const { api } = await organizationApi(t);
+  const valid = { queryTimeoutMs: 1000 };
+  for (const raw of [null, true, [], {}, { ...valid, tenantId: 'tenant' }, ...[999, 1000.5, '5000', true, [], {}, Number.MAX_SAFE_INTEGER + 1].map(queryTimeoutMs => ({ queryTimeoutMs }))]) {
+    const result = await api(path, 'PUT', raw, undefined, { 'If-Match': '"0"' });
+    assert.equal(result.status, 422);
+    assert.equal(result.body.errorCode, 'QUERY_TIMEOUT_INVALID');
+  }
+  const tooLong = await update(api, 120001, 0);
+  assert.equal(tooLong.status, 422);
+  assert.equal(tooLong.body.errorCode, 'QUERY_TIMEOUT_EXCEEDS_MAXIMUM');
+  assert.equal((await api(path + '?tenant=tenant')).status, 400);
+  const missing = await api(path, 'PUT', valid);
+  assert.equal(missing.status, 428);
+  assert.equal(missing.body.errorCode, 'QUERY_TIMEOUT_REVISION_REQUIRED');
+  for (const tag of ['*', '0', 'W/"0"', '"01"', '"9007199254740992"']) {
+    assert.equal((await api(path, 'PUT', valid, undefined, { 'If-Match': tag })).status, 400);
+  }
+  assert.equal((await update(api, 1000, 1)).status, 412);
+  assert.deepEqual((await api(path)).body, initial);
+  const writes = await Promise.all([update(api, 1000, 0), update(api, 1001, 0)]);
+  assert.deepEqual(writes.map(r => r.status).sort(), [200, 412]);
+  assert.equal(writes.find(r => r.status === 412).body.errorCode, 'QUERY_TIMEOUT_CONFIG_REVISION_CONFLICT');
+  assert.deepEqual((await api(path)).body, writes.find(r => r.status === 200).body);
+});
+
+test('#506 only administrators can manage their own namespace and a replacement starts unset', async t => {
+  const { api } = await organizationApi(t);
+  await update(api, 45000, 0, 'tenant-admin');
+  for (const method of ['GET', 'PUT']) {
+    const body = method === 'PUT' ? { queryTimeoutMs: 1000 } : undefined;
+    const denied = await api(path, method, body, 'default-alice');
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.errorCode, 'SECURITY_ADMIN_REQUIRED');
+    assert.equal((await api(path, method, body, '')).status, 401);
+    assert.equal((await api('/api/namespaces/tenant/query-timeout/config', method, body, 'default-admin', { 'If-Match': '"1"' })).status, 404);
+  }
+  assert.deepEqual((await api(path)).body, initial);
+  assert.equal((await api(path, 'GET', undefined, 'tenant-admin')).body.configuredMs, 45000);
+  for (const resource of ['groups/team', 'users/alice', 'users/bob', 'namespaces/tenant']) {
+    assert.equal((await api('/api/' + resource, 'DELETE', undefined, 'tenant-admin')).status, 200);
+  }
+  assert.equal((await api('/api/namespaces/tenant', 'PUT', { name: 'Replacement' })).status, 200);
+  assert.deepEqual((await api(path, 'GET', undefined, 'tenant-admin')).body, initial);
+});
+
+test('#506 a lower deployment maximum remains visible alongside the original stored and default values', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'opensight-timeout-api-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const security = { storePath: join(dir, 'security.json') };
+  const { api } = await organizationApi(t, { security });
+  await update(api, 45000, 0);
+  setMaximum(t, '15500');
+  const reopened = await organizationApi(t, { security });
+  const bounded = { ...initial, effectiveMs: 15500, deploymentMaximumMs: 15500 };
+  assert.deepEqual((await reopened.api(path)).body, { ...bounded, configuredMs: 45000, revision: 1 });
+  assert.deepEqual((await update(reopened.api, null, 1)).body, { ...bounded, revision: 2 });
+  assert.equal((await update(reopened.api, 15501, 2)).body.errorCode, 'QUERY_TIMEOUT_EXCEEDS_MAXIMUM');
+});
+
+test('#506 the API fails closed without an authenticated self-hosted store', async t => {
+  const { request } = await startApi(t);
+  setEnv(t, 'OPENSIGHT_MODE', 'hosted');
+  const { api } = await organizationApi(t);
+  for (const method of ['GET', 'PUT']) {
+    const local = await request(path, method);
+    assert.equal(local.status, 409);
+    assert.equal((await local.json()).errorCode, 'QUERY_TIMEOUT_UNAVAILABLE');
+    const hosted = await api(path, method);
+    assert.equal(hosted.status, 409);
+    assert.equal(hosted.body.errorCode, 'QUERY_TIMEOUT_UNAVAILABLE');
+  }
 });

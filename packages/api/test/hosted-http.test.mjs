@@ -609,3 +609,15 @@ test('hosted composition refuses renderer configuration for a tenant administrat
   }
   assert.ok((await request('/api/renderer/config', { headers: operator })).status >= 400);
 });
+
+test('#506 hosted administrators cannot change the deployment-managed query timeout', async t => {
+  const f = await authFixture(t), { request } = await serving(t, f);
+  const headers = { authorization: 'Bearer ' + (await f.login()).token };
+  for (const path of ['/api/query-timeout/config', '/api/namespaces/' + f.tenant.namespaceId + '/query-timeout/config']) {
+    for (const method of ['GET', 'PUT']) {
+      const result = await request(path, { headers, method });
+      assert.equal(result.status, 409);
+      assert.equal(result.body.errorCode, 'QUERY_TIMEOUT_UNAVAILABLE');
+    }
+  }
+});

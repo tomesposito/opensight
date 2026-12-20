@@ -618,7 +618,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       // SR2/SR3 supply durable admission/artifacts and event claims. Never run
       // the single-node data/job/embedding plane just because Lambda can invoke it.
       const invitationPath = /^\/api\/(?:namespaces\/[^/]+\/)?invitations(?:\/[A-Za-z0-9_-]+)?$/;
-      if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/namespaces', '/api/users', '/api/groups'].includes(path) && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?ideas$/.test(path) && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
+      if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/namespaces', '/api/users', '/api/groups'].includes(path) && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config)$/.test(path) && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
       if (await unsubscribeRoute(request, response, path, digests)) return;
       if (await invocation?.embedOperation?.(request, response, path, sessions)) return;
       if (await embedApp.route(request, response, path, sessions, options.invocation?.signal)) return;
@@ -775,6 +775,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         return;
       }
       if (/^\/api\/(namespaces|users|invitations)(?:\/|$)/.test(path)) throw new MetadataError('OPERATOR_REQUIRED', 403);
+      if (path === '/api/query-timeout/config') throw new MetadataError('QUERY_TIMEOUT_UNAVAILABLE', 409);
       if (path === '/api/renderer/config') throw new MetadataError('RENDERER_SELF_HOSTED_ONLY', 409);
       if (path === '/api/embedding/config') {
         method(request, response, ['GET', 'PUT']);
