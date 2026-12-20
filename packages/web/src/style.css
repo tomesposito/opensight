@@ -1597,6 +1597,8 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
 .admin-settings label { display: grid; gap: .4rem; flex: 1 1 14rem; }
 .admin-settings input, .admin-settings select { min-width: 0; width: 100%; padding: .65rem; }
 .admin-settings button { padding: .65rem 1rem; }
+.tenant-users { overflow-wrap: anywhere; }
+.tenant-users th, .tenant-users td { padding: 8px; }
 /* Issue #108 polish slice 59: the admin surfaces (.admin-settings —
    AI provider settings, Users and invitations, Operator user removal)
    gave none of their controls a hover step. They render in <main>
