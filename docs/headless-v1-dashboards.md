@@ -55,6 +55,11 @@ and pinned-version ETags identify the frozen publication. Share reads use Pascal
 | `POST /dashboards/{id}/versions/{version}/visuals/{visualId}/query` | `query_dashboard_visual` | Live query with optional `{ controlValues: { controlId: [typedValue] } }` |
 | `POST /dashboards/{id}/exports` | `create_dashboard_export` | `{ version?, format: "csv" \| "pdf", controlValues?, exportKind? }`; synchronous attachment, default latest |
 
+Visual query responses include `elapsedMs` for query execution and `queueMs`
+for the preceding admission wait. Both are nonnegative whole milliseconds.
+Immediate admission and local execution report `queueMs: 0`. An idempotent
+replay returns the original result and its timing.
+
 `principalType` is exactly `user` or `group`, covering both requested share
 paths without duplicate OpenAPI operation IDs. Shares attach to the dashboard
 and do not increment or modify published definitions. Mutations use

@@ -56,7 +56,9 @@ User/group deletion is blocked while referenced by a share or folder grant.
 
 `POST /analyses/{id}/visuals/{visualId}/query` (also dashboards and `/api` prefixes)
 takes `{}` and runs the **stored** visual through the existing sales query binding
-with the authenticated viewer's security context. It returns columns and rows.
+with the authenticated viewer's security context. Alongside columns and rows,
+it returns execution time in milliseconds (`elapsedMs`) and `queueMs: 0`
+because this local route has no admission queue.
 It does not accept an alternate definition, principal or policy. RLS and CLS are
 applied by the engine before data execution. Neither admins nor co-owners bypass
 data policies. Direct dataset queries retain their Phase 3b data access checks;
