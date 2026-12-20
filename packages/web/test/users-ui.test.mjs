@@ -48,6 +48,30 @@ test('administrator invite, role edit and revocation use server API and never in
   await act(() => renderer.root.findAllByType('button').find(b => JSON.stringify(b.props.children).includes('Remove')).props.onClick());
   assert.deepEqual(calls[3], { remove: 'alice' });
 });
+test('Issue #503: tenant administrators see the last activity time, Never for null and Unavailable for missing data', async t => {
+  const old = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const admin = access('administrator'); admin.session.tenantId = 'tenant';
+  const stamp = '2026-12-15T14:05:00.000Z';
+  const client = {
+    async listUsers() { return [
+      { id: 'admin', name: 'Admin', role: 'administrator', lastActivityAt: stamp },
+      { id: 'new', name: 'New member', role: 'reader', lastActivityAt: null },
+      { id: 'other', name: 'Other member', role: 'author' },
+    ]; },
+    async listInvitations() { return []; },
+  };
+  let renderer;
+  t.after(async () => { await act(() => renderer?.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = old; });
+  await act(() => { renderer = create(createElement(AccessProvider, { access: admin }, createElement(UserManagement, { client }))); });
+  const [header, active, never, missing] = renderer.root.findByType('table').findAllByType('tr');
+  assert.equal(header.findAllByType('th')[2].children.join(''), 'Last activity');
+  const time = active.findByType('time');
+  assert.equal(time.props.dateTime, stamp);
+  assert.equal(time.children.join(''), new Date(stamp).toLocaleString());
+  assert.deepEqual(never.findAllByType('td').map(cell => cell.children.join('')), ['New member', 'Reader', 'Never']);
+  assert.equal(missing.findAllByType('td')[2].children.join(''), 'Unavailable');
+});
+
 test('Issue 150: tenant administrator creates and revokes by email, lists users without removal, and forgets the shared link on remount', async t => {
   const old = globalThis.IS_REACT_ACT_ENVIRONMENT, oldWindow = globalThis.window; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.window = { location: { href: 'https://example.test/app?old=1#users' } };

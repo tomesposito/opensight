@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Workspace administrators can review each member’s last activity in Users and invitations and through `GET /api/users` to help identify unused seats (#503).
 - Native SVG charts now announce individual points to screen readers and show keyboard controls for inspecting and selecting them. Line and area charts use matching stroke patterns and marker shapes in the plot and legend (#499).
 - Native SVG now supports interactive legends, point and range selection, drill and filter actions, and result selection for embed hosts (#498).
 - Native SVG now shows conditional chart colors, detailed tooltips with hidden and extra fields, and governed value-axis labels, including in supported small multiples (#497).

@@ -19,6 +19,7 @@ export interface MemberDelegation {
 
 /** A workspace picker challenge lives at most five minutes and is single-use. */
 export const LOGIN_SELECTION_MS = 5 * 60 * 1000;
+const ACTIVITY_THROTTLE_MS = 5 * 60 * 1000;
 export interface LoginSession { token: string; expiresAt: number; tenantId: string }
 export interface BrowserSession extends LoginSession { refreshToken: string }
 export interface LoginWorkspace { tenantId: string; name: string; slug: string | null }
@@ -393,7 +394,25 @@ export class HostedAuth {
     const shared = readOnly && this.database.dialect === 'postgres';
     await this.key(c, shared);
     const session = (await c.query('SELECT * FROM h2_sessions WHERE session_id = ?', [digest(parts[2]!)]))[0];
-    return this.admitSession(c, session, shared);
+    const admitted = await this.admitSession(c, session, shared);
+    await this.recordActivity(c, admitted.membership);
+    return admitted;
+  }
+  private async recordActivity(c: SqlConnection, membership: SqlRow): Promise<void> {
+    const now = this.clock(), cutoff = now - ACTIVITY_THROTTLE_MS;
+    if (membership.last_activity_at != null && Number(membership.last_activity_at) > cutoff) return;
+    // Shared admissions can race. Recheck the cutoff on the row being written.
+    // A failed statement aborts a Postgres transaction until rolled back.
+    await c.query('SAVEPOINT opensight_activity');
+    try {
+      await c.query(`UPDATE h2_memberships SET last_activity_at = ?
+        WHERE subject = ? AND tenant_id = ? AND status = 'active'
+          AND (last_activity_at IS NULL OR last_activity_at <= ?)`,
+        [now, String(membership.subject), String(membership.tenant_id), cutoff]);
+    } catch {
+      await c.query('ROLLBACK TO SAVEPOINT opensight_activity');
+    }
+    await c.query('RELEASE SAVEPOINT opensight_activity');
   }
   private async admitSession(c: SqlConnection, session: SqlRow | undefined, shared = false): Promise<{ session: SqlRow; membership: SqlRow }> {
     if (!session || Number(session.revoked) || Number(session.expires_at) <= this.clock() || session.issuer !== this.config.issuer || session.audience !== this.config.audience || session.origin !== this.config.origin || session.key_id !== this.config.keyId) denied();
@@ -425,6 +444,8 @@ export class HostedAuth {
       const result = await this.issueBrowserSession(c, membership, Math.min(Number(refresh.expires_at), Number(session.expires_at)), this.familyOf(refresh));
       await c.query('UPDATE h2_sessions SET revoked = 1 WHERE session_id = ?', [String(session.session_id)]);
       await c.query('UPDATE h2_refresh_tokens SET revoked = 1 WHERE session_id = ?', [String(session.session_id)]);
+      // Only a completed restore counts. restoreSuperseded also probes admission.
+      await this.recordActivity(c, membership);
       return result;
     });
   }

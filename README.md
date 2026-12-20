@@ -389,11 +389,12 @@ invitations, row/column security with namespaces, folders, asset sharing, an
 embedding SDK with signed URLs, scheduled refreshes, and dashboard reports.
 
 Hosted workspace administrators invite teammates by email, share single-use
-invitations, and revoke pending invitations. Member removal remains
-operator-managed because schedules must be transferred or stopped. See
+invitations, and revoke pending invitations. They can also check each member’s
+[last activity](docs/h2-tenant-sessions.md#member-activity-503) before reclaiming
+seats. Operators handle removal because schedules must be transferred or stopped. See
 [tenant invitations](docs/issue-150-tenant-invitations.md).
 
-![Workspace invitations, captured against a local hosted API with synthetic identities](docs/images/users-invitations.png)
+![Users and invitations showing last activity for two synthetic members on a local hosted API](docs/images/users-invitations.png)
 
 Optional [usage tracking](docs/usage-tracking.md) keeps a tenant event log and
 forwards allowlisted events to PostHog. Self-hosted installs default to off;

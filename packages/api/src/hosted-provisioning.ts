@@ -193,6 +193,15 @@ export class HostedProvisioning {
     if (!row || !hasCapability((JSON.parse(String(row.body)) as { role: Role }).role, 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
     if (Number(row.authorization) !== context.authorizationRevision) throw new MetadataError('AUTHORIZATION_REVISED', 403);
   }
+  /** Membership data stays on the privileged pool, separate from tenant resources. */
+  async listTenantActivity(context: TenantContext): Promise<Map<string, string>> {
+    return this.database.transaction(async c => {
+      await this.tenantAdmin(c, context);
+      const rows = await c.query(`SELECT user_id, last_activity_at FROM h2_memberships
+        WHERE tenant_id = ? AND namespace_id = ? AND last_activity_at IS NOT NULL`, [context.tenantId, context.namespaceId]);
+      return new Map(rows.map(row => [String(row.user_id), new Date(Number(row.last_activity_at)).toISOString()]));
+    });
+  }
   async listTenantInvitations(context: TenantContext): Promise<PendingInvitation[]> {
     return this.database.transaction(async c => {
       await this.tenantAdmin(c, context);

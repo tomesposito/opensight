@@ -73,6 +73,8 @@ export interface DefinitionResponse {
 }
 export const DEFAULT_API_URL = '/api';
 
+/** Only the tenant member list includes activity. Namespace users omit it. */
+export interface ListedUser extends Session { lastActivityAt?: string | null }
 export interface Invitation { id: string; namespaceId: string; name: string; role: Role; invitedBy?: string; email?: string; expiresAt: string }
 export interface TenantJob { id: string; ownerId: string; version: number; spec: { kind: 'refresh' | 'report' | 'alert' | 'digest'; enabled: boolean }; stopped: boolean; nextRun: string | null }
 export interface JobHistory { id: string; state: string; errorCode: string | null; createdAt: string; finishedAt: string | null }
@@ -432,7 +434,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const previewPrep = (id: string, pipeline: PrepPipeline, through: string | null, limit = 100) => resource<PrepPreview>(`/api/datasets/${encodeURIComponent(id)}/prep/preview`, 'POST', { pipeline, through, limit });
   const uploadFile = (body: { config: Readonly<Record<string, string>>; base64: string }) => resource<UploadSummary>('/api/uploads', 'POST', body);
   const validateConnector = (id: string, config: Readonly<Record<string, string>>) => resource<ConnectorState>(`/api/connectors/${encodeURIComponent(id)}/connect`, 'POST', { config });
-  const listUsers = () => resource<Session[]>('/api/users');
+  const listUsers = () => resource<ListedUser[]>('/api/users');
   const listJobs = () => resource<TenantJob[]>('/api/jobs');
   const jobRecipients = () => resource<{ id: string; name: string; email: string }[]>('/api/job-recipients');
   const jobHistory = (id: string) => resource<JobHistory[]>(`/api/jobs/${encodeURIComponent(id)}/runs`);

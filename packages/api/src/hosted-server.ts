@@ -743,8 +743,11 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         method(request, response, ['GET']);
         const user = await metadata.get(context, { kind: 'user', id: context.userId });
         if (!hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
-        const resources = await metadata.list(context, path.endsWith('/users') ? 'user' : 'group');
-        send(response, 200, resources.map(r => ({ id: r.id, namespaceId: context.namespaceId, ...r.body }))); return;
+        const users = path === '/api/users';
+        const resources = await metadata.list(context, users ? 'user' : 'group');
+        const activity = users ? await provisioning.listTenantActivity(context) : undefined;
+        send(response, 200, resources.map(r => ({ id: r.id, namespaceId: context.namespaceId, ...r.body,
+          ...(activity && { lastActivityAt: activity.get(r.id) ?? null }) }))); return;
       }
       if (path === '/api/invitations/accept') {
         method(request, response, ['POST']);

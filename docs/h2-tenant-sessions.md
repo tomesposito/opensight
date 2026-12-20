@@ -119,6 +119,21 @@ The API workflow remains available for operators and automation:
 See [browser enrollment (#152)](issue-152-browser-enrollment.md) and
 [the sign-in screen](issue-63-signin-screen.md) for browser behavior and errors.
 
+## Member activity (#503)
+
+Tenant administrators can review **Last activity** in **Users and invitations**
+when deciding which seats to reclaim. `GET /api/users` includes `lastActivityAt`
+on each user as a UTC ISO 8601 timestamp or `null`. The browser displays the
+time locally. **Never** means no activity has been recorded in that workspace,
+including for members who have only used it before the upgrade.
+
+The built-in verifier records successful session admissions and cookie restores
+at most once every five minutes per active membership. An open tab can make
+authenticated requests in the background. The timestamp is approximate, and
+a failed activity write does not interrupt the session. Schema initialization
+adds the nullable `h2_memberships.last_activity_at` column (Unix milliseconds)
+without backfilling prior activity.
+
 ## Sessions, storage and revocation
 
 Tenant requests use `Authorization: Bearer <token>`, held only in memory. Under

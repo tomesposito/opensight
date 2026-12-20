@@ -15,6 +15,7 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
       `CREATE TABLE IF NOT EXISTS h2_memberships (
         subject TEXT NOT NULL REFERENCES h2_identities(subject), tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, user_id TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('invited','active','removed')), version INTEGER NOT NULL DEFAULT 1,
+        last_activity_at BIGINT,
         PRIMARY KEY (subject, tenant_id), UNIQUE (tenant_id, namespace_id, user_id),
         FOREIGN KEY (tenant_id, namespace_id) REFERENCES h1_namespaces(tenant_id, namespace_id))`,
       `CREATE TABLE IF NOT EXISTS h2_invitations (
@@ -40,6 +41,13 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
         remember INTEGER NOT NULL DEFAULT 0)`,
       `CREATE TABLE IF NOT EXISTS h2_requests (operation_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL)`
     ]) await c.query(sql);
+    // No pre-upgrade activity was recorded. Leave existing memberships at NULL.
+    const membershipColumns = await c.query(dialect === 'postgres'
+      ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'h2_memberships'"
+      : 'PRAGMA table_info(h2_memberships)');
+    if (!membershipColumns.some(row => row.name === 'last_activity_at')) {
+      await c.query('ALTER TABLE h2_memberships ADD COLUMN last_activity_at BIGINT');
+    }
     // Issue #371: refresh rows minted before session families existed carry
     // a NULL family_id until the one-time backfill below groups them; any
     // row that still reads NULL is treated as its own family
