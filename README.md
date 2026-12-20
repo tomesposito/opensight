@@ -425,8 +425,10 @@ domains remain separate, and the signed-URL SDK keeps its v1 behavior. See
 [session contracts and limits](docs/embed-sessions.md).
 
 Live dashboard and visual embeds offer filters and typed parameter controls when
-enabled by the tenant. Apply re-plans with the viewer's RLS/CLS; Reset all restores
-saved defaults. Both capabilities remain disabled by default.
+enabled by the tenant. Apply re-plans with the viewer's RLS/CLS. Reset all restores
+saved defaults. Readers can [bookmark applied selections](docs/embed-sessions.md#durable-reader-bookmarks-505)
+and reopen them in later sessions for the same dashboard or visual. Both control
+types remain disabled by default.
 
 ![Registered hosted embed using synthetic viewer-filtered data](docs/images/embed-session.png)
 
