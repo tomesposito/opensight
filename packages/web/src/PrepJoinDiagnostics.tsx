@@ -34,7 +34,9 @@ export function PrepJoinDiagnostics({ pipeline, step, sources, context, client, 
       : <><p>Preview-based — computed on a bounded sample: {result.leftRowsSampled.toLocaleString('en-US')} left rows, {result.rightRowsSampled.toLocaleString('en-US')} right rows. Limit: {result.sampleLimit.toLocaleString('en-US')} rows per input.</p>
         <dl><div><dt>Matched output rows</dt><dd>{result.matchedRows.toLocaleString('en-US')}</dd></div><div><dt>Unmatched left rows</dt><dd>{result.unmatchedLeft.toLocaleString('en-US')}</dd></div><div><dt>Unmatched right rows</dt><dd>{result.unmatchedRight.toLocaleString('en-US')}</dd></div></dl>
         {(result.leftTruncated || result.rightTruncated) && <p>Truncated sample: {[result.leftTruncated && 'left', result.rightTruncated && 'right'].filter(Boolean).join(' and ')} input or upstream source reached the sample limit. Counts describe these samples, not whole sources.</p>}
-        {result.fanOut && <p className="prep-join-warning" role="status">Fan-out warning: duplicate matched keys multiply rows. Maximum matched-key multiplicity: {result.maxLeftMultiplicity.toLocaleString('en-US')} left × {result.maxRightMultiplicity.toLocaleString('en-US')} right (maxima may occur on different keys).</p>}
-        <p>NULL keys never match. Unmatched rows have no match in the other input’s sample.</p></>}
+        {result.fanOut && <p className="prep-join-warning" role="status">Fan-out warning. {step.config.range
+          ? <>A single right row matched up to {result.maxLeftMultiplicity.toLocaleString('en-US')} left rows. A single left row matched up to {result.maxRightMultiplicity.toLocaleString('en-US')} right rows.</>
+          : <>Duplicate matched keys multiply rows. Maximum matched-key multiplicity was {result.maxLeftMultiplicity.toLocaleString('en-US')} left × {result.maxRightMultiplicity.toLocaleString('en-US')} right (maxima may occur on different keys).</>}</p>}
+        <p>{step.config.range ? 'NULL keys, values or bounds never match.' : 'NULL keys never match.'} Unmatched rows have no match in the other input’s sample.</p></>}
   </section>;
 }
