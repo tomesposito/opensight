@@ -9,7 +9,7 @@ import { disabledAnalytics } from './analytics.js';
 import { MetadataError } from './metadata-db.js';
 import { randomUUID } from 'node:crypto';
 import { materializationReason } from './blaze-policy.js';
-import { BlazeStore, BlazeError, directSettings, executionSettings, BlazeTable, type ExecutionSettings, type CachedInput } from './blaze.js';
+import { BlazeStore, BlazeError, addCachedInput, directSettings, executionSettings, sameSnapshotSettings, BlazeTable, type ExecutionSettings, type CachedInput } from './blaze.js';
 import { streamPrepPostgres, queryPrepared, planPreparedVisual, queryPreparedVisual, type PrepMemoryTable } from '@opensight/query-engine';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseBundleResource, type BundleDataSet } from '@opensight/bundle-parser';
@@ -181,12 +181,8 @@ export class PrepRoutes {
           : budget ? this.blaze.boundedSample(key, () => budget.check()) : this.blaze.read(key);
         const source: PrepSource = { id: `blaze_${randomUUID().replaceAll('-', '')}`, table: `blaze_${randomUUID().replaceAll('-', '')}`, connectorId: 'file', columns: table.columns, security: 'unrestricted' };
         d.materialized = source; tables.push({ source, rowCount: table.rowCount, value: table.value });
-        const add = (input: CachedInput) => {
-          const key = JSON.stringify([input.datasetId, input.refreshedAt]);
-          if (!cachedInputs.has(key) && cachedInputs.size >= 1000) throw new BlazeError('BLAZE_DATASET_TOO_LARGE', 'Cached input provenance exceeds 1000 snapshots');
-          cachedInputs.set(key, input);
-        };
-        add({ datasetId: d.id, refreshedAt }); for (const input of table.cachedInputs) add(input);
+        addCachedInput(cachedInputs, { datasetId: d.id, refreshedAt });
+        for (const input of table.cachedInputs) addCachedInput(cachedInputs, input);
       } else for (const r of this.references(d.pipeline)) await visit(r);
     };
     for (const ref of this.references(pipeline)) await visit(ref);
@@ -239,9 +235,9 @@ export class PrepRoutes {
           e.execution = settings; e.version = (e.version ?? 1) + 1; e.updatedAt = new Date().toISOString();
           this.enforceModes(draft);
         });
-        const previous = this.blaze.status(key).mode;
+        const previous = this.blaze.status(key);
         this.syncModes();
-        if (previous !== settings.mode) await this.invalidate(identity, id);
+        if (!sameSnapshotSettings(previous, settings)) await this.invalidate(identity, id);
       }
       send(response, 200, this.status(identity, id)); return;
     }

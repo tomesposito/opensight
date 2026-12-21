@@ -41,13 +41,21 @@ export interface QueryResponse extends QueryTiming {
   execution?: ExecutionProvenance;
   provenance?: QueryResult['provenance'];
 }
-export interface ExecutionSettings { mode: 'DIRECT_QUERY' | 'BLAZE' | 'STORED'; intervalMinutes: number | null }
+export interface ExecutionSettings {
+  mode: 'DIRECT_QUERY' | 'BLAZE' | 'STORED';
+  intervalMinutes: number | null;
+  refreshMode?: 'FULL' | 'INCREMENTAL';
+  watermarkColumn?: string;
+  keyColumns?: string[];
+}
 export interface ExecutionStatus extends ExecutionSettings {
   version?: number;
   materializationReason?: string | null;
   state: 'direct' | 'empty' | 'running' | 'ready' | 'error' | 'evicted' | 'invalidated' | 'unknown' | 'current' | 'stale' | 'refresh-failed';
   failedAt?: string | null; downloadsEnabled?: boolean;
   lastRefreshedAt: string | null; rowCount: number | null; bytes: number | null; nextRefreshAt: string | null;
+  watermark?: number | string | null;
+  lastChange?: { inserted: number; updated: number; unchanged: number; watermarkBefore: number | string | null; watermarkAfter: number | string | null } | null;
   error: { code: string; message: string; causeCode?: string } | null;
 }
 export interface ExecutionProvenance {

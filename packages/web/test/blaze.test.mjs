@@ -87,3 +87,29 @@ test('on-demand execution reads only on entry or Check status and disables recur
   await act(async () => ui.renderer.root.findByType('form').props.onSubmit({ preventDefault() {} })); assert.equal(writes, 0);
   await ui.click('Refresh Blaze'); assert.match(ui.text(), /Recurring refresh schedules are unavailable/);
 });
+
+test('Blaze execution edits incremental settings, reports changes and clears keys when returning to full', async t => {
+  const calls = [];
+  const client = {
+    getDatasetExecution: async () => ({ ...ready, watermark: null, lastChange: null }),
+    setDatasetExecution: async (_, settings) => { calls.push(settings); return { ...ready, ...settings, watermark: null, lastChange: null }; },
+    refreshBlaze: async () => ({ ...ready, ...calls.at(-1), watermark: 9,
+      lastChange: { inserted: 0, updated: 1, unchanged: 1, watermarkBefore: 7, watermarkAfter: 9 } }),
+  };
+  const ui = await mount(t, { client, datasetId: 'prepared' });
+  const change = (label, value) => act(() => ui.renderer.root.findByProps({ 'aria-label': label }).props.onChange({ target: { value } }));
+  const apply = () => act(async () => ui.renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await change('Refresh mode', 'INCREMENTAL');
+  assert.match(ui.text(), /runs the full pipeline/);
+  await change('Watermark column', 'modified');
+  await change('Key columns', 'region\norder,id');
+  await apply();
+  assert.deepEqual(calls[0], { mode: 'BLAZE', intervalMinutes: null, refreshMode: 'INCREMENTAL', watermarkColumn: 'modified', keyColumns: ['region', 'order,id'] });
+  await ui.click('Refresh Blaze');
+  const report = ui.renderer.root.findAllByType('p').find(p => p.children.includes('Last incremental refresh · '));
+  assert.match(report.children.join(''), /0 inserted · 1 updated · 1 unchanged.*Watermark \(modified\) · 7 → 9/);
+  await change('Refresh mode', 'FULL');
+  await apply();
+  assert.deepEqual(calls[1], { mode: 'BLAZE', intervalMinutes: null });
+  assert.doesNotMatch(ui.text(), /Last incremental refresh/);
+});

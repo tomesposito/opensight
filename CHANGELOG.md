@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Self-hosted Blaze datasets can refresh incrementally by key, capture back-dated edits and keep missing rows. Each refresh reports the watermark and counts of inserted, updated and unchanged rows. The pipeline still runs in full and the existing size limits apply to the merged snapshot (#508).
 - Data preparation can generate daily, weekly or monthly calendars and match values between two columns, with optional equality keys and a fan-out warning for multiple matches (#507).
 - Self-hosted workspace administrators can set a query timeout in seconds, restore the default, and see the effective timeout and deployment maximum (#506).
 - Readers can save named filter and parameter selections in embedded dashboards and visuals, then apply them in later sessions. The embedding SDK can also list, save, apply and delete bookmarks for the current reader and asset (#505).

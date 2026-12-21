@@ -33,7 +33,8 @@ export function storedMaterialization(raw: unknown): StoredMaterialization {
 }
 export function storedStatus(value?: StoredMaterialization): ExecutionStatus {
   return { mode: 'STORED', intervalMinutes: null, state: value?.state ?? 'empty', lastRefreshedAt: value?.lastRefreshedAt ?? null,
-    rowCount: value?.rowCount ?? null, bytes: value?.bytes ?? 0, nextRefreshAt: null, error: value?.error ?? null, failedAt: value?.failedAt ?? null };
+    rowCount: value?.rowCount ?? null, bytes: value?.bytes ?? 0, nextRefreshAt: null, watermark: null, lastChange: null,
+    error: value?.error ?? null, failedAt: value?.failedAt ?? null };
 }
 export function storedFailure(value: StoredMaterialization, cause: unknown): StoredMaterialization {
   const code = cause instanceof Error && 'code' in cause && typeof cause.code === 'string' ? cause.code : 'PREP_EXECUTION_FAILED';
