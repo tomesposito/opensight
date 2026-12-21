@@ -15,6 +15,11 @@ export interface BlazeLimits { maxBytes: number; datasetBytes: number; maxRows: 
 export class BlazeError extends Error {
   constructor(readonly code: string, message: string, readonly causeCode?: string) { super(message); this.name = 'BlazeError'; }
 }
+export function addCachedInput(inputs: Map<string, CachedInput>, input: CachedInput): void {
+  const key = JSON.stringify([input.datasetId, input.refreshedAt]);
+  if (!inputs.has(key) && inputs.size >= 1000) throw new BlazeError('BLAZE_DATASET_TOO_LARGE', 'Cached input provenance exceeds 1000 snapshots');
+  inputs.set(key, input);
+}
 export function blazeLimits(env: NodeJS.ProcessEnv = process.env): BlazeLimits {
   const read = (name: string, fallback: number) => {
     const raw = env[name];
@@ -56,10 +61,20 @@ export function sameSnapshotSettings(a: ExecutionSettings, b: ExecutionSettings)
   return a.mode === b.mode && (a.refreshMode ?? 'FULL') === (b.refreshMode ?? 'FULL')
     && a.watermarkColumn === b.watermarkColumn && JSON.stringify(a.keyColumns) === JSON.stringify(b.keyColumns);
 }
+type Watermark = number | string | null;
+export interface IncrementalChange {
+  inserted: number;
+  updated: number;
+  unchanged: number;
+  watermarkBefore: Watermark;
+  watermarkAfter: Watermark;
+}
 export interface ExecutionStatus extends ExecutionSettings {
   state: 'direct' | 'empty' | 'running' | 'ready' | 'error' | 'evicted' | 'invalidated' | 'current' | 'stale' | 'refresh-failed';
   failedAt?: string | null;
   lastRefreshedAt: string | null; rowCount: number | null; bytes: number; nextRefreshAt: string | null;
+  watermark: Watermark;
+  lastChange: IncrementalChange | null;
   error: { code: string; message: string; causeCode?: string } | null;
 }
 /** Conservative accounting for column arrays, slots, boxed scalars and UTF-16 strings. */
@@ -95,6 +110,67 @@ export class BlazeTable implements PrepSink {
     return table;
   }
 }
+/** The pipeline supplies all current rows. The watermark is a high-water mark,
+ * never a filter: old or equal values may carry corrections. */
+function incrementalSnapshot(status: ExecutionStatus, previous: BlazeTable | undefined, delta: BlazeTable, limits: BlazeLimits) {
+  const columns = delta.columns;
+  if (previous && (columns.length !== previous.columns.length
+    || columns.some((c, i) => c.name !== previous.columns[i]!.name || c.type !== previous.columns[i]!.type))) {
+    throw new BlazeError('BLAZE_PIPELINE_INVALID', 'Incremental refresh requires the same output columns, types and order');
+  }
+  const watermarkIndex = columns.findIndex(c => c.name === status.watermarkColumn);
+  const keys = (status.keyColumns ?? []).map(name => columns.findIndex(c => c.name === name));
+  if (watermarkIndex < 0 || !keys.length || keys.includes(-1)) {
+    throw new BlazeError('BLAZE_PIPELINE_INVALID', 'Incremental watermark and key columns must exist in the pipeline output');
+  }
+  const keyOf = (table: BlazeTable, row: number) => {
+    const parts = keys.map(i => table.value(row, i));
+    if (parts.includes(null)) throw new BlazeError('BLAZE_PIPELINE_INVALID', 'Incremental keys cannot contain null values');
+    return JSON.stringify(parts); // Preserve scalar types and composite key boundaries.
+  };
+  const incoming = new Map<string, number>();
+  let watermarkAfter = status.watermark;
+  for (let r = 0; r < delta.rowCount; r++) {
+    const value = delta.value(r, watermarkIndex);
+    if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value))
+      || watermarkAfter !== null && typeof value !== typeof watermarkAfter) {
+      throw new BlazeError('BLAZE_PIPELINE_INVALID', 'Watermarks must be non-null and consistently numeric or string values');
+    }
+    if (watermarkAfter === null || value > watermarkAfter) watermarkAfter = value;
+    const key = keyOf(delta, r);
+    if (incoming.has(key)) throw new BlazeError('BLAZE_PIPELINE_INVALID', 'Incremental refresh requires unique keys in the pipeline output');
+    incoming.set(key, r);
+  }
+
+  const lastChange: IncrementalChange = { inserted: delta.rowCount, updated: 0, unchanged: 0, watermarkBefore: status.watermark, watermarkAfter };
+  if (!previous) return { table: delta, lastChange };
+
+  const table = new BlazeTable(limits);
+  table.start(columns);
+  let retained = false;
+  for (let r = 0; r < previous.rowCount; r++) {
+    const key = keyOf(previous, r), match = incoming.get(key);
+    if (match === undefined) {
+      retained = true;
+      table.row(columns.map((_, i) => previous.value(r, i)));
+    } else {
+      const values = columns.map((_, i) => delta.value(match, i));
+      if (values.some((value, i) => value !== previous.value(r, i))) lastChange.updated++;
+      table.row(values);
+      incoming.delete(key);
+    }
+  }
+  // Remaining keys append in pipeline order. All prior keys survive.
+  for (const r of incoming.values()) table.row(columns.map((_, i) => delta.value(r, i)));
+  lastChange.inserted = incoming.size;
+  lastChange.unchanged = previous.rowCount - lastChange.updated;
+  const inputs = new Map<string, CachedInput>();
+  if (retained) for (const input of previous.cachedInputs) addCachedInput(inputs, input);
+  for (const input of delta.cachedInputs) addCachedInput(inputs, input);
+  table.setCachedInputs([...inputs.values()]);
+  return { table, lastChange };
+}
+
 interface Entry { status: ExecutionStatus; generation: number; table?: BlazeTable; used: number }
 export class BlazeStore {
   private entries = new Map<string, Entry>();
@@ -110,7 +186,8 @@ export class BlazeStore {
       entry.status.nextRefreshAt = this.next(settings); return;
     }
     this.entries.set(key, { generation: (entry?.generation ?? 0) + 1, used: ++this.sequence,
-      status: { ...structuredClone(settings), state: settings.mode === 'BLAZE' ? 'empty' : 'direct', lastRefreshedAt: null, rowCount: null, bytes: 0, nextRefreshAt: this.next(settings), error: null } });
+      status: { ...structuredClone(settings), state: settings.mode === 'BLAZE' ? 'empty' : 'direct', lastRefreshedAt: null,
+        rowCount: null, bytes: 0, nextRefreshAt: this.next(settings), error: null, watermark: null, lastChange: null } });
   }
   private next(settings: ExecutionSettings): string | null { return settings.mode === 'BLAZE' && settings.intervalMinutes ? new Date(Date.now() + settings.intervalMinutes * 60000).toISOString() : null; }
   status(key: string): ExecutionStatus { return structuredClone(this.entry(key).status); }
@@ -157,15 +234,19 @@ export class BlazeStore {
     const e = this.entry(key);
     if (e.status.mode !== 'BLAZE') throw new BlazeError('BLAZE_MODE_REQUIRED', 'Select Blaze mode before refreshing');
     if (this.busy) throw new BlazeError('BLAZE_BUSY', 'Another prepared dataset read or refresh is running; retry shortly');
+    const incremental = e.status.refreshMode === 'INCREMENTAL';
+    const previous = incremental ? e.table : undefined;
     e.table = undefined; e.status.bytes = 0; e.status.rowCount = null;
     this.reserve();
     const generation = e.generation;
     e.status.state = 'running'; e.status.error = null;
     try {
-      const table = new BlazeTable(this.limits); await load(table);
+      const delta = new BlazeTable(this.limits); await load(delta);
       if (this.entries.get(key) !== e || generation !== e.generation) throw new BlazeError('BLAZE_INVALIDATED', 'Dataset changed during refresh; refresh the current definition');
+      const { table, lastChange } = incremental ? incrementalSnapshot(e.status, previous, delta, this.limits) : { table: delta, lastChange: null };
       e.table = table; e.used = ++this.sequence;
-      Object.assign(e.status, { state: 'ready', lastRefreshedAt: new Date().toISOString(), rowCount: table.rowCount, bytes: table.bytes, error: null });
+      Object.assign(e.status, { state: 'ready', lastRefreshedAt: new Date().toISOString(), rowCount: table.rowCount,
+        bytes: table.bytes, watermark: lastChange?.watermarkAfter ?? null, lastChange, error: null });
       return this.status(key);
     } catch (cause) {
       const code = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'string' ? cause.code : 'PREP_EXECUTION_FAILED';
