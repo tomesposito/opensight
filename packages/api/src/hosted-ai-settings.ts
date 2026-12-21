@@ -60,14 +60,16 @@ export class HostedAISettings {
     return decryptMetadataSecret(String(secret.body.ciphertext), this.encryptionKey, context, secret);
   }
   async summary(context: TenantContext) {
-    const { config } = await this.saved(context), body = config?.body, mode = this.mode(body);
+    const { config, mode, consent } = await this.saved(context), body = config?.body;
     const credits = this.meter?.credits ? await this.meter.credits(context.namespaceId) : null;
     const hasKey = !!body && !!await this.key(context, body);
-    const configured = mode === 'managed' ? !!this.managed && credits?.limit !== null && credits !== null && credits.remaining > 0
+    const managedAvailable = !!this.managed && credits !== null && credits.limit !== null;
+    const managedGranted = managedAvailable && consent?.mode === 'managed' && consent.decision === 'granted';
+    const configured = mode === 'managed' ? managedGranted && credits.remaining > 0
       : mode === 'byo' && !!body?.provider && body.provider !== 'bedrock' && hasKey;
-    const state = mode === 'managed' && this.managed && credits?.limit !== null && credits !== null && credits.remaining === 0 ? 'credit-limit'
+    const state = mode === 'managed' && managedGranted && credits.remaining === 0 ? 'credit-limit'
       : configured ? 'configured' : mode === 'byo' && body?.provider === 'bedrock' ? 'needs-approval' : 'not-configured';
-    return { mode, configured, state, credits, managedAvailable: !!this.managed && credits !== null && credits.limit !== null,
+    return { mode, configured, state, credits, managedAvailable, consent,
       provider: mode === 'managed' ? 'bedrock' : body?.provider ?? null, model: mode === 'managed' ? this.managed?.model ?? '' : body?.model ?? '',
       ...(body?.baseUrl ? { baseUrl: body.baseUrl } : {}), hasKey, keyStorage: 'encrypted-metadata', canSaveKey: true, compatibleBaseUrls: this.allowed };
   }
