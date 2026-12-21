@@ -161,11 +161,14 @@ export class HostedProvisioning {
       const rows = await c.query("UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING tenant_id", [tenantId]);
       if (!rows.length) throw new MetadataError('TENANT_UNAVAILABLE', 403);
       if (context) await this.tenantAdmin(c, context);
+      const existing = (await c.query(`SELECT m.status FROM h2_memberships m JOIN h2_identities i ON i.subject = m.subject
+        WHERE m.tenant_id = ? AND i.email = ?`, [tenantId, input.email]))[0];
+      // Even an operator retry must not deliver a pending invitation after removal.
+      if (existing?.status === 'removed') throw new MetadataError('MEMBERSHIP_REMOVED', 409);
       const prior = (await c.query('SELECT * FROM h2_onboarding WHERE operation_id = ?', [operationId]))[0];
       if (prior) { if (prior.request_hash !== hash) throw new MetadataError('OPERATION_ID_REUSED'); return; }
+      if (existing) throw new MetadataError('MEMBERSHIP_EXISTS', 409);
       const namespaceId = String((await c.query('SELECT namespace_id FROM h1_namespaces WHERE tenant_id = ?', [tenantId]))[0]!.namespace_id), userId = randomUUID();
-      if (context && (await c.query(`SELECT m.user_id FROM h2_memberships m JOIN h2_identities i ON i.subject = m.subject
-        WHERE m.tenant_id = ? AND i.email = ?`, [tenantId, input.email])).length) throw new MetadataError('MEMBERSHIP_EXISTS', 409);
       await insertResource(c, { tenantId, namespaceId }, { kind: 'user', id: userId }, { name: input.name, role: input.role });
       const invitation = await this.invite(c, operationId, tenantId, namespaceId, userId, input.email);
       await c.query('INSERT INTO h2_onboarding VALUES (?,?,?,?)', [operationId, hash, tenantId, operationId]);
