@@ -18,6 +18,7 @@ test('Blaze accepts legacy and explicit full settings and validates incremental 
       { ...settings, watermarkColumn: 'modified' }, { ...settings, keyColumns: ['id'] },
     ]),
     ...[directSettings, stored].flatMap(settings => [{ ...settings, refreshMode: 'FULL' }, { ...incremental, ...settings }]),
+    { mode: 'BLAZE' }, { mode: 'DIRECT_QUERY' }, { mode: 'STORED' }, { ...incremental, intervalMinutes: undefined },
     { ...blaze, refreshMode: 'OTHER' }, { ...blaze, refreshMode: null }, { ...blaze, refreshMode: 'INCREMENTAL' },
     { ...blaze, refreshMode: 'INCREMENTAL', watermarkColumn: 'modified' },
     { ...blaze, refreshMode: 'INCREMENTAL', keyColumns: ['id'] },

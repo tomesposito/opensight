@@ -38,6 +38,7 @@ export function executionSettings(raw: unknown): ExecutionSettings {
   if (mode === 'BLAZE') allowed.push('refreshMode', 'watermarkColumn', 'keyColumns');
   if (Object.keys(v).some(k => !allowed.includes(k))
     || mode !== 'DIRECT_QUERY' && mode !== 'BLAZE' && mode !== 'STORED'
+    || !Object.hasOwn(v, 'intervalMinutes')
     || intervalMinutes !== null && (mode !== 'BLAZE' || typeof intervalMinutes !== 'number' || !Number.isSafeInteger(intervalMinutes) || intervalMinutes < 1 || intervalMinutes > 525600)) {
     throw new BlazeError('BLAZE_CONFIG_INVALID', 'Expected DIRECT_QUERY, BLAZE or STORED and an interval of 1–525600 minutes or null. Only Blaze supports refresh settings.');
   }
