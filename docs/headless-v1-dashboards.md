@@ -20,8 +20,8 @@ decision:
   diagnostics attached to the version and returned in the 201 response;
   only unvalidatable definitions fail. The IDD is unchanged.
 - [D-54](idd/D-54-dashboard-export-shape.md) leaves formats and delivery open
-  by format. The brief explicitly selects synchronous CSV and PDF; jobs are
-  deferred. This implementation follows those concrete instructions.
+  by format. The original brief selected synchronous CSV and PDF. Issue #509
+  adds synchronous XLSX. Job-backed exports remain deferred.
 
 The remaining D-54 discrepancy is recorded for decision-document
 reconciliation; no new product answer is inferred and neither IDDs nor
@@ -53,7 +53,7 @@ and pinned-version ETags identify the frozen publication. Share reads use Pascal
 | `PUT /dashboards/{id}/shares/{principalType}/{principalId}` | `set_dashboard_share` | `{ role: "viewer" \| "co-owner" }`; build plus co-owner and If-Match |
 | `DELETE /dashboards/{id}/shares/{principalType}/{principalId}` | `delete_dashboard_share` | `{ Deleted: true }`; build plus co-owner |
 | `POST /dashboards/{id}/versions/{version}/visuals/{visualId}/query` | `query_dashboard_visual` | Live query with optional `{ controlValues: { controlId: [typedValue] } }` |
-| `POST /dashboards/{id}/exports` | `create_dashboard_export` | `{ version?, format: "csv" \| "pdf", controlValues?, exportKind? }`; synchronous attachment, default latest |
+| `POST /dashboards/{id}/exports` | `create_dashboard_export` | `{ version?, format: "csv" \| "pdf" \| "xlsx", controlValues?, exportKind? }`; synchronous attachment, default latest |
 
 Visual query responses include `elapsedMs` for query execution and `queueMs`
 for the preceding admission wait. Both are nonnegative whole milliseconds.
@@ -219,19 +219,48 @@ with `EMBED_DATASET_UNSUPPORTED` / `JOB_DATASET_UNSUPPORTED` or
 
 Exports render the frozen version against currently authorized live data and
 return `Content-Disposition: attachment`, a version ETag and `Cache-Control:
-no-store`. By default (`exportKind: "current-controls"`, #469) an export runs
-under the caller's current `controlValues` — the same declared-control
-validation as a visual query — and CSV is the rectangular compiled table the
-reader sees: a single visual exports exactly its table, and several visuals
-share one rectangular table with leading `sheetId,visualId` provenance
-columns and the union of their columns (empty where a visual has no such
-column), reusing the spreadsheet-safe CSV encoder. The pre-#469
-whole-dashboard shape stays available only under its explicit name,
-`exportKind: "whole-dashboard-legacy"`: default controls, CSV as
-`sheetId,visualId,row,column,value` rows, and a `-whole-dashboard-legacy`
-filename, so nobody mistakes it for the filtered table.
-PDF reuses the existing report compiler and ordered report tables. It is a
-report-table export, not a claim of graphical chart or layout fidelity.
+no-store`. All three formats default to `exportKind: "current-controls"`
+(#469). Pass the reader's filter and parameter selections in `controlValues`
+using the same declared control IDs and typed values as a visual query.
+Omitted controls keep their published defaults.
+
+- **CSV** exports one visual as its compiled table. Several visuals share
+  one spreadsheet-safe table with leading `sheetId,visualId` columns and the
+  union of their columns. Missing columns are empty.
+- **XLSX** (#509) exports one worksheet per compiled visual table in dashboard
+  order. Each worksheet starts with its own column headers, followed by the
+  table rows in display order. Numbers stay numeric, text stays literal
+  (including a leading `=`), and nulls leave empty cells. A table with no
+  rows keeps its headers. A dashboard with no visuals returns 422
+  `DASHBOARD_EXPORT_NO_TABLES`.
+- **PDF** uses the report compiler's ordered tables. It does not reproduce
+  the dashboard's graphical layout.
+
+For example, send this body to `POST /api/v1/dashboards/{id}/exports` to
+download `{id}-v1.xlsx` for the west region on a dashboard with that control.
+
+```json
+{"version": 1, "format": "xlsx", "controlValues": {"region-control": ["west"]}}
+```
+
+XLSX worksheet names start from `sheetId-visualId`. The exporter removes
+Excel's forbidden characters (`[ ] : * ? \ /`) and shortens the name to 31
+characters. It replaces the leading underscore of escape sequences such as
+`_x0041_` with a hyphen so Excel cannot reinterpret the name. Case-insensitive
+collisions get `-2`, `-3` and so on in dashboard order, shortening the base
+to fit the suffix.
+
+Each worksheet allows **100,000 data rows**, excluding the header. If any
+compiled table exceeds that bound, the whole request fails with 413
+`DASHBOARD_EXPORT_ROW_LIMIT`. The writer also limits each worksheet to 16,384
+columns and each text cell to 32,767 characters after escaping literal Excel
+sequences. Exceeding either returns 413
+`DASHBOARD_EXPORT_TOO_LARGE`. No partial workbook is returned.
+
+Explicit `exportKind: "whole-dashboard-legacy"` ignores supplied controls,
+uses the published defaults and adds `-whole-dashboard-legacy` before the file
+extension. CSV then uses `sheetId,visualId,row,column,value` rows. XLSX
+still uses one worksheet per visual.
 
 Operators install an open-source Chromium binary and set
 `OPENSIGHT_PDF_CHROMIUM` to its executable path. No browser binary or new
@@ -239,9 +268,10 @@ external dependency is bundled. Without it PDF returns 503
 `DASHBOARD_PDF_RENDERER_REQUIRED`. Rendering uses private debugging pipes,
 blocks network requests, excludes operator credentials from the subprocess
 environment, limits execution to 30 seconds, and kills the browser process
-group and removes its temporary profile. Aggregate query input and artifact
-sizes are bounded to 16 MiB; oversized exports return 413
-`DASHBOARD_EXPORT_TOO_LARGE`. CSV requires no renderer configuration.
+group and removes its temporary profile. For every format, the combined
+query results (JSON) and the final attachment each have a 16 MiB limit.
+Oversized exports return 413 `DASHBOARD_EXPORT_TOO_LARGE`. CSV and XLSX
+require no renderer configuration.
 
 The headless SDK maps all twelve operations with typed request/result shapes,
 quoted ETags, pagination, idempotency keys and mandatory delete preconditions.
@@ -257,7 +287,7 @@ through root `npm test`. It covers both persistence planes, all twelve
 operations, immutable reads, retention, latest-version concurrency, retries,
 access-filtered pagination, user/group shares, cross-tenant and cross-owner
 attempts, typed controls, revoked data policy, pinned embeds and transient
-CSV/PDF output. PDF protocol tests use a local fixture; a real Chromium
+CSV, PDF and XLSX output. PDF protocol tests use a local fixture; a real Chromium
 render was also exercised. Shared engine tests compare parameter semantics
 between DuckDB and the prepared evaluator.
 

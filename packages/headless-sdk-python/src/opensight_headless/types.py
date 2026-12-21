@@ -309,9 +309,10 @@ class DashboardQueryBody(TypedDict, total=False):
     controlValues: dict[str, list[str | int]]
 
 
-class DashboardExportBody(TypedDict, total=False):
+class DashboardExportBody(DashboardQueryBody, total=False):
     version: int
-    format: Literal["csv", "pdf"]
+    format: Literal["csv", "pdf", "xlsx"]
+    exportKind: Literal["current-controls", "whole-dashboard-legacy"]
 
 
 class DashboardRemoved(TypedDict, total=False):

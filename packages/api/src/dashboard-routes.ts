@@ -13,7 +13,7 @@ import { readBody } from './query.js';
 import { analysisRevisionConflict, dashboardVersion, describeDashboard, type DashboardBackend, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
 import { dashboardControls } from './dashboard-controls.js';
 import { collectColumnNames, FIELD_NAME_PII_MESSAGE, hasFieldNamePII } from './ai-guard.js';
-import { dashboardExport } from './dashboard-export.js';
+import { dashboardExport, validateDashboardExportFormat } from './dashboard-export.js';
 import type { AnalysisProtocol } from './analysis-routes.js';
 import { RetryStore, type RetryAdapter } from './retry-store.js';
 import { claimedAppSession, type EmbedInteractionFeatures } from './embed-sessions.js';
@@ -121,7 +121,7 @@ export class DashboardRoutes {
       keys(body, ['dashboardId', 'revisionMode']);
       if (body.revisionMode !== undefined && body.revisionMode !== 'pinned' && body.revisionMode !== 'latest') fail('DASHBOARD_INVALID_INPUT');
     }
-    if (exports) { keys(body, ['version', 'format', 'controlValues', 'exportKind']); if (body.format !== 'csv' && body.format !== 'pdf') fail('DASHBOARD_EXPORT_FORMAT_INVALID'); }
+    if (exports) { keys(body, ['version', 'format', 'controlValues', 'exportKind']); validateDashboardExportFormat(body.format); }
     if (principalId) { keys(body, ['role']); if (verb === 'PUT' && body.role !== 'viewer' && body.role !== 'co-owner') fail('DASHBOARD_INVALID_INPUT'); }
     const id = pathId ?? (body.dashboardId === undefined ? randomUUID() : analysisId(body.dashboardId, '$.dashboardId'));
     if (verb === 'DELETE' && !principalId) {

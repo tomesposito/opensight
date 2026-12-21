@@ -216,9 +216,11 @@ Mutations honor payload-bound idempotency keys, with current access checked
 on replay. All routes have tenant rate limits and named errors.
 
 Reader queries accept only typed values keyed by declared control ID.
-Shares require build plus co-owner, including grant reads; PUT requires If-Match (D-58/D-61). Grants remain definition-only. CSV/PDF exports are synchronous
-transient artifacts rendered against live authorized data; no rendered
-snapshot is stored. PDF requires operator-installed Chromium. Existing local
+Shares require build plus co-owner, including grant reads; PUT requires If-Match (D-58/D-61). Grants remain definition-only.
+[CSV, PDF and XLSX exports](headless-v1-dashboards.md#export-and-sdk) run
+synchronously against live authorized data with the supplied control values.
+XLSX provides one worksheet per visual. No rendered snapshot is stored.
+PDF requires operator-installed Chromium. Existing local
 embed URLs can pin a published version without changing session lifetimes.
 
 The SDK and OpenAPI guard map all twelve operations. The UI's existing

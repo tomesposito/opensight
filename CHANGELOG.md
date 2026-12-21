@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Dashboard API exports now support XLSX with one worksheet per visual and the reader’s current filters and parameters. Exports exceeding 100,000 data rows on any worksheet fail with `DASHBOARD_EXPORT_ROW_LIMIT` and return no partial file (#509).
 - Self-hosted Blaze datasets can refresh incrementally by key, capture back-dated edits and keep missing rows. Each refresh reports the watermark and counts of inserted, updated and unchanged rows. The pipeline still runs in full and the existing size limits apply to the merged snapshot (#508).
 - Data preparation can generate daily, weekly or monthly calendars and match values between two columns, with optional equality keys and a fan-out warning for multiple matches (#507).
 - Self-hosted workspace administrators can set a query timeout in seconds, restore the default, and see the effective timeout and deployment maximum (#506).

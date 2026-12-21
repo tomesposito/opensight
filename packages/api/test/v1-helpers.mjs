@@ -9,14 +9,14 @@ export async function serving(t, f, envOverrides = {}, options = {}) {
   const server = await createHostedApiServer({ membershipDatabase: f.db, tenantDatabase: f.db, security: { authenticate: f.auth.authenticate }, builtinAuth: f.auth, env, ...options });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
-  return (path, { method = 'GET', body, token, headers = {}, rawBody } = {}) => new Promise((resolve, reject) => {
+  return (path, { method = 'GET', body, token, headers = {}, rawBody, binary = false } = {}) => new Promise((resolve, reject) => {
     const bytes = rawBody ?? (body === undefined ? undefined : JSON.stringify(body));
     const req = httpRequest({ host: '127.0.0.1', port: server.address().port, path, method, headers: { Host: new URL(c.origin).host,
       ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(bytes ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(bytes) } : {}), ...headers } }, res => {
       const chunks = []; res.on('data', b => chunks.push(b));
       res.on('end', () => {
-        const wire = Buffer.concat(chunks), text = wire.toString();
-        resolve({ status: res.statusCode, headers: res.headers, bodyBytes: wire.length, body: res.headers['content-type']?.includes('application/json') ? JSON.parse(text) : text });
+        const wire = Buffer.concat(chunks);
+        resolve({ status: res.statusCode, headers: res.headers, bodyBytes: wire.length, body: res.headers['content-type']?.includes('application/json') ? JSON.parse(wire.toString()) : binary ? wire : wire.toString() });
       });
     }); req.on('error', reject); req.end(bytes);
   });

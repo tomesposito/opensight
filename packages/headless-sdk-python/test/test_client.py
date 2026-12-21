@@ -478,6 +478,14 @@ class AnalysesTest(unittest.TestCase):
 
 
 class DashboardOperationsTest(unittest.TestCase):
+    def test_xlsx_export_supports_current_query_controls(self):
+        export = get_type_hints(types.DashboardExportBody)
+        self.assertCountEqual(get_args(export["format"]), ["csv", "pdf", "xlsx"])
+        self.assertCountEqual(
+            get_args(export["exportKind"]), ["current-controls", "whole-dashboard-legacy"]
+        )
+        self.assertEqual(export["controlValues"], get_type_hints(types.DashboardQueryBody)["controlValues"])
+
     def test_legacy_revision_mode_is_read_only(self):
         for shape, key in [
             (types.PublishAnalysisResult, "RevisionMode"),

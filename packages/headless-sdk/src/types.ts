@@ -227,7 +227,11 @@ export interface DashboardVersionSummary { version: number; revisionMode: Dashbo
 export interface DashboardDescribe { DashboardId: string; RevisionMode: DashboardRevisionMode; Name: string; Definition: Record<string, unknown>; Errors: AnalysisDiagnostic[]; Version: number; PublishedAt: string; SourceAnalysisId: string }
 export type DashboardShare = AssetShare;
 export interface DashboardQueryBody { controlValues?: Record<string, Array<string | number>> }
-export interface DashboardExportBody { version?: number; format: 'csv' | 'pdf' }
+export interface DashboardExportBody extends DashboardQueryBody {
+  version?: number;
+  format: 'csv' | 'pdf' | 'xlsx';
+  exportKind?: 'current-controls' | 'whole-dashboard-legacy';
+}
 export interface DashboardExportArtifact { bytes: Uint8Array; contentType: string; contentDisposition: string | null; etag: string | null }
 export interface DashboardRemoved { id: string; version?: number; removed: true }
 
