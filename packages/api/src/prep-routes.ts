@@ -9,7 +9,7 @@ import { disabledAnalytics } from './analytics.js';
 import { MetadataError } from './metadata-db.js';
 import { randomUUID } from 'node:crypto';
 import { materializationReason } from './blaze-policy.js';
-import { BlazeStore, BlazeError, directSettings, executionSettings, BlazeTable, type ExecutionSettings, type CachedInput } from './blaze.js';
+import { BlazeStore, BlazeError, directSettings, executionSettings, sameSnapshotSettings, BlazeTable, type ExecutionSettings, type CachedInput } from './blaze.js';
 import { streamPrepPostgres, queryPrepared, planPreparedVisual, queryPreparedVisual, type PrepMemoryTable } from '@opensight/query-engine';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseBundleResource, type BundleDataSet } from '@opensight/bundle-parser';
@@ -239,9 +239,9 @@ export class PrepRoutes {
           e.execution = settings; e.version = (e.version ?? 1) + 1; e.updatedAt = new Date().toISOString();
           this.enforceModes(draft);
         });
-        const previous = this.blaze.status(key).mode;
+        const previous = this.blaze.status(key);
         this.syncModes();
-        if (previous !== settings.mode) await this.invalidate(identity, id);
+        if (!sameSnapshotSettings(previous, settings)) await this.invalidate(identity, id);
       }
       send(response, 200, this.status(identity, id)); return;
     }
