@@ -11,6 +11,9 @@ import { MetadataError } from './metadata-db.js';
 
 export const DASHBOARD_EXPORT_KINDS = ['current-controls', 'whole-dashboard-legacy'] as const;
 export type DashboardExportKind = typeof DASHBOARD_EXPORT_KINDS[number];
+/** Match the query engine's result cap per compiled table, excluding its header. */
+export const DASHBOARD_XLSX_MAX_DATA_ROWS = 100_000;
+const MAX_EXPORT_BYTES = 16 * 1024 * 1024;
 
 interface VisualTable { sheetId: string; visualId: string; table: ExportTable }
 
@@ -62,6 +65,12 @@ function worksheetName(sheetId: string, visualId: string, used: Set<string>): st
 /** Preserve each compiled table's own headers, column order and cell types. */
 export function dashboardXlsx(tables: readonly VisualTable[]): Buffer {
   if (!tables.length) throw new MetadataError('DASHBOARD_EXPORT_NO_TABLES', 422);
+  // Check every table before allocating worksheets. SheetJS can silently clip
+  // wide ranges, and Excel cannot represent more than 32,767 characters per cell.
+  for (const { table } of tables) {
+    if (table.rows.length > DASHBOARD_XLSX_MAX_DATA_ROWS) throw new MetadataError('DASHBOARD_EXPORT_ROW_LIMIT', 413);
+    if (exceedsXlsxLimits(table.columns) || table.rows.some(exceedsXlsxLimits)) throw new MetadataError('DASHBOARD_EXPORT_TOO_LARGE', 413);
+  }
   const workbook = XLSX.utils.book_new(), used = new Set<string>();
   for (const { sheetId, visualId, table } of tables) {
     // SheetJS writes strings (even leading '=') as text and leaves nulls blank.
@@ -70,7 +79,12 @@ export function dashboardXlsx(tables: readonly VisualTable[]): Buffer {
   }
   const bytes: unknown = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx', compression: true });
   if (!Buffer.isBuffer(bytes)) throw new MetadataError('DASHBOARD_EXPORT_FAILED', 503);
+  if (bytes.length > MAX_EXPORT_BYTES) throw new MetadataError('DASHBOARD_EXPORT_TOO_LARGE', 413);
   return bytes;
+}
+
+function exceedsXlsxLimits(row: ExportTable['rows'][number]): boolean {
+  return row.length > 16_384 || row.some(cell => typeof cell === 'string' && cell.length > 32_767);
 }
 
 /** No artifact store or report run is created. The browser profile is removed after rendering. */
@@ -89,7 +103,7 @@ export async function dashboardExport(backend: DashboardBackend, record: Dashboa
   for (const visual of embedVisuals(definition)) {
     const result = await backend.query(v, definition, visual.id);
     resultBytes += Buffer.byteLength(JSON.stringify(result));
-    if (resultBytes > 16 * 1024 * 1024) throw new MetadataError('DASHBOARD_EXPORT_TOO_LARGE', 413);
+    if (resultBytes > MAX_EXPORT_BYTES) throw new MetadataError('DASHBOARD_EXPORT_TOO_LARGE', 413);
     if (authorizeOnly && format === 'xlsx') continue;
     const output = compileVisual({ source: 'api', definition: visual.definition, path: visual.path, rows: result.rows, bindings: result.bindings, metrics: result.metrics });
     if (format === 'pdf') compiled.push(output);
@@ -103,7 +117,7 @@ export async function dashboardExport(backend: DashboardBackend, record: Dashboa
   }
   if (format === 'csv') {
     const bytes = Buffer.from(legacy ? rowsToCsv(csv) : rectangularCsv(tables));
-    if (bytes.length > 16 * 1024 * 1024) throw new MetadataError('DASHBOARD_EXPORT_TOO_LARGE', 413);
+    if (bytes.length > MAX_EXPORT_BYTES) throw new MetadataError('DASHBOARD_EXPORT_TOO_LARGE', 413);
     return { bytes, contentType: 'text/csv; charset=utf-8', filename };
   }
   const executable = env.OPENSIGHT_PDF_CHROMIUM;
