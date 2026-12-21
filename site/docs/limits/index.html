@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product limits and rate limits — OpenSight docs</title>
+<meta name="description" content="Check OpenSight plan quotas, API rates, upload sizes and query limits. Find the error name, who shares each limit and when you can retry.">
+<meta property="og:title" content="Product limits and rate limits — OpenSight docs">
+<meta property="og:description" content="Check OpenSight plan quotas, API rates, upload sizes and query limits. Find the error name, who shares each limit and when you can retry.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://getopensight.org/docs/limits/">
+<meta property="og:image" content="https://getopensight.org/assets/og-image.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Product limits and rate limits — OpenSight docs">
+<meta name="twitter:description" content="Check OpenSight plan quotas, API rates, upload sizes and query limits. Find the error name, who shares each limit and when you can retry.">
+<meta name="twitter:image" content="https://getopensight.org/assets/og-image.jpg">
+<meta property="og:image:width" content="2400">
+<meta property="og:image:height" content="1260">
+<meta property="og:image:alt" content="Product limits and rate limits — OpenSight docs">
+<link rel="canonical" href="https://getopensight.org/docs/limits/">
+<link rel="stylesheet" href="../docs.css">
+<script src="../../assets/analytics.js" async></script>
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<header class="topnav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="/" aria-label="OpenSight home">
+      <svg class="brand-mark" viewBox="0 0 100 100" width="26" height="26" aria-hidden="true"><defs><linearGradient id="site-brand-g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.5" stop-color="#3B82F6"/><stop offset="1" stop-color="#6D3BFF"/></linearGradient></defs><path d="M 34.2851 0 L 44.2 0 C 45.5807 0 46.7 1.1193 46.7 2.5 L 46.7 6.5 C 46.7 28.7018 28.7018 46.7 6.5 46.7 L 2.5 46.7 C 1.1193 46.7 0 45.5807 0 44.2 L 0 34.2851 C 0 33.398 0.6463 32.6432 1.5227 32.5066 C 17.4905 30.0171 30.0171 17.4905 32.5066 1.5227 C 32.6432 0.6463 33.398 0 34.2851 0 Z M 100 34.2851 L 100 44.2 C 100 45.5807 98.8807 46.7 97.5 46.7 L 93.5 46.7 C 71.2982 46.7 53.3 28.7018 53.3 6.5 L 53.3 2.5 C 53.3 1.1193 54.4193 0 55.8 0 L 65.7149 0 C 66.602 0 67.3568 0.6463 67.4934 1.5227 C 69.9829 17.4905 82.5095 30.0171 98.4773 32.5066 C 99.3537 32.6432 100 33.398 100 34.2851 Z M 65.7149 100 L 55.8 100 C 54.4193 100 53.3 98.8807 53.3 97.5 L 53.3 93.5 C 53.3 71.2982 71.2982 53.3 93.5 53.3 L 97.5 53.3 C 98.8807 53.3 100 54.4193 100 55.8 L 100 65.7149 C 100 66.602 99.3537 67.3568 98.4773 67.4934 C 82.5095 69.9829 69.9829 82.5095 67.4934 98.4773 C 67.3568 99.3537 66.602 100 65.7149 100 Z M 0 65.7149 L 0 55.8 C 0 54.4193 1.1193 53.3 2.5 53.3 L 6.5 53.3 C 28.7018 53.3 46.7 71.2982 46.7 93.5 L 46.7 97.5 C 46.7 98.8807 45.5807 100 44.2 100 L 34.2851 100 C 33.398 100 32.6432 99.3537 32.5066 98.4773 C 30.0171 82.5095 17.4905 69.9829 1.5227 67.4934 C 0.6463 67.3568 0 66.602 0 65.7149 Z" fill="url(#site-brand-g)" transform="translate(11.5 11.5) scale(0.77)"/></svg>
+      <span class="wordmark">opensight</span>
+    </a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="/">Home</a>
+      <a href="/docs/" aria-current="true">Docs</a>
+      <a href="/pricing/">Pricing</a>
+      <a href="https://github.com/tomesposito/opensight">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap docs-layout">
+  <nav class="docs-nav" aria-label="Documentation">
+    <a class="docs-home" href="/docs/">Documentation</a>
+    <ul>
+      <li><a href="/docs/getting-started/">Getting started</a></li>
+      <li><a href="/docs/connectors/">Data sources and connectors</a></li>
+      <li><a href="/docs/embedding/">Embedding configuration</a></li>
+      <li><a href="/docs/embedding-sessions/">Embedded sessions</a></li>
+      <li><a href="/docs/permissions/">Permissions and row-level security</a></li>
+      <li><a href="/docs/limits/" aria-current="page">Product limits and rate limits</a></li>
+      <li><a href="/docs/open-economics/">Open economics: never paywalled</a></li>
+      <li><a href="/docs/migrating-from-quicksight/">Moving from QuickSight to OpenSight</a></li>
+    </ul>
+  </nav>
+  <main id="content">
+    <article>
+<h1 id="product-limits-and-rate-limits">Product limits and rate limits</h1>
+<p>Use the error name in your response to find the limit, who shares it and when you can try again. For HTTP 429, follow the <code>Retry-After</code> header when present. It gives the wait in seconds. A monthly quota needs a reset or a higher allowance. A file that is too large needs a smaller upload.</p>
+<h2 id="hosted-plans">Hosted plans</h2>
+<p>These are the <a href="/pricing/">published plan amounts</a> per workspace (tenant). Monthly allowances reset at the start of each UTC calendar month. Storage measures current use. Deleting data frees space even when you are over the limit.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Allowance</th><th scope="col" class="align-right">Free</th><th scope="col" class="align-right">Light</th><th scope="col" class="align-right">Regular</th><th scope="col" class="align-right">Heavy</th><th scope="col">Error at the limit</th></tr></thead>
+<tbody>
+<tr><td>API calls per month</td><td class="align-right">10,000</td><td class="align-right">30,000</td><td class="align-right">300,000</td><td class="align-right">2,000,000</td><td><code>USAGE_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Queries per month</td><td class="align-right">500</td><td class="align-right">1,500</td><td class="align-right">15,000</td><td class="align-right">100,000</td><td><code>USAGE_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Data sent per month (egress)</td><td class="align-right">5 GB</td><td class="align-right">20 GB</td><td class="align-right">150 GB</td><td class="align-right">800 GB</td><td><code>USAGE_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Storage in use</td><td class="align-right">5 GB</td><td class="align-right">10 GB</td><td class="align-right">100 GB</td><td class="align-right">500 GB</td><td><code>USAGE_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Managed Ask O answers per month</td><td class="align-right">10</td><td class="align-right">50</td><td class="align-right">500</td><td class="align-right">3,000</td><td><code>AI_CREDITS_EXHAUSTED</code></td></tr>
+<tr><td>Email recipients per month</td><td class="align-right">100</td><td class="align-right">500</td><td class="align-right">5,000</td><td class="align-right">25,000</td><td><code>EMAIL_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Users</td><td class="align-right">3</td><td class="align-right">5</td><td class="align-right">20</td><td class="align-right">75</td><td>Published plan sizes only. No separate user quota error.</td></tr>
+</tbody>
+</table>
+</div>
+<p>The operator sets the actual API, query, byte and managed AI allowances for each plan or workspace. OpenSight counts them separately in each workspace namespace. Storage and egress settings use bytes. Without a plan or operator quota, calls, queries and storage are effectively unrestricted. Egress has no cap unless configured. Managed AI requires an allowance.</p>
+<ul>
+<li><strong>API calls</strong> count once OpenSight accepts an authenticated request, even if it fails later. A request can use both a call and a query.</li>
+<li><strong>Queries</strong> count when work starts, including previews, outputs and refreshes. A scheduled report can use one query for the job and one per recipient render. Retrying the same operation with the same ID keeps its original decision and count.</li>
+<li><strong>Egress</strong> counts actual response body bytes. Each request can temporarily reserve up to 64 KiB of the remaining allowance for up to 15 minutes. <strong>Storage</strong> includes saved data, encoding overhead and any reserved space for files.</li>
+<li><strong>Ask O</strong> uses one credit per successful managed answer. Using your own provider consumes no OpenSight credits. The operator can also set a daily spend cap in cents per workspace. At the cap, new calls return <code>AI_SPEND_CAP_EXCEEDED</code> until the next UTC day or a cap increase. There is no default spend cap.</li>
+<li><strong>Email</strong> counts recipients across the workspace, including each person in a shared digest. Account and operator mail are excluded. The 14-day self-service trial uses Light allowances with a separate limit of 25 email recipients for the entire trial (<code>EMAIL_LIMIT_EXCEEDED</code>).</li>
+</ul>
+<h2 id="request-rates-and-sign-in">Request rates and sign-in</h2>
+<p>Limits marked “default” are operator-configured. The operator can set the v1 and access request rates as high as 100,000 requests in their respective windows. A v1 rate refusal includes the seconds left in the current window.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Request</th><th scope="col">Maximum</th><th scope="col">Shared by</th><th scope="col">Error or outcome</th></tr></thead>
+<tbody>
+<tr><td>v1 API</td><td>600 per minute (default)</td><td>Workspace, separately per namespace on serverless</td><td><code>RATE_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Access requests</td><td>5 per 10 minutes (default)</td><td>IP address</td><td><code>ACCESS_REQUEST_RATE_LIMITED</code></td></tr>
+<tr><td>Idea submissions</td><td>5 per 10 minutes</td><td>User in a workspace namespace</td><td><code>IDEA_RATE_LIMITED</code></td></tr>
+<tr><td>Signup forms</td><td>5 per hour</td><td>IP address</td><td><code>SIGNUP_RATE_LIMITED</code></td></tr>
+<tr><td>Workspace address checks</td><td>30 per hour</td><td>IP address</td><td><code>SIGNUP_RATE_LIMITED</code></td></tr>
+<tr><td>Verification email resends</td><td>5 per hour</td><td>IP address</td><td><code>SIGNUP_RATE_LIMITED</code></td></tr>
+<tr><td>Resends to one address</td><td>3 per hour</td><td>Email address</td><td><code>SIGNUP_RATE_LIMITED</code></td></tr>
+<tr><td>Trial starts from one address</td><td>3 per 24 hours</td><td>IP address</td><td>Signup waits in the queue</td></tr>
+<tr><td>Trial starts overall</td><td>25 per 24 hours (default)</td><td>Entire service</td><td>Signup waits in the queue</td></tr>
+<tr><td>Sign-in and invitation attempts</td><td>10 per 15 minutes</td><td>Email address or invitation</td><td><code>AUTH_RATE_LIMITED</code></td></tr>
+<tr><td>Sign-in and invitation attempts from one address</td><td>50 per 15 minutes</td><td>IP address</td><td><code>AUTH_RATE_LIMITED</code></td></tr>
+<tr><td>Sign-in and invitation attempts overall</td><td>200 per 15 minutes</td><td>Entire service</td><td><code>AUTH_RATE_LIMITED</code></td></tr>
+<tr><td>Password checks or creation</td><td>2 at once</td><td>Server process</td><td><code>AUTH_BUSY</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Sign-in limits count attempts, including successful ones. Workspace selection also checks these limits and returns <code>AUTHENTICATION_FAILED</code> on refusal. The signup window can end early when sign-in or OAuth activity clears counters older than 15 minutes.</p>
+<p>An AI provider can also set its own request rate. If it refuses a connection at that limit, OpenSight reports <code>AI_RATE_LIMITED</code> (HTTP 502).</p>
+<h3 id="connecting-an-mcp-client">Connecting an MCP client</h3>
+<p>OAuth request limits apply separately to each endpoint. A 429 response includes <code>Retry-After</code> of 900 seconds. If the service has reached its client capacity, contact the operator.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Request</th><th scope="col">Maximum</th><th scope="col">Shared by</th><th scope="col">Error</th></tr></thead>
+<tbody>
+<tr><td>Registration or requests without a verified identity</td><td>50 per 15 minutes</td><td>IP address</td><td><code>temporarily_unavailable</code></td></tr>
+<tr><td>Requests without a verified identity overall</td><td>200 per 15 minutes</td><td>Entire service</td><td><code>temporarily_unavailable</code></td></tr>
+<tr><td>Approval screens and authorizations</td><td>50 per 15 minutes</td><td>User in a workspace namespace</td><td><code>temporarily_unavailable</code></td></tr>
+<tr><td>Token exchanges and revocations</td><td>10 per 15 minutes</td><td>Authorized client connection</td><td><code>temporarily_unavailable</code></td></tr>
+<tr><td>Registered clients</td><td>10,000</td><td>Entire service</td><td><code>temporarily_unavailable</code></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="uploads-and-imports">Uploads and imports</h2>
+<p>File sizes below use binary units. One MiB is 1,048,576 bytes and one KiB is 1,024 bytes. For Excel, the file limit applies before opening the workbook. The expanded limits include unused sheets.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error</th></tr></thead>
+<tbody>
+<tr><td>Uploaded file</td><td>8 MiB</td><td>Each file, including S3 imports</td><td><code>UPLOAD_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Data rows</td><td>100,000</td><td>File or selected sheet, excluding the header</td><td><code>UPLOAD_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Columns</td><td>256</td><td>File or selected sheet</td><td><code>INVALID_UPLOAD</code> for text or JSON, <code>UPLOAD_LIMIT_EXCEEDED</code> for Excel</td></tr>
+<tr><td>XLSX entries</td><td>1,000</td><td>Workbook</td><td><code>UPLOAD_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Expanded XLSX entry</td><td>16 MiB</td><td>Each entry</td><td><code>UPLOAD_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Expanded XLSX total</td><td>64 MiB</td><td>Workbook</td><td><code>UPLOAD_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Staged files</td><td>20</td><td>Local upload session</td><td><code>UPLOAD_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Upload sessions</td><td>32</td><td>Local server</td><td><code>UPLOAD_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>QuickSight ZIP</td><td>32 MiB</td><td>Archive before expansion</td><td><code>ValidationError</code></td></tr>
+<tr><td>Bundle entries</td><td>1,000</td><td>Archive or JSON bundle</td><td><code>ValidationError</code></td></tr>
+<tr><td>Expanded bundle entry</td><td>16 MiB</td><td>Each entry or standalone JSON file</td><td><code>ValidationError</code></td></tr>
+<tr><td>Expanded bundle total</td><td>64 MiB</td><td>Archive</td><td><code>ValidationError</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>If automatic delimiter detection fails on an oversized CSV, you may see <code>INVALID_UPLOAD</code>. Bundle validation identifies the file or entry in the message. The browser can also show the size message directly.</p>
+<h2 id="data-preparation">Data preparation</h2>
+<p>The first source, each append and each join to another source or dataset count as imports. Reusing a step adds no import.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error or outcome</th></tr></thead>
+<tbody>
+<tr><td>Imports</td><td>32</td><td>Workflow</td><td><code>PREP_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Steps that directly use one step</td><td>5</td><td>Step</td><td><code>PREP_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Generated calendar rows</td><td>10,000</td><td>Date range</td><td><code>PREP_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Transformation steps</td><td>50</td><td>Workflow</td><td><code>INVALID_PREP_PIPELINE</code></td></tr>
+<tr><td>Nested prepared datasets</td><td>16</td><td>Chain of inputs</td><td><code>PREP_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Steps including nested inputs</td><td>500</td><td>Combined workflow</td><td><code>PREP_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Preview rows</td><td>500 (default 100)</td><td>Request</td><td><code>PREP_LIMIT_EXCEEDED</code> for a larger request</td></tr>
+<tr><td>Join check sample</td><td>10,000 rows</td><td>Each side of the join</td><td>Larger inputs are marked as sampled</td></tr>
+<tr><td>Join check time</td><td>10 seconds</td><td>Whole check</td><td><code>PREP_EXECUTION_FAILED</code></td></tr>
+<tr><td>Saved prepared datasets</td><td>100 per owner, 1,000 total</td><td>Local server</td><td><code>PREP_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Input table rows</td><td>10,000</td><td>Table</td><td><code>INPUT_TABLE_ROW_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Input table columns</td><td>32</td><td>Table</td><td><code>INPUT_TABLE_COLUMN_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Input table text</td><td>10,000 characters</td><td>Cell</td><td><code>INPUT_TABLE_TEXT_TOO_LONG</code></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="queries-and-results">Queries and results</h2>
+<p>Hosted operators set the following limits. Ask your operator for your workspace values. A busy server can queue requests before refusing them. For a query that uses too much memory or returns too much data, filter earlier or select fewer columns.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Limit</th><th scope="col">Scope</th><th scope="col">Error</th></tr></thead>
+<tbody>
+<tr><td>Running and queued requests, memory or cache space</td><td>Workspace</td><td><code>TENANT_BUDGET_EXCEEDED</code></td></tr>
+<tr><td>Running and queued requests, memory, cache space and slots reserved for refreshes</td><td>Server</td><td><code>NODE_ADMISSION_REFUSED</code></td></tr>
+<tr><td>Time waiting to run</td><td>Queued request</td><td><code>QUEUE_WAIT_EXCEEDED</code></td></tr>
+<tr><td>Execution time or process memory</td><td>Running request</td><td><code>EXECUTION_CANCELLED</code></td></tr>
+<tr><td>Source rows across all inputs, working memory and result bytes</td><td>Operation</td><td><code>TENANT_BUDGET_EXCEEDED</code></td></tr>
+<tr><td>Prepared rows, cell length and table size</td><td>Dataset</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
+<tr><td>Requested source rows</td><td>Preview or output request</td><td><code>SOURCE_LIMIT_INVALID</code></td></tr>
+<tr><td>Source rows needed for a complete export</td><td>Source in a workspace export</td><td><code>WORKSPACE_EXPORT_TOO_LARGE</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>If a request cannot start, <code>WORK_ADMISSION_REQUIRED</code> means the server has no capacity reserved for that request. <code>EXECUTOR_PRESSURE_INVALID</code> means the server could not measure row usage. Contact the operator if either persists.</p>
+<h3 id="self-hosted-queries-and-connectors">Self-hosted queries and connectors</h3>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error or outcome</th></tr></thead>
+<tbody>
+<tr><td>Query timeout</td><td>30 seconds by default</td><td>Signed-in self-hosted query</td><td><code>EXECUTION_CANCELLED</code></td></tr>
+<tr><td>Administrator timeout setting</td><td>1 to 120 seconds by default</td><td>Workspace, subject to the operator maximum</td><td><code>QUERY_TIMEOUT_INVALID</code> below minimum, <code>QUERY_TIMEOUT_EXCEEDS_MAXIMUM</code> above maximum</td></tr>
+<tr><td>Blaze rows</td><td>100,000 by default</td><td>Dataset</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
+<tr><td>Blaze text</td><td>16,384 characters by default</td><td>Cell</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
+<tr><td>Blaze size</td><td>16 MiB by default</td><td>Dataset</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
+<tr><td>Blaze cache</td><td>64 MiB by default</td><td>Local cache</td><td>Older snapshots can be evicted (<code>BLAZE_EVICTED</code>)</td></tr>
+<tr><td>Stored table file</td><td>Dataset size limit plus 1 MiB</td><td>Encoded file</td><td><code>STORED_ARTIFACT_TOO_LARGE</code></td></tr>
+<tr><td>MySQL or Redshift rows</td><td>100,000</td><td>Query</td><td><code>EXECUTION_ERROR</code></td></tr>
+<tr><td>MySQL or Redshift data</td><td>64 MiB</td><td>Query, before conversion</td><td><code>EXECUTION_ERROR</code></td></tr>
+<tr><td>MySQL or Redshift cell</td><td>16 KiB</td><td>Value, before conversion</td><td><code>EXECUTION_ERROR</code></td></tr>
+<tr><td>MySQL or Redshift time</td><td>10 seconds</td><td>Query</td><td><code>EXECUTION_ERROR</code></td></tr>
+<tr><td>Athena results</td><td>100,000 rows and 1,000 pages</td><td>Query</td><td><code>EXECUTION_ERROR</code></td></tr>
+<tr><td>Athena time</td><td>60 seconds by default</td><td>Query</td><td><code>EXECUTION_ERROR</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Operators can change the defaults. Connector settings can lower the row and byte limits. The live query cache defaults to 100 entries and 32 MiB total. It skips results over 8 MiB and removes older entries to make space. The query still returns its result.</p>
+<h3 id="hosted-capacity-and-retries">Hosted capacity and retries</h3>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error</th></tr></thead>
+<tbody>
+<tr><td>Active direct uploads</td><td>2 per user, 8 per workspace</td><td>Reserved or accepted serverless uploads</td><td><code>UPLOAD_ADMISSION_REFUSED</code></td></tr>
+<tr><td>Pending operations</td><td>8 per user, 32 per workspace</td><td>Serverless requests waiting to be submitted</td><td><code>DISPATCH_ADMISSION_REFUSED</code></td></tr>
+<tr><td>Cached dataset description</td><td>Smaller of 1 MiB and one eighth of working memory</td><td>Serverless dataset</td><td><code>MANIFEST_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Result description</td><td>1 MiB</td><td>List of parts for one serverless result</td><td><code>RESULT_METADATA_TOO_LARGE</code></td></tr>
+<tr><td>Saved v1 retries per workspace</td><td>250 entries and 16 MiB by default</td><td>Workspace</td><td><code>IDEMPOTENCY_CAPACITY_EXCEEDED</code></td></tr>
+<tr><td>Saved v1 retries overall</td><td>1,000 entries and 64 MiB by default</td><td>Server or deployment</td><td><code>IDEMPOTENCY_CAPACITY_EXCEEDED</code></td></tr>
+<tr><td>Saved AI answers for retries</td><td>250 entries and 16 MiB by default</td><td>Workspace</td><td><code>IDEMPOTENCY_CAPACITY_EXCEEDED</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>The operator can change retry capacity. Completed v1 requests keep their retry records for 10 minutes and AI answers for one hour. On a v1 capacity refusal, wait 60 seconds before retrying with the same key.</p>
+<p>For cached datasets, wait for a refresh to finish if you see <code>BLAZE_BUSY</code> or <code>BLAZE_REFRESH_IN_PROGRESS</code>. Refresh again if you see <code>BLAZE_NOT_READY</code>, <code>BLAZE_INVALIDATED</code> or <code>BLAZE_REFRESH_FAILED</code>.</p>
+<h2 id="api-payloads-and-exports">API payloads and exports</h2>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error</th></tr></thead>
+<tbody>
+<tr><td>v1 list page</td><td>1,000 items (default 100)</td><td>Request</td><td><code>INVALID_PAGINATION</code></td></tr>
+<tr><td>Audit history page</td><td>200 items (default 50)</td><td>v1 request</td><td><code>INVALID_PAGINATION</code></td></tr>
+<tr><td>Hosted JSON body</td><td>1 MiB by default</td><td>Request, unless the endpoint specifies another limit</td><td><code>HOSTED_REQUEST_INVALID</code></td></tr>
+<tr><td>Access request body</td><td>16 KiB</td><td>Request</td><td><code>ACCESS_REQUEST_TOO_LARGE</code></td></tr>
+<tr><td>Serverless request</td><td>1 MiB body, 2 MiB including headers and encoding</td><td>Request</td><td><code>CONTROL_PAYLOAD_TOO_LARGE</code></td></tr>
+<tr><td>Serverless response</td><td>1.5 MiB including headers, 2 MiB after encoding</td><td>Response</td><td><code>RESPONSE_TOO_LARGE</code></td></tr>
+<tr><td>MCP tool result</td><td>1 MiB</td><td>Inline result, also subject to the encoded response limit</td><td><code>MCP_RESULT_TOO_LARGE</code></td></tr>
+<tr><td>Dashboard export</td><td>16 MiB</td><td>Combined visual results and, separately, the finished file</td><td><code>DASHBOARD_EXPORT_TOO_LARGE</code></td></tr>
+<tr><td>Excel export rows</td><td>100,000 data rows</td><td>Dashboard worksheet</td><td><code>DASHBOARD_EXPORT_ROW_LIMIT</code></td></tr>
+<tr><td>Excel export columns</td><td>16,384</td><td>Dashboard worksheet</td><td><code>DASHBOARD_EXPORT_TOO_LARGE</code></td></tr>
+<tr><td>Excel export text</td><td>32,767 characters</td><td>Worksheet cell</td><td><code>DASHBOARD_EXPORT_TOO_LARGE</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Serverless downloads can split large query results into parts of up to 1 MiB each. MCP requires the result in a single response. Narrow the query if it is too large.</p>
+<h2 id="notebooks">Notebooks</h2>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error or outcome</th></tr></thead>
+<tbody>
+<tr><td>Concurrent runs</td><td>1</td><td>Notebook server</td><td><code>NOTEBOOK_BUSY</code></td></tr>
+<tr><td>Cells</td><td>100</td><td>Notebook</td><td><code>NOTEBOOK_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Parameters</td><td>200</td><td>Notebook</td><td><code>NOTEBOOK_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Dataset references</td><td>100</td><td>SQL cell</td><td><code>NOTEBOOK_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>SQL or Markdown text</td><td>10,000 characters</td><td>Cell</td><td><code>NOTEBOOK_INVALID_TEXT</code> on save, <code>NOTEBOOK_SQL_INVALID</code> for oversized SQL at execution</td></tr>
+<tr><td>SQL complexity</td><td>20,000 parsed elements</td><td>Statement</td><td><code>NOTEBOOK_SQL_COMPLEXITY_LIMIT</code></td></tr>
+<tr><td>SQL nesting depth</td><td>100</td><td>Statement</td><td><code>NOTEBOOK_SQL_COMPLEXITY_LIMIT</code></td></tr>
+<tr><td>SQL execution time</td><td>10 seconds</td><td>Cell</td><td><code>NOTEBOOK_SQL_TIMEOUT</code></td></tr>
+<tr><td>SQL row limit</td><td>1 to 100,000</td><td>Cell, capped by the Blaze row limit</td><td><code>NOTEBOOK_SQL_LIMIT_INVALID</code> for an invalid setting. Extra rows are marked as truncated.</td></tr>
+<tr><td>SQL result columns</td><td>256</td><td>Result, with unique names up to 128 characters</td><td><code>NOTEBOOK_SQL_RESULT_COLUMNS_INVALID</code></td></tr>
+<tr><td>SQL result text</td><td>16,384 characters</td><td>Value</td><td><code>NOTEBOOK_SQL_RESULT_TOO_LARGE</code></td></tr>
+<tr><td>SQL result size</td><td>8 MiB</td><td>Combined JSON rows per cell</td><td><code>NOTEBOOK_SQL_RESULT_TOO_LARGE</code></td></tr>
+<tr><td>Saved result data</td><td>8 MiB by default</td><td>Run</td><td><code>NOTEBOOK_RESULT_BUDGET_EXCEEDED</code> on the cell that would exceed it</td></tr>
+<tr><td>Run history</td><td>20 runs</td><td>Notebook</td><td>Oldest runs drop out first</td></tr>
+<tr><td>Saved snapshots</td><td>100</td><td>Notebook</td><td><code>NOTEBOOK_SNAPSHOT_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Runs and snapshots</td><td>64 MiB by default</td><td>Notebook</td><td><code>NOTEBOOK_SNAPSHOT_LIMIT_EXCEEDED</code> when saving a snapshot</td></tr>
+<tr><td>All runs and snapshots</td><td>256 MiB by default</td><td>Notebook server</td><td><code>NOTEBOOK_SNAPSHOT_LIMIT_EXCEEDED</code> when saving a snapshot</td></tr>
+</tbody>
+</table>
+</div>
+<p>The operator can change the three saved-data size limits. New runs can displace older runs to fit. If snapshots leave too little space, the new run can finish without being saved.</p>
+<h2 id="embedded-views-and-scheduled-email">Embedded views and scheduled email</h2>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error or outcome</th></tr></thead>
+<tbody>
+<tr><td>Embedded session length</td><td>15 to 600 minutes (default 600)</td><td>Session, also subject to the workspace maximum</td><td><code>EMBED_SESSION_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Bookmarks</td><td>25</td><td>Reader per dashboard or visual</td><td><code>EMBED_BOOKMARK_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>Saved selections</td><td>64 KiB</td><td>Bookmark</td><td><code>EMBED_BOOKMARK_STATE_TOO_LARGE</code></td></tr>
+<tr><td>Automatic delivery attempts</td><td>10</td><td>Delivery before a manual restart</td><td>Delivery stops retrying automatically</td></tr>
+<tr><td>Manual restarts</td><td>2</td><td>Delivery</td><td><code>DELIVERY_RETRY_BUDGET_EXHAUSTED</code></td></tr>
+<tr><td>Total attempts including restarts</td><td>30</td><td>Delivery</td><td><code>DELIVERY_RETRY_BUDGET_EXHAUSTED</code> on further retries</td></tr>
+</tbody>
+</table>
+</div>
+    </article>
+  </main>
+</div>
+<footer class="footer">
+  <div class="wrap footer-grid">
+    <div>
+      <p class="brand"><svg class="brand-mark" viewBox="0 0 100 100" width="22" height="22" aria-hidden="true"><defs><linearGradient id="site-foot-g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.5" stop-color="#3B82F6"/><stop offset="1" stop-color="#6D3BFF"/></linearGradient></defs><path d="M 34.2851 0 L 44.2 0 C 45.5807 0 46.7 1.1193 46.7 2.5 L 46.7 6.5 C 46.7 28.7018 28.7018 46.7 6.5 46.7 L 2.5 46.7 C 1.1193 46.7 0 45.5807 0 44.2 L 0 34.2851 C 0 33.398 0.6463 32.6432 1.5227 32.5066 C 17.4905 30.0171 30.0171 17.4905 32.5066 1.5227 C 32.6432 0.6463 33.398 0 34.2851 0 Z M 100 34.2851 L 100 44.2 C 100 45.5807 98.8807 46.7 97.5 46.7 L 93.5 46.7 C 71.2982 46.7 53.3 28.7018 53.3 6.5 L 53.3 2.5 C 53.3 1.1193 54.4193 0 55.8 0 L 65.7149 0 C 66.602 0 67.3568 0.6463 67.4934 1.5227 C 69.9829 17.4905 82.5095 30.0171 98.4773 32.5066 C 99.3537 32.6432 100 33.398 100 34.2851 Z M 65.7149 100 L 55.8 100 C 54.4193 100 53.3 98.8807 53.3 97.5 L 53.3 93.5 C 53.3 71.2982 71.2982 53.3 93.5 53.3 L 97.5 53.3 C 98.8807 53.3 100 54.4193 100 55.8 L 100 65.7149 C 100 66.602 99.3537 67.3568 98.4773 67.4934 C 82.5095 69.9829 69.9829 82.5095 67.4934 98.4773 C 67.3568 99.3537 66.602 100 65.7149 100 Z M 0 65.7149 L 0 55.8 C 0 54.4193 1.1193 53.3 2.5 53.3 L 6.5 53.3 C 28.7018 53.3 46.7 71.2982 46.7 93.5 L 46.7 97.5 C 46.7 98.8807 45.5807 100 44.2 100 L 34.2851 100 C 33.398 100 32.6432 99.3537 32.5066 98.4773 C 30.0171 82.5095 17.4905 69.9829 1.5227 67.4934 C 0.6463 67.3568 0 66.602 0 65.7149 Z" fill="url(#site-foot-g)" transform="translate(11.5 11.5) scale(0.77)"/></svg><span class="wordmark">opensight</span></p>
+      <p class="footer-tag">The open-source BI platform.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="https://app.getopensight.org">Open the app</a>
+      <a href="/demo/">Live demo</a>
+      <a href="https://github.com/tomesposito/opensight">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a href="https://github.com/tomesposito/opensight/issues">Discuss</a>
+      <a href="/legal/terms/">Terms</a>
+      <a href="/legal/privacy/">Privacy</a>
+      <a href="/alternatives/tableau/">Tableau alternative</a>
+      <a href="/alternatives/power-bi/">Power BI alternative</a>
+      <a href="/vs/metabase/">OpenSight vs Metabase</a>
+      <a href="/vs/superset/">OpenSight vs Apache Superset</a>
+    </nav>
+  </div>
+  <div class="wrap footer-base">
+    <p>© 2026 OpenSight contributors · <a href="https://github.com/tomesposito/opensight/blob/master/LICENSE">Apache-2.0</a></p>
+    <p>Last updated October 2026</p>
+  </div>
+</footer>
+</body>
+</html>
