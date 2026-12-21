@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { createApiClient, ExecutionStatus } from './api-client.js';
+import { IncrementalReport } from './DatasetExecution.js';
 import { prepMessage } from './data-prep.js';
 import { DataDialog, DataTable } from './DataSectionUI.js';
 import { useToast } from './Toasts.js';
@@ -36,7 +37,9 @@ export function DatasetRefresh({ datasetId, client, onChanged }: { datasetId: st
   };
   const configure = (minutes: number | null) => {
     const expectedVersion = editing ? editingVersion : status?.version;
-    if (client && !client.onDemand) void action(() => client.setDatasetExecution(datasetId, { mode: 'BLAZE', intervalMinutes: minutes, ...(expectedVersion === undefined ? {} : { expectedVersion }) }));
+    const refresh = status?.refreshMode === 'INCREMENTAL'
+      ? { refreshMode: status.refreshMode, watermarkColumn: status.watermarkColumn, keyColumns: status.keyColumns } : {};
+    if (client && !client.onDemand) void action(() => client.setDatasetExecution(datasetId, { mode: 'BLAZE', intervalMinutes: minutes, ...refresh, ...(expectedVersion === undefined ? {} : { expectedVersion }) }));
   };
   const editSchedule = (minutes: string) => { setIntervalValue(minutes); setEditingVersion(status?.version); setEditing(true); };
   const intervalValid = Number.isInteger(Number(interval)) && Number(interval) >= 1 && Number(interval) <= 525600;
@@ -46,12 +49,13 @@ export function DatasetRefresh({ datasetId, client, onChanged }: { datasetId: st
     {actionError && <p role="alert">{actionError}</p>}{status?.error && <p role="alert">{status.error.code}: {status.error.message}</p>}
     <label className="data-email"><input type="checkbox" checked={false} disabled aria-describedby="refresh-email-note" /> Email owners when a refresh fails</label><p className="data-note" id="refresh-email-note">Failure emails need a hosted notification API for prepared datasets.</p>
     <section className="data-card"><h2>Schedules</h2><DataTable headings={['Refresh type', 'Occurrence', 'Start time', 'Timezone', 'Actions']} empty={!status?.intervalMinutes ? current?.error ? 'Schedules could not be loaded.' : !status ? 'Schedules unavailable.' : 'No schedules.' : undefined}>
-      {!!status?.intervalMinutes && <tr><td>Full refresh</td><td>Every {status.intervalMinutes} minutes</td><td>Not supplied by API</td><td>UTC</td><td><button disabled={!enabled || client?.onDemand} onClick={() => { editSchedule(String(status.intervalMinutes)); }}>Edit</button> <button disabled={!enabled || client?.onDemand} onClick={() => configure(null)}>Remove</button></td></tr>}
-    </DataTable>{status?.nextRefreshAt && <p>Next refresh: <time dateTime={status.nextRefreshAt}>{status.nextRefreshAt}</time></p>}<p className="data-note">One interval schedule per dataset. The API schedules full refreshes in UTC.</p></section>
+      {!!status?.intervalMinutes && <tr><td>{status.refreshMode === 'INCREMENTAL' ? 'Incremental refresh' : 'Full refresh'}</td><td>Every {status.intervalMinutes} minutes</td><td>Not supplied by API</td><td>UTC</td><td><button disabled={!enabled || client?.onDemand} onClick={() => { editSchedule(String(status.intervalMinutes)); }}>Edit</button> <button disabled={!enabled || client?.onDemand} onClick={() => configure(null)}>Remove</button></td></tr>}
+    </DataTable>{status?.nextRefreshAt && <p>Next refresh: <time dateTime={status.nextRefreshAt}>{status.nextRefreshAt}</time></p>}<p className="data-note">One interval schedule per dataset. The API schedules refreshes in UTC.</p></section>
     <section className="data-card"><div className="data-toolbar"><h2>History</h2><div className="data-tools"><label>Show times within <select aria-label="Refresh history time range" disabled defaultValue="90"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label><label>with status of <select aria-label="Refresh history status" disabled defaultValue="all"><option value="all">All</option><option>Completed</option><option>Failed</option></select></label></div></div>
       <DataTable headings={['Refresh start', 'Status', 'Duration', 'Skipped rows', 'Ingested rows', 'Dataset rows', 'Refresh type']} empty="Refresh history is not supplied by the prepared dataset API." />
+      <IncrementalReport status={status} />
       {status?.lastRefreshedAt && <p>Last successful refresh: <time dateTime={status.lastRefreshedAt}>{status.lastRefreshedAt}</time>{status.rowCount !== null && ` · ${status.rowCount.toLocaleString()} dataset rows`}. Run duration and skipped rows are not available.</p>}
     </section>
-    {editing && <DataDialog title="Refresh schedule" description="Schedule a full Blaze refresh at a regular interval." onClose={() => { if (!busy) setEditing(false); }}><form onSubmit={event => { event.preventDefault(); if (intervalValid) configure(Number(interval)); }}><div className="data-dialog-body"><label>Occurrence (minutes)<input aria-label="Occurrence (minutes)" type="number" min="1" max="525600" required value={interval} onChange={event => setIntervalValue(event.target.value)} disabled={busy} /></label><p>Timezone: UTC</p>{actionError && <p role="alert">{actionError}</p>}</div><footer><button type="button" disabled={busy} onClick={() => setEditing(false)}>Cancel</button><button type="submit" className="data-primary" disabled={!enabled || !intervalValid}>Save schedule</button></footer></form></DataDialog>}
+    {editing && <DataDialog title="Refresh schedule" description="Schedule a Blaze refresh at a regular interval." onClose={() => { if (!busy) setEditing(false); }}><form onSubmit={event => { event.preventDefault(); if (intervalValid) configure(Number(interval)); }}><div className="data-dialog-body"><label>Occurrence (minutes)<input aria-label="Occurrence (minutes)" type="number" min="1" max="525600" required value={interval} onChange={event => setIntervalValue(event.target.value)} disabled={busy} /></label><p>Timezone: UTC</p>{actionError && <p role="alert">{actionError}</p>}</div><footer><button type="button" disabled={busy} onClick={() => setEditing(false)}>Cancel</button><button type="submit" className="data-primary" disabled={!enabled || !intervalValid}>Save schedule</button></footer></form></DataDialog>}
   </div>;
 }
