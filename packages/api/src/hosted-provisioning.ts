@@ -229,6 +229,22 @@ export class HostedProvisioning {
       await appendOperatorAudit(c, { actor: context.userId, action: 'membership.invitation-revoked', tenantId: context.tenantId, subject: String(rows[0]!.subject), detail: { invitationId } });
     });
   }
+  async reinstateMember(context: TenantContext, userId: string): Promise<void> {
+    identifier(userId);
+    await this.database.transaction(async c => {
+      await this.tenantAdmin(c, context);
+      const member = [context.tenantId, context.namespaceId, userId];
+      const changed = await c.query(`UPDATE h2_memberships SET status = 'active', version = version + 1
+        WHERE tenant_id = ? AND namespace_id = ? AND user_id = ? AND status = 'removed' RETURNING user_id`, member);
+      if (!changed.length) {
+        if (!(await c.query('SELECT user_id FROM h2_memberships WHERE tenant_id = ? AND namespace_id = ? AND user_id = ?', member)).length) missing();
+        throw new MetadataError('MEMBERSHIP_NOT_REMOVED', 409);
+      }
+      await c.query('UPDATE h1_revisions SET "authorization" = "authorization" + 1 WHERE tenant_id = ? AND namespace_id = ?', [context.tenantId, context.namespaceId]);
+      await appendMetadataEvent(c, context, 'membership.reinstated');
+      await appendOperatorAudit(c, { actor: context.userId, action: 'membership.reinstated', tenantId: context.tenantId, subject: userId });
+    });
+  }
   /** Removal is an admission tombstone, preserving referenced owners/assets until their lifecycle handles them. */
   async removeMember(tenantId: string, userId: string, raw?: JobDisposition): Promise<void> {
     identifier(tenantId); identifier(userId);
