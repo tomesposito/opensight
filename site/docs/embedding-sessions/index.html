@@ -191,7 +191,7 @@ operator&#39;s tenant allowlist. Omitting it uses the static list. Wildcards,
 normalization tricks and same-origin parent/embed deployments are refused. A
 separate iframe origin is required to preserve the credential boundary.</p>
 <p>The response includes <code>sessionId</code>, <code>EmbedUrl</code>, <code>bootstrapExpiresAt</code>,
-<code>SessionLifetimeInMinutes</code> and <code>configRevision</code>. It echoes the accepted
+<code>SessionLifetimeInMinutes</code>, <code>configRevision</code> and <code>ShellVersion</code>. It echoes the accepted
 <code>Surface</code> and <code>AppearancePreset</code> when supplied. <code>EmbedUrl</code> is
 <code>https://embed.example/embed/sessions/{id}#bootstrap=...</code>; the fragment never enters
 the HTTP URL or Referer. Unknown fields and unresolved subjects fail closed.</p>
@@ -203,6 +203,25 @@ sessions with a signed verifier may be renewed this way. Explicit revocation
 blocks renewal. Concurrent renewals have one winner and losing new grants are
 revoked. A frame credential can perform neither operation and cannot
 authenticate the general API.</p>
+<h2 id="shell-version-pinning-and-change-policy">Shell version pinning and change policy</h2>
+<p>To pin the UI that loads in the frame, include <code>&quot;ShellVersion&quot;: &quot;1&quot;</code> when
+issuing a registered or anonymous session. Version <code>&quot;1&quot;</code> is the current shell.
+The issuance response always reports the resolved <code>ShellVersion</code>. The shell
+payload reports the version served as <code>shellVersion</code>. A malformed or unknown
+pin returns HTTP 422 <code>EMBED_SHELL_VERSION_UNSUPPORTED</code>.</p>
+<p>Omit <code>ShellVersion</code> to always load the current shell, even if it changes
+between issuance and loading the frame. A pinned session loads the requested
+version for as long as it remains supported. Renewal keeps the original pin
+or leaves the session unpinned.</p>
+<p>Bug fixes and accessibility fixes can ship within a version if they preserve
+the frame&#39;s DOM contract, event names and payloads, and appearance tokens.
+Changing any of these requires a new shell version. We announce changes in
+the CHANGELOG and in this document before the new version becomes current.</p>
+<p>We continue serving a version to pinned sessions for at least <strong>180 days</strong>
+after it stops being current. We announce retirement at least <strong>90 days</strong>
+before it takes effect. Once a version retires, session checks for that pin
+fail with HTTP 401 <code>EMBED_SHELL_VERSION_UNSUPPORTED</code>. Issue a new session
+without a pin or pin it to a supported version.</p>
 <h2 id="data-and-authoring-authorization">Data and authoring authorization</h2>
 <p>In a fixed dashboard, visual or console experience, a dashboard or analysis
 binds one supported dataset through its durable <code>datasets</code> reference. That dataset&#39;s <code>sources</code> reference explicitly identifies one H3 source
