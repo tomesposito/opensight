@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as XLSX from 'xlsx';
 import { authFixture } from './hosted-helpers.mjs';
 import { serving } from './v1-helpers.mjs';
 import { upload } from './source-helpers.mjs';
@@ -314,6 +315,63 @@ test('v1 dashboards #469: export returns the reader table under current controls
   assert.match(legacy.headers['content-disposition'], new RegExp(`filename="${id}-v1-whole-dashboard-legacy\\.csv"`));
   error(await f.request(path, { method: 'POST', body: { format: 'csv', controlValues: { unknown: ['east'] } } }), 422, 'DASHBOARD_UNDECLARED_CONTROL');
   error(await f.request(path, { method: 'POST', body: { format: 'csv', exportKind: 'whole' } }), 422, 'DASHBOARD_EXPORT_FORMAT_INVALID');
+});
+
+function workbook(response) {
+  good(response);
+  assert.equal(response.headers['content-type'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.equal(Number(response.headers['content-length']), response.body.length);
+  return XLSX.read(response.body, { type: 'buffer' });
+}
+function cells(book, name) {
+  return XLSX.utils.sheet_to_json(book.Sheets[name], { header: 1, defval: null });
+}
+
+test('v1 dashboards #509: XLSX keeps separate visual tables on the same dashboard sheet under current controls', async t => {
+  const f = await hosted(t, {}, true), body = controlledInput();
+  body.definition.sheets[0].visuals.push({ tableVisual: { visualId: 'by-region', chartConfiguration: { fieldWells: {
+    tableAggregatedFieldWells: {
+      groupBy: [{ categoricalDimensionField: { fieldId: 'region', column: { dataSetIdentifier: 'sales', columnName: 'region' } } }],
+      values: visual().kpiVisual.chartConfiguration.fieldWells.values,
+    },
+  } } } });
+  good(await f.request(analyses, { method: 'POST', body }), 201);
+  const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}/exports`;
+  const download = controlValues => f.request(path, { method: 'POST', binary: true, body: { format: 'xlsx', controlValues } });
+  const defaults = workbook(await download());
+  assert.deepEqual(defaults.SheetNames, ['sheet-total', 'sheet-by-region']);
+  assert.deepEqual(cells(defaults, 'sheet-total'), [['scaled'], [120]]);
+  assert.deepEqual(cells(defaults, 'sheet-by-region'), [['region', 'amount'], ['east', 40], ['west', 20]]);
+
+  const west = workbook(await download({ 'region-control': ['west'], 'scale-control': [3] }));
+  assert.deepEqual(west.SheetNames, defaults.SheetNames);
+  assert.deepEqual(cells(west, 'sheet-total'), [['scaled'], [60]]);
+  assert.deepEqual(cells(west, 'sheet-by-region'), [['region', 'amount'], ['west', 20]]);
+  error(await download({ unknown: ['west'] }), 422, 'DASHBOARD_UNDECLARED_CONTROL');
+});
+
+test('v1 dashboards #509: single-visual XLSX matches the west query, replays bytes and honors explicit legacy defaults', async t => {
+  const f = await hosted(t, {}, true);
+  good(await f.request(analyses, { method: 'POST', body: controlledInput() }), 201);
+  const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}`;
+  const controlValues = { 'region-control': ['west'] };
+  const query = good(await f.request(`${path}/versions/1/visuals/total/query`, { method: 'POST', body: { controlValues } }));
+  assert.deepEqual(query.body.rows, [{ value: 40 }]);
+  const body = { format: 'xlsx', version: 1, controlValues };
+  const request = { method: 'POST', binary: true, body, headers: { 'Idempotency-Key': 'xlsx-west' } };
+  const first = await f.request(`${path}/exports`, request), west = workbook(first);
+  assert.equal(first.headers['content-disposition'], `attachment; filename="${id}-v1.xlsx"`);
+  assert.equal(first.headers.etag, '"1"');
+  assert.deepEqual(west.SheetNames, ['sheet-total']);
+  assert.deepEqual(cells(west, 'sheet-total'), [['scaled'], [query.body.rows[0].value]]);
+  const replay = good(await f.request(`${path}/exports`, request));
+  assert.equal(replay.headers['idempotent-replayed'], 'true');
+  assert.ok(replay.body.equals(first.body));
+
+  const legacy = await f.request(`${path}/exports`, { method: 'POST', binary: true, body: { ...body, exportKind: 'whole-dashboard-legacy' } });
+  assert.deepEqual(cells(workbook(legacy), 'sheet-total'), [['scaled'], [120]]);
+  assert.equal(legacy.headers['content-disposition'], `attachment; filename="${id}-v1-whole-dashboard-legacy.xlsx"`);
 });
 
 async function pdfFixture(t) {
@@ -674,6 +732,7 @@ test('Issue 459 HQ-4: one upload, owner 60, east-only reader 40, empty west, pri
   const query = { method: 'POST', body: {}, headers: { 'Idempotency-Key': 'regional-query' } };
   const artifact = { method: 'POST', body: { format: 'csv' }, headers: { 'Idempotency-Key': 'regional-export' } };
   const pdf = { method: 'POST', body: { format: 'pdf' }, headers: { 'Idempotency-Key': 'regional-pdf' } };
+  const xlsx = { method: 'POST', binary: true, body: { format: 'xlsx' }, headers: { 'Idempotency-Key': 'regional-xlsx' } };
   const token = (await f.reader.login()).token, asReader = (path, options) => f.call(path, { ...options, token });
   good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
   good(await asReader(f.path));
@@ -693,12 +752,13 @@ test('Issue 459 HQ-4: one upload, owner 60, east-only reader 40, empty west, pri
   const csv = good(await asReader(`${f.path}/exports`, artifact));
   assert.equal(csv.body, 'amount\r\n40\r\n');
   assert.equal(good(await asReader(`${f.path}/exports`, artifact)).headers['idempotent-replayed'], 'true');
+  assert.deepEqual(cells(workbook(await asReader(`${f.path}/exports`, xlsx)), 'sheet-total'), [['amount'], [40]]);
   assert.match(good(await asReader(`${f.path}/exports`, pdf)).body, /^%PDF-/);
   const html = await report();
   assert.match(html, />40<\/td>/);
   assert.doesNotMatch(html, /private|upload_|>60<\/td>/);
   good(await f.request(f.grant, { method: 'DELETE', headers: at(3) }));
-  for (const [path, options] of [[queryPath, query], [queryPath, { method: 'POST', body: {} }], [`${f.path}/exports`, artifact], [`${f.path}/exports`, pdf]]) {
+  for (const [path, options] of [[queryPath, query], [queryPath, { method: 'POST', body: {} }], [`${f.path}/exports`, artifact], [`${f.path}/exports`, pdf], [`${f.path}/exports`, xlsx]]) {
     error(await asReader(path, options), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
   }
 });

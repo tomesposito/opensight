@@ -79,6 +79,20 @@ for (const [path, item] of Object.entries(spec.paths)) for (const [method, raw] 
   });
 }
 
+test('#509 dashboard create-export forwards XLSX controls through the SDK and preserves binary bytes', async () => {
+  const body = { format: 'xlsx', controlValues: { 'region-control': ['west'] } };
+  const bytes = Buffer.from([80, 75, 3, 4, 0, 255]);
+  const contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const output = await execute(['dashboard', 'create-export', 'sales', '--body', JSON.stringify(body)], {
+    fetch: async () => new Response(bytes, { headers: { 'Content-Type': contentType } }),
+  });
+  assert.equal(output.code, 0, output.stderr);
+  assert.deepEqual(JSON.parse(output.calls[0].init.body), body);
+  const result = JSON.parse(output.stdout);
+  assert.equal(result.contentType, contentType);
+  assert.deepEqual(Buffer.from(result.base64, 'base64'), bytes);
+});
+
 test('all resource and command help is available without credentials or transport', async () => {
   for (const argv of [[], ['--help'], ...[...new Set(operations.map(o => o.noun))].map(noun => [noun, '--help']), ...operations.map(o => [o.noun, o.command, '--help'])]) {
     const output = await execute(argv, { env: {} });
