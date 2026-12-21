@@ -11,6 +11,7 @@ import { isRole } from '@opensight/query-engine';
 import { executionSettings } from './blaze.js';
 import { isObject, type JsonObject } from './mapping.js';
 import { MetadataError, type SqlConnection } from './metadata-db.js';
+import type { AIProvider } from './ai-providers.js';
 
 export const resourceKinds = ['user', 'group', 'folder', 'analysis', 'dashboard', 'dataset', 'prepared-dataset', 'policy', 'source', 'secret', 'ai-config', 'invitation', 'job', 'metric', 'prep-template', 'migration-import'] as const;
 export type MetadataKind = typeof resourceKinds[number];
@@ -18,8 +19,9 @@ export interface ResourceKey { kind: MetadataKind; id: string; ownerId?: string 
 export interface MetadataResource extends ResourceKey { body: JsonObject; version: number }
 export interface Scope { tenantId: string; namespaceId: string }
 export function invalidMetadata(): never { throw new MetadataError('METADATA_INVALID', 400); }
+const identifierPattern = /^[A-Za-z0-9_-]{1,512}$/;
 export function identifier(value: unknown): string {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,512}$/.test(value)) invalidMetadata();
+  if (typeof value !== 'string' || !identifierPattern.test(value)) invalidMetadata();
   return value;
 }
 export function object(value: unknown, fields?: readonly string[]): JsonObject {
@@ -39,6 +41,27 @@ export function resourceKey(value: ResourceKey): ResourceKey {
   return { kind, id: identifier(key.id), ...(ownerId ? { ownerId } : {}) };
 }
 function reference(value: unknown): ResourceKey { return resourceKey(object(value) as unknown as ResourceKey); }
+
+// A separate AI settings row shares the provider's admin, revision and export rules.
+export const aiConsentKey = { kind: 'ai-config', id: 'consent' } as const;
+export type AIConsent = { by: string; at: string } & (
+  { mode: 'managed'; decision: 'granted' | 'declined' } |
+  { mode: 'byo'; decision: 'granted'; provider: Exclude<AIProvider, 'bedrock'> }
+);
+/** Only a complete, recognized decision can authorize a call or appear in the admin summary. */
+export function aiConsent(value: unknown): AIConsent | null {
+  if (!isObject(value)) return null;
+  const { mode, decision, by, at, provider } = value;
+  if (typeof by !== 'string' || !identifierPattern.test(by) || typeof at !== 'string' || new Date(at).toJSON() !== at) return null;
+  if (mode === 'managed' && (decision === 'granted' || decision === 'declined') && Object.keys(value).length === 4) {
+    return { mode, decision, by, at };
+  }
+  if (mode === 'byo' && decision === 'granted' && Object.keys(value).length === 5
+    && (provider === 'openai' || provider === 'anthropic' || provider === 'openai-compatible')) {
+    return { mode, decision, provider, by, at };
+  }
+  return null;
+}
 
 /** Extract every relational reference; caller-supplied tenant/namespace fields are rejected. */
 export function resourceLinks(key: ResourceKey, raw: JsonObject): ResourceKey[] {
@@ -154,6 +177,10 @@ export function resourceLinks(key: ResourceKey, raw: JsonObject): ResourceKey[] 
       break;
     }
     case 'ai-config': {
+      if (key.id === aiConsentKey.id) {
+        if (!aiConsent(body)) invalidMetadata();
+        break;
+      }
       object(body, ['mode', 'provider', 'model', 'baseUrl', 'secretId']);
       if (body.mode !== undefined && !['managed', 'byo', 'off'].includes(String(body.mode))) invalidMetadata();
       if (body.provider === undefined && ['managed', 'off'].includes(String(body.mode))) { if (Object.keys(body).length !== 1) invalidMetadata(); break; }

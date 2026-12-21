@@ -155,8 +155,10 @@ and executes results using the reader's source permissions. Column denial is
 applied before prompt construction, and scope is checked again after provider I/O.
 
 Enable managed mode with `OPENSIGHT_AI_MANAGED=bedrock`,
-`OPENSIGHT_AI_BEDROCK_MODEL=<model id>` and `AWS_REGION`. This becomes the default
-for tenants without an explicit mode; the AWS identity belongs to the deployment.
+`OPENSIGHT_AI_BEDROCK_MODEL=<model id>` and `AWS_REGION`. This preselects managed
+mode for tenants without an explicit mode. The AWS identity belongs to the
+deployment. Each workspace also requires [admin consent](roles-ai-settings.md#hosted-ai-consent)
+before managed calls or connection tests.
 A missing `aiCallsPerMonth` entitlement leaves managed AI unavailable. The D-82
 monthly allowances are Free 10, Light 50, Regular 500 and Heavy 3000; configure
 these through `OPENSIGHT_ENTITLEMENTS` or `OPENSIGHT_BILLING_TIER_ENTITLEMENTS`.

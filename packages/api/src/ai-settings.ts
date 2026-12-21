@@ -66,6 +66,19 @@ export function aiProviderConfig(raw: unknown, allowed: readonly string[]): Prov
   if (baseUrl && !allowed.includes(baseUrl)) invalid('$.baseUrl', 'endpoint is not allowed by server configuration');
   return { provider: value.provider as AIProvider, model: value.model.trim(), ...(baseUrl ? { baseUrl } : {}) };
 }
+/** Hosted POST /api/admin/ai accepts a standalone decline. Grants require a mode or provider save. */
+export function hostedAISettingsChange(raw: unknown, allowed: readonly string[]) {
+  const body = record(raw, ['mode', 'provider', 'model', 'baseUrl', 'consent']);
+  if (body.consent !== undefined) {
+    record(body, ['consent']);
+    if (body.consent !== 'declined') invalid('$.consent', 'expected declined');
+    return { consent: 'declined' } as const;
+  }
+  const { mode = 'byo', ...provider } = body;
+  if (mode === 'managed' || mode === 'off') return { mode } as const;
+  if (mode !== 'byo') invalid('$.mode', 'expected managed, byo or off');
+  return { mode, provider: aiProviderConfig(provider, allowed) } as const;
+}
 export function validateAIState(raw: unknown, allowed: readonly string[] = []): AIState {
   const state = record(raw, ['version', 'configs']);
   if (state.version !== 1 || !Array.isArray(state.configs) || state.configs.length > 256) invalid('$', 'invalid AI settings store');

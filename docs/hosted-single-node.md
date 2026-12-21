@@ -471,7 +471,9 @@ operator's AWS identity/standard credential chain and are never tenant settings.
 No AWS calls are made by builds or tests. Bedrock is unavailable as a tenant BYO
 provider (`AI_BEDROCK_APPROVAL_REQUIRED`).
 
-Managed is the default when enabled by the deployment. Each tenant also needs an
+Deployment settings can preselect managed mode. Before the first managed call,
+a workspace administrator must [save managed mode to grant consent](roles-ai-settings.md#hosted-ai-consent).
+Each tenant also needs an
 `aiCallsPerMonth` entitlement: D-82 Free **10**, Light **50**, Regular **500**, Heavy
 **3000**. Set the field in `OPENSIGHT_ENTITLEMENTS` and, when billing is enabled,
 the corresponding `OPENSIGHT_BILLING_TIER_ENTITLEMENTS` records. Its absence gives

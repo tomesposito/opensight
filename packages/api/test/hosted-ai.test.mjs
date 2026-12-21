@@ -48,6 +48,7 @@ async function fixture(t, { managed = true, entitlement = {}, stub = false, anal
   const { server, request } = await serveH8(owner, f, { analytics, security: { authenticate: async r => ['one', 'two', 'other'].includes(r.headers.authorization) ? { namespaceId: r.headers.authorization === 'two' ? 'two' : 'one', userId: r.headers.authorization === 'other' ? 'other' : 'admin' } : undefined },
     ai: { bedrock: { region: 'us-east-1', credentials: async () => ({ accessKeyId: 'test', secretAccessKey: 'test' }) }, fetcher: async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); await pending?.(); if (fail) return new Response('private error', { status: 500 }); return providerResponse(text, url.includes('bedrock')); } } });
   const api = (path, body, user = 'one') => request(path, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: user }, body });
+  if (managed || stub) assert.equal((await api('/api/admin/ai', { mode: 'managed' })).status, 200);
   const role = async role => { const c = await login(), r = await metadata.get(c, { kind: 'user', id: 'other' }); await metadata.put(c, { kind: 'user', id: 'other' }, { name: 'Other', role }, r.version); };
   const usage = new HostedUsage(f.db, { defaults: { ...limits, ...entitlement }, tenants: {} });
   return { ...f, api, server, metadata, login, role, calls, usage, routes, setText: value => { text = value; }, fail: value => { fail = value; }, pending: value => { pending = value; } };
