@@ -618,7 +618,10 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       // SR2/SR3 supply durable admission/artifacts and event claims. Never run
       // the single-node data/job/embedding plane just because Lambda can invoke it.
       const invitationPath = /^\/api\/(?:namespaces\/[^/]+\/)?invitations(?:\/[A-Za-z0-9_-]+)?$/;
-      if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/namespaces', '/api/users', '/api/groups'].includes(path) && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config)$/.test(path) && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
+      const memberAction = /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?users\/([A-Za-z0-9_-]+)\/(reinstate|transfer-assets)$/.exec(path);
+      if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/namespaces', '/api/users', '/api/groups'].includes(path)
+        && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config|users\/removed)$/.test(path)
+        && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
       if (await unsubscribeRoute(request, response, path, digests)) return;
       if (await invocation?.embedOperation?.(request, response, path, sessions)) return;
       if (await embedApp.route(request, response, path, sessions, options.invocation?.signal)) return;
@@ -739,10 +742,23 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         send(response, 200, [{ id: context.namespaceId, tenantId: context.tenantId }]); return;
       }
       if ((!options.invocation || invocation?.jobs) && await jobRoute(request, response, path, context, jobs, renderer, mail)) return;
-      if (path === '/api/users' || path === '/api/groups') {
-        method(request, response, ['GET']);
+      if (path === '/api/users' || path === '/api/groups' || path === '/api/users/removed' || memberAction) {
+        method(request, response, memberAction ? ['POST'] : ['GET']);
         const user = await metadata.get(context, { kind: 'user', id: context.userId });
         if (!hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
+        if (path === '/api/users/removed') {
+          send(response, 200, await provisioning.listRemovedMembers(context)); return;
+        }
+        if (memberAction) {
+          const reinstate = memberAction[2] === 'reinstate';
+          const input = await body(request, reinstate ? ['tenantId'] : ['toUserId', 'tenantId']);
+          if (Object.hasOwn(input, 'tenantId')) throw new MetadataError('FORGED_PRINCIPAL', 403);
+          if (reinstate) {
+            await provisioning.reinstateMember(context, memberAction[1]!);
+            send(response, 200, { reinstated: true });
+          } else send(response, 200, await provisioning.transferMemberAssets(context, memberAction[1]!, identifier(input.toUserId)));
+          return;
+        }
         const users = path === '/api/users';
         const resources = await metadata.list(context, users ? 'user' : 'group');
         const activity = users ? await provisioning.listTenantActivity(context) : undefined;

@@ -54,6 +54,7 @@ export function publicPath(path: unknown): string {
     && !serverlessV1Methods(unscoped)
     && !/^\/api\/(?:o\/(?:status|generate|calculation|query|plan|revise)|admin\/ai(?:\/(?:key|test))?)$/.test(unscoped)
     && !/^\/api\/invitations(?:\/[A-Za-z0-9_-]+)?$/.test(unscoped)
+    && !/^\/api\/users\/(?:removed|[A-Za-z0-9_-]+\/(?:reinstate|transfer-assets))$/.test(unscoped)
     && !/^\/api\/(?:startup|session|ideas|namespaces|users|groups|connectors|sources|prep-sources|uploads|prep-datasets|automation-status|job-recipients|jobs)$/.test(unscoped)
     && !/^\/api\/auth\/(?:enroll|accept|login(?:\/select)?|switch|logout|restore)$/.test(unscoped)
     && unscoped !== '/api/connectors/s3/browse'
@@ -79,6 +80,7 @@ function routeMethod(path: string, method: string): void {
   else if (/^\/api\/(?:o\/(?:generate|calculation|query|plan|revise)|admin\/ai\/(?:key|test))$/.test(p)) allowed = ['POST'];
   else if (p === '/api/ideas') allowed = ['GET', 'POST'];
   else if (p === '/api/invitations') allowed = ['GET', 'POST'];
+  else if (/^\/api\/users\/[A-Za-z0-9_-]+\/(?:reinstate|transfer-assets)$/.test(p)) allowed = ['POST'];
   else if (/^\/api\/invitations\/[A-Za-z0-9_-]+$/.test(p)) allowed = ['DELETE'];
   else if (p === '/api/startup' || p.startsWith('/api/auth/') || /^\/api\/embedding\/(?:sessions$|Generate)/.test(p) || p.endsWith('/renew')) allowed = ['POST'];
   else if (p === '/api/embedding/config') allowed = ['GET', 'PUT'];

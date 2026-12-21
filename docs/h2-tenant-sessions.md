@@ -119,6 +119,42 @@ The API workflow remains available for operators and automation:
 See [browser enrollment (#152)](issue-152-browser-enrollment.md) and
 [the sign-in screen](issue-63-signin-screen.md) for browser behavior and errors.
 
+## Removed members and asset ownership (#511)
+
+Removal blocks sign-in to the workspace and revokes refresh tokens. The
+membership keeps its original user ID, role, direct asset grants, group
+memberships and owned resources. Both the operator and tenant invitation
+endpoints return `MEMBERSHIP_REMOVED` (409) for that email in this tenant.
+Use reinstatement to restore access. The [job disposition](tenant-automation.md)
+chosen at removal remains in effect.
+
+Tenant administrators can use these hosted API routes in their current
+workspace. Each operation rechecks active membership and administrator
+authority under the tenant lock.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/users/removed` | An array of removed members with `userId`, `namespaceId`, `name`, `role`, `ownedAssetCount`, `grantCount` and `groupCount`. Counts include each owner-scoped resource, each asset with a direct user grant and each group containing the user, respectively. |
+| `POST /api/users/{userId}/reinstate` with `{}` | Returns `{"reinstated":true}`. The same membership becomes active. After signing in again the user regains their current grants, group access and any assets they still own. Active or invited members return `MEMBERSHIP_NOT_REMOVED` (409), including a repeat after successful reinstatement. |
+| `POST /api/users/{fromUserId}/transfer-assets` with `{"toUserId":"..."}` | Returns `{"moved":N}` with the number of owner-scoped resources transferred from an active or removed member. The recipient must be a different active member of the same workspace. |
+
+Transfer moves ownership and updates resource links. Direct grants and group
+memberships stay with the original user. Reinstatement does not undo a
+transfer. Stored tables require a refresh under the new owner. The transfer
+covers metadata and encrypted database payloads. It does not copy external
+object storage files.
+
+Unknown members return `RESOURCE_NOT_FOUND` (404). A transfer to an inactive
+member returns `TRANSFER_TARGET_NOT_ACTIVE` (409), a transfer to the same
+member returns `METADATA_INVALID` (400), and a conflicting resource key
+returns `METADATA_CONFLICT` (409). A failed operation leaves ownership and
+membership unchanged.
+
+Successful reinstatement and transfer advance the workspace authorization
+revision, invalidating existing sessions. Each records the acting administrator
+in the audit log and emits `membership.reinstated` or
+`membership.assets-transferred` in the same transaction.
+
 ## Member activity (#503)
 
 Tenant administrators can review **Last activity** in **Users and invitations**

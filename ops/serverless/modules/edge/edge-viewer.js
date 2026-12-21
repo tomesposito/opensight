@@ -56,6 +56,7 @@ throw new $m('RESOURCE_NOT_FOUND', 404);var $i = $h.replace(/^\/api\/namespaces\
 && !serverlessV1Methods($i)
 && !/^\/api\/(?:o\/(?:status|generate|calculation|query|plan|revise)|admin\/ai(?:\/(?:key|test))?)$/.test($i)
 && !/^\/api\/invitations(?:\/[A-Za-z0-9_-]+)?$/.test($i)
+&& !/^\/api\/users\/(?:removed|[A-Za-z0-9_-]+\/(?:reinstate|transfer-assets))$/.test($i)
 && !/^\/api\/(?:startup|session|ideas|namespaces|users|groups|connectors|sources|prep-sources|uploads|prep-datasets|automation-status|job-recipients|jobs)$/.test($i)
 && !/^\/api\/auth\/(?:enroll|accept|login(?:\/select)?|switch|logout|restore)$/.test($i)
 && $i !== '/api/connectors/s3/browse'
