@@ -45,8 +45,8 @@ All `/api/admin/ai` routes require an administrator in the authenticated namespa
 - `POST /api/admin/ai/key`: `{ key }`; write-only replacement.
 - `POST /api/admin/ai/test`: `{}`; minimal provider completion, returning `{ ok: true }`.
 
-Provider IDs: `openai` (Responses), `anthropic` (Messages), `openai-compatible`
-(Chat Completions), `bedrock`. The Bedrock adapter always returns
+Self-hosted provider IDs include `openai` (Responses), `anthropic` (Messages),
+`openai-compatible` (Chat Completions) and `bedrock`. The self-hosted Bedrock adapter returns
 `AI_BEDROCK_APPROVAL_REQUIRED`, including tests; no runtime approval flag exists.
 Compatible URLs must be HTTPS, non-AWS, and in the trusted server allowlist.
 
@@ -69,6 +69,29 @@ Changing provider or endpoint discards the saved key; changing model retains it.
 Transport checks use a 20-second timeout, bounded responses, disabled redirects,
 no automatic retries, and sanitized `AI_*` diagnostics. No upstream error body or
 key is returned. Builds/tests inject transports and make no provider or AWS calls.
+
+### Hosted AI consent
+
+On hosted single-node and serverless deployments, `GET /api/admin/ai` returns
+`consent` for the current workspace. It is `null` until an administrator decides.
+The latest decision replaces the previous one in tenant metadata at
+`ai-config/consent`. The server records `decision`, `mode`, the authenticated
+administrator's user ID in `by` and an ISO UTC timestamp in `at`. Only the admin
+settings response includes this record. `GET /api/o/status` omits it.
+
+Send one of these bodies to `POST /api/admin/ai`.
+
+| Request body | Effect |
+| --- | --- |
+| `{"mode":"managed"}` | Selects managed AI and records a managed grant (`granted`). Existing workspaces using the deployment default also need this save. |
+| `{"consent":"declined"}` | Records a managed decline (`declined`) without changing the selected mode. This works even when AI is off. |
+| `{"mode":"byo","provider":"openai","model":"example-model"}` | Records the named `provider` as the BYO grant. BYO still requires its own key. |
+| `{"mode":"off"}` | Disables generative answers and keeps the latest decision. |
+
+Managed Ask O requests and connection tests require a current managed grant.
+Missing consent or a BYO grant returns HTTP 403 `AI_CONSENT_REQUIRED`.
+A managed decline returns HTTP 403 `AI_CONSENT_DECLINED`. Both stop the
+request before any provider call, token spend or credit charge.
 
 ## Generative O and calculated fields
 
