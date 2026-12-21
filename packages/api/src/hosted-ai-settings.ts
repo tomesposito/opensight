@@ -5,6 +5,7 @@ import type { BedrockOptions } from './ai-bedrock.js';
 import type { DeliveredCompletion } from './o-generative.js';
 import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets.js';
 import { MetadataError } from './metadata-db.js';
+import { aiConsent, aiConsentKey, type AIConsent } from './metadata-resources.js';
 import type { TenantContext, TenantMetadata } from './metadata.js';
 import { record, invalid } from './schedule.js';
 
@@ -40,8 +41,10 @@ export class HostedAISettings {
     this.adapters = providerAdapters(options.fetcher, this.managed && 'bedrock' in this.managed ? this.managed.bedrock : undefined);
   }
   private async saved(context: TenantContext) {
-    try { return await this.metadata.get(context, configKey); }
-    catch (e) { if (e instanceof MetadataError && e.code === 'RESOURCE_NOT_FOUND') return undefined; throw e; }
+    // Read the mode and latest decision under the same tenant lock.
+    const rows = await this.metadata.list(context, configKey.kind);
+    const config = rows.find(row => row.id === configKey.id), decision = rows.find(row => row.id === aiConsentKey.id);
+    return { config, consent: aiConsent(decision?.body), consentVersion: decision?.version ?? 0 };
   }
   private mode(body?: Record<string, unknown>): AIMode { return body?.mode as AIMode ?? (body?.provider ? 'byo' : this.managed ? 'managed' : 'off'); }
   private provider(body: Record<string, unknown>): ProviderConfig {
@@ -53,7 +56,7 @@ export class HostedAISettings {
     return decryptMetadataSecret(String(secret.body.ciphertext), this.encryptionKey, context, secret);
   }
   async summary(context: TenantContext) {
-    const saved = await this.saved(context), body = saved?.body, mode = this.mode(body);
+    const { config } = await this.saved(context), body = config?.body, mode = this.mode(body);
     const credits = this.meter?.credits ? await this.meter.credits(context.namespaceId) : null;
     const hasKey = !!body && !!await this.key(context, body);
     const configured = mode === 'managed' ? !!this.managed && credits?.limit !== null && credits !== null && credits.remaining > 0
@@ -70,17 +73,25 @@ export class HostedAISettings {
   }
   async save(context: TenantContext, raw: unknown) {
     const body = record(raw, ['mode', 'provider', 'model', 'baseUrl']), mode = body.mode ?? 'byo';
-    if (!['managed', 'byo', 'off'].includes(String(mode))) invalid('$.mode', 'expected managed, byo or off');
-    const current = await this.saved(context);
+    if (mode !== 'managed' && mode !== 'byo' && mode !== 'off') invalid('$.mode', 'expected managed, byo or off');
+    const { config: current, consentVersion } = await this.saved(context);
     if (mode === 'managed' && !this.managed) throw new AIError(503, 'AI_MANAGED_UNAVAILABLE', 'Managed AI is not enabled for this deployment');
     const next = mode === 'byo' ? this.provider(body) : undefined;
     if (next?.provider === 'bedrock') throw new AIError(409, 'AI_BEDROCK_APPROVAL_REQUIRED', 'Amazon Bedrock is managed only');
     const retain = !next || current?.body.provider === next.provider && current.body.baseUrl === next.baseUrl;
     const savedBody = next ? { ...next, mode, ...(retain && current?.body.secretId ? { secretId: current.body.secretId } : {}) } : { ...current?.body, mode };
-    await this.metadata.put(context, configKey, savedBody, current?.version ?? 0);
+    if (mode === 'off') return this.metadata.put(context, configKey, savedBody, current?.version ?? 0);
+    const actor = { by: context.userId, at: new Date().toISOString() };
+    const consent: AIConsent = next
+      ? { ...actor, decision: 'granted', mode: 'byo', provider: next.provider }
+      : { ...actor, decision: 'granted', mode: 'managed' };
+    await this.metadata.batch(context, [
+      { key: configKey, body: savedBody, expectedVersion: current?.version ?? 0 },
+      { key: aiConsentKey, body: consent, expectedVersion: consentVersion },
+    ]);
   }
   async saveKey(context: TenantContext, raw: unknown) {
-    const body = record(raw, ['key']), saved = await this.saved(context);
+    const body = record(raw, ['key']), { config: saved } = await this.saved(context);
     if (!saved?.body.provider) throw new AIError(409, 'AI_NOT_CONFIGURED', 'Save provider and model before saving a key');
     if (saved.body.provider === 'bedrock') throw new AIError(409, 'AI_BEDROCK_APPROVAL_REQUIRED', 'Amazon Bedrock is managed only');
     if (typeof body.key !== 'string' || !body.key.length || body.key.length > 4096 || /[\x00-\x20]/.test(body.key)) invalid('$.key', 'expected a nonempty API key without whitespace');
@@ -98,7 +109,7 @@ export class HostedAISettings {
     await this.meter.commit(context.namespaceId, 0, false, count);
   }
   async complete(context: TenantContext, input: Completion, test = false): Promise<DeliveredCompletion> {
-    const saved = await this.saved(context), mode = this.mode(saved?.body);
+    const { config: saved } = await this.saved(context), mode = this.mode(saved?.body);
     let key = '', config: ProviderConfig, adapter;
     if (mode === 'managed') {
       if (!this.managed || !this.meter?.commit || !this.meter.credits || (await this.meter.credits(context.namespaceId)).limit === null) throw new AIError(503, 'AI_MANAGED_UNAVAILABLE', 'Managed AI is unavailable for this workspace');
