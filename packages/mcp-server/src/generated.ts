@@ -756,7 +756,7 @@ export const operations: Operation[] = [
     "emptyBody": false,
     "tool": {
       "name": "create_dashboard_export",
-      "description": "POST /api/v1/dashboards/{id}/exports — Create dashboard export. Synchronous CSV or PDF using live authorized data and a frozen version (latest by default). By default (exportKind current-controls) the export runs under the caller's current controlValues and CSV is the rectangular compiled table the reader sees (a single visual exports exactly its table; several visuals share one rectangular table with leading sheetId/visualId columns); spreadsheet-safe cells. The explicitly named exportKind whole-dashboard-legacy instead returns the pre-#469 whole-dashboard shape under default controls (CSV as sheetId, visualId, row, column, value rows) and a -whole-dashboard-legacy filename. PDF uses the existing report tables and requires operator-installed Chromium via OPENSIGHT_PDF_CHROMIUM. Larger/job-backed exports are deferred.",
+      "description": "POST /api/v1/dashboards/{id}/exports — Create dashboard export. Synchronous CSV, PDF or XLSX using live authorized data and a frozen version (latest by default). The default exportKind current-controls applies the caller's filter and parameter controlValues. CSV is one spreadsheet-safe table, with leading sheetId/visualId columns for multiple visuals. XLSX writes each compiled visual table with headers on its own worksheet in dashboard order. Worksheet names derive from sheetId-visualId, sanitized and shortened to 31 characters with numeric suffixes for collisions. More than 100,000 data rows per sheet fails the entire export with 413 DASHBOARD_EXPORT_ROW_LIMIT. A dashboard without visuals returns 422 DASHBOARD_EXPORT_NO_TABLES for XLSX. Combined query results and the attachment each have a 16 MiB limit (413 DASHBOARD_EXPORT_TOO_LARGE). The explicit exportKind whole-dashboard-legacy uses default controls, adds -whole-dashboard-legacy to the filename and writes CSV as sheetId, visualId, row, column, value rows. PDF uses report tables and requires operator-installed Chromium via OPENSIGHT_PDF_CHROMIUM.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -786,7 +786,8 @@ export const operations: Operation[] = [
                 "type": "string",
                 "enum": [
                   "csv",
-                  "pdf"
+                  "pdf",
+                  "xlsx"
                 ]
               },
               "controlValues": {
@@ -806,7 +807,7 @@ export const operations: Operation[] = [
               },
               "exportKind": {
                 "type": "string",
-                "description": "current-controls (default) exports the rectangular table under the caller's current controls; whole-dashboard-legacy explicitly names the pre-#469 whole-dashboard export under default controls.",
+                "description": "current-controls (default) applies the caller's controlValues. whole-dashboard-legacy uses published defaults and the legacy row-per-cell layout for CSV.",
                 "enum": [
                   "current-controls",
                   "whole-dashboard-legacy"
