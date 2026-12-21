@@ -18,6 +18,7 @@ import { HostedSources } from '../dist/hosted-sources.js';
 import { TenantMetadata } from '../dist/metadata.js';
 import { upload } from './source-helpers.mjs';
 import { EmbedSessions } from '../dist/embed-sessions.js';
+import { currentEmbedShellVersion } from '../dist/embed-shell.js';
 import { embedOriginFilter } from '@opensight/embedding-sdk/origins';
 import { resolveEmbedSurface } from '../dist/embed-surface.js';
 import { defaultEmbedConfig } from '../dist/embedding-config.js';
@@ -70,7 +71,8 @@ test('SR1 mode selection and startup validation reject configuration and bodies 
 
 test('SR1 in-memory HTTP response retains embed CSP/nonces and no-store across separate responses', async t => {
   const f = await h8Fixture(t);
-  t.mock.method(EmbedSessions.prototype, 'shell', async () => ({ allowedDomains: ['https://parent.example'] }));
+  const shell = { shellVersion: currentEmbedShellVersion(), allowedDomains: ['https://parent.example'] };
+  t.mock.method(EmbedSessions.prototype, 'shell', async () => shell);
   const server = await createHostedApiServer({ membershipDatabase: f.db, tenantDatabase: f.db, env: f.env, security: { authenticate: async () => undefined }, mailTransport: new StubMailTransport() });
   t.after(() => drainHostedServer(server));
   const request = { method: 'GET', path: `/embed/sessions/${'a'.repeat(32)}`, headers: { host: 'opensight.example' }, body: Buffer.alloc(0), peer: '192.0.2.1', requestTime: Date.now() };
@@ -83,7 +85,7 @@ test('SR1 in-memory HTTP response retains embed CSP/nonces and no-store across s
     assert.ok(Buffer.byteLength(JSON.stringify(result)) <= applicationEnvelopeBytes, 'embed response must fit the unchanged serialized envelope limit (#313)');
   }
   assert.notEqual(first.headers['content-security-policy'], second.headers['content-security-policy']);
-  t.mock.method(EmbedSessions.prototype, 'shell', async () => ({ allowedDomains: ['https://parent.example'], padding: 'x'.repeat(applicationEnvelopeBytes) }));
+  t.mock.method(EmbedSessions.prototype, 'shell', async () => ({ ...shell, padding: 'x'.repeat(applicationEnvelopeBytes) }));
   await assert.rejects(dispatchRuntimeRequest(server, request, new AbortController().signal), { code: 'RESPONSE_TOO_LARGE' });
 });
 
@@ -95,7 +97,7 @@ test('#450 fixed embed shell fits the gateway bound at the maximum parent-origin
   assert.ok(origins.every(o => o.length === 128));
   const surface = resolveEmbedSurface({ ...defaultEmbedConfig(), enabled: true }, { kind: 'dashboard', dashboardId: 'dashboard-one' }, 'admin', undefined);
   t.mock.method(EmbedSessions.prototype, 'shell', async () => ({ allowedDomains: origins, allowedDomainFilter: embedOriginFilter(origins),
-    sessionId: 'a'.repeat(32), surface, appearance: defaultEmbedConfig().appearance, assets: {} }));
+    sessionId: 'a'.repeat(32), shellVersion: currentEmbedShellVersion(), surface, appearance: defaultEmbedConfig().appearance, assets: {} }));
   const server = await createHostedApiServer({ membershipDatabase: f.db, tenantDatabase: f.db, env: f.env, security: { authenticate: async () => undefined }, mailTransport: new StubMailTransport() });
   t.after(() => drainHostedServer(server));
   const request = { method: 'GET', path: `/embed/sessions/${'a'.repeat(32)}`, headers: { host: 'opensight.example' }, body: Buffer.alloc(0), peer: '192.0.2.1', requestTime: Date.now() };
