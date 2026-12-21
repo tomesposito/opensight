@@ -50,9 +50,14 @@ function rectangularCsv(tables: VisualTable[]): string {
   return tableToCsv({ columns: ['sheetId', 'visualId', ...columns], rows });
 }
 
+// SpreadsheetML decodes _xHHHH_ as a character. Match the leading underscore
+// alone because the trailing underscore can start another escape.
+const XLSX_ESCAPE_PREFIX = /_(?=x[0-9a-f]{4}_)/gi;
+
 /** Excel compares worksheet names case-insensitively, including after truncation. */
 function worksheetName(sheetId: string, visualId: string, used: Set<string>): string {
-  const base = sanitizeSheetName(`${sheetId}-${visualId}`);
+  // Prevent decoded names from colliding or introducing forbidden characters.
+  const base = sanitizeSheetName(`${sheetId}-${visualId}`).replace(XLSX_ESCAPE_PREFIX, '-');
   let name = base;
   for (let n = 2; used.has(name.toLowerCase()); n++) {
     const suffix = `-${n}`;
@@ -62,29 +67,33 @@ function worksheetName(sheetId: string, visualId: string, used: Set<string>): st
   return name;
 }
 
+function xlsxRow(row: ExportTable['rows'][number]) {
+  if (row.length > 16_384) throw new MetadataError('DASHBOARD_EXPORT_TOO_LARGE', 413);
+  return row.map(cell => {
+    if (typeof cell !== 'string') return cell;
+    // Escape a literal underscore before an Excel escape. SheetJS checks
+    // the length of the encoded string before it writes the shared strings.
+    const text = cell.replace(XLSX_ESCAPE_PREFIX, '_x005F_');
+    if (text.length > 32_767) throw new MetadataError('DASHBOARD_EXPORT_TOO_LARGE', 413);
+    return text;
+  });
+}
+
 /** Preserve each compiled table's own headers, column order and cell types. */
 export function dashboardXlsx(tables: readonly VisualTable[]): Buffer {
   if (!tables.length) throw new MetadataError('DASHBOARD_EXPORT_NO_TABLES', 422);
-  // Check every table before allocating worksheets. SheetJS can silently clip
-  // wide ranges, and Excel cannot represent more than 32,767 characters per cell.
-  for (const { table } of tables) {
-    if (table.rows.length > DASHBOARD_XLSX_MAX_DATA_ROWS) throw new MetadataError('DASHBOARD_EXPORT_ROW_LIMIT', 413);
-    if (exceedsXlsxLimits(table.columns) || table.rows.some(exceedsXlsxLimits)) throw new MetadataError('DASHBOARD_EXPORT_TOO_LARGE', 413);
-  }
+  if (tables.some(({ table }) => table.rows.length > DASHBOARD_XLSX_MAX_DATA_ROWS)) throw new MetadataError('DASHBOARD_EXPORT_ROW_LIMIT', 413);
   const workbook = XLSX.utils.book_new(), used = new Set<string>();
   for (const { sheetId, visualId, table } of tables) {
     // SheetJS writes strings (even leading '=') as text and leaves nulls blank.
-    const sheet = XLSX.utils.aoa_to_sheet([table.columns, ...table.rows], { dense: true });
+    const sheet = XLSX.utils.aoa_to_sheet([xlsxRow(table.columns), ...table.rows.map(xlsxRow)], { dense: true });
     XLSX.utils.book_append_sheet(workbook, sheet, worksheetName(sheetId, visualId, used));
   }
-  const bytes: unknown = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx', compression: true });
+  // Shared strings are decoded once on read, preserving literal XML entities.
+  const bytes: unknown = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx', bookSST: true, compression: true });
   if (!Buffer.isBuffer(bytes)) throw new MetadataError('DASHBOARD_EXPORT_FAILED', 503);
   if (bytes.length > MAX_EXPORT_BYTES) throw new MetadataError('DASHBOARD_EXPORT_TOO_LARGE', 413);
   return bytes;
-}
-
-function exceedsXlsxLimits(row: ExportTable['rows'][number]): boolean {
-  return row.length > 16_384 || row.some(cell => typeof cell === 'string' && cell.length > 32_767);
 }
 
 /** No artifact store or report run is created. The browser profile is removed after rendering. */

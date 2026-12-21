@@ -244,14 +244,17 @@ download `{id}-v1.xlsx` for the west region on a dashboard with that control.
 ```
 
 XLSX worksheet names start from `sheetId-visualId`. The exporter removes
-Excel's forbidden characters (`[ ] : * ? \ /`), trims the name to 31
-characters and resolves case-insensitive collisions in order with `-2`,
-`-3` and so on, shortening the base to fit the suffix.
+Excel's forbidden characters (`[ ] : * ? \ /`) and shortens the name to 31
+characters. It replaces the leading underscore of escape sequences such as
+`_x0041_` with a hyphen so Excel cannot reinterpret the name. Case-insensitive
+collisions get `-2`, `-3` and so on in dashboard order, shortening the base
+to fit the suffix.
 
 Each worksheet allows **100,000 data rows**, excluding the header. If any
 compiled table exceeds that bound, the whole request fails with 413
-`DASHBOARD_EXPORT_ROW_LIMIT`. Excel's limits of 16,384 columns and 32,767
-characters per text cell also apply. Exceeding either returns 413
+`DASHBOARD_EXPORT_ROW_LIMIT`. The writer also limits each worksheet to 16,384
+columns and each text cell to 32,767 characters after escaping literal Excel
+sequences. Exceeding either returns 413
 `DASHBOARD_EXPORT_TOO_LARGE`. No partial workbook is returned.
 
 Explicit `exportKind: "whole-dashboard-legacy"` ignores supplied controls,

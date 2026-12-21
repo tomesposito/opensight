@@ -29,6 +29,14 @@ test('#509 XLSX resolves sanitized, case-insensitive and truncated worksheet col
   assert.deepEqual(read(tables).SheetNames, expected);
 });
 
+test('#509 XLSX preserves literal Excel escapes and keeps decoded sheet names distinct', () => {
+  const columns = ['_x0041_', '&amp;'], rows = [['_x005F_x0041_', '&#65;'], ['_x0041_x0042_', '_X002f_']];
+  const book = read([visual('A', [[1]]), visual('_x0041_', rows, columns), visual('-x0041_'), visual('_x002F_')]);
+  assert.deepEqual(book.SheetNames, ['sheet-A', 'sheet--x0041_', 'sheet--x0041_-2', 'sheet--x002F_']);
+  assert.equal(book.Sheets['sheet-A'].A2.v, 1);
+  assert.deepEqual(XLSX.utils.sheet_to_json(book.Sheets['sheet--x0041_'], { header: 1 }), [columns, ...rows]);
+});
+
 test('#509 XLSX counts data rows per worksheet, rejecting the entire workbook on overflow', () => {
   assert.equal(DASHBOARD_XLSX_MAX_DATA_ROWS, 100_000);
   // Reuse one empty row to exercise the actual boundary without a large fixture.
@@ -44,6 +52,7 @@ test('#509 XLSX rejects data that would exceed Excel column or text limits', () 
   const tooLarge = rejected('DASHBOARD_EXPORT_TOO_LARGE');
   assert.throws(() => dashboardXlsx([visual('wide', [], Array(16_385).fill('n'))]), tooLarge);
   assert.throws(() => dashboardXlsx([visual('long', [['a'.repeat(32_768)]])]), tooLarge);
+  assert.throws(() => dashboardXlsx([visual('escaped', [['_x0041_'.repeat(3000)]])]), tooLarge);
 });
 
 test('#509 XLSX authorizes every visual on replay without rendering and bounds cumulative query results', async () => {
@@ -60,8 +69,8 @@ test('#509 XLSX authorizes every visual on replay without rendering and bounds c
 });
 
 test('#509 XLSX rejects a finished workbook larger than 16 MiB', () => {
-  // Repeated XML escapes expand the serialized data even after ZIP compression.
+  // Distinct strings keep the XML escapes from being deduplicated by the shared string table.
   const text = Array.from({ length: 6000 }, (_, i) => String.fromCharCode(0x4e00 + i) + '&').join('');
-  const rows = Array(600).fill([text]);
+  const rows = Array.from({ length: 600 }, (_, i) => [text + i]);
   assert.throws(() => dashboardXlsx([visual('large', rows)]), rejected('DASHBOARD_EXPORT_TOO_LARGE'));
 });
