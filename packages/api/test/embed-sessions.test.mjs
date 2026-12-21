@@ -150,6 +150,19 @@ test('#510 session checks reject a grant that lost the requested shell pin', asy
   await assert.rejects(f.issue(request({ ShellVersion: '1' })), { code: 'EMBED_SESSION_REVOKED', status: 401 });
 });
 
+test('#510 fixed and full-app HTML carry the resolved shell version', async t => {
+  const f = await sessionFixture(t), { call } = await httpStack(t, f);
+  const fixed = await f.issue(request({ ShellVersion: '1' }));
+  const app = await f.issue({ ExperienceConfiguration: { FullApp: { InitialPath: '/dashboards' } } });
+  for (const issued of [fixed, app]) {
+    const response = await call(new URL(issued.EmbedUrl).pathname);
+    assert.equal(response.status, 200);
+    const data = JSON.parse(/id="opensight-embed-data">([^<]*)<\/script>/.exec(response.body)[1]);
+    assert.equal(data.shellVersion, issued.ShellVersion);
+    assert.equal(data.fullApp?.landingRoute, issued === app ? '/dashboards' : undefined);
+  }
+});
+
 test('#339 fixed and full-app shells receive tenant tokens through the revision-bound appearance', async t => {
   const f = await sessionFixture(t), original = await f.issue();
   const shell = await f.sessions.shell(original.sessionId);

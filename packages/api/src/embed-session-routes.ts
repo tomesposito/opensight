@@ -8,6 +8,7 @@ import { method, send } from './automation-routes.js';
 import { readBody } from './query.js';
 import { object, identifier } from './metadata-resources.js';
 import { EmbedSessions, embedFailure, type EmbedSession } from './embed-sessions.js';
+import { embedShellTemplateKind } from './embed-shell.js';
 import { ReaderBookmarks } from './embed-bookmarks.js';
 import { EmbedContent } from './embed-content.js';
 import { fullAppAsset, fullAppTemplate } from './embed-app-renderer.js';
@@ -44,16 +45,17 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
     // header below; the serialized payload carries the compact filter.
     const { allowedDomains, ...shellPayload } = await sessions.shell(shell[1]!);
     const payload = { ...shellPayload, ...(resultMaxBytes === undefined ? {} : { resultMaxBytes }), ...(idleReconnect ? { idleReconnect: true } : {}) };
+    const kind = embedShellTemplateKind(payload.shellVersion, payload.fullApp);
     let template: string;
-    try { template = payload.fullApp
+    try { template = kind === 'full-app'
       ? await fullAppTemplate(`${path}/assets/${sessions.rendererAssetScope(shell[1]!)}/`)
       : await readFile(new URL('../../web/dist/opensight-embed-session.html', import.meta.url), 'utf8'); }
     catch { return embedFailure('EMBED_RENDERER_NOT_BUILT', 503); }
     const data = JSON.stringify(payload).replaceAll('<', '\\u003c').replaceAll('&', '\\u0026').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
     const nonce = randomBytes(24).toString('base64');
-    if (!payload.fullApp) template = template.replaceAll('<script', `<script nonce="${nonce}"`);
+    if (kind === 'fixed') template = template.replaceAll('<script', `<script nonce="${nonce}"`);
     const html = template.replace('<!--OPENSIGHT_EMBED_DATA-->', () => `<script nonce="${nonce}" type="application/json" id="opensight-embed-data">${data}</script>`);
-    const sources = payload.fullApp ? `script-src 'self' 'nonce-${nonce}'; style-src 'self'` : `script-src 'nonce-${nonce}'; style-src 'unsafe-inline'`;
+    const sources = kind === 'full-app' ? `script-src 'self' 'nonce-${nonce}'; style-src 'self'` : `script-src 'nonce-${nonce}'; style-src 'unsafe-inline'`;
     await sendRenderer(request, response, html, 'text/html; charset=utf-8',
       `default-src 'none'; connect-src 'self'; ${sources}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors ${allowedDomains.join(' ')}`);
     return true;
