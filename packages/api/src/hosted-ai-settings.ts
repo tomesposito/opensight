@@ -1,6 +1,6 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import { AIError, estimateTokens, providerAdapters, type Completion, type ProviderConfig } from './ai-providers.js';
-import { aiEndpoint, aiProviderConfig, type AiMeter } from './ai-settings.js';
+import { aiEndpoint, aiProviderConfig, hostedAISettingsChange, type AiMeter } from './ai-settings.js';
 import type { BedrockOptions } from './ai-bedrock.js';
 import type { DeliveredCompletion } from './o-generative.js';
 import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets.js';
@@ -72,16 +72,18 @@ export class HostedAISettings {
     return { mode, configured, state, credits, managedAvailable };
   }
   async save(context: TenantContext, raw: unknown) {
-    const body = record(raw, ['mode', 'provider', 'model', 'baseUrl']), mode = body.mode ?? 'byo';
-    if (mode !== 'managed' && mode !== 'byo' && mode !== 'off') invalid('$.mode', 'expected managed, byo or off');
+    const change = hostedAISettingsChange(raw, this.allowed);
     const { config: current, consentVersion } = await this.saved(context);
+    const actor = { by: context.userId, at: new Date().toISOString() };
+    if (change.consent === 'declined') {
+      return this.metadata.put(context, aiConsentKey, { ...actor, decision: 'declined', mode: 'managed' }, consentVersion);
+    }
+    const { mode, provider: next } = change;
     if (mode === 'managed' && !this.managed) throw new AIError(503, 'AI_MANAGED_UNAVAILABLE', 'Managed AI is not enabled for this deployment');
-    const next = mode === 'byo' ? this.provider(body) : undefined;
     if (next?.provider === 'bedrock') throw new AIError(409, 'AI_BEDROCK_APPROVAL_REQUIRED', 'Amazon Bedrock is managed only');
     const retain = !next || current?.body.provider === next.provider && current.body.baseUrl === next.baseUrl;
     const savedBody = next ? { ...next, mode, ...(retain && current?.body.secretId ? { secretId: current.body.secretId } : {}) } : { ...current?.body, mode };
     if (mode === 'off') return this.metadata.put(context, configKey, savedBody, current?.version ?? 0);
-    const actor = { by: context.userId, at: new Date().toISOString() };
     const consent: AIConsent = next
       ? { ...actor, decision: 'granted', mode: 'byo', provider: next.provider }
       : { ...actor, decision: 'granted', mode: 'managed' };
