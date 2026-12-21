@@ -193,6 +193,19 @@ test('D-86 tenant invitations work through edge and Lambda and cannot cross tena
   const revoked = await f.call(`/api/invitations/${created.body.invitation.id}`, 'DELETE'); assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
   assert.equal(f.queued.length, 2); assert.ok(f.queued.every(e => Object.keys(e).sort().join() === 'deploymentEpoch,eventId,kind,version'));
 });
+test('#511 the generated edge and invocation handler serve scoped member recovery', async t => {
+  const f = await fixture(t);
+  await f.db.transaction(async c => {
+    await c.query("INSERT INTO h2_identities (subject,email,status) VALUES ('other','other@example.test','active')");
+    await c.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('other','tenant-one','one','other','removed')");
+  });
+  const path = '/api/namespaces/one/users';
+  assert.equal((await f.call(path + '/removed')).body[0].userId, 'other');
+  assert.equal((await f.call(path + '/other/reinstate', 'POST', {})).body.reinstated, true);
+  const result = await f.call(path + '/admin/transfer-assets', 'POST', { toUserId: 'other' });
+  assert.deepEqual(result.body, { moved: 3 }); // source, encrypted upload and sample
+  assert.deepEqual((await f.call(path + '/removed')).body, []);
+});
 test('D-86 concurrent publishes and revoked access cannot reuse a receipt unsafely', async t => {
   const f = await fixture(t); assert.equal((await f.call('/api/v1/analyses', 'POST', draft('draft'))).status, 201);
   const call = () => f.call('/api/v1/analyses/draft/publish', 'POST', {}, { 'if-match': '"1"', 'idempotency-key': 'publish' });
