@@ -186,3 +186,37 @@ test('append duplicates is opt-in, strictly validated and absent on legacy pipel
   }
   for (const duplicates of ['distinct', true, 0, null, undefined]) assert.throws(() => validatePrepPipeline(p({ source: 'other', duplicates })), e => e.code === 'INVALID_PREP_PIPELINE');
 });
+
+test('date spines require real ISO dates, ordered endpoints and a strict configuration', () => {
+  const spine = config => ({ ...pipeline, steps: [{ id: 'calendar', kind: 'dateSpine', config: {
+    column: 'day', start: '2024-02-29', end: '2024-02-29', grain: 'day', ...config,
+  } }] });
+  assert.deepEqual(validatePrepPipeline(spine({})), spine({}));
+  for (const bad of [
+    { start: '2023-02-29' }, { start: '0000-01-01' }, { start: '2024-2-28' }, { start: '2024-02-28T00:00:00Z' },
+    { end: '2024-04-31' }, { end: '2024-02-28' }, { end: null }, { grain: 'hour' }, { column: ' date' }, { extra: true },
+  ]) assert.throws(() => validatePrepPipeline(spine(bad)), { code: 'INVALID_PREP_PIPELINE' });
+});
+test('the spine limit permits exactly 10,000 rows at each grain including monthly clamping', () => {
+  for (const [grain, start, last, excess] of [
+    ['day', '2000-01-01', '2027-05-18', '2027-05-19'],
+    ['week', '2000-01-01', '2191-08-26', '2191-08-27'],
+    ['month', '2000-01-31', '2833-05-27', '2833-05-28'],
+  ]) {
+    const spine = end => ({ ...pipeline, steps: [{ id: 'calendar', kind: 'dateSpine', config: { start, end, grain, column: 'dt' } }] });
+    validatePrepPipeline(spine(last));
+    assert.throws(() => validatePrepPipeline(spine(excess)), { code: 'PREP_LIMIT_EXCEEDED' });
+  }
+});
+test('join conditions accept a range alone or with keys and reject incomplete or unknown fields', () => {
+  const join = config => ({ ...pipeline, steps: [{ id: 'j', kind: 'join', config: { source: 'right', prefix: 'r_', joinType: 'left', ...config } }] });
+  const range = { left: 'n', rightLow: 'lo', rightHigh: 'hi' }, keys = [{ left: 'k', right: 'k' }];
+  for (const config of [{ range }, { range, keys: [] }, { range, keys }, { keys }]) {
+    assert.deepEqual(validatePrepPipeline(join(config)), join(config));
+  }
+  for (const bad of [{}, { keys: [] }, { range: null }, { range, keys: null }, { range, keys: [{ left: 'k' }] },
+    { keys, range: { ...range, inclusive: 'yes' } }, { keys, range: { ...range, extra: true } },
+    { range: { ...range, left: '' } }, { range: { ...range, rightLow: null } }, { range: { left: 'n', rightLow: 'lo' } }]) {
+    assert.throws(() => validatePrepPipeline(join(bad)), { code: 'INVALID_PREP_PIPELINE' });
+  }
+});

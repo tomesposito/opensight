@@ -1,4 +1,4 @@
-import { validatePrepPipeline, type PrepStep, type PrepColumn, type PrepPipeline, type PrepInput, type PrepJoinInput, type PrepWindowFunction, type PrepWindowStructured } from '@opensight/bundle-parser/prep';
+import { validatePrepDateSpineConfig, validatePrepPipeline, type PrepStep, type PrepColumn, type PrepPipeline, type PrepInput, type PrepJoinInput, type PrepWindowFunction, type PrepWindowStructured } from '@opensight/bundle-parser/prep';
 import type { BundleDataSet, QsBundle } from '@opensight/bundle-parser/browser';
 import { compilePrep, type PrepSource } from '@opensight/query-engine/browser';
 export interface PrepSourceSummary { execution?: import('./api-client.js').ExecutionStatus; id: string; ref?: PrepJoinInput; name?: string; connectorId: string; columns: PrepColumn[]; available: boolean; errorCode?: string }
@@ -27,13 +27,15 @@ export function prepInputNodes(pipeline: PrepPipeline): { ref: PrepInput; instan
 }
 /** QuickSight-style instance label: first occurrence plain, later ones get " (2)", " (3)". */
 export const prepInstanceLabel = (base: string, instance: number): string => instance > 1 ? `${base} (${instance})` : base;
-/** Scoped "unconfigured" reason for a join/append step: missing keys/source in the
- *  step's own config. The canvas flags this inline so the fail-closed validation
- *  (which already rejects empty key lists at apply/save) is visible on the node
- *  itself, not only at apply/save time. Other step kinds are never unconfigured. */
+/** Report incomplete configuration on the canvas even if an earlier step is invalid. */
 export function prepStepIssue(step: PrepStep): string {
+  if (step.kind === 'dateSpine') {
+    try { validatePrepDateSpineConfig(step.config, 'Date spine'); } catch (error) { return prepMessage(error); }
+  }
   if (step.kind === 'join') {
-    if (!step.config.keys.length || step.config.keys.some(k => !k.left || !k.right)) return 'Join keys are not set';
+    const { keys = [], range } = step.config;
+    if ((!keys.length && !range) || keys.some(k => !k.left || !k.right)) return 'Join keys are not set';
+    if (range && (!range.left || !range.rightLow || !range.rightHigh)) return 'Join range is incomplete';
     return '';
   }
   if (step.kind === 'append') return step.config.source ? '' : 'Append source is not set';
@@ -65,6 +67,7 @@ export const prepCatalog: { kind: PrepStep['kind']; label: string; group: string
   { kind: 'append', label: 'Append', group: 'Combine transformations' }, { kind: 'join', label: 'Join', group: 'Combine transformations' },
   { kind: 'aggregate', label: 'Aggregate', group: 'Other' }, { kind: 'filter', label: 'Filter', group: 'Other' },
   { kind: 'pivot', label: 'Pivot', group: 'Other' }, { kind: 'unpivot', label: 'Unpivot', group: 'Other' },
+  { kind: 'dateSpine', label: 'Generate date spine', group: 'Other' },
 ];
 export const prepLabel = (kind: PrepStep['kind']) => prepCatalog.find(c => c.kind === kind)!.label;
 export const prepStepLabel = (step: PrepStep): string => step.name ?? prepLabel(step.kind);
@@ -103,6 +106,11 @@ export function newPrepStep(kind: PrepStep['kind'], columns: readonly PrepColumn
     case 'calculate': return { id, kind, config: { name: 'calculated_column', expression: `{${numeric}}` } };
     case 'window': return { id, kind, config: prepWindowDefaults('rowNumber', columns) };
     case 'aggregate': return { id, kind, config: { groupBy: [], measures: [{ column: numeric, name: 'total', aggregation: 'SUM' }] } };
+    case 'dateSpine': {
+      const now = new Date(), month = now.toISOString().slice(0, 7);
+      const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+      return { id, kind, config: { start: `${month}-01`, end, grain: 'day', column: unusedColumnName('spine_date', columns) } };
+    }
     case 'join': return { id, kind, config: { source, joinType: 'left', keys: [], prefix: 'joined_' } };
     case 'append': return { id, kind, config: { source: available.find(s => !s.ref && s.id !== input)?.id ?? (typeof input === 'string' ? input : '') } };
     case 'pivot': return { id, kind, config: { groupBy: [], column: col, value: numeric, aggregation: 'SUM', values: [{ value: 'value', name: 'pivot_value' }] } };

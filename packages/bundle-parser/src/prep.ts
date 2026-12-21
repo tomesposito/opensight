@@ -7,6 +7,11 @@ export type PrepFilter = { columnName: string; operator?: 'EQUALS' | 'GREATER_TH
 export interface PrepMeasure { column: string; name: string; aggregation: PrepAggregation }
 export type PrepInput = string | { dataset: string };
 export type PrepJoinInput = PrepInput | { step: string };
+export interface PrepJoinKey { left: string; right: string }
+export interface PrepJoinRange {
+  left: string; rightLow: string; rightHigh: string; inclusive?: 'both' | 'low' | 'high' | 'neither';
+}
+export interface PrepDateSpineConfig { start: string; end: string; grain: 'day' | 'week' | 'month'; column: string }
 export type PrepJoinOutputs = { columns: { column: string; name: string }[]; prefix?: never } | { prefix: string; columns?: never };
 export const prepWindowFunctions = ['rowNumber', 'rank', 'denseRank', 'runningTotal', 'runningAverage', 'lag', 'lead', 'movingAverage', 'movingSum', 'ntile'] as const;
 export type PrepWindowFunction = typeof prepWindowFunctions[number];
@@ -25,7 +30,8 @@ export type PrepStep = { id: string; name?: string; from?: string } & (
   { kind: 'calculate'; config: { name: string; expression: string } } |
   { kind: 'window'; config: PrepWindowConfig } |
   { kind: 'aggregate'; config: { groupBy: string[]; measures: PrepMeasure[] } } |
-  { kind: 'join'; config: { source: PrepJoinInput; joinType: 'inner' | 'left' | 'right' | 'full'; keys: { left: string; right: string }[] } & PrepJoinOutputs } |
+  { kind: 'dateSpine'; config: PrepDateSpineConfig } |
+  { kind: 'join'; config: { source: PrepJoinInput; joinType: 'inner' | 'left' | 'right' | 'full'; keys?: PrepJoinKey[]; range?: PrepJoinRange } & PrepJoinOutputs } |
   { kind: 'append'; config: { source: string; duplicates?: 'keep' | 'dedupe' } } |
   { kind: 'pivot'; config: { groupBy: string[]; column: string; value: string; aggregation: PrepAggregation; values: { value: string | number; name: string }[] } } |
   { kind: 'unpivot'; config: { columns: string[]; nameColumn: string; valueColumn: string } }
@@ -90,6 +96,30 @@ export function validatePrepWindowConfig(raw: unknown, path: string): PrepWindow
 /** Deliberate self-hosted workflow limits (see docs/data-prep.md § Workflow limits). */
 export const PREP_MAX_IMPORT_INPUTS = 32;
 export const PREP_MAX_CONSUMERS = 5;
+export const PREP_MAX_SPINE_ROWS = 10_000;
+function spineDate(raw: unknown, path: string): Date {
+  if (typeof raw !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(raw) || raw.startsWith('0000')) return invalid(path, 'Expected a date in YYYY-MM-DD format');
+  const date = new Date(raw);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== raw) invalid(path, 'Expected a real calendar date');
+  return date;
+}
+export function validatePrepDateSpineConfig(raw: unknown, path: string): void {
+  const c = prepObject(raw, ['start', 'end', 'grain', 'column'], path);
+  prepName(c.column, `${path}.column`);
+  choice(c.grain, ['day', 'week', 'month'], `${path}.grain`);
+  const start = spineDate(c.start, `${path}.start`), end = spineDate(c.end, `${path}.end`);
+  if (start > end) invalid(`${path}.end`, 'End date must be on or after the start date');
+  // The start is row 1. Locate row 10,001 without generating the series.
+  const excess = new Date(start);
+  if (c.grain === 'month') {
+    // Repeated monthly intervals clamp to the previous result. Over 10,000
+    // months we always pass a non-leap February, leaving day 28 or earlier.
+    excess.setUTCMonth(start.getUTCMonth() + PREP_MAX_SPINE_ROWS, Math.min(start.getUTCDate(), 28));
+  } else {
+    excess.setUTCDate(start.getUTCDate() + PREP_MAX_SPINE_ROWS * (c.grain === 'week' ? 7 : 1));
+  }
+  if (end >= excess) prepFail('PREP_LIMIT_EXCEEDED', path, `A date spine can generate at most ${PREP_MAX_SPINE_ROWS} rows`);
+}
 export const prepTypes: readonly PrepType[] = ['INTEGER', 'DECIMAL', 'STRING', 'DATETIME', 'BOOLEAN'];
 function inputReference(raw: unknown, path: string, previous?: readonly string[]): void {
   if (typeof raw === 'string') { prepName(raw, path); return; }
@@ -143,12 +173,19 @@ export function validatePrepPipeline(raw: unknown, path = '$.opensightPrep'): Pr
         for (const m of list(c.measures, cp)) { const v = prepObject(m, ['column', 'name', 'aggregation'], cp); prepName(v.column, cp); prepName(v.name, cp); choice(v.aggregation, aggregations, cp); }
         break;
       }
+      case 'dateSpine': validatePrepDateSpineConfig(s.config, cp); break;
       case 'join': {
-        const c = prepObject(s.config, ['source', 'joinType', 'keys', 'columns', 'prefix'], cp);
+        const c = prepObject(s.config, ['source', 'joinType', 'keys', 'range', 'columns', 'prefix'], cp);
         inputReference(c.source, `${cp}.source`, steps.slice(0, i).map(s => (s as { id: string }).id));
         choice(c.joinType, ['inner', 'left', 'right', 'full'], cp);
+        const keys = Object.hasOwn(c, 'keys') ? list(c.keys, `${cp}.keys`, true) : [];
+        if (Object.hasOwn(c, 'range')) {
+          const rp = `${cp}.range`, range = prepObject(c.range, ['left', 'rightLow', 'rightHigh', 'inclusive'], rp);
+          for (const field of ['left', 'rightLow', 'rightHigh']) prepName(range[field], `${rp}.${field}`);
+          if (Object.hasOwn(range, 'inclusive')) choice(range.inclusive, ['both', 'low', 'high', 'neither'], `${rp}.inclusive`);
+        } else if (!keys.length) invalid(`${cp}.keys`, 'Join keys or a range condition are required');
         const pairs = new Set<string>();
-        for (const [n, k] of list(c.keys, `${cp}.keys`).entries()) {
+        for (const [n, k] of keys.entries()) {
           const kp = `${cp}.keys[${n}]`, v = prepObject(k, ['left', 'right'], kp);
           prepName(v.left, `${kp}.left`); prepName(v.right, `${kp}.right`);
           const pair = JSON.stringify([v.left, v.right]);
