@@ -159,7 +159,7 @@ normalization tricks and same-origin parent/embed deployments are refused. A
 separate iframe origin is required to preserve the credential boundary.
 
 The response includes `sessionId`, `EmbedUrl`, `bootstrapExpiresAt`,
-`SessionLifetimeInMinutes` and `configRevision`. It echoes the accepted
+`SessionLifetimeInMinutes`, `configRevision` and `ShellVersion`. It echoes the accepted
 `Surface` and `AppearancePreset` when supplied. `EmbedUrl` is
 `https://embed.example/embed/sessions/{id}#bootstrap=...`; the fragment never enters
 the HTTP URL or Referer. Unknown fields and unresolved subjects fail closed.
@@ -172,6 +172,30 @@ sessions with a signed verifier may be renewed this way. Explicit revocation
 blocks renewal. Concurrent renewals have one winner and losing new grants are
 revoked. A frame credential can perform neither operation and cannot
 authenticate the general API.
+
+## Shell version pinning and change policy
+
+To pin the UI that loads in the frame, include `"ShellVersion": "1"` when
+issuing a registered or anonymous session. Version `"1"` is the current shell.
+The issuance response always reports the resolved `ShellVersion`. The shell
+payload reports the version served as `shellVersion`. A malformed or unknown
+pin returns HTTP 422 `EMBED_SHELL_VERSION_UNSUPPORTED`.
+
+Omit `ShellVersion` to always load the current shell, even if it changes
+between issuance and loading the frame. A pinned session loads the requested
+version for as long as it remains supported. Renewal keeps the original pin
+or leaves the session unpinned.
+
+Bug fixes and accessibility fixes can ship within a version if they preserve
+the frame's DOM contract, event names and payloads, and appearance tokens.
+Changing any of these requires a new shell version. We announce changes in
+the CHANGELOG and in this document before the new version becomes current.
+
+We continue serving a version to pinned sessions for at least **180 days**
+after it stops being current. We announce retirement at least **90 days**
+before it takes effect. Once a version retires, session checks for that pin
+fail with HTTP 401 `EMBED_SHELL_VERSION_UNSUPPORTED`. Issue a new session
+without a pin or pin it to a supported version.
 
 ## Data and authoring authorization
 

@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Embed hosts can pin the UI version for registered and anonymous sessions with `ShellVersion`. Each version stays available for at least 180 days after it stops being current, with at least 90 days’ notice before retirement (#510).
 - Ask O now requires workspace admin consent before using managed AI. Admins can grant or decline consent and see who made the latest decision and when. Choosing your own AI provider records that choice for the workspace (#512).
 - Dashboard API exports now support XLSX with one worksheet per visual and the reader’s current filters and parameters. Exports exceeding 100,000 data rows on any worksheet fail with `DASHBOARD_EXPORT_ROW_LIMIT` and return no partial file (#509).
 - Self-hosted Blaze datasets can refresh incrementally by key, capture back-dated edits and keep missing rows. Each refresh reports the watermark and counts of inserted, updated and unchanged rows. The pipeline still runs in full and the existing size limits apply to the merged snapshot (#508).
