@@ -12,6 +12,10 @@ import { record, invalid } from './schedule.js';
 export type AIMode = 'managed' | 'byo' | 'off';
 export interface HostedAIOptions { fetcher?: typeof fetch; bedrock?: BedrockOptions }
 const configKey = { kind: 'ai-config' as const, id: 'provider' }, secretKey = { kind: 'secret' as const, id: 'ai-provider' };
+function requireManagedConsent({ mode, consent }: { mode: AIMode; consent: AIConsent | null }): void {
+  if (mode !== 'managed' || consent?.mode !== 'managed') throw new AIError(403, 'AI_CONSENT_REQUIRED', 'A workspace administrator must consent to managed AI');
+  if (consent.decision !== 'granted') throw new AIError(403, 'AI_CONSENT_DECLINED', 'A workspace administrator declined managed AI');
+}
 /** Only deployment configuration can select Bedrock or the deterministic test provider. */
 export function managedAI(env: NodeJS.ProcessEnv, injected?: BedrockOptions) {
   const managed = env.OPENSIGHT_AI_MANAGED;
@@ -44,7 +48,7 @@ export class HostedAISettings {
     // Read the mode and latest decision under the same tenant lock.
     const rows = await this.metadata.list(context, configKey.kind);
     const config = rows.find(row => row.id === configKey.id), decision = rows.find(row => row.id === aiConsentKey.id);
-    return { config, consent: aiConsent(decision?.body), consentVersion: decision?.version ?? 0 };
+    return { config, mode: this.mode(config?.body), consent: aiConsent(decision?.body), consentVersion: decision?.version ?? 0 };
   }
   private mode(body?: Record<string, unknown>): AIMode { return body?.mode as AIMode ?? (body?.provider ? 'byo' : this.managed ? 'managed' : 'off'); }
   private provider(body: Record<string, unknown>): ProviderConfig {
@@ -104,21 +108,25 @@ export class HostedAISettings {
       { key: configKey, body: { ...saved.body, secretId: secretKey.id }, expectedVersion: saved.version },
     ]);
   }
-  /** Retry a validated receipt without generating or recording token spend again. */
+  /** Charge a validated answer, including a pending receipt retry, without recording token spend again. */
   async commitReceipt(context: TenantContext, count: number, managed: boolean): Promise<void> {
     if (!managed) return;
+    requireManagedConsent(await this.saved(context));
     if (!this.meter?.commit) throw new AIError(503, 'AI_MANAGED_UNAVAILABLE', 'Managed AI is unavailable for this workspace');
     await this.meter.commit(context.namespaceId, 0, false, count);
   }
   async complete(context: TenantContext, input: Completion, test = false): Promise<DeliveredCompletion> {
-    const { config: saved } = await this.saved(context), mode = this.mode(saved?.body);
+    const settings = await this.saved(context), { config: saved, mode } = settings;
     let key = '', config: ProviderConfig, adapter;
     if (mode === 'managed') {
+      requireManagedConsent(settings);
       if (!this.managed || !this.meter?.commit || !this.meter.credits || (await this.meter.credits(context.namespaceId)).limit === null) throw new AIError(503, 'AI_MANAGED_UNAVAILABLE', 'Managed AI is unavailable for this workspace');
       config = { provider: 'bedrock', model: this.managed.model }; adapter = this.adapters[this.managed.provider];
       // Connection tests are credit-free, not cost-free: the pre-call gate
       // (monthly credits + daily spend cap) applies to them too (#217).
       await this.meter.check(context.namespaceId, true);
+      // An admin may have withdrawn consent while the credit and spend checks ran.
+      requireManagedConsent(await this.saved(context));
     } else if (mode === 'byo' && saved) {
       config = this.provider(saved.body);
       if (config.provider === 'bedrock') throw new AIError(409, 'AI_BEDROCK_APPROVAL_REQUIRED', 'Amazon Bedrock is managed only');
@@ -135,7 +143,7 @@ export class HostedAISettings {
     let committed = false;
     return { managed: mode === 'managed', text: key ? result.text.split(key).join('[redacted]') : result.text, remaining: async () => mode === 'managed' ? (await this.meter!.credits!(context.namespaceId)).remaining : Infinity, commit: async (count = 1) => {
       if (committed || test || mode !== 'managed') return;
-      await this.meter!.commit!(context.namespaceId, 0, false, count);
+      await this.commitReceipt(context, count, true);
       committed = true;
     } };
   }

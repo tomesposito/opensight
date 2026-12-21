@@ -329,6 +329,7 @@ test('#190 edge and serverless composition forward AI routes and commit managed 
   const budgets = new TenantBudgets(f.budgets, c => f.metadata.assertContext(c)); t.after(() => budgets.shutdown());
   const prep = new HostedPrep(new HostedData(f.sources, undefined, budgets));
   await prep.save(f.contexts[0], 'sales', { name: 'Sales', expectedVersion: 0, pipeline: { version: 1, input: f.uploaded[0].id, steps: [{ id: 'rename', kind: 'rename', config: { column: 'amount', name: 'revenue' } }] } });
+  assert.equal((await f.call('/api/admin/ai', 'POST', { mode: 'managed' })).status, 200);
   const status = await f.call('/api/o/status'); assert.equal(status.status, 200, JSON.stringify(status.body)); assert.equal(status.body.credits.remaining, 10);
   const answer = await f.call('/api/o/generate', 'POST', { question: 'Which region drove revenue?', datasetId: 'sales' });
   assert.equal(answer.status, 200, JSON.stringify(answer.body)); assert.equal(answer.body.interpretations[0].measure, 'revenue');
