@@ -2,6 +2,7 @@ import { initializeReaderBookmarks, ReaderBookmarks } from './embed-bookmarks.js
 import { isDeepStrictEqual } from 'node:util';
 import type { EmbedSurface } from '@opensight/embedding-sdk/surface';
 import { embedOriginFilter } from '@opensight/embedding-sdk/origins';
+import { currentEmbedShellVersion, EMBED_SHELL_VERSIONS, resolveEmbedShellVersion, type EmbedShellVersion } from './embed-shell.js';
 import { resolveEmbedSurface } from './embed-surface.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import { hasCapability } from '@opensight/query-engine';
@@ -20,6 +21,7 @@ export type EmbedExperience = { kind: 'dashboard' | 'visual'; dashboardId: strin
 export type EmbedInteractionFeatures = Pick<TenantEmbedConfig['features'], 'filtering' | 'parameterControls'>;
 export interface SessionGrant {
   surface?: EmbedSurface;
+  shellVersion?: string;
   appearancePreset?: { name: string; appearance: ResolvedEmbedAppearance };
   appFeatures?: AppFeatures;
   interactionFeatures?: EmbedInteractionFeatures;
@@ -131,7 +133,8 @@ export function parseExperience(value: unknown): EmbedExperience {
 export type AuthorizeEmbed = (context: TenantContext, grant: SessionGrant) => Promise<void>;
 export class EmbedSessions {
   constructor(readonly database: Database, readonly metadata: TenantMetadata, readonly policy: EmbedPolicy,
-    private readonly key: EmbedKey | undefined, private readonly authorize: AuthorizeEmbed, readonly clock = Date.now) {}
+    private readonly key: EmbedKey | undefined, private readonly authorize: AuthorizeEmbed, readonly clock = Date.now,
+    private readonly shellVersions: readonly EmbedShellVersion[] = EMBED_SHELL_VERSIONS) {}
   async initialize(initialize = true): Promise<void> {
     if (initialize) await initializeEmbedSessions(this.database);
     if (!this.key) return;
@@ -190,6 +193,8 @@ export class EmbedSessions {
       const preset = resolveAppearancePreset(current.config, g.request.AppearancePreset);
       if (!preset || !isDeepStrictEqual(g.appearancePreset, preset)) embedFailure('EMBED_SESSION_REVOKED', 401);
     }
+    if (g.shellVersion !== undefined && !this.shellVersions.some(entry => entry.version === g.shellVersion)) embedFailure('EMBED_SHELL_VERSION_UNSUPPORTED', 401);
+    if (g.request.ShellVersion !== undefined && g.request.ShellVersion !== g.shellVersion) embedFailure('EMBED_SESSION_REVOKED', 401);
     // Authority comes from current validated config, including grants issued before #335.
     return { ...g, surface, ...(g.experience.kind === 'full-app' ? { appFeatures: { authoring: current.config.features.authoring, registeredDashboards: current.config.features.registeredDashboards } } : {}), interactionFeatures: { filtering: current.config.features.filtering, parameterControls: current.config.features.parameterControls } };
   }
@@ -229,8 +234,9 @@ export class EmbedSessions {
   async issue(context: TenantContext, raw: unknown, anonymous = false) {
     this.metadata.assertContext(context); this.configured();
     const input = object(structuredClone(raw), anonymous
-      ? ['Namespace', 'AuthorizedResourceArns', 'ExperienceConfiguration', 'SessionLifetimeInMinutes', 'SessionTags', 'AllowedDomains', 'Surface', 'AppearancePreset']
-      : ['UserArn', 'ExperienceConfiguration', 'SessionLifetimeInMinutes', 'SessionTags', 'AllowedDomains', 'Surface', 'AppearancePreset']);
+      ? ['Namespace', 'AuthorizedResourceArns', 'ExperienceConfiguration', 'SessionLifetimeInMinutes', 'SessionTags', 'AllowedDomains', 'Surface', 'AppearancePreset', 'ShellVersion']
+      : ['UserArn', 'ExperienceConfiguration', 'SessionLifetimeInMinutes', 'SessionTags', 'AllowedDomains', 'Surface', 'AppearancePreset', 'ShellVersion']);
+    const shellVersion = resolveEmbedShellVersion(input.ShellVersion, this.shellVersions);
     const experience = parseExperience(input.ExperienceConfiguration);
     if (anonymous && experience.kind === 'full-app') embedFailure('EMBED_FEATURE_UNSUPPORTED', 422);
     const minutes = input.SessionLifetimeInMinutes === undefined ? 600 : input.SessionLifetimeInMinutes;
@@ -265,6 +271,8 @@ export class EmbedSessions {
         origin: this.policy.origins.get(current.config.embedOriginId!)!, configRevision: current.revision, revisions: current.revisions, durationMinutes: Number(minutes), request: input };
       if (domains.includes(grant.origin)) embedFailure('EMBED_ORIGIN_DENIED', 403);
       this.features(current.config, grant);
+      // Only an explicit pin survives a change to the current shell.
+      if (input.ShellVersion !== undefined) grant.shellVersion = shellVersion;
       if (Object.hasOwn(input, 'AppearancePreset')) {
         grant.appearancePreset = resolveAppearancePreset(current.config, input.AppearancePreset) ?? embedFailure('EMBED_APPEARANCE_PRESET_UNKNOWN', 422);
       }
@@ -285,7 +293,7 @@ export class EmbedSessions {
         [id, snapshot.tenantId, snapshot.namespaceId, snapshot.issuerId, key.id, grantBody, verifier, bootstrapExpiresAt]);
     });
     return { sessionId: id, EmbedUrl: `${snapshot.origin}/embed/sessions/${id}#bootstrap=${bootstrap}`, bootstrapExpiresAt: new Date(bootstrapExpiresAt).toISOString(),
-      SessionLifetimeInMinutes: snapshot.durationMinutes, configRevision: snapshot.configRevision,
+      SessionLifetimeInMinutes: snapshot.durationMinutes, configRevision: snapshot.configRevision, ShellVersion: shellVersion,
       ...(input.Surface === undefined ? {} : { Surface: input.Surface }),
       ...(snapshot.appearancePreset ? { AppearancePreset: snapshot.appearancePreset.name } : {}) };
   }
@@ -314,7 +322,8 @@ export class EmbedSessions {
       // #450: allowedDomains is returned for the route's CSP header only and
       // is stripped before serialization — the payload carries the compact
       // origin filter instead, so the exact list crosses the wire once.
-      return { sessionId: id, surface: grant.surface, allowedDomains: grant.allowedDomains, allowedDomainFilter: embedOriginFilter(grant.allowedDomains), appearance,
+      return { sessionId: id, shellVersion: grant.shellVersion ?? currentEmbedShellVersion(this.shellVersions),
+        surface: grant.surface, allowedDomains: grant.allowedDomains, allowedDomainFilter: embedOriginFilter(grant.allowedDomains), appearance,
         ...(grant.experience.kind === 'full-app' ? { fullApp: { landingRoute: grant.experience.landingRoute } } : {}),
         assets: Object.fromEntries(selected.flatMap(assetId => { const asset = this.policy.assets.get(assetId); return asset && asset.tenantId === grant.tenantId ? [[assetId, `/embed/sessions/${id}/assets/${assetId}`]] : []; })) };
     });
