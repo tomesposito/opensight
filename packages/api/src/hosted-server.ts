@@ -618,7 +618,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       // SR2/SR3 supply durable admission/artifacts and event claims. Never run
       // the single-node data/job/embedding plane just because Lambda can invoke it.
       const invitationPath = /^\/api\/(?:namespaces\/[^/]+\/)?invitations(?:\/[A-Za-z0-9_-]+)?$/;
-      const memberAction = /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?users\/([A-Za-z0-9_-]+)\/reinstate$/.exec(path);
+      const memberAction = /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?users\/([A-Za-z0-9_-]+)\/(reinstate|transfer-assets)$/.exec(path);
       if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/namespaces', '/api/users', '/api/groups'].includes(path)
         && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config)$/.test(path)
         && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
@@ -747,9 +747,14 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         const user = await metadata.get(context, { kind: 'user', id: context.userId });
         if (!hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
         if (memberAction) {
-          await body(request, []);
-          await provisioning.reinstateMember(context, memberAction[1]!);
-          send(response, 200, { reinstated: true }); return;
+          const reinstate = memberAction[2] === 'reinstate';
+          const input = await body(request, reinstate ? ['tenantId'] : ['toUserId', 'tenantId']);
+          if (Object.hasOwn(input, 'tenantId')) throw new MetadataError('FORGED_PRINCIPAL', 403);
+          if (reinstate) {
+            await provisioning.reinstateMember(context, memberAction[1]!);
+            send(response, 200, { reinstated: true });
+          } else send(response, 200, await provisioning.transferMemberAssets(context, memberAction[1]!, identifier(input.toUserId)));
+          return;
         }
         const users = path === '/api/users';
         const resources = await metadata.list(context, users ? 'user' : 'group');

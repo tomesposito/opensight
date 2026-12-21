@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { hasCapability, isRole, type Role } from '@opensight/query-engine';
 import { MetadataError, missing, type Database, type SqlConnection } from './metadata-db.js';
 import { identifier, insertResource } from './metadata-resources.js';
+import { moveOwnedResources } from './member-assets.js';
 import { checksum, MetadataOperator, type TenantOperation } from './metadata-operator.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
 import type { HostedConfig } from './hosted-config.js';
@@ -243,10 +244,28 @@ export class HostedProvisioning {
         if (!(await c.query('SELECT user_id FROM h2_memberships WHERE tenant_id = ? AND namespace_id = ? AND user_id = ?', member)).length) missing();
         throw new MetadataError('MEMBERSHIP_NOT_REMOVED', 409);
       }
-      await c.query('UPDATE h1_revisions SET "authorization" = "authorization" + 1 WHERE tenant_id = ? AND namespace_id = ?', [context.tenantId, context.namespaceId]);
-      await appendMetadataEvent(c, context, 'membership.reinstated');
-      await appendOperatorAudit(c, { actor: context.userId, action: 'membership.reinstated', tenantId: context.tenantId, subject: userId });
+      await this.recordMemberChange(c, context, 'membership.reinstated', userId);
     });
+  }
+  async transferMemberAssets(context: TenantContext, fromUserId: string, toUserId: string): Promise<{ moved: number }> {
+    identifier(fromUserId); identifier(toUserId);
+    return this.database.transaction(async c => {
+      await this.tenantAdmin(c, context);
+      if (fromUserId === toUserId) throw new MetadataError('METADATA_INVALID', 400);
+      const members = await c.query(`SELECT user_id, status FROM h2_memberships
+        WHERE tenant_id = ? AND namespace_id = ? AND user_id IN (?,?)`, [context.tenantId, context.namespaceId, fromUserId, toUserId]);
+      const source = members.find(m => m.user_id === fromUserId), target = members.find(m => m.user_id === toUserId);
+      if (!source || source.status !== 'removed' && source.status !== 'active' || !target) missing();
+      if (target.status !== 'active') throw new MetadataError('TRANSFER_TARGET_NOT_ACTIVE', 409);
+      const moved = await moveOwnedResources(c, context, fromUserId, toUserId, this.config.encryptionKey.toString('base64'));
+      await this.recordMemberChange(c, context, 'membership.assets-transferred', fromUserId, { fromUserId, toUserId, moved });
+      return { moved };
+    });
+  }
+  private async recordMemberChange(c: SqlConnection, context: TenantContext, action: string, subject: string, detail?: unknown): Promise<void> {
+    await c.query('UPDATE h1_revisions SET "authorization" = "authorization" + 1 WHERE tenant_id = ? AND namespace_id = ?', [context.tenantId, context.namespaceId]);
+    await appendMetadataEvent(c, context, action);
+    await appendOperatorAudit(c, { actor: context.userId, action, tenantId: context.tenantId, subject, detail });
   }
   /** Removal is an admission tombstone, preserving referenced owners/assets until their lifecycle handles them. */
   async removeMember(tenantId: string, userId: string, raw?: JobDisposition): Promise<void> {
