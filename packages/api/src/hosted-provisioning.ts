@@ -15,11 +15,16 @@ import { appendOperatorAudit } from './operator-audit.js';
 import { applyDisposition, disposition, type JobDisposition, type JobOwnership } from './job-ownership.js';
 import { deriveWorkspaceSlug, parseWorkspaceSlug, workspaceLabel } from './workspace-naming.js';
 import type { TenantContext } from './metadata.js';
+import type { AssetGrant } from './organization.js';
 import { parseHearAbout, type HearAboutInput } from './hear-about.js';
 
 export interface OnboardingInput extends HearAboutInput { name: string; displayName: string; slug?: string; administrator: { email: string; name: string } }
 export interface InvitationInput { email: string; name: string; role: Role }
 export interface PendingInvitation { id: string; namespaceId: string; email: string; name: string; role: Role; expiresAt: string }
+export interface RemovedMember {
+  userId: string; namespaceId: string; name: string; role: Role;
+  ownedAssetCount: number; grantCount: number; groupCount: number;
+}
 export interface InvitationDispatch {
   readonly configured: boolean;
   create<T>(context: TenantContext, invitationId: string, requestHash: string, work: (c: SqlConnection) => Promise<T>): Promise<T | undefined>;
@@ -204,6 +209,44 @@ export class HostedProvisioning {
       const rows = await c.query(`SELECT user_id, last_activity_at FROM h2_memberships
         WHERE tenant_id = ? AND namespace_id = ? AND last_activity_at IS NOT NULL`, [context.tenantId, context.namespaceId]);
       return new Map(rows.map(row => [String(row.user_id), new Date(Number(row.last_activity_at)).toISOString()]));
+    });
+  }
+  async listRemovedMembers(context: TenantContext): Promise<RemovedMember[]> {
+    return this.database.transaction(async c => {
+      await this.tenantAdmin(c, context);
+      const scope = [context.tenantId, context.namespaceId];
+      const rows = await c.query(`SELECT m.user_id, u.body FROM h2_memberships m
+        LEFT JOIN h1_resources u ON u.tenant_id = m.tenant_id AND u.namespace_id = m.namespace_id
+          AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = m.user_id
+        WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.status = 'removed' ORDER BY m.user_id`, scope);
+      if (!rows.length) return [];
+      const members = new Map<string, RemovedMember>();
+      for (const row of rows) {
+        if (!row.body) missing();
+        const userId = String(row.user_id), user = JSON.parse(String(row.body)) as { name: string; role: Role };
+        members.set(userId, { userId, namespaceId: context.namespaceId, name: user.name, role: user.role,
+          ownedAssetCount: 0, grantCount: 0, groupCount: 0 });
+      }
+      const owners = await c.query(`SELECT owner_id, COUNT(*) AS owned FROM h1_resources
+        WHERE tenant_id = ? AND namespace_id = ? AND owner_id <> '' GROUP BY owner_id`, scope);
+      for (const row of owners) {
+        const member = members.get(String(row.owner_id));
+        if (member) member.ownedAssetCount = Number(row.owned);
+      }
+      // User links also include authors and policy principals. Count only
+      // explicit grants and group memberships, once per resource.
+      const resources = await c.query(`SELECT kind, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?
+        AND kind IN ('folder','analysis','dashboard','group')`, scope);
+      for (const row of resources) {
+        const body = JSON.parse(String(row.body)) as { grants?: AssetGrant[]; userIds?: string[] };
+        const group = row.kind === 'group';
+        const ids = group ? body.userIds : body.grants?.filter(g => g.principal.type === 'user').map(g => g.principal.id);
+        for (const id of new Set(ids)) {
+          const member = members.get(id);
+          if (member) member[group ? 'groupCount' : 'grantCount']++;
+        }
+      }
+      return [...members.values()];
     });
   }
   async listTenantInvitations(context: TenantContext): Promise<PendingInvitation[]> {
