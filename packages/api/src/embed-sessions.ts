@@ -35,12 +35,13 @@ export interface EmbedSession extends SessionGrant { id: string; expiresAt: numb
 
 /** Project only identities and the target asset. Grants also contain claims and the original request. */
 function sessionAuditDetail({ namespaceId, issuerId, userId, anonymous, experience }: SessionGrant) {
-  const detail = { namespaceId, issuerId, userId, anonymous, experienceKind: experience.kind };
+  const detail = { namespaceId: identifier(namespaceId), issuerId: identifier(issuerId), userId: identifier(userId),
+    anonymous: anonymous === true, experienceKind: experience.kind };
   switch (experience.kind) {
-    case 'dashboard': return { ...detail, dashboardId: experience.dashboardId };
-    case 'visual': return { ...detail, dashboardId: experience.dashboardId, visualId: experience.visualId };
-    case 'q': return { ...detail, datasetId: experience.datasetId };
-    case 'console': return { ...detail, analysisId: experience.analysisId };
+    case 'dashboard': return { ...detail, dashboardId: identifier(experience.dashboardId) };
+    case 'visual': return { ...detail, dashboardId: identifier(experience.dashboardId), visualId: identifier(experience.visualId) };
+    case 'q': return { ...detail, datasetId: identifier(experience.datasetId) };
+    case 'console': return experience.analysisId === undefined ? detail : { ...detail, analysisId: identifier(experience.analysisId) };
     case 'full-app': {
       const { area, id } = fullAppLocation(experience.landingRoute, true);
       if (area === 'dashboard' && id) return { ...detail, dashboardId: id };
@@ -253,6 +254,10 @@ export class EmbedSessions {
     const row = (await c.query('SELECT * FROM h6_sessions WHERE session_id = ?', [identifier(id)]))[0];
     return row ?? embedFailure('INVALID_EMBED_TOKEN', 401);
   }
+  private async retireSession(c: SqlConnection, id: string): Promise<boolean> {
+    const rows = await c.query('UPDATE h6_sessions SET revoked = 1, credential_hash = NULL WHERE session_id = ? AND revoked = 0 RETURNING session_id', [id]);
+    return rows.length > 0;
+  }
   async issue(context: TenantContext, raw: unknown, anonymous = false) {
     return this.issueSession(context, raw, anonymous);
   }
@@ -314,10 +319,7 @@ export class EmbedSessions {
     await this.database.transaction(async c => {
       // Claim the old session before taking the tenant lock, as guarded writes
       // do. Only the winner commits a replacement and the two audit entries.
-      if (replacing) {
-        const won = await c.query('UPDATE h6_sessions SET revoked = 1, credential_hash = NULL WHERE session_id = ? AND revoked = 0 RETURNING session_id', [replacing.id]);
-        if (!won.length) embedFailure('EMBED_SESSION_REVOKED', 401);
-      }
+      if (replacing && !await this.retireSession(c, replacing.id)) embedFailure('EMBED_SESSION_REVOKED', 401);
       const row = { session_id: id, key_id: key.id, revoked: 0, grant_body: grantBody, bootstrap_hash: verifier };
       await this.check(c, row);
       await c.query('INSERT INTO h6_sessions (session_id, tenant_id, namespace_id, issuer_id, key_id, grant_body, bootstrap_hash, bootstrap_expires_at) VALUES (?,?,?,?,?,?,?,?)',
@@ -487,7 +489,12 @@ export class EmbedSessions {
       if (row.tenant_id !== context.tenantId || row.namespace_id !== context.namespaceId) embedFailure('RESOURCE_NOT_FOUND', 404);
       const issuer = await this.membership(c, context.tenantId, context.namespaceId, context.userId);
       if (row.issuer_id !== context.userId && !hasCapability(issuer.role as Parameters<typeof hasCapability>[0], 'admin')) embedFailure('EMBED_SCOPE_DENIED', 403);
-      await c.query('UPDATE h6_sessions SET revoked = 1, credential_hash = NULL WHERE session_id = ?', [id]);
+      if (!await this.retireSession(c, id)) return;
+      // Revocation must still work after key rotation. Only the row and current
+      // membership authorize it. Project identifiers from the grant for audit only.
+      const grant = JSON.parse(String(row.grant_body)) as SessionGrant;
+      await appendOperatorAudit(c, { action: 'embed.session.revoked', actor: context.userId,
+        tenantId: context.tenantId, subject: id, detail: sessionAuditDetail(grant) }, this.clock());
     });
   }
   async renew(context: TenantContext, id: string) {

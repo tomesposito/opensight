@@ -66,3 +66,17 @@ test('#517 racing renewals leave only the winning replacement and link it to the
   assert.equal(renewed.actor, context.userId);
   assert.deepEqual(renewed.detail, { ...issued[0].detail, replacementSessionId: replacement.sessionId });
 });
+
+test('#517 revocation identifies the acting administrator separately from the original issuer', async t => {
+  const f = await sessionFixture(t), reader = await readerMember(f), admin = await f.context();
+  const issued = await f.sessions.issue(await reader.context(), request());
+  await f.sessions.revoke(admin, issued.sessionId);
+  await f.sessions.revoke(admin, issued.sessionId);
+  const entries = await history(f);
+  assert.equal(entries.length, 2);
+  const revoked = entries.find(e => e.action === 'embed.session.revoked');
+  assert.equal(revoked.actor, admin.userId);
+  assert.equal(revoked.subject, issued.sessionId);
+  assert.deepEqual(revoked.detail, { namespaceId: admin.namespaceId, issuerId: reader.identity.userId,
+    userId: reader.identity.userId, anonymous: false, experienceKind: 'dashboard', dashboardId: 'dashboard' });
+});
