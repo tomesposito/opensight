@@ -12,6 +12,7 @@ import { defaultEmbedConfig, validateEmbedConfig, type EmbedPolicy, type Resolve
 import { MetadataError, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
 import { identifier, object } from './metadata-resources.js';
 import { type TenantContext, TenantMetadata, type Revisions } from './metadata.js';
+import { appendOperatorAudit, initializeAudit } from './operator-audit.js';
 import { fullAppLocation, appFeature, appRole, type AppFeatures } from './embed-app-profile.js';
 
 export function embedFailure(code = 'EMBED_REQUEST_INVALID', status = 400): never { throw new MetadataError(code, status); }
@@ -31,6 +32,24 @@ export interface SessionGrant {
   revisions: Revisions; durationMinutes: number; request: Record<string, unknown>;
 }
 export interface EmbedSession extends SessionGrant { id: string; expiresAt: number; parentOrigin: string; channelId: string }
+
+/** Project only identities and the target asset. Grants also contain claims and the original request. */
+function sessionAuditDetail({ namespaceId, issuerId, userId, anonymous, experience }: SessionGrant) {
+  const detail = { namespaceId, issuerId, userId, anonymous, experienceKind: experience.kind };
+  switch (experience.kind) {
+    case 'dashboard': return { ...detail, dashboardId: experience.dashboardId };
+    case 'visual': return { ...detail, dashboardId: experience.dashboardId, visualId: experience.visualId };
+    case 'q': return { ...detail, datasetId: experience.datasetId };
+    case 'console': return { ...detail, analysisId: experience.analysisId };
+    case 'full-app': {
+      const { area, id } = fullAppLocation(experience.landingRoute, true);
+      if (area === 'dashboard' && id) return { ...detail, dashboardId: id };
+      if (area === 'author' && id) return { ...detail, analysisId: id };
+      return detail;
+    }
+  }
+}
+
 // Hosted handlers receive a fresh authenticated context on every frame request.
 // Standalone requests for the same user have a different context.
 type Viewer = Pick<TenantContext, 'tenantId' | 'namespaceId' | 'userId'>;
@@ -47,6 +66,9 @@ export function embedSessionKey(env: NodeJS.ProcessEnv): EmbedKey | undefined {
 }
 export async function initializeEmbedSessions(database: Database): Promise<void> {
   await database.transaction(async c => {
+    // Standalone setup needs audit storage too. Migrated serverless runtimes
+    // skip this whole initializer. Session mutations never run DDL.
+    await initializeAudit(c);
     await initializeEmbedUrls(c);
     await initializeReaderBookmarks(c);
     await c.query('CREATE TABLE IF NOT EXISTS h6_keys (key_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, active INTEGER NOT NULL)');
@@ -291,6 +313,8 @@ export class EmbedSessions {
       await this.check(c, row);
       await c.query('INSERT INTO h6_sessions (session_id, tenant_id, namespace_id, issuer_id, key_id, grant_body, bootstrap_hash, bootstrap_expires_at) VALUES (?,?,?,?,?,?,?,?)',
         [id, snapshot.tenantId, snapshot.namespaceId, snapshot.issuerId, key.id, grantBody, verifier, bootstrapExpiresAt]);
+      await appendOperatorAudit(c, { action: 'embed.session.issued', actor: context.userId,
+        tenantId: context.tenantId, subject: id, detail: sessionAuditDetail(snapshot) }, this.clock());
     });
     return { sessionId: id, EmbedUrl: `${snapshot.origin}/embed/sessions/${id}#bootstrap=${bootstrap}`, bootstrapExpiresAt: new Date(bootstrapExpiresAt).toISOString(),
       SessionLifetimeInMinutes: snapshot.durationMinutes, configRevision: snapshot.configRevision, ShellVersion: shellVersion,

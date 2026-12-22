@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readWorkspaceAudit } from '../dist/operator-audit.js';
+import { sessionFixture, request } from './embed-session-helpers.mjs';
+import { readerMember } from './embed-content-helpers.mjs';
+
+async function history(f, tenantId = f.tenant.tenantId) {
+  const { items } = await readWorkspaceAudit(f.db, tenantId);
+  return items.filter(entry => entry.action.startsWith('embed.session.'));
+}
+
+test('#517 issuance appears in workspace history with the issuer, viewer and target identifiers only', async t => {
+  const f = await sessionFixture(t), reader = await readerMember(f);
+  const issued = await f.issue(request({ UserArn: f.arn('user', reader.identity.userId),
+    SessionTags: [{ Key: 'region', Value: 'private-claim' }] }));
+  const entries = await history(f);
+  assert.equal(entries.length, 1);
+  const [entry] = entries;
+  assert.equal(entry.action, 'embed.session.issued');
+  assert.equal(entry.tenantId, f.tenant.tenantId);
+  assert.equal(entry.actor, f.identity.userId);
+  assert.equal(entry.subject, issued.sessionId);
+  assert.deepEqual(entry.detail, { namespaceId: f.identity.namespaceId, issuerId: f.identity.userId,
+    userId: reader.identity.userId, anonymous: false, experienceKind: 'dashboard', dashboardId: 'dashboard' });
+});
+
+test('#517 standalone schema setup supports audit and projects only the relevant asset IDs', async t => {
+  const f = await sessionFixture(t);
+  await f.db.transaction(async c => {
+    await c.query('DROP TABLE h8_audit');
+    await c.query('DROP TABLE h8_audit_schema');
+  });
+  await f.sessions.initialize();
+  const cases = [
+    [{ DashboardVisual: { InitialDashboardVisualId: { DashboardId: 'sales', SheetId: 'sheet', VisualId: 'total' } } },
+      { experienceKind: 'visual', dashboardId: 'sales', visualId: 'total' }],
+    [{ QSearchBar: { InitialTopicId: 'orders' } }, { experienceKind: 'q', datasetId: 'orders' }],
+    [{ QuickSightConsole: { InitialPath: '/start/analyses/report' } }, { experienceKind: 'console', analysisId: 'report' }],
+    [{ FullApp: { InitialPath: '/dashboards/sales' } }, { experienceKind: 'full-app', dashboardId: 'sales' }],
+    [{ FullApp: { InitialPath: '/analyses/author/report' } }, { experienceKind: 'full-app', analysisId: 'report' }],
+    [{ FullApp: { InitialPath: '/data' } }, { experienceKind: 'full-app' }],
+  ];
+  for (const [ExperienceConfiguration, target] of cases) {
+    const anonymous = target.experienceKind === 'visual';
+    const issued = await f.issue({ ExperienceConfiguration, ...(anonymous ? { Namespace: 'virtual',
+      AuthorizedResourceArns: [f.arn('dashboard', 'sales'), f.arn('dashboard', 'unrelated')] } : {}) }, anonymous);
+    const entry = (await history(f)).find(e => e.subject === issued.sessionId);
+    assert.deepEqual(entry.detail, { namespaceId: f.identity.namespaceId, issuerId: f.identity.userId,
+      userId: f.identity.userId, anonymous, ...target });
+  }
+});
