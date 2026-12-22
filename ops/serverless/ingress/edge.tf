@@ -97,7 +97,7 @@ resource "aws_wafv2_web_acl" "application" {
 resource "aws_cloudfront_distribution" "application" {
   enabled             = true
   is_ipv6_enabled     = true
-  aliases             = distinct([local.site_host, local.app_host])
+  aliases             = distinct(concat([local.site_host, local.app_host], var.enable_www_redirect ? ["www.${local.site_host}"] : []))
   default_root_object = "index.html"
   http_version        = "http2and3"
   price_class         = "PriceClass_All"
@@ -264,4 +264,19 @@ resource "aws_cloudfront_function" "static_security" {
   comment = "CSP for static frontend responses only"
   publish = true
   code    = replace(file("${path.module}/../edge-static-response.js"), "__OPENSIGHT_CSP__", jsonencode(var.static_content_security_policy))
+}
+
+resource "aws_route53_record" "www" {
+  count   = var.enable_www_redirect && var.publish_site ? 1 : 0
+  zone_id = var.zone_id
+  name    = "www.${local.site_host}"
+  type    = "CNAME"
+  ttl     = 300
+  records = [aws_cloudfront_distribution.application.domain_name]
+  lifecycle {
+    precondition {
+      condition     = try(aws_cloudformation_stack.plan.outputs["Status"] == "ACTIVE" && aws_cloudformation_stack.plan.outputs["Tier"] == "FREE", false)
+      error_message = "Publish www only on the active Free distribution."
+    }
+  }
 }

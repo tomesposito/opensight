@@ -269,3 +269,18 @@ test('#500 marketing page errors serve the signed script-free body without chang
     assert.equal(request(host, path).body, undefined);
   }
 });
+
+test('#501 www redirects safe public paths to the exact apex without forwarding query data', () => {
+  const host = 'www.opensight.example';
+  for (const method of ['GET','HEAD']) for (const uri of ['/','/pricing/', '/docs/getting-started/','/no-such-page']) {
+    const response = context.handler({ request: { uri, method, headers: { host: { value: host } },
+      querystring: { q: { value: 'private' } } } });
+    assert.equal(response.statusCode, 301);
+    assert.equal(response.headers.location.value, 'https://opensight.example' + uri);
+  }
+  for (const uri of ['//other.example/', '/..', '/x/%2F', '/api/session', '/embed/sessions/synthetic', '/marketing/index.html']) {
+    assert.equal(request(host, uri).statusCode, 404);
+  }
+  assert.equal(request(host + '.other.example', '/').statusCode, 404);
+  assert.equal(request(host, '/', 'POST').statusCode, 404);
+});
