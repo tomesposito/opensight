@@ -14,11 +14,14 @@ import { normalizedEmail } from './hosted-auth.js';
 import { appendOperatorAudit } from './operator-audit.js';
 import { applyDisposition, disposition, type JobDisposition, type JobOwnership } from './job-ownership.js';
 import { deriveWorkspaceSlug, parseWorkspaceSlug, workspaceLabel } from './workspace-naming.js';
+import { cloneTenantDefinitions } from './tenant-template.js';
+import type { HostedUsage } from './hosted-usage.js';
 import type { TenantContext } from './metadata.js';
 import type { AssetGrant } from './organization.js';
 import { parseHearAbout, type HearAboutInput } from './hear-about.js';
 
 export interface OnboardingInput extends HearAboutInput { name: string; displayName: string; slug?: string; administrator: { email: string; name: string } }
+interface SignupLifecycle { via: 'self_serve_signup'; beforeCreate(c: SqlConnection): Promise<void>; onCreated(c: SqlConnection, tenantId: string): Promise<void> }
 export interface InvitationInput { email: string; name: string; role: Role }
 export interface PendingInvitation { id: string; namespaceId: string; email: string; name: string; role: Role; expiresAt: string }
 export interface RemovedMember {
@@ -42,7 +45,7 @@ export const operatorOperationId = (key: string): string => checksum(['deploymen
 
 export class HostedProvisioning {
   readonly operator: MetadataOperator;
-  constructor(private readonly database: Database, private readonly config: HostedConfig, private readonly mail: MailTransport, private readonly clock = Date.now, private readonly jobs?: JobOwnership, private readonly analytics = disabledAnalytics, private readonly invitationDispatch?: InvitationDispatch) {
+  constructor(private readonly database: Database, private readonly config: HostedConfig, private readonly mail: MailTransport, private readonly clock = Date.now, private readonly jobs?: JobOwnership, private readonly analytics = disabledAnalytics, private readonly invitationDispatch?: InvitationDispatch, private readonly usage?: HostedUsage) {
     this.operator = new MetadataOperator(database);
   }
   private async reserveIn(c: SqlConnection, operationId: string, hash: string): Promise<void> {
@@ -69,15 +72,22 @@ export class HostedProvisioning {
     await c.query('INSERT INTO h2_invitations VALUES (?,?,?,?,?,?,0,0)', [operationId, subject, tenantId, digest(token), seal(token, this.config.encryptionKey, `invitation:${operationId}`), expiresAt]);
     return { id: operationId, token, expiresAt: new Date(expiresAt).toISOString() };
   }
-  async provision(key: string, raw: OnboardingInput, lifecycle?: { via: 'self_serve_signup'; beforeCreate(c: SqlConnection): Promise<void>; onCreated(c: SqlConnection, tenantId: string): Promise<void> }): Promise<TenantOperation> {
+  provision(key: string, raw: OnboardingInput, lifecycle?: SignupLifecycle): Promise<TenantOperation> {
+    return this.onboard(key, raw, lifecycle);
+  }
+  async clone(key: string, sourceTenantId: string, raw: OnboardingInput): Promise<TenantOperation> {
+    return this.onboard(key, raw, { via: 'tenant_template', sourceTenantId: identifier(sourceTenantId) });
+  }
+  private async onboard(key: string, raw: OnboardingInput, lifecycle?: SignupLifecycle | { via: 'tenant_template'; sourceTenantId: string }): Promise<TenantOperation> {
     const name = label(raw.name, 'name'), displayName = label(raw.displayName, 'displayName');
     const slug = parseWorkspaceSlug(raw.slug) ?? deriveWorkspaceSlug(displayName);
     const answers = parseHearAbout(raw, 'METADATA_INVALID');
     // Omitting unanswered fields preserves request hashes for retries across the upgrade.
     const input = { name, displayName, slug, ...(answers.hearAbout ? answers : {}),
       administrator: { email: normalizedEmail(raw.administrator.email), name: label(raw.administrator.name, 'administrator.name') } };
-    const operationId = operatorOperationId(key), hash = checksum({ action: 'onboard', input });
-    if (!this.mail.configured) throw new MetadataError('SMTP_NOT_CONFIGURED', 503);
+    const template = lifecycle?.via === 'tenant_template' ? lifecycle : undefined;
+    const operationId = operatorOperationId(key), hash = checksum(template
+      ? { action: 'clone', sourceTenantId: template.sourceTenantId, input } : { action: 'onboard', input });
     await this.database.transaction(async c => {
       // A validation/slug conflict creates nothing and leaves the form session retryable.
       // A committed tenant (including a later mail failure) retains the input checksum.
@@ -85,7 +95,8 @@ export class HostedProvisioning {
       await c.query('UPDATE h2_control SET id = id WHERE id = 1');
       const prior = (await c.query('SELECT * FROM h2_onboarding WHERE operation_id = ?', [operationId]))[0];
       if (prior) { if (prior.request_hash !== hash) throw new MetadataError('OPERATION_ID_REUSED'); return; }
-      await lifecycle?.beforeCreate(c);
+      if (!this.mail.configured) throw new MetadataError('SMTP_NOT_CONFIGURED', 503);
+      if (lifecycle?.via === 'self_serve_signup') await lifecycle.beforeCreate(c);
       const tenantId = randomUUID(), namespaceId = randomUUID(), userId = randomUUID();
       const inserted = await c.query(`INSERT INTO h1_tenants (tenant_id,state,version,display_name,slug,hear_about,hear_about_prompt)
         VALUES (?,'provisioning',1,?,?,?,?) ON CONFLICT (slug) DO NOTHING RETURNING tenant_id`,
@@ -97,12 +108,18 @@ export class HostedProvisioning {
       await c.query("INSERT INTO h1_operations VALUES (?,?,?,'provision',?,'pending','created')", [operationId, tenantId, namespaceId, hash]);
       const invitation = await this.invite(c, operationId, tenantId, namespaceId, userId, input.administrator.email);
       await c.query('INSERT INTO h2_onboarding VALUES (?,?,?,?)', [operationId, hash, tenantId, invitation.id]);
-      await lifecycle?.onCreated(c, tenantId);
+      if (lifecycle?.via === 'self_serve_signup') await lifecycle.onCreated(c, tenantId);
+      if (template) {
+        // Commit definitions, invitation and retry receipt together. A delivery
+        // retry above skips the source entirely, even if it has since changed.
+        await cloneTenantDefinitions(c, template.sourceTenantId, { tenantId, namespaceId, userId }, this.config.encryptionKey.toString('base64'));
+        await this.usage?.storage(c, { tenantId, namespaceId }, 0);
+      }
       await appendMetadataEvent(c, { tenantId, namespaceId }, 'tenant.provisioning');
       // The committed provisioning mutations are audited in the transaction that creates
       // them, so a later SMTP failure cannot leave them unaudited. Invitation tokens are
       // sealed in h2_invitations and mailed; only the recipient identity lands here.
-      await appendOperatorAudit(c, { action: 'tenant.provisioned', tenantId, subject: input.administrator.email, detail: { operationId, name: input.name, slug: input.slug, ...(lifecycle ? { via: lifecycle.via } : {}) } });
+      await appendOperatorAudit(c, { action: 'tenant.provisioned', tenantId, subject: input.administrator.email, detail: { operationId, name: input.name, slug: input.slug, ...(template ?? (lifecycle ? { via: lifecycle.via } : {})) } });
       await appendOperatorAudit(c, { action: 'membership.invited', tenantId, subject: input.administrator.email, detail: { operationId, userId, role: 'administrator', ...(lifecycle ? { via: lifecycle.via } : {}) } });
     });
     return this.completeProvision(operationId, input);
@@ -113,6 +130,7 @@ export class HostedProvisioning {
     if (!row) missing();
     if (!['provisioning', 'active'].includes(String(row.state))) throw new MetadataError('TENANT_UNAVAILABLE', 403);
     if (Number(row.delivered) || Number(row.accepted)) return;
+    if (!this.mail.configured) throw new MetadataError('SMTP_NOT_CONFIGURED', 503);
     if (Number(row.expires_at) <= this.clock()) throw new MetadataError('INVITATION_EXPIRED', 409);
     const token = unseal(String(row.token_secret), this.config.encryptionKey, `invitation:${invitationId}`);
     // Delivery belongs to the identity flow, never to operator metadata responses.
