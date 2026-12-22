@@ -1325,6 +1325,14 @@ unchanged and Stripe in sandbox. After reopening, fail closed for forward
 reconciliation rather than restoring over new writes. See
 [D-94](docs/itd/D-94-egress-receipt-maintenance.md).
 
+**Registered membership activity upgrade (#503, frozen 2026-12-22).**
+Verify every source row against the registered snapshot before migration.
+For upgraded membership rows and receipt replay, a previously absent
+`h2_memberships.last_activity_at` must be SQL NULL. Preserve all existing
+timestamps and all other fields exactly. A changed value must fail
+transactionally, including on replay. Rehearse the previous hosted inventory
+with populated memberships before activating the release.
+
 **Access-request release packaging (frozen 2026-11-01, #176):** Include the
 marketing page's existing Apple touch icon in the bounded, attested frontend
 inventory. Verify that each local icon referenced by the marketing HTML is

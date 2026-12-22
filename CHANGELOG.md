@@ -65,6 +65,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Hosted workspaces can upgrade from backups made before membership activity tracking. Existing timestamps are preserved, and earlier memberships start with no recorded activity (#503).
 - Visitors using www reach the same public path on getopensight.org. Missing marketing pages return a branded 404 with helpful links. The hosted pageview policy permits the approved pageview without collecting question text or form values (#501, #500, #488).
 - Full-app embeds with session tags can now read prepared datasets, including BLAZE and STORED data. Rows, queries and dashboard totals respect each session’s tag rules (#502).
 - In small multiples with forecasts, detailed tooltips now use the correct panel’s history and leave future periods without a result row blank. Hovering a forecast can no longer show an unrelated actual from another panel (#497).

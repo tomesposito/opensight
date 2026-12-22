@@ -50,6 +50,43 @@ test('access requests survive backup and restore, while pre-capture backups rest
  assert.equal((await migrateRegistered(legacy.db, legacy.env, oldSnapshot, oldRegistry, operation, 'sqlite')).replayed, true);
  assert.deepEqual(await listAccessRequests(legacy.db), []);
 });
+for (const legacy of [true, false]) test(`#503 registered migration preserves membership activity and rejects drift (legacy=${legacy})`, async t => {
+  const f = await fixture(t);
+  const { migrateRegistered } = await import('../dist/serverless-backup.js');
+  const operation = randomUUID();
+  await f.db.transaction(async c => {
+    if (legacy) {
+      await c.query('ALTER TABLE h2_memberships DROP COLUMN last_activity_at');
+      await c.query('DROP TABLE h6_embed_urls');
+      await c.query('DROP TABLE h6_reader_bookmarks');
+    } else await c.query('UPDATE h2_memberships SET last_activity_at = 1700000000000');
+  });
+  const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+  const rows = snapshot.tables.h2_memberships;
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every(row => legacy ? !Object.hasOwn(row, 'last_activity_at') : row.last_activity_at === 1700000000000));
+  const registry = { ...f.registry, epoch: 1, backups: { [snapshot.id]: checksum(snapshot) } };
+  const migrate = () => migrateRegistered(f.db, f.env, snapshot, registry, operation, 'sqlite');
+  if (legacy) {
+    const injected = { durable: true, transaction: work => f.db.transaction(c => work({
+      async query(sql, args) {
+        const result = await c.query(sql, args);
+        if (sql.startsWith('ALTER TABLE h2_memberships ADD COLUMN last_activity_at')) {
+          await c.query('UPDATE h2_memberships SET last_activity_at = 1');
+        }
+        return result;
+      },
+    })) };
+    await assert.rejects(migrateRegistered(injected, f.env, snapshot, registry, operation, 'sqlite'), /MIGRATION_PRESERVATION_FAILED/);
+    assert.deepEqual(await f.db.transaction(c => c.query('SELECT * FROM h2_memberships')), rows);
+  }
+  assert.equal((await migrate()).replayed, false);
+  assert.equal((await migrate()).replayed, true);
+  const actual = await f.db.transaction(c => c.query('SELECT * FROM h2_memberships'));
+  assert.deepEqual(actual.map(row => ({ ...row })), rows.map(row => ({ last_activity_at: null, ...row })));
+  await f.db.transaction(c => c.query('UPDATE h2_memberships SET last_activity_at = 1700000000001'));
+  await assert.rejects(migrate(), /MIGRATION_PRESERVATION_FAILED/);
+});
 test('registered migration preserves populated requests and tenants from before discovery capture', async t => {
   const f = await fixture(t);
   const request = await storeAccessRequest(f.db, { name: 'Legacy', email: 'legacy@example.test', now: Date.now() });
