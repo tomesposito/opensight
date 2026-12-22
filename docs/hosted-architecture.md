@@ -980,3 +980,4 @@ not regenerated for this documentation-only draft. No service was deployed.
 - [D-100 — Registered MCP and hosted refresh deployment](itd/D-100-mcp-refresh-maintenance.md): five additive authentication tables, exact discovery routing and retained recovery/cleanup authority.
 
 - [ITD D-105 — Shorter verified releases](itd/D-105-release-latency.md) updates SR4c verification, marketing promotion and approved request follow-through.
+- [ITD D-107 — Canonical marketing host and missing pages](itd/D-107-marketing-edge.md) covers www, the public 404 and the approved analytics rollout.
