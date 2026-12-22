@@ -164,6 +164,9 @@ test('docs current sources render complete HTML5 pages and an index with all tit
     assert.ok(index.includes(`<h2><a href="/docs/${entry.slug}/">${escapeHtml(doc.title)}</a></h2>`));
     assert.ok(page.includes(`<title>${escapeHtml(entry.metaTitle ?? doc.title)} — OpenSight docs</title>`));
     for (const other of manifest) assert.ok(page.includes(`href="/docs/${other.slug}/"`));
+    for (const [, id] of doc.html.matchAll(/href="#([^"]+)"/g)) {
+      assert.ok(doc.html.includes(`id="${id}"`), `${entry.source} links to missing section #${id}`);
+    }
   }
   assert.match(index, /href="docs.css"/);
   // Actual sources contain multiline inline-code spans as well as numbered setup steps.
@@ -253,6 +256,8 @@ test('site integrity checks catch missing docs, sitemap/canonical drift and exte
     ['docs/docs.css', text => text + '\n@import "https://example.com/font.css";', /asset loads and imports/],
     ['docs/docs.css', text => text + '\nbody { background: url(//example.com/image.png); }', /asset loads and imports/],
     ['docs/permissions/index.html', text => text.replace('Access to an OpenSight', 'Obsolete text about OpenSight'), /stale generated docs/],
+    ['docs/limits/index.html', text => text.replace('RATE_LIMIT_EXCEEDED', 'OLD_RATE_ERROR'), /stale generated docs/],
+    ['sitemap.xml', text => text.replace(/<url>\s*<loc>https:\/\/getopensight.org\/docs\/limits\/<\/loc>\s*<\/url>/, ''), /missing public entry point: https:\/\/getopensight.org\/docs\/limits\//],
     ['pricing/index.html', text => text.replace('$99 a month, $1,188 a year', '$99 a month'), /missing or altered approved copy/],
     ['alternatives/quicksight/index.html', text => text.replace('no licence saving fixes it', 'no license saving fixes it'), /missing or altered approved copy/],
     ['vs/metabase/index.html', text => text.replace('QuickSight-compatible, Apache-2.0', 'QuickSight-compatible'), /incorrect page title/],

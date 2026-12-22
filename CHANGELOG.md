@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- The [product limits and rate limits guide](docs/limits.md) lists hosted quotas, request rates, file sizes and query limits alongside the errors you may see and when to retry (#513).
 - Workspace admins can review the assets, grants and groups held for removed members, reinstate them with the same user ID, and transfer owned assets to an active member. Grants and group memberships stay with the original user (#511).
 - Embed hosts can pin the UI version for registered and anonymous sessions with `ShellVersion`. Each version stays available for at least 180 days after it stops being current, with at least 90 days’ notice before retirement (#510).
 - Ask O now requires workspace admin consent before using managed AI. Admins can grant or decline consent and see who made the latest decision and when. Choosing your own AI provider records that choice for the workspace (#512).
