@@ -136,3 +136,29 @@ no default credential. See [security and namespaces](security-namespaces.md).
 No real auth service, SMTP delivery or external connection is needed for the
 fixture demo. Setup links in the screen point to repository documentation online;
 the same Markdown guides are in the clone's `docs/` directory for offline use.
+
+## Start a hosted workspace from a template
+
+If several teams use the same reports, ask the person who runs your OpenSight
+installation to create a workspace from a template. Give them the template
+workspace name, a name for your new workspace and the name and email address
+of its first administrator. Only the operator can [create the copy](tenant-template-clone.md).
+
+Open the invitation email and sign in to the new workspace. You'll find the
+same folders, analyses and latest published dashboards. A dashboard can look
+different from its analysis if the author made changes after publishing.
+Edits in either workspace stay there.
+
+**Why are the charts empty?** The copy includes the dataset columns and rules
+for which rows and columns people can see. The original data and connection
+details stay in the template. Set up your team's own data before using the
+reports.
+
+**Who can see the reports?** The new administrator starts as the only owner.
+Review the [data rules](permissions.md), invite your team, add people to the
+empty groups and share the folders and reports they need.
+
+If setup fails, check for private prepared datasets or rules that name
+individual people. Use a template without private datasets. Where appropriate,
+write rules for groups so each team can choose its own members. If the
+invitation failed to arrive, ask the operator to retry the same request.

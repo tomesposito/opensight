@@ -29,7 +29,7 @@ export type MetadataWriteGuard = <T>(write: (validate: () => Promise<void>, conn
 const predicates = 'tenant_id = ? AND namespace_id = ? AND kind = ? AND owner_id = ? AND resource_id = ?';
 const scopeValues = (context: Scope) => [context.tenantId, context.namespaceId];
 const keyValues = (context: Scope, key: ResourceKey) => [...scopeValues(context), key.kind, key.ownerId ?? '', key.id];
-function resource(row: SqlRow): MetadataResource {
+export function resource(row: SqlRow): MetadataResource {
   return { kind: row.kind as MetadataKind, id: String(row.resource_id), ...(row.owner_id ? { ownerId: String(row.owner_id) } : {}), body: JSON.parse(String(row.body)) as JsonObject, version: Number(row.version) };
 }
 async function loadGroups(c: SqlConnection, scope: Scope) {

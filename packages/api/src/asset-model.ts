@@ -47,6 +47,24 @@ export function summary(r: MetadataResource) {
   return { kind: r.kind === 'analysis' ? 'analyses' as const : r.kind === 'dashboard' ? 'dashboards' as const : 'datasets' as const,
     id: r.id, name: String(r.kind === 'prepared-dataset' ? object(r.body.resource).name : object(r.body.definition).Name ?? r.id), folderId: r.body.folderId as string | null ?? null };
 }
+/** D-57 definition copy. Callers authorize the source and resolve destination references. */
+export function copyAssetDefinition(r: MetadataResource, id: string, userId: string, folderId: string | null, name?: string): MetadataResource {
+  if (r.kind !== 'analysis' && r.kind !== 'dashboard') assetFail('ASSET_KIND_UNSUPPORTED', 409);
+  const copy = structuredClone(r); copy.id = id; copy.version = 1;
+  const { Arn: _arn, AnalysisId: _analysis, DashboardId: _dashboard, Version: _version, ...wire } = object(copy.body.definition);
+  copy.body.definition = { ...wire, [r.kind === 'analysis' ? 'AnalysisId' : 'DashboardId']: id, Name: name ?? summary(r).name };
+  copy.body.folderId = folderId; copy.body.grants = [{ principal: { type: 'user', id: userId }, role: 'co-owner' }];
+  if (copy.kind === 'analysis') copy.body.hasHadVisual = wireHasVisuals(copy.body.definition);
+  copy.body.updatedAt = new Date().toISOString();
+  delete copy.body.inputGrants; // Promotion never transfers to a copy.
+  if (copy.body.published) {
+    const published = copyDashboard(copy.body.published as DashboardRecord, id, name);
+    copy.body.published = published;
+    copy.body.definition = describeDashboard(published);
+  }
+  return copy;
+}
+
 /** Shared, definition-only authorization and transformations for both durable planes. */
 export class AssetCatalog {
   readonly groupGraph;
@@ -102,19 +120,7 @@ export class AssetCatalog {
   copy(r: MetadataResource, id: string, name: string | undefined, folderId: string | null) {
     this.require(r); this.destination(folderId);
     if (this.find(r.kind, id, r.ownerId)) assetFail('ASSET_ID_CONFLICT', 409);
-    if (r.kind !== 'analysis' && r.kind !== 'dashboard') assetFail('ASSET_KIND_UNSUPPORTED', 409);
-    const copy = structuredClone(r); copy.id = id; copy.version = 1;
-    const { Arn: _arn, AnalysisId: _analysis, DashboardId: _dashboard, Version: _version, ...wire } = object(copy.body.definition);
-    copy.body.definition = { ...wire, [r.kind === 'analysis' ? 'AnalysisId' : 'DashboardId']: id, Name: name ?? summary(r).name };
-    copy.body.folderId = folderId; copy.body.grants = [{ principal: { type: 'user', id: this.scope.userId }, role: 'co-owner' }];
-    if (copy.kind === 'analysis') copy.body.hasHadVisual = wireHasVisuals(copy.body.definition);
-    copy.body.updatedAt = new Date().toISOString();
-    delete copy.body.inputGrants; // Promotion never transfers to a copy.
-    if (copy.body.published) {
-      const published = copyDashboard(copy.body.published as DashboardRecord, id, name);
-      copy.body.published = published;
-      copy.body.definition = describeDashboard(published);
-    }
+    const copy = copyAssetDefinition(r, id, this.scope.userId, folderId, name);
     this.resources.push(copy); return copy;
   }
   share(r: MetadataResource, principal: AssetGrant['principal'], role?: AssetGrant['role']) {

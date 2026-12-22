@@ -283,7 +283,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
   const embedApp = new EmbedApp(embedContent, data, ai, v1, invocation?.embedResult);
   const sessions = new EmbedSessions(options.membershipDatabase, metadata, policy, embedSessionKey(options.env ?? process.env), async (context, grant) => { await billingService?.expireTrials(); billingService?.assertAccess(context.tenantId); await embedContent.authorize(context, grant); if (grant.experience.kind === 'full-app') await embedApp.authorize(context, grant); });
   await sessions.initialize(!options.invocation);
-  const provisioning = new HostedProvisioning(options.membershipDatabase, config, tenantMail, clock, ownership, analytics, invocation?.invitations);
+  const provisioning = new HostedProvisioning(options.membershipDatabase, config, tenantMail, clock, ownership, analytics, invocation?.invitations, usage);
   if (signupCfg.enabled && (!billingService || !billingService.trialConfigured || !mail.configured)) throw new MetadataError('SIGNUP_CONFIG_INVALID', 503);
   if (billingService) await initializeSignups(options.membershipDatabase);
   const signup = billingService ? new HostedSignup(options.membershipDatabase, provisioning, billingService, mail, signupCfg, options.signupChallengeVerifier, clock) : undefined;
@@ -488,12 +488,18 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
           assertReferenceSurfaces(await readBody(request));
           send(response, 200, { disclosure: referenceDisclosure }); return;
         }
-        if (path === '/api/host/tenants') {
-          method(request, response, ['GET', 'POST']);
+        const clone = /^\/api\/host\/tenants\/([A-Za-z0-9_-]+)\/clone$/.exec(path);
+        if (path === '/api/host/tenants' || clone) {
+          method(request, response, clone ? ['POST'] : ['GET', 'POST']);
           if (request.method === 'GET') { send(response, 200, { tenants: await provisioning.operator.tenants() }); return; }
           const input = await body(request, ['name', 'displayName', 'slug', 'administrator', 'hearAbout', 'hearAboutPrompt']), administrator = object(input.administrator, ['email', 'name']);
-          const result = await provisioning.provision(idempotency(request), { name: input.name as string, displayName: input.displayName as string, slug: input.slug as string | undefined,
-            hearAbout: input.hearAbout, hearAboutPrompt: input.hearAboutPrompt, administrator: { email: administrator.email as string, name: administrator.name as string } });
+          const onboarding = { name: input.name as string, displayName: input.displayName as string, slug: input.slug as string | undefined,
+            hearAbout: input.hearAbout, hearAboutPrompt: input.hearAboutPrompt, administrator: { email: administrator.email as string, name: administrator.name as string } };
+          if (clone) {
+            const result = await provisioning.clone(idempotency(request), clone[1]!, onboarding);
+            send(response, 201, { ...result, state: result.step }); return;
+          }
+          const result = await provisioning.provision(idempotency(request), onboarding);
           send(response, 201, { ...result, state: (await provisioning.operator.tenant(result.tenantId)).state }); return;
         }
         const operation = /^\/api\/host\/operations\/([A-Za-z0-9_-]+)$/.exec(path);

@@ -4,7 +4,7 @@ import { prepFail } from '@opensight/bundle-parser/prep';
 import { randomUUID } from 'node:crypto';
 import { parseUpload, readS3Upload, listS3Objects, type UploadColumn, type UploadRequest } from '@opensight/query-engine';
 import { TenantMetadata, type TenantContext, type Revisions } from './metadata.js';
-import { object, identifier, type MetadataResource } from './metadata-resources.js';
+import { object, identifier, type MetadataResource, type Scope } from './metadata-resources.js';
 import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets.js';
 import { sourceBody, isQueryConnectorId, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
 import { hostedS3Settings, permittedS3Config, type HostedS3Settings, type S3GrantScope } from './source-s3-config.js';
@@ -17,6 +17,25 @@ export type SourceArtifactReader = ((context: TenantContext, source: MetadataRes
 };
 export type UploadParser = (request: UploadRequest) => ReturnType<typeof parseUpload> | Promise<ReturnType<typeof parseUpload>>;
 const json = (value: unknown): JsonObject => object(value);
+/** Compose a file and its two owner-scoped payloads for one atomic write.
+ * Provisioning can seed an empty schema without opening the template's payload. */
+export function fileUploadResources(scope: Scope & { userId: string }, encryptionKey: string,
+  parsed: ReturnType<typeof parseUpload>, expiresAt: unknown, policy: unknown) {
+  const id = `upload_${randomUUID().replaceAll('-', '')}`, secretId = randomUUID();
+  const { columns, rows } = parsed, rowCount = rows.length;
+  const body = sourceBody({ binding: { version: 3, connectorId: 'file', state: 'active', columns, rowCount, expiresAt }, secretId, policy });
+  const payload = (id: string, value: JsonObject) => {
+    const key = { kind: 'secret' as const, id, ownerId: scope.userId };
+    return { key, body: encryptMetadataSecret(JSON.stringify(value), encryptionKey, scope, key), expectedVersion: 0 };
+  };
+  const edits = [
+    payload(secretId, { rows }),
+    payload(secretId + '_sample', { sourceId: id, secretId, columns, rowCount, rows: rows.slice(0, PREP_JOIN_SAMPLE_LIMIT + 1) }),
+    { key: { kind: 'source' as const, id, ownerId: scope.userId }, body: json(body), expectedVersion: 0 },
+  ];
+  return { source: { ...body, id, version: 1 }, edits };
+}
+
 /** Tenant/owner-scoped records and encrypted payloads share H1's atomic durable store. */
 export class HostedSources {
   readonly endpoints: readonly SourceEndpoint[];
@@ -170,14 +189,9 @@ export class HostedSources {
     if (typeof r.expiresAt !== 'string' || !Number.isFinite(Date.parse(r.expiresAt)) || Date.parse(r.expiresAt) <= this.clock()) sourceError('UPLOAD_EXPIRY_REQUIRED');
     if (typeof r.base64 !== 'string' || !r.base64 || r.base64.length > 12 * 1024 * 1024 || Buffer.from(r.base64, 'base64').toString('base64') !== r.base64) sourceError('INVALID_UPLOAD');
     const parsed = await parse({ config: r.config, data: Buffer.from(r.base64, 'base64'), ...(r.columns === undefined ? {} : { columns: r.columns as UploadColumn[] }) });
-    const id = `upload_${randomUUID().replaceAll('-', '')}`, secretId = randomUUID();
-    const body = sourceBody({ binding: { version: 3, connectorId: 'file', state: 'active', columns: parsed.columns, rowCount: parsed.rows.length, expiresAt: r.expiresAt }, secretId, policy: r.policy });
-    await this.metadata.batch(context, [
-      { key: this.key(context, 'secret', secretId), body: this.seal(context, secretId, { rows: parsed.rows }), expectedVersion: 0 },
-      { key: this.key(context, 'secret', secretId + '_sample'), body: this.seal(context, secretId + '_sample', { sourceId: id, secretId, columns: parsed.columns, rowCount: parsed.rows.length, rows: parsed.rows.slice(0, PREP_JOIN_SAMPLE_LIMIT + 1) }), expectedVersion: 0 },
-      { key: this.key(context, 'source', id), body: json(body), expectedVersion: 0 },
-    ]);
-    return this.summary({ ...body, id, version: 1 });
+    const { source, edits } = fileUploadResources(context, this.encryptionKey, parsed, r.expiresAt, r.policy);
+    await this.metadata.batch(context, edits);
+    return this.summary(source);
   }
   async bind(context: TenantContext, id: string, raw: unknown): Promise<void> {
     await this.capability(context, 'build');

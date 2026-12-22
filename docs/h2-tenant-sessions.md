@@ -63,6 +63,9 @@ including administrators, cannot use the operator plane or create namespaces.
   and unconfigured-mail failures create no tenant and do not reserve the form's
   idempotency key. Delivery failures after reservation remain retryable with the
   same key and payload, as described below.
+- [`POST /api/host/tenants/{sourceTenantId}/clone`](tenant-template-clone.md)
+  accepts the same onboarding body and key header to create a new tenant from
+  an active template with independent definitions and empty inputs.
 - `GET /api/host/tenants`: lists display name, slug, lifecycle state, billing
   tier (the legacy absent/null fallback remains the stored `free` value), nonremoved member count and creation time from
   the retained provisioning audit entry (unknown for unaudited legacy rows).
