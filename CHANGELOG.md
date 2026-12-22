@@ -27,6 +27,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Administrators can add groups to other groups in the same namespace. Members inherit the parent groups’ sharing permissions and dataset rules, so you can give a whole team access without listing each person again (#515).
 - The [product limits and rate limits guide](docs/limits.md) lists hosted quotas, request rates, file sizes and query limits alongside the errors you may see and when to retry (#513).
 - Workspace admins can review the assets, grants and groups held for removed members, reinstate them with the same user ID, and transfer owned assets to an active member. Grants and group memberships stay with the original user (#511).
 - Embed hosts can pin the UI version for registered and anonymous sessions with `ShellVersion`. Each version stays available for at least 180 days after it stops being current, with at least 90 days’ notice before retirement (#510).
