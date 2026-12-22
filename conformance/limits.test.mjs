@@ -15,7 +15,9 @@ import { EGRESS_RESERVATION_BYTES, EGRESS_RESERVATION_TTL_MS } from '../packages
 import { signupConfig } from '../packages/api/dist/hosted-signup.js';
 import { accessRequestRate } from '../packages/api/dist/access-requests.js';
 import { RETRY_TTL_MS, retryLimits, v1RateLimit } from '../packages/api/dist/retry-store.js';
-import { blazeLimits } from '../packages/api/dist/blaze.js';
+import { BlazeTable, blazeLimits } from '../packages/api/dist/blaze.js';
+import { localBudgetConfig } from '../packages/api/dist/local-table-download.js';
+import { storedCapacity } from '../packages/api/dist/stored-tables.js';
 import { NOTEBOOK_MAX_CELLS, NOTEBOOK_TEXT_LIMIT, NOTEBOOK_RUN_RETENTION, NOTEBOOK_SNAPSHOT_LIMIT, notebookResultLimits } from '../packages/api/dist/notebooks.js';
 import { MAX_INPUT_ROWS, MAX_INPUT_COLUMNS, MAX_INPUT_TEXT_CHARS } from '../packages/api/dist/input-tables.js';
 import { DASHBOARD_XLSX_MAX_DATA_ROWS } from '../packages/api/dist/dashboard-export.js';
@@ -276,15 +278,40 @@ test('Athena, S3 and RDS limits match connector result, discovery and time bound
   check('RDS and Aurora discovery time', seconds(rds.timeout), 'RDS_TIMEOUT');
 });
 
-test('query, retry, notebook and export limits match the configured defaults and hard caps', () => {
-  const results = resolveResultLimits({}), blaze = blazeLimits({}), retry = retryLimits({});
+test('self-hosted query and Blaze limits match the defaults and count text across a whole row', () => {
+  const blaze = blazeLimits({});
+  const [maximum, minimum] = values(api('query-timeout-config'), /OPENSIGHT_QUERY_TIMEOUT_MAX_MS \?\? '(\d+)'[\s\S]*?value < (\d+)\)/);
+  check('Query timeout', `${seconds(localBudgetConfig(blaze).defaults.executionMs)} by default`, 'EXECUTION_CANCELLED');
+  check('Administrator timeout setting', `${minimum / 1000} to ${seconds(maximum)} by default`,
+    'QUERY_TIMEOUT_INVALID below minimum, QUERY_TIMEOUT_EXCEEDS_MAXIMUM above maximum');
+  check('Blaze rows', `${number(blaze.maxRows)} by default`, 'BLAZE_DATASET_TOO_LARGE');
+  check('Blaze text', `${number(blaze.cellChars)} characters by default`, 'BLAZE_DATASET_TOO_LARGE');
+  assert.equal(row('Blaze text')[2], 'All values in one row combined');
+  const table = new BlazeTable(blaze);
+  table.start([{ name: 'first', type: 'STRING' }, { name: 'second', type: 'STRING' }]);
+  const first = 'a'.repeat(blaze.cellChars - 1);
+  table.row([first, 'b']);
+  assert.throws(() => table.row([first, 'bc']), { code: 'BLAZE_DATASET_TOO_LARGE' });
+  check('Blaze size', `${mib(blaze.datasetBytes)} by default`, 'BLAZE_DATASET_TOO_LARGE');
+  check('Blaze cache', `${mib(blaze.maxBytes)} by default`);
+  check('Stored table file', `Dataset size limit plus ${mib(storedCapacity(blaze) - blaze.datasetBytes)}`, 'STORED_ARTIFACT_TOO_LARGE');
+});
+
+test('MySQL and Redshift limits match the result budget and both query timeouts', () => {
+  const results = resolveResultLimits({});
   check('MySQL or Redshift rows', results.maxRows, 'EXECUTION_ERROR');
   check('MySQL or Redshift data', mib(results.maxBytes), 'EXECUTION_ERROR');
   check('MySQL or Redshift cell', `${results.maxCellBytes / 1024} KiB`, 'EXECUTION_ERROR');
-  check('Blaze rows', `${number(blaze.maxRows)} by default`);
-  check('Blaze text', `${number(blaze.cellChars)} characters by default`);
-  check('Blaze size', `${mib(blaze.datasetBytes)} by default`);
-  check('Blaze cache', `${mib(blaze.maxBytes)} by default`);
+  const [mysql] = values(read('packages/query-engine/src/mysql-executor.ts'), /timer = setTimeout\(.*?, ([\d_]+)\);/);
+  const [redshift] = values(read('packages/query-engine/src/redshift-executor.ts'), /SET statement_timeout TO ([\d_]+)'/);
+  assert.equal(mysql, redshift);
+  check('MySQL or Redshift time', seconds(mysql), 'EXECUTION_ERROR');
+  const marker = read('packages/query-engine/src/result-budget.ts').match(/const cellOverflowIndicator = '([^']+)'/)[1];
+  assert.ok(published.has(marker), 'MySQL and Redshift oversized result marker');
+});
+
+test('serverless and retry limits match the configured defaults and hard caps', () => {
+  const retry = retryLimits({});
   check('Result description', mib(resultChunkBytes), 'RESULT_METADATA_TOO_LARGE');
   const [attempts] = values(api('durable-execution'), /Number\(row\?\.attempts \?\? 0\) >= (\d+)/);
   check('Serverless execution attempts', attempts, 'DISPATCH_RETRY_EXHAUSTED on automatic recovery, DISPATCH_REPLAY_DENIED on manual replay');
@@ -298,7 +325,9 @@ test('query, retry, notebook and export limits match the configured defaults and
   assert.ok(html.includes(`retry records for ${RETRY_TTL_MS / 60000} minutes`));
   const [retryAfter] = values(api('v1-routes'), /'IDEMPOTENCY_CAPACITY_EXCEEDED'\) response.setHeader\('Retry-After', '(\d+)'\)/);
   assert.ok(html.includes(`wait ${retryAfter} seconds before retrying`));
+});
 
+test('notebook, export and delivery limits match the configured defaults and hard caps', () => {
   const sql = read('packages/query-engine/src/notebook-sql.ts');
   const [notebooks] = values(api('notebooks'), /array\(s\.notebooks, ([\d_]+)\)/);
   check('Saved notebooks', notebooks, 'NOTEBOOK_STORE_CORRUPT if saving another notebook would exceed the limit');

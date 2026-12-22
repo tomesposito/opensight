@@ -71,7 +71,7 @@
 </tbody>
 </table>
 </div>
-<p>The operator sets the actual API, query, byte and managed AI allowances for each plan or workspace. OpenSight counts them separately in each workspace namespace. Storage and egress settings use bytes. Without a plan or operator quota, calls, queries and storage are effectively unrestricted. Egress has no cap unless configured. If a required plan allowance is missing, contact the operator about <code>ENTITLEMENT_UNRESOLVED</code>. Managed AI requires its own allowance (<code>AI_MANAGED_UNAVAILABLE</code> if missing).</p>
+<p>The operator sets the actual API, query, byte and managed AI allowances for each plan, trial or workspace. OpenSight counts them separately in each workspace namespace. Storage and egress settings use bytes. On a single server without a plan or operator quota, calls, queries and storage are effectively unrestricted. Egress has no cap unless configured. If a required allowance is missing, contact the operator about <code>ENTITLEMENT_UNRESOLVED</code>. Managed AI requires its own allowance (<code>AI_MANAGED_UNAVAILABLE</code> if missing).</p>
 <ul>
 <li><strong>API calls</strong> count once OpenSight accepts an authenticated request, even if it fails later. A request can use both a call and a query.</li>
 <li><strong>Queries</strong> count when work starts, including previews, outputs and refreshes. A scheduled report can use one query for the job and one per recipient render. Retrying the same operation with the same ID keeps its original decision and count.</li>
@@ -172,7 +172,7 @@
 <tr><td>Time waiting to run</td><td>Queued request</td><td><code>QUEUE_WAIT_EXCEEDED</code></td></tr>
 <tr><td>Execution time or process memory</td><td>Running request</td><td><code>EXECUTION_CANCELLED</code></td></tr>
 <tr><td>Source rows across all inputs, working memory and result bytes</td><td>Operation</td><td><code>TENANT_BUDGET_EXCEEDED</code></td></tr>
-<tr><td>Prepared rows, cell length and table size</td><td>Dataset</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
+<tr><td>Prepared rows, combined text length per row and table size</td><td>Dataset</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
 <tr><td>Requested source rows</td><td>Preview or output request</td><td><code>SOURCE_LIMIT_INVALID</code></td></tr>
 <tr><td>Source rows needed for a complete export</td><td>Source in a workspace export</td><td><code>WORKSPACE_EXPORT_TOO_LARGE</code></td></tr>
 </tbody>
@@ -187,7 +187,7 @@
 <tr><td>Query timeout</td><td>30 seconds by default</td><td>Signed-in self-hosted query</td><td><code>EXECUTION_CANCELLED</code></td></tr>
 <tr><td>Administrator timeout setting</td><td>1 to 120 seconds by default</td><td>Workspace, subject to the operator maximum</td><td><code>QUERY_TIMEOUT_INVALID</code> below minimum, <code>QUERY_TIMEOUT_EXCEEDS_MAXIMUM</code> above maximum</td></tr>
 <tr><td>Blaze rows</td><td>100,000 by default</td><td>Dataset</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
-<tr><td>Blaze text</td><td>16,384 characters by default</td><td>Cell</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
+<tr><td>Blaze text</td><td>16,384 characters by default</td><td>All values in one row combined</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
 <tr><td>Blaze size</td><td>16 MiB by default</td><td>Dataset</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
 <tr><td>Blaze cache</td><td>64 MiB by default</td><td>Local cache</td><td>Older snapshots can be evicted (<code>BLAZE_EVICTED</code>)</td></tr>
 <tr><td>Stored table file</td><td>Dataset size limit plus 1 MiB</td><td>Encoded file</td><td><code>STORED_ARTIFACT_TOO_LARGE</code></td></tr>
@@ -196,7 +196,7 @@
 </div>
 <p>Operators can change the defaults. The live query cache defaults to 100 entries and 32 MiB total. It skips results over 8 MiB and removes older entries to make space. The query still returns its result.</p>
 <h3 id="connectors">Connectors</h3>
-<p>Connector settings can lower the row and byte limits and the S3 and RDS timeouts.</p>
+<p>Connector settings can lower the row and byte limits and the S3 and RDS timeouts. For MySQL and Redshift, an oversized string in the final result can appear as <code>[cell too large]</code>. If OpenSight needs the full value for a calculation, the query fails with <code>EXECUTION_ERROR</code>.</p>
 <div class="table-scroll" role="region" aria-label="Table" tabindex="0">
 <table>
 <thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error or outcome</th></tr></thead>

@@ -16,7 +16,7 @@ These are the [published plan amounts](/pricing/) per workspace (tenant). Monthl
 | Email recipients per month | 100 | 500 | 5,000 | 25,000 | `EMAIL_LIMIT_EXCEEDED` |
 | Users | 3 | 5 | 20 | 75 | Published plan sizes only. No separate user quota error. |
 
-The operator sets the actual API, query, byte and managed AI allowances for each plan or workspace. OpenSight counts them separately in each workspace namespace. Storage and egress settings use bytes. Without a plan or operator quota, calls, queries and storage are effectively unrestricted. Egress has no cap unless configured. If a required plan allowance is missing, contact the operator about `ENTITLEMENT_UNRESOLVED`. Managed AI requires its own allowance (`AI_MANAGED_UNAVAILABLE` if missing).
+The operator sets the actual API, query, byte and managed AI allowances for each plan, trial or workspace. OpenSight counts them separately in each workspace namespace. Storage and egress settings use bytes. On a single server without a plan or operator quota, calls, queries and storage are effectively unrestricted. Egress has no cap unless configured. If a required allowance is missing, contact the operator about `ENTITLEMENT_UNRESOLVED`. Managed AI requires its own allowance (`AI_MANAGED_UNAVAILABLE` if missing).
 
 - **API calls** count once OpenSight accepts an authenticated request, even if it fails later. A request can use both a call and a query.
 - **Queries** count when work starts, including previews, outputs and refreshes. A scheduled report can use one query for the job and one per recipient render. Retrying the same operation with the same ID keeps its original decision and count.
@@ -112,7 +112,7 @@ Hosted operators set the following limits. Ask your operator for your workspace 
 | Time waiting to run | Queued request | `QUEUE_WAIT_EXCEEDED` |
 | Execution time or process memory | Running request | `EXECUTION_CANCELLED` |
 | Source rows across all inputs, working memory and result bytes | Operation | `TENANT_BUDGET_EXCEEDED` |
-| Prepared rows, cell length and table size | Dataset | `BLAZE_DATASET_TOO_LARGE` |
+| Prepared rows, combined text length per row and table size | Dataset | `BLAZE_DATASET_TOO_LARGE` |
 | Requested source rows | Preview or output request | `SOURCE_LIMIT_INVALID` |
 | Source rows needed for a complete export | Source in a workspace export | `WORKSPACE_EXPORT_TOO_LARGE` |
 
@@ -125,7 +125,7 @@ If a request cannot start, `WORK_ADMISSION_REQUIRED` means the server has no cap
 | Query timeout | 30 seconds by default | Signed-in self-hosted query | `EXECUTION_CANCELLED` |
 | Administrator timeout setting | 1 to 120 seconds by default | Workspace, subject to the operator maximum | `QUERY_TIMEOUT_INVALID` below minimum, `QUERY_TIMEOUT_EXCEEDS_MAXIMUM` above maximum |
 | Blaze rows | 100,000 by default | Dataset | `BLAZE_DATASET_TOO_LARGE` |
-| Blaze text | 16,384 characters by default | Cell | `BLAZE_DATASET_TOO_LARGE` |
+| Blaze text | 16,384 characters by default | All values in one row combined | `BLAZE_DATASET_TOO_LARGE` |
 | Blaze size | 16 MiB by default | Dataset | `BLAZE_DATASET_TOO_LARGE` |
 | Blaze cache | 64 MiB by default | Local cache | Older snapshots can be evicted (`BLAZE_EVICTED`) |
 | Stored table file | Dataset size limit plus 1 MiB | Encoded file | `STORED_ARTIFACT_TOO_LARGE` |
@@ -134,7 +134,7 @@ Operators can change the defaults. The live query cache defaults to 100 entries 
 
 ### Connectors
 
-Connector settings can lower the row and byte limits and the S3 and RDS timeouts.
+Connector settings can lower the row and byte limits and the S3 and RDS timeouts. For MySQL and Redshift, an oversized string in the final result can appear as `[cell too large]`. If OpenSight needs the full value for a calculation, the query fails with `EXECUTION_ERROR`.
 
 | Limit | Maximum | Applies to | Error or outcome |
 | --- | --- | --- | --- |
