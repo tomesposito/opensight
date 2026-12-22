@@ -7,7 +7,7 @@ import { validateMetricRecord } from './metric-model.js';
 import { validateDashboardRecord } from './dashboard-model.js';
 import { sourceBody, sourcePolicyLinks } from './source-schema.js';
 import { parseBundleResource } from '@opensight/bundle-parser';
-import { isRole } from '@opensight/query-engine';
+import { isRole, QueryEngineError, validateGroupGraph, type SecurityGroup } from '@opensight/query-engine';
 import { executionSettings } from './blaze.js';
 import { isObject, type JsonObject } from './mapping.js';
 import { MetadataError, type SqlConnection } from './metadata-db.js';
@@ -41,6 +41,29 @@ export function resourceKey(value: ResourceKey): ResourceKey {
   return { kind, id: identifier(key.id), ...(ownerId ? { ownerId } : {}) };
 }
 function reference(value: unknown): ResourceKey { return resourceKey(object(value) as unknown as ResourceKey); }
+
+function groupMembers(body: JsonObject) {
+  object(body, ['name', 'userIds', 'groupIds']); label(body.name);
+  const userIds = list(body.userIds).map(identifier);
+  if (new Set(userIds).size !== userIds.length) invalidMetadata();
+  if (body.groupIds === undefined) return { userIds };
+  const groupIds = list(body.groupIds);
+  if (groupIds.length > 256 || new Set(groupIds).size !== groupIds.length) invalidMetadata();
+  return { userIds, groupIds: groupIds.map(identifier) };
+}
+
+/** Resources must come from a single tenant and namespace under the tenant lock. */
+export function metadataGroups(scope: Scope, resources: readonly MetadataResource[]): SecurityGroup[] {
+  const groups = resources.filter(r => r.kind === 'group').map(r => ({
+    id: identifier(r.id), namespaceId: scope.namespaceId, ...groupMembers(r.body)
+  }));
+  try { return validateGroupGraph(groups); }
+  catch (error) {
+    if (!(error instanceof QueryEngineError)) throw error;
+    if (error.code === 'UNKNOWN_PRINCIPAL') throw new MetadataError('METADATA_REFERENCE_INVALID');
+    throw new MetadataError(error.code, 400);
+  }
+}
 
 // A separate AI settings row shares the provider's admin, revision and export rules.
 export const aiConsentKey = { kind: 'ai-config', id: 'consent' } as const;
@@ -94,14 +117,9 @@ export function resourceLinks(key: ResourceKey, raw: JsonObject): ResourceKey[] 
     }
     case 'user': object(body, ['name', 'role']); label(body.name); if (!isRole(body.role)) invalidMetadata(); break;
     case 'group': {
-      object(body, ['name', 'userIds', 'groupIds']); label(body.name);
-      const users = list(body.userIds); if (new Set(users).size !== users.length) invalidMetadata();
-      for (const id of users) add('user', id);
-      if (body.groupIds !== undefined) {
-        const groups = list(body.groupIds);
-        if (groups.length > 256 || new Set(groups).size !== groups.length) invalidMetadata();
-        for (const id of groups) add('group', id);
-      }
+      const { userIds, groupIds } = groupMembers(body);
+      for (const id of userIds) links.push({ kind: 'user', id });
+      for (const id of groupIds ?? []) links.push({ kind: 'group', id });
       break;
     }
     case 'folder': object(body, ['name', 'grants', 'updatedAt']); label(body.name); grants(body.grants); break;

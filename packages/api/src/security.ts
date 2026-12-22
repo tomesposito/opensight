@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { resourceLinks } from './metadata-resources.js';
-import { isRole, hasCapability, type Role, type Capability } from '@opensight/query-engine';
+import { isRole, hasCapability, validateGroupGraph, type Role, type Capability } from '@opensight/query-engine';
 import { validateOrganization, type Folder, type OrganizedAsset } from './organization.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { QueryEngineError, validatePolicy, validateRowRule, validateColumnGrant, type BoundColumn, type DatasetPolicy, type SecurityContext, type SecurityGroup, type SecurityUser } from '@opensight/query-engine';
@@ -83,7 +83,11 @@ export function validateSecurityState(raw: unknown, columns: readonly BoundColum
   }
   for (const r of [...users, ...groups, ...datasets]) if (!namespaces.some(n => n.id === r.namespaceId)) invalid('$.namespaceId', 'unknown namespace');
   for (const g of groups) if (new Set(g.userIds).size !== g.userIds.length || g.userIds.some(id => !users.some(u => u.id === id && u.namespaceId === g.namespaceId))) invalid('$.userIds', 'unresolved or duplicate user');
-  for (const g of groups) if (g.groupIds && (new Set(g.groupIds).size !== g.groupIds.length || g.groupIds.some(id => !groups.some(child => child.id === id && child.namespaceId === g.namespaceId)))) invalid('$.groupIds', 'unresolved or duplicate group');
+  try { validateGroupGraph(groups); }
+  catch (error) {
+    if (error instanceof QueryEngineError) throw new SecurityError(400, error.code, error.message);
+    throw error;
+  }
   for (const d of datasets) for (const rule of [...d.rowRules, ...(d.columnGrants ?? [])]) for (const p of rule.principals) {
     if (!(p.type === 'user' ? users : groups).some(v => v.id === p.id && v.namespaceId === d.namespaceId)) invalid('$.principals', 'unresolved principal');
   }
