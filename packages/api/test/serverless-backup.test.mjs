@@ -381,6 +381,23 @@ test('registered migration accepts backups from before per-generation accounting
   assert.equal((await migrateRegistered(f.db, f.env, snapshot, registry, id, 'sqlite')).replayed, true);
 });
 
+test('#492 serverless migration preserves pending v1 URLs but restore never revives them', async t => {
+  const { migrateRegistered } = await import('../dist/serverless-backup.js');
+  for (const legacy of [false, true]) {
+    const f = await fixture(t);
+    if (legacy) await f.db.transaction(c => c.query('DROP TABLE h6_embed_urls'));
+    else await f.db.transaction(c => c.query('INSERT INTO h6_embed_urls VALUES (?, ?)', ['a'.repeat(64), Math.floor(Date.now() / 1000) + 300]));
+    const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+    assert.equal(snapshot.tables.h6_embed_urls?.length, legacy ? undefined : 1);
+    const registry = { ...f.registry, backups: { [snapshot.id]: checksum(snapshot) } };
+    await migrateRegistered(f.db, f.env, snapshot, { ...registry, epoch: 1 }, randomUUID(), 'sqlite');
+    const pending = db => db.transaction(c => c.query('SELECT * FROM h6_embed_urls'));
+    assert.deepEqual(await pending(f.db), snapshot.tables.h6_embed_urls ?? []);
+    await restoreServerless(f.target, snapshot, registry, 'sqlite');
+    assert.deepEqual(await pending(f.target), []);
+  }
+});
+
 test('#465 serverless backup and registered migration preserve compute receipts and accept older inventories', async t => {
   const { migrateRegistered } = await import('../dist/serverless-backup.js');
   for (const legacy of [false, true]) {
@@ -395,6 +412,23 @@ test('#465 serverless backup and registered migration preserve compute receipts 
     for (const db of [f.db, f.target]) {
       const rows = await db.transaction(c => c.query('SELECT * FROM h8_compute_receipts'));
       assert.deepEqual(rows, snapshot.tables.h8_compute_receipts ?? []);
+    }
+  }
+});
+
+test('#505 registered migration and restore preserve bookmarks and support pre-bookmark snapshots', async t => {
+  const { migrateRegistered } = await import('../dist/serverless-backup.js');
+  for (const legacy of [false, true]) {
+    const f = await fixture(t);
+    if (legacy) await f.db.transaction(c => c.query('DROP TABLE h6_reader_bookmarks'));
+    else await f.db.transaction(c => c.query("INSERT INTO h6_reader_bookmarks VALUES ('id','tenant-one','one','reader','asset','East','{}','start','start')"));
+    const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+    assert.equal(snapshot.tables.h6_reader_bookmarks?.length, legacy ? undefined : 1);
+    const registry = { ...f.registry, backups: { [snapshot.id]: checksum(snapshot) } };
+    await migrateRegistered(f.db, f.env, snapshot, { ...registry, epoch: 1 }, randomUUID(), 'sqlite');
+    await restoreServerless(f.target, snapshot, registry, 'sqlite');
+    for (const db of [f.db, f.target]) {
+      assert.deepEqual(await db.transaction(c => c.query('SELECT * FROM h6_reader_bookmarks')), snapshot.tables.h6_reader_bookmarks ?? []);
     }
   }
 });

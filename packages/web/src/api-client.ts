@@ -25,7 +25,7 @@ import { isRole, type Role } from '@opensight/query-engine/browser';
 import type { Session } from './access.js';
 import type { BundleDefinition } from '@opensight/bundle-parser';
 import { convertDefinition, object } from './definition-converter.js';
-import type { Row } from './model.js';
+import type { QueryTiming, Row } from './model.js';
 import { transportCapabilities, assembleResult, directUpload, operationStatus, reservationStatus, type TransportCapabilities, type UploadProgress } from './object-transfers.js';
 import { createWorkspaceStartup } from './workspace-startup.js';
 import { hostedExecution, prepSources, type HostedPrepDataset, type PrepDatasetsResponse, type PrepSaveResponse } from './prep-contracts.js';
@@ -33,7 +33,7 @@ import { hostedExecution, prepSources, type HostedPrepDataset, type PrepDatasets
 /** OpenSight HTTP projection; the API supplies the engine's trusted metadata. */
 export type { InteractiveQuery as QueryRequest } from '@opensight/query-engine/browser';
 import type { InteractiveQuery as QueryRequest } from '@opensight/query-engine/browser';
-export interface QueryResponse {
+export interface QueryResponse extends QueryTiming {
   contextColumns?: Record<string, string>;
   metrics?: readonly import('@opensight/query-engine/browser').PublishedMetric[];
   columns: { name: string; type: 'string' | 'number' }[];
@@ -41,13 +41,21 @@ export interface QueryResponse {
   execution?: ExecutionProvenance;
   provenance?: QueryResult['provenance'];
 }
-export interface ExecutionSettings { mode: 'DIRECT_QUERY' | 'BLAZE' | 'STORED'; intervalMinutes: number | null }
+export interface ExecutionSettings {
+  mode: 'DIRECT_QUERY' | 'BLAZE' | 'STORED';
+  intervalMinutes: number | null;
+  refreshMode?: 'FULL' | 'INCREMENTAL';
+  watermarkColumn?: string;
+  keyColumns?: string[];
+}
 export interface ExecutionStatus extends ExecutionSettings {
   version?: number;
   materializationReason?: string | null;
   state: 'direct' | 'empty' | 'running' | 'ready' | 'error' | 'evicted' | 'invalidated' | 'unknown' | 'current' | 'stale' | 'refresh-failed';
   failedAt?: string | null; downloadsEnabled?: boolean;
   lastRefreshedAt: string | null; rowCount: number | null; bytes: number | null; nextRefreshAt: string | null;
+  watermark?: number | string | null;
+  lastChange?: { inserted: number; updated: number; unchanged: number; watermarkBefore: number | string | null; watermarkAfter: number | string | null } | null;
   error: { code: string; message: string; causeCode?: string } | null;
 }
 export interface ExecutionProvenance {
@@ -73,6 +81,8 @@ export interface DefinitionResponse {
 }
 export const DEFAULT_API_URL = '/api';
 
+/** Only the tenant member list includes activity. Namespace users omit it. */
+export interface ListedUser extends Session { lastActivityAt?: string | null }
 export interface Invitation { id: string; namespaceId: string; name: string; role: Role; invitedBy?: string; email?: string; expiresAt: string }
 export interface TenantJob { id: string; ownerId: string; version: number; spec: { kind: 'refresh' | 'report' | 'alert' | 'digest'; enabled: boolean }; stopped: boolean; nextRun: string | null }
 export interface JobHistory { id: string; state: string; errorCode: string | null; createdAt: string; finishedAt: string | null }
@@ -82,6 +92,13 @@ export interface AIStatus { configured: boolean; state: 'configured' | 'not-conf
 export interface OPlanTile { question: string; status: 'ok' | 'failed' | 'credit-limited'; result?: InterpretationResult; code?: string; message?: string }
 export interface OPlan { sheetTitle: string; tiles: OPlanTile[]; delivered: number }
 export interface ORequest { question: string; dashboardId?: string; datasetId?: string; calculatedFields?: readonly CalculatedField[] }
+export interface QueryTimeoutConfig {
+  configuredMs: number | null;
+  defaultMs: number;
+  deploymentMaximumMs: number;
+  effectiveMs: number;
+  revision: number;
+}
 export interface AnalyticsConfig { enabled: boolean; override: boolean | null; defaultEnabled: boolean; configured: boolean }
 export interface AIConfig extends AIStatus {
   provider: 'openai' | 'anthropic' | 'openai-compatible' | 'bedrock' | null;
@@ -432,7 +449,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const previewPrep = (id: string, pipeline: PrepPipeline, through: string | null, limit = 100) => resource<PrepPreview>(`/api/datasets/${encodeURIComponent(id)}/prep/preview`, 'POST', { pipeline, through, limit });
   const uploadFile = (body: { config: Readonly<Record<string, string>>; base64: string }) => resource<UploadSummary>('/api/uploads', 'POST', body);
   const validateConnector = (id: string, config: Readonly<Record<string, string>>) => resource<ConnectorState>(`/api/connectors/${encodeURIComponent(id)}/connect`, 'POST', { config });
-  const listUsers = () => resource<Session[]>('/api/users');
+  const listUsers = () => resource<ListedUser[]>('/api/users');
   const listJobs = () => resource<TenantJob[]>('/api/jobs');
   const jobRecipients = () => resource<{ id: string; name: string; email: string }[]>('/api/job-recipients');
   const jobHistory = (id: string) => resource<JobHistory[]>(`/api/jobs/${encodeURIComponent(id)}/runs`);
@@ -458,6 +475,9 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const getRendererSettings = (signal?: AbortSignal) => resource<RendererSettings>('/api/renderer/config', 'GET', undefined, signal);
   const saveRendererSettings = (update: RendererUpdate, revision: number) =>
     rawResource('/api/renderer/config', 'PUT', update, undefined, undefined, { 'If-Match': '"' + revision + '"' }) as Promise<RendererSettings>;
+  const getQueryTimeoutSettings = (signal?: AbortSignal) => resource<QueryTimeoutConfig>('/api/query-timeout/config', 'GET', undefined, signal);
+  const saveQueryTimeoutSettings = (update: { queryTimeoutMs: number | null }, revision: number) =>
+    rawResource('/api/query-timeout/config', 'PUT', update, undefined, undefined, { 'If-Match': '"' + revision + '"' }) as Promise<QueryTimeoutConfig>;
   const getAnalyticsConfig = () => resource<AnalyticsConfig>('/api/admin/analytics');
   const saveAnalyticsConfig = (enabled: boolean) => resource<AnalyticsConfig>('/api/admin/analytics', 'POST', { enabled });
   const getAIConfig = () => resource<AIConfig>('/api/admin/ai');
@@ -490,7 +510,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     const workspaceName = typeof body.workspaceName === 'string' && body.workspaceName ? body.workspaceName : tenantId;
     return {
       id: body.id, namespaceId: body.namespaceId, name: body.name, role: body.role,
-      ...(body.renderer === 'echarts' || body.renderer === 'external' ? { renderer: body.renderer } : {}),
+      ...(body.renderer === 'echarts' || body.renderer === 'native' || body.renderer === 'external' ? { renderer: body.renderer } : {}),
       ...(tenantId ? { tenantId } : {}), ...(workspaceName ? { workspaceName } : {}),
       billingPaused: body.billingPaused === true,
       trial: body.trial && typeof body.trial === 'object' && typeof (body.trial as Record<string, unknown>).endsAt === 'string' && Number.isInteger((body.trial as Record<string, unknown>).daysRemaining)
@@ -599,7 +619,14 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
       }
       contextColumns = Object.fromEntries(mapped);
     }
-    return { columns, rows, ...(contextColumns ? { contextColumns } : {}), ...(Array.isArray(body.metrics) ? { metrics: body.metrics as QueryResponse['metrics'] } : {}), ...(provenance ? { provenance } : {}), ...(body.execution ? { execution: body.execution as ExecutionProvenance } : {}) };
+    const timing: QueryTiming = {};
+    for (const field of ['elapsedMs', 'queueMs'] as const) {
+      const value = body[field];
+      if (value === undefined) continue;
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new ApiError(`Invalid query result ${field}.`);
+      timing[field] = value;
+    }
+    return { columns, rows, ...timing, ...(contextColumns ? { contextColumns } : {}), ...(Array.isArray(body.metrics) ? { metrics: body.metrics as QueryResponse['metrics'] } : {}), ...(provenance ? { provenance } : {}), ...(body.execution ? { execution: body.execution as ExecutionProvenance } : {}) };
   }
   async function getDefinition(kind: ResourceKind, id: string, signal?: AbortSignal): Promise<DefinitionResponse> {
     if (!/^[A-Za-z0-9_-]{1,512}$/.test(id)) throw new ApiError('Resource ID must contain 1–512 letters, digits, underscores or hyphens.');
@@ -735,7 +762,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     checkout, requestPaidPlan, withdrawPaidRequest, exportWorkspace, closeWorkspace, enroll, acceptEnrollment, login, selectWorkspace, restoreSession, logout, clearSession, getTransportCapabilities, uploadDirectFile, getOperation, getUploadReservation, cancelOperation, cancelUploadReservation,
     listJobs, jobRecipients, jobHistory, jobDeliveries, runJob, retryJobDelivery,
     mcpInteraction, mcpAuthorize, mcpConnections, revokeMcpConnection,
-    listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
+    listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getQueryTimeoutSettings, saveQueryTimeoutSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
     listNotebooks, getNotebook, createNotebook, updateNotebook, deleteNotebook, runNotebook, notebookDatasets, notebookRuns, snapshotNotebookCell,
     listInputTables, getInputTable, createInputTable, updateInputTable, deleteInputTable, setInputTableEditors, addInputTableRow, updateInputTableRow, deleteInputTableRow, getInputTableAudit,
     queryDataset,

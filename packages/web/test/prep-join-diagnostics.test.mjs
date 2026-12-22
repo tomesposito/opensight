@@ -82,3 +82,13 @@ for (const kind of ['file', 's3', 'input-table', 'BLAZE', 'STORED']) test(`Issue
   assert.equal(calls.length, 1); assert.deepEqual(calls[0], ['draft', p, 'j']);
   assert.match(content(ui.toJSON()), /Preview-based/); assert.match(content(ui.toJSON()), /Matched output rows6/); assert.match(content(ui.toJSON()), /Truncated sample: left/);
 });
+
+test('range-only drafts request diagnostics and show fan-out without claiming duplicate keys', async t => {
+  const rangeStep = { ...step, config: { source: 'b', joinType: 'left', prefix: 'r_', range: { left: 'id', rightLow: 'id', rightHigh: 'id' } } };
+  const calls = [], client = { async joinDiagnostics(...args) { calls.push(args); return result; } };
+  const ui = await mount(t, { step: rangeStep, client });
+  await wait();
+  assert.deepEqual(calls, [['draft', { ...pipeline, steps: [rangeStep] }, 'j']]);
+  assert.match(content(ui.toJSON()), /Fan-out warning.*2 left rows.*3 right rows/);
+  assert.doesNotMatch(content(ui.toJSON()), /duplicate matched keys/i);
+});

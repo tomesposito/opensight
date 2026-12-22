@@ -8,10 +8,10 @@ import { HostedPrep } from '../dist/hosted-prep.js';
 import { HostedData } from '../dist/hosted-data.js';
 
 export const request = InitialPath => ({ ExperienceConfiguration: { FullApp: { InitialPath } } });
-export async function fixture(t) {
+export async function fixture(t, env) {
   const f = await sessionFixture(t), reader = await readerMember(f), seeded = await seedEmbedContent(f, reader);
   t.after(() => seeded.budgets.close());
-  const { server, call } = await httpStack(t, f);
+  const { server, call } = await httpStack(t, f, undefined, env);
   const open = async (path = '/data', extra = {}) => {
     const issued = await call('/api/embedding/sessions', 'POST', { ...request(path), ...extra }, `Bearer ${(await f.login()).token}`);
     assert.equal(issued.status, 200, JSON.stringify(issued.body));
@@ -24,10 +24,12 @@ export async function fixture(t) {
   return { ...f, ...seeded, reader, server, call, open };
 }
 
-export async function prepared(f) {
+export async function prepared(f, tags) {
   const prep = new HostedPrep(new HostedData(f.sources, undefined, f.budgets));
   const source = await f.sources.upload(await f.context(), upload());
-  await prep.save(await f.context(), 'prepared', { name: 'Prepared', pipeline: { version: 1, input: source.id, steps: [] }, expectedVersion: 0 });
+  const pipeline = { version: 1, input: source.id, steps: [] };
+  await prep.save(await f.context(), 'prepared', { name: 'Prepared', pipeline, expectedVersion: 0, RowLevelPermissionTagConfiguration: tags });
+  return { prep, pipeline };
 }
 const definition = () => ({ dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'opensight:dataset:prepared' }], sheets: [{ sheetId: 'sheet', visuals: [] }] });
 export const input = () => ({ analysisId: 'working', name: 'Original', definition: definition(), datasetBindings: { data: { kind: 'prepared-dataset', id: 'prepared' } } });

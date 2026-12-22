@@ -1,3 +1,5 @@
+import { isSnapshotHeightMessage } from './events.js';
+
 export interface EmbedRequest { dashboardId: string; visualId?: string; parentOrigin: string; expiresInSeconds?: number }
 export interface EmbedUrl { url: string; expiresAt: string }
 export interface EmbeddingClientOptions {
@@ -9,7 +11,12 @@ export interface EmbeddingClientOptions {
   onAuthenticationRequired?: () => Promise<void>;
   fetch?: typeof fetch;
 }
-export interface EmbedCallbacks { onReady?: () => void; onExpired?: () => void; onError?: (error: Error) => void }
+export interface EmbedCallbacks {
+  onReady?: () => void; onExpired?: () => void; onError?: (error: Error) => void;
+  onHeight?: (height: number) => void;
+  /** Fit the iframe to the reported content height in CSS pixels. Defaults to false. */
+  autoResize?: boolean;
+}
 export interface EmbeddedContent { iframe: HTMLIFrameElement; refresh(): Promise<void>; destroy(): void }
 export class EmbeddingError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'EmbeddingError'; }
@@ -54,14 +61,18 @@ export function createEmbeddingClient(options: EmbeddingClientOptions) {
     iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     iframe.referrerPolicy = 'no-referrer';
     iframe.style.width = '100%'; iframe.style.height = '100%'; iframe.style.border = '0';
-    let destroyed = false, generation = 0, controller: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined;
+    let destroyed = false, ready = false, generation = 0, controller: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined;
     const clearTimer = () => { if (timer !== undefined) clearTimeout(timer); timer = undefined; };
     const message = (event: MessageEvent<unknown>) => {
-      if (destroyed || event.source !== iframe.contentWindow || event.origin !== apiOrigin || !event.data || typeof event.data !== 'object') return;
+      if (destroyed || !iframe.contentWindow || event.source !== iframe.contentWindow || event.origin !== apiOrigin || !event.data || typeof event.data !== 'object') return;
       const data = event.data as Record<string, unknown>;
       if (data.dashboardId !== request.dashboardId || data.visualId !== request.visualId) return;
-      if (data.type === 'opensight:ready') { clearTimer(); callbacks.onReady?.(); }
-      else if (data.type === 'opensight:expired') callbacks.onExpired?.();
+      if (data.type === 'opensight:ready') { ready = true; clearTimer(); callbacks.onReady?.(); }
+      else if (data.type === 'opensight:expired') { ready = false; callbacks.onExpired?.(); }
+      else if (ready && isSnapshotHeightMessage(data, request.dashboardId, request.visualId)) {
+        if (callbacks.autoResize === true) iframe.style.height = `${data.height}px`;
+        callbacks.onHeight?.(data.height);
+      }
     };
     const error = () => { clearTimer(); callbacks.onError?.(new EmbeddingError('FRAME_LOAD_FAILED', 'Unable to load the hosted embed')); };
     const destroy = () => { if (destroyed) return; destroyed = true; generation++; controller?.abort(); clearTimer(); view.removeEventListener('message', message); iframe.removeEventListener('error', error); iframe.remove(); };
@@ -70,7 +81,7 @@ export function createEmbeddingClient(options: EmbeddingClientOptions) {
       const current = ++generation; controller?.abort(); controller = new AbortController();
       const signed = await generateEmbedUrl(request, controller.signal);
       if (destroyed || current !== generation) return;
-      clearTimer(); iframe.src = signed.url;
+      ready = false; clearTimer(); iframe.src = signed.url;
       timer = setTimeout(() => callbacks.onError?.(new EmbeddingError('FRAME_NOT_READY', 'The hosted embed did not become ready')), 30000);
     };
     view.addEventListener('message', message); iframe.addEventListener('error', error);
@@ -86,5 +97,5 @@ export function createEmbeddingClient(options: EmbeddingClientOptions) {
 
 export { createSessionEmbeddingClient } from './session.js';
 export type { GenerateEmbedUrlForRegisteredUser, GenerateEmbedUrlForAnonymousUser, ExperienceConfiguration, FullAppLandingRoute, SessionEmbedUrl, SessionEmbeddingOptions, SessionCallbacks, SessionMountOptions } from './session.js';
-export type { EmbedDataEvent, EmbedCustomAction, EmbedHostAction, EmbedCell, EmbedValues, EmbedFilters } from './events.js';
+export type { EmbedBookmark, EmbedDataEvent, EmbedCustomAction, EmbedHostAction, EmbedCell, EmbedValues, EmbedFilters } from './events.js';
 export type { EmbedSurface, SurfaceDeclaration, SurfaceState } from './surface.js';

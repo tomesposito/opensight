@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ROLES, type Role } from '@opensight/query-engine/browser';
 import { allowed, useAccess, type Session } from './access.js';
-import type { Invitation, createApiClient } from './api-client.js';
+import type { Invitation, ListedUser, createApiClient } from './api-client.js';
 
 type Client = Pick<ReturnType<typeof createApiClient>, 'listUsers' | 'saveUser' | 'deleteUser' | 'listInvitations' | 'inviteUser' | 'revokeInvitation'>;
 const roleLabels: Record<Role, string> = { administrator: 'Administrator', author: 'Author', author_ai: 'Author AI', reader: 'Reader', reader_ai: 'Reader AI' };
@@ -14,7 +14,7 @@ export function UserManagement({ client }: { client: Client }) {
   return <Users key={access.session?.tenantId ?? 'local'} client={client} tenant={!!access.session?.tenantId} />;
 }
 function Users({ client, tenant }: { client: Client; tenant: boolean }) {
-  const [users, setUsers] = useState<Session[]>([]), [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [users, setUsers] = useState<ListedUser[]>([]), [invitations, setInvitations] = useState<Invitation[]>([]);
   const [id, setId] = useState(''), [name, setName] = useState(''), [role, setRole] = useState<Role>('reader');
   const [error, setError] = useState(''), [message, setMessage] = useState(''), [link, setLink] = useState(''), [busy, setBusy] = useState(false);
   const load = async () => { const [users, invites] = await Promise.all([client.listUsers(), client.listInvitations()]); setUsers(users); setInvitations(invites); };
@@ -44,7 +44,16 @@ function Users({ client, tenant }: { client: Client; tenant: boolean }) {
     {tenant ? <p>Invitations expire after 7 days and are bound to the invited email address. Share the single-use link shown below; an invitation email is also sent. Enrollment currently uses the OpenSight enrollment API.</p>
       : <p>Use the identity supplied by your configured sign-in service. Invitations expire after 7 days. The invited person must sign in as that identity to accept; creating an invitation does not create login credentials or send email.</p>}
     {link && <label>Single-use invitation link<input readOnly value={link} onFocus={e => e.target.select()} /></label>}
-    <h2>Users</h2>{tenant ? <ul>{users.map(user => <li key={user.id}>{user.name} · {roleLabels[user.role]}</li>)}</ul>
+    <h2 id="user-list-title">Users</h2>
+    {tenant ? <table className="tenant-users" aria-labelledby="user-list-title">
+      <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Last activity</th></tr></thead>
+      <tbody>{users.map(({ id, name, role, lastActivityAt }) => <tr key={id}>
+        <td>{name}</td><td>{roleLabels[role]}</td>
+        <td>{lastActivityAt === null ? 'Never' : lastActivityAt
+          ? <time dateTime={lastActivityAt} title={lastActivityAt}>{new Date(lastActivityAt).toLocaleString()}</time>
+          : 'Unavailable'}</td>
+      </tr>)}</tbody>
+    </table>
       : users.map(user => <UserRow key={`${user.id}/${user.role}/${user.name}`} user={user} busy={busy} onSave={value => void run(() => client.saveUser(user.id, value), 'User updated.')} onDelete={() => void run(() => client.deleteUser(user.id), 'User removed.')} />)}
     <h2>Pending invitations</h2>{invitations.length ? <ul>{invitations.map(invite => <li key={invite.id}>{invite.name} ({invite.email ?? invite.id}) · {tenant ? roleLabels[invite.role] : invite.role} · Expires {invite.expiresAt} <button type="button" disabled={busy} onClick={() => void run(async () => { await client.revokeInvitation(invite.id); setLink(''); }, 'Invitation revoked.')}>Revoke {invite.email ?? invite.id}</button></li>)}</ul> : <p>No pending invitations.</p>}
     {busy && <p role="status">Working…</p>}{message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}

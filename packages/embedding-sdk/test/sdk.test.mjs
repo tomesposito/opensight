@@ -60,3 +60,52 @@ test('failed mounts clean up and mismatched parent origin never makes a request'
   await assert.rejects(client.embedDashboard(d.container, request), { code: 'HTTP_401' });
   assert.equal(d.listeners.size, 0); assert.equal(d.frames.length, 0);
 });
+
+test('#489 signed dashboard and visual report height independently of auto-resize', async t => {
+  const client = createEmbeddingClient({ apiOrigin, fetch: async () => json(signed) });
+  for (const visualId of [undefined, 'visual']) for (const autoResize of [undefined, true]) {
+    const d = dom(), heights = [];
+    const callbacks = { autoResize, onHeight: height => heights.push(height) };
+    const handle = await (visualId ? client.embedVisual(d.container, { ...request, visualId }, callbacks) : client.embedDashboard(d.container, request, callbacks));
+    t.after(handle.destroy);
+    const frame = { origin: apiOrigin, source: handle.iframe.contentWindow }, ids = { dashboardId: request.dashboardId, visualId };
+    d.emit({ ...frame, data: { ...ids, type: 'opensight:ready' } });
+    assert.equal(handle.iframe.style.height, '100%');
+    for (const height of [750, 312.5, 0]) {
+      d.emit({ ...frame, data: { ...ids, type: 'opensight:height', version: 1, height } });
+      assert.equal(handle.iframe.style.height, autoResize ? `${height}px` : '100%');
+    }
+    assert.deepEqual(heights, [750, 312.5, 0]);
+  }
+});
+
+test('#489 signed dashboard ignores forged, malformed and out-of-lifetime heights', async t => {
+  const d = dom(), heights = [];
+  const client = createEmbeddingClient({ apiOrigin, fetch: async () => json(signed) });
+  const handle = await client.embedDashboard(d.container, request, { autoResize: true, onHeight: h => heights.push(h) });
+  t.after(handle.destroy);
+  const data = { version: 1, type: 'opensight:height', dashboardId: request.dashboardId, visualId: undefined, height: 320 };
+  const event = { origin: apiOrigin, source: handle.iframe.contentWindow, data };
+  const status = type => d.emit({ ...event, data: { type, dashboardId: request.dashboardId } });
+  d.emit(event);
+  status('opensight:ready');
+  d.emit({ ...event, source: {} });
+  d.emit({ ...event, origin: 'https://other.example' });
+  handle.iframe.contentWindow = null;
+  d.emit({ ...event, source: null });
+  handle.iframe.contentWindow = event.source;
+  for (const change of [{ dashboardId: 'other' }, { visualId: 'other' }, { version: 2 }, { extra: true },
+    { height: -1 }, { height: Infinity }, { height: NaN }, { height: '320' }]) {
+    d.emit({ ...event, data: { ...data, ...change } });
+  }
+  assert.deepEqual(heights, []);
+  assert.equal(handle.iframe.style.height, '100%');
+  d.emit(event);
+  status('opensight:expired');
+  const late = { ...event, data: { ...data, height: 900 } };
+  d.emit(late);
+  await handle.refresh();
+  d.emit(late);
+  assert.deepEqual(heights, [320]);
+  assert.equal(handle.iframe.style.height, '320px');
+});

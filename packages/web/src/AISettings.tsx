@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
+import { QueryTimeoutSettings } from './QueryTimeoutSettings.js';
 import { RendererSettings } from './RendererSettings.js';
 import { allowed, useAccess } from './access.js';
 import type { AnalyticsConfig, AIConfig, createApiClient } from './api-client.js';
 
-type Client = Pick<ReturnType<typeof createApiClient>, 'getRendererSettings' | 'saveRendererSettings' | 'getAnalyticsConfig' | 'saveAnalyticsConfig' | 'getAIConfig' | 'saveAIConfig' | 'saveAIKey' | 'testAIConnection'>;
+type Client = Pick<ReturnType<typeof createApiClient>, 'getRendererSettings' | 'saveRendererSettings' | 'getQueryTimeoutSettings' | 'saveQueryTimeoutSettings' | 'getAnalyticsConfig' | 'saveAnalyticsConfig' | 'getAIConfig' | 'saveAIConfig' | 'saveAIKey' | 'testAIConnection'>;
 export function AISettings({ client }: { client: Client }) {
   const access = useAccess();
   if (access.mode !== 'hosted' || !allowed(access, 'admin')) return <p role="alert">SECURITY_ADMIN_REQUIRED: Hosted administrator access required.</p>;
@@ -58,6 +59,7 @@ function SettingsForm({ client }: { client: Client }) {
     </>}
     <AnalyticsSettings client={client} />
     <RendererSettings client={client} />
+    <QueryTimeoutSettings client={client} />
     {busy && <p role="status">Working…</p>}{message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
   </section>;
 }

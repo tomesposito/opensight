@@ -4,6 +4,7 @@ import type { JsonObject } from './mapping.js';
 import type { AssetGrant } from './organization.js';
 import { MetadataError } from './metadata-db.js';
 import type { RetryCommit } from './retry-store.js';
+import type { QueryTiming } from './query.js';
 import { projectDefinition, type AnalysisDiagnostic } from '@opensight/web/analysis';
 
 /** Only definitions and server-owned binding identities are durable. */
@@ -52,7 +53,7 @@ export interface DashboardBackend {
   authorizeQuestion?(id: string): Promise<void>;
   query(version: DashboardVersion, definition: JsonObject, visualId: string, includeContext?: boolean): Promise<DashboardQuery>;
 }
-export interface DashboardQuery {
+export interface DashboardQuery extends QueryTiming {
   metrics?: readonly import('@opensight/query-engine').PublishedMetric[];
   columns: { name: string; type: 'string' | 'number' }[];
   rows: Record<string, string | number | null>[];

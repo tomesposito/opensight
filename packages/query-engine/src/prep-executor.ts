@@ -65,9 +65,8 @@ export async function previewPrepPostgres(raw: unknown, sources: readonly PrepSo
   }
 }
 
-/** Decode the compiler's single aggregate row: the engine counted matches over
- * the bounded samples with native join equality, so the counts need no key
- * decoding here — only strict shape validation, failing closed on any drift. */
+/** Equality and range joins return the same aggregate row. Only counts and
+ * probe flags cross the engine boundary, never join values or range bounds. */
 export function prepJoinSampleResult(plan: PrepJoinSamplePlan, rawRows: readonly Record<string, unknown>[], budget = new PrepJoinBudget()): PrepJoinDiagnostics {
   budget.check();
   if (rawRows.length !== 1) prepFail('PREP_EXECUTION_FAILED', '$.joinDiagnostics', 'Invalid diagnostics result');
@@ -84,12 +83,13 @@ export function prepJoinSampleResult(plan: PrepJoinSamplePlan, rawRows: readonly
     return value;
   };
   const maxLeftMultiplicity = count('maxLeftMultiplicity'), maxRightMultiplicity = count('maxRightMultiplicity');
-  budget.check();
-  return { basis: 'bounded-preview', sampleLimit: PREP_JOIN_SAMPLE_LIMIT, timedOut: false,
+  const result: PrepJoinDiagnostics = { basis: 'bounded-preview', sampleLimit: PREP_JOIN_SAMPLE_LIMIT, timedOut: false,
     matchedRows: count('matchedRows'), unmatchedLeft: count('unmatchedLeft'), unmatchedRight: count('unmatchedRight'),
     fanOut: maxLeftMultiplicity > 1 || maxRightMultiplicity > 1, maxLeftMultiplicity, maxRightMultiplicity,
     leftRowsSampled: count('leftRowsSampled'), rightRowsSampled: count('rightRowsSampled'),
     leftTruncated: flag('leftTruncated'), rightTruncated: flag('rightTruncated') };
+  budget.check();
+  return result;
 }
 export async function diagnosePrepJoinDuckDb(connection: DuckDBConnection, raw: unknown, sources: readonly PrepSource[], step: string,
   options: PrepPreviewOptions = {}, budget = new PrepJoinBudget()): Promise<PrepJoinDiagnostics> {

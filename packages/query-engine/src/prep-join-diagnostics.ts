@@ -6,7 +6,9 @@ export type PrepJoinRow = Record<string, string | number | boolean | null>;
 export interface PrepJoinDiagnostics {
   basis: 'bounded-preview'; sampleLimit: number; timedOut: false;
   matchedRows: number; unmatchedLeft: number; unmatchedRight: number;
-  fanOut: boolean; maxLeftMultiplicity: number; maxRightMultiplicity: number;
+  fanOut: boolean;
+  /** Most left rows matching any single right row, and vice versa. */
+  maxLeftMultiplicity: number; maxRightMultiplicity: number;
   leftRowsSampled: number; rightRowsSampled: number;
   leftTruncated: boolean; rightTruncated: boolean;
 }
@@ -23,8 +25,8 @@ export class PrepJoinBudget {
   }
   check(): void { this.remaining(); }
 }
-/** Counts matches, independent of join type: unmatched outer rows are separate.
- * Callers supply normalized scalars from the validated, identically typed keys. */
+/** Equality-only helper for normalized scalars. Execution uses compilePrepJoinSample
+ * for both keys and ranges, preserving the engine's native comparison precision. */
 export function prepJoinDiagnostics(left: readonly PrepJoinRow[], right: readonly PrepJoinRow[], keys: readonly { left: string; right: string }[],
   provenance: { leftTruncated?: boolean; rightTruncated?: boolean } = {}, check: () => void = () => {}): PrepJoinDiagnostics {
   if (!keys.length) prepFail('INVALID_PREP_PIPELINE', '$.keys', 'Join keys are required');

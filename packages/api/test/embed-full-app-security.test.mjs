@@ -1,7 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
 import { fixture, prepared, request } from './embed-full-app-helpers.mjs';
+import { assetDefinition } from './embed-content-helpers.mjs';
 import { HostedAIReceipts, initializeAiAnswerReceipts } from '../dist/hosted-ai-receipts.js';
 import { HostedAISettings } from '../dist/hosted-ai-settings.js';
 import { dispatchRuntimeRequest } from '../dist/runtime-http-bridge.js';
@@ -58,27 +62,41 @@ test('full-app Ask O configured landing rechecks configuration without any provi
   assert.equal((await active.app('/route', 'POST', { path: '/ask-o' })).body.errorCode, 'EMBED_SESSION_REVOKED');
 });
 
+const regionTags = { Status: 'ENABLED', TagRules: [{ TagKey: 'region', ColumnName: 'region' }] };
+const regionSession = (f, region) => f.open('/data', { SessionTags: [{ Key: 'region', Value: region }] });
+const total = { dimensions: [], measures: [{ fieldId: 'amount', columnName: 'amount', aggregation: 'SUM' }], filters: [] };
+const westRows = [{ region: 'west', amount: 20, private: 'b' }];
+function denied(response, code = 'EMBED_TAG_CONFIGURATION_REQUIRED') {
+  assert.equal(response.status, 403, JSON.stringify(response.body));
+  assert.equal(response.body.errorCode, code);
+}
+
 test('#338 full-app queries and retries use the signed attributes for this session', async t => {
-  const f = await fixture(t); await prepared(f);
+  const f = await fixture(t); const { pipeline } = await prepared(f, regionTags);
   const api = `Bearer ${(await f.login()).token}`;
   const published = await f.call('/api/v1/analyses/analysis/publish', 'POST', {}, api, { 'if-match': '"1"' });
   assert.equal(published.status, 201);
   const path = `/api/v1/dashboards/${published.body.DashboardId}/versions/1/visuals/total/query`;
   const headers = { 'idempotency-key': 'same-request' };
   const query = frame => frame.app(path, 'POST', {}, headers);
-  const none = await f.open(), west = await f.open('/data', { SessionTags: [{ Key: 'region', Value: 'west' }] });
+  const none = await f.open(), west = await regionSession(f, 'west');
   assert.deepEqual((await query(none)).body.rows, [{ amount: 60 }]);
   const initial = await query(west); assert.equal(initial.status, 200, JSON.stringify(initial.body));
   assert.deepEqual(initial.body.rows, [{ amount: 20 }]);
   const replay = await query(west); assert.equal(replay.headers['idempotent-replayed'], 'true');
   assert.deepEqual(replay.body.rows, initial.body.rows);
   assert.deepEqual((await query(none)).body.rows, [{ amount: 60 }]);
-  for (const [target, verb, input] of [[`/api/sources/${f.source.id}/rows`, 'POST', {}], ['/api/datasets/prepared/rows', 'GET']]) {
-    const denied = await west.app(target, verb, input); assert.equal(denied.status, 403);
-    assert.equal(denied.body.errorCode, 'EMBED_TAG_CONFIGURATION_REQUIRED');
-  }
+  for (const id of [f.source.id, pipeline.input]) denied(await west.app(`/api/sources/${id}/rows`, 'POST', {}));
   assert.equal((await west.app('/api/sources')).body.find(s => s.id === f.source.id).available, false);
-  assert.equal((await west.app('/api/prep-datasets')).body.unavailable[0].errorCode, 'EMBED_TAG_CONFIGURATION_REQUIRED');
+  const catalog = await west.app('/api/prep-datasets');
+  assert.deepEqual(catalog.body.unavailable, []);
+  assert.equal(catalog.body.datasets[0].resource.dataSetId, 'prepared');
+  const preparedRows = await west.app('/api/datasets/prepared/rows');
+  assert.equal(preparedRows.status, 200, JSON.stringify(preparedRows.body));
+  assert.deepEqual(preparedRows.body.rows, westRows);
+  assert.equal(preparedRows.body.rowCount, 1);
+  assert.deepEqual((await west.app('/api/datasets/prepared/query', 'POST', total)).body.rows, [{ amount: 20 }]);
+  assert.deepEqual((await none.app('/api/datasets/prepared/query', 'POST', total)).body.rows, [{ amount: 60 }]);
 
   // The durable AI retry store also serves replies without rerunning the original query.
   await initializeAiAnswerReceipts(f.db);
@@ -147,5 +165,137 @@ test('explicit full-app question controls require the AI capability and a config
     const result = await f.call('/api/embedding/sessions', 'POST', { ...request('/data'), ...user,
       Surface: { actions: { question: 'disabled' } } }, `Bearer ${(await f.login()).token}`);
     assert.equal(result.body.errorCode, code);
+  }
+});
+
+test('#502 claimed reads require usable rules on every output, untagged reads and authoring gates stay intact', async t => {
+  const f = await fixture(t), { prep, pipeline } = await prepared(f);
+  const save = async (id, tags, p = pipeline) => prep.save(await f.context(), id, {
+    name: id, pipeline: p, expectedVersion: 0, RowLevelPermissionTagConfiguration: tags,
+  });
+  await save('both', { ...regionTags, TagRules: [...regionTags.TagRules, { TagKey: 'account', ColumnName: 'private' }] });
+  await save('tagged', regionTags);
+  const child = { version: 1, input: { dataset: 'tagged' }, steps: [] };
+  await save('same', regionTags, child);
+  await save('different', { ...regionTags, TagRules: [{ TagKey: 'region', ColumnName: 'private' }] }, child);
+  await save('transformed', regionTags, { ...child, steps: [{ id: 'select', kind: 'select', config: { columns: ['region'] } }] });
+  // Simulate an older stored resource whose unused OR branch names a missing column.
+  const key = { kind: 'prepared-dataset', id: 'missing', ownerId: f.identity.userId };
+  const stored = await f.metadata.get(await f.context(), { ...key, id: 'tagged' });
+  await f.metadata.put(await f.context(), key, { ...stored.body, resource: { ...stored.body.resource, dataSetId: 'missing',
+    RowLevelPermissionTagConfiguration: { Status: 'ENABLED', TagRules: [...regionTags.TagRules, { TagKey: 'other', ColumnName: 'absent' }], TagRuleConfigurations: [['region'], ['other']] } } });
+
+  const west = await regionSession(f, 'west'), none = await f.open();
+  const unavailable = (await west.app('/api/prep-datasets')).body.unavailable;
+  for (const id of ['prepared', 'both', 'different', 'transformed', 'missing']) {
+    const code = id === 'both' ? 'ROW_ACCESS_DENIED' : 'EMBED_TAG_CONFIGURATION_REQUIRED';
+    assert.equal(unavailable.find(d => d.id === id)?.errorCode, code, id);
+    denied(await west.app(`/api/datasets/${id}/rows`), code);
+    denied(await west.app(`/api/datasets/${id}/query`, 'POST', total), code);
+    denied(await west.app(`/api/datasets/${id}/prep`), code);
+  }
+  assert.deepEqual((await west.app('/api/datasets/same/rows')).body.rows, westRows);
+  assert.equal((await none.app('/api/datasets/both/rows')).body.rowCount, 3);
+  const unknown = await f.open('/data', { SessionTags: [{ Key: 'region', Value: 'west' }, { Key: 'extra', Value: 'x' }] });
+  denied(await unknown.app('/api/datasets/tagged/rows'));
+  denied(await west.app('/api/datasets/tagged/prep/preview', 'POST', {}));
+  denied(await west.app('/api/datasets/tagged/prep', 'PUT', { name: 'Overwrite', pipeline, expectedVersion: 1 }));
+  denied(await west.app('/api/datasets/tagged/refresh', 'POST', {}));
+  denied(await west.app('/api/datasets/tagged/download', 'POST', { format: 'csv' }), 'EMBED_SCOPE_DENIED');
+});
+
+test('#502 tags bind renamed prepared columns and use the live OR groups, multi-value delimiter and match-all rules', async t => {
+  const f = await fixture(t), { prep, pipeline } = await prepared(f);
+  await prep.save(await f.context(), 'renamed', { name: 'Regional', expectedVersion: 0,
+    pipeline: { ...pipeline, steps: [{ id: 'rename', kind: 'rename', config: { column: 'region', name: 'area' } }] },
+    RowLevelPermissionTagConfiguration: { Status: 'ENABLED', TagRules: [
+      { TagKey: 'region', ColumnName: 'area', TagMultiValueDelimiter: '|', MatchAllValue: '*' },
+      { TagKey: 'account', ColumnName: 'private' },
+    ], TagRuleConfigurations: [['region'], ['account']] },
+  });
+  for (const [value, amount] of [['west|north', 20], ['*', 60]]) {
+    const frame = await regionSession(f, value);
+    assert.deepEqual((await frame.app('/api/datasets/renamed/query', 'POST', total)).body.rows, [{ amount }]);
+  }
+  const both = await f.open('/data', { SessionTags: [{ Key: 'region', Value: 'west' }, { Key: 'account', Value: 'a' }] });
+  assert.deepEqual((await both.app('/api/datasets/renamed/query', 'POST', total)).body.rows, [{ amount: 30 }]);
+});
+
+async function publishPrepared(f, revisionMode) {
+  const id = `by-region-${revisionMode}`;
+  await f.metadata.put(await f.context(), { kind: 'analysis', id }, {
+    definition: assetDefinition('analysis', id), folderId: null,
+    datasets: [{ kind: 'prepared-dataset', id: 'prepared', ownerId: f.identity.userId }],
+  });
+  const published = await f.call(`/api/v1/analyses/${id}/publish`, 'POST', { revisionMode },
+    `Bearer ${(await f.login()).token}`, { 'if-match': '"1"' });
+  assert.equal(published.status, 201, JSON.stringify(published.body));
+  assert.equal(published.body.RevisionMode, revisionMode);
+  return `/api/v1/dashboards/${published.body.DashboardId}`;
+}
+
+test('#502 pinned prepared visuals intersect reader grants and current output rules, including idempotent retries', async t => {
+  const f = await fixture(t), { prep, pipeline } = await prepared(f, regionTags);
+  const path = await publishPrepared(f, 'pinned'), reader = f.reader.identity.userId;
+  const put = async (suffix, version, body) => {
+    const response = await f.call(path + suffix, 'PUT', body, `Bearer ${(await f.login()).token}`, { 'if-match': `"${version}"` });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+  };
+  await put(`/shares/user/${reader}`, 1, { role: 'viewer' });
+  await put(`/versions/1/input-grants/user/${reader}`, 2, { inputs: [{ sourceId: pipeline.input, columns: ['region', 'amount'],
+    predicate: { column: 'amount', operator: 'lt', value: 30 } }] });
+  const visual = frame => frame.app(`${path}/versions/1/visuals/total/query`, 'POST', {}, { 'idempotency-key': 'same-visual' });
+  const view = region => f.open('/dashboards', { UserArn: f.arn('user', reader), SessionTags: [{ Key: 'region', Value: region }] });
+  const west = await view('west'), east = await view('east');
+  for (const [frame, amount] of [[west, 20], [east, 10], [await f.open(), 60], [await regionSession(f, 'east'), 40]]) {
+    const response = await visual(frame);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.deepEqual(response.body.rows, [{ amount }]);
+    assert.equal(response.headers['idempotent-replayed'], undefined);
+  }
+  const replay = await visual(west);
+  assert.equal(replay.headers['idempotent-replayed'], 'true');
+  assert.deepEqual(replay.body.rows, [{ amount: 20 }]);
+  // Pinning preserves the reviewed pipeline, never a superseded permission.
+  await prep.save(await f.context(), 'prepared', { name: 'Tighter', pipeline, expectedVersion: 1,
+    RowLevelPermissionTagConfiguration: { Status: 'ENABLED', TagRules: [...regionTags.TagRules, { TagKey: 'account', ColumnName: 'private' }] } });
+  denied(await visual(await view('west')), 'ROW_ACCESS_DENIED');
+});
+
+for (const mode of ['BLAZE', 'STORED']) test(`#502 one ${mode} output serves west 20, east 40, then untagged 60 on rows, queries and latest visuals`, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'opensight-502-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const f = await fixture(t, { OPENSIGHT_STORED_TABLES_PATH: directory });
+  await prepared(f, regionTags);
+  const path = '/api/datasets/prepared';
+  const configure = await f.call(`${path}/execution`, 'PUT', { mode, intervalMinutes: null, expectedVersion: 1 }, `Bearer ${(await f.login()).token}`);
+  assert.equal(configure.status, 200, JSON.stringify(configure.body));
+  const dashboard = await publishPrepared(f, 'latest');
+  const built = await f.call(`${path}/${mode === 'BLAZE' ? 'refresh' : 'publish'}`, 'POST', {}, `Bearer ${(await f.login()).token}`);
+  assert.equal(built.status, 200, JSON.stringify(built.body));
+  const west = await regionSession(f, 'west'), east = await regionSession(f, 'east'), none = await f.open();
+  if (mode === 'STORED') {
+    const original = (await none.app(`${path}/prep`)).body;
+    assert.ok(original.materialization.sample);
+    assert.equal(original.execution.rowCount, 3);
+    for (const summary of [(await west.app(`${path}/prep`)).body, (await west.app('/api/prep-datasets')).body.datasets[0]]) {
+      assert.equal(summary.materialization, undefined);
+      assert.equal(summary.execution.rowCount, null);
+      assert.equal(summary.execution.downloadsEnabled, false);
+    }
+    denied(await west.app(`${path}/download`, 'POST', { format: 'csv' }), 'EMBED_SCOPE_DENIED');
+  }
+  for (const [frame, values, amount] of [[west, [20], 20], [east, [10, 30], 40], [none, [10, 20, 30], 60]]) {
+    const rows = await frame.app(`${path}/rows`);
+    assert.equal(rows.status, 200, JSON.stringify(rows.body));
+    assert.deepEqual(rows.body.rows.map(r => r.amount), values);
+    assert.equal(rows.body.rowCount, values.length);
+    assert.equal(rows.body.truncated, false);
+    const query = await frame.app(`${path}/query`, 'POST', total);
+    assert.equal(query.status, 200, JSON.stringify(query.body));
+    assert.deepEqual(query.body.rows, [{ amount }]);
+    const visual = await frame.app(`${dashboard}/versions/1/visuals/total/query`, 'POST', {}, { 'idempotency-key': 'cached-total' });
+    assert.equal(visual.status, 200, JSON.stringify(visual.body));
+    assert.deepEqual(visual.body.rows, [{ amount }]);
   }
 });

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import App, { type EmbeddedAppProps } from './App.js';
 import { startEmbedTransport, type EmbedShell, type EmbedTransport, type SessionState } from './embed-transport.js';
 import { embedAppClient } from './embed-app-client.js';
+import { observeEmbedHeight } from './embed-height.js';
 
 export function EmbeddedApp({ shell, bootstrap }: { shell: EmbedShell; bootstrap: string }) {
   const [state, setState] = useState<SessionState>('loading');
@@ -31,6 +32,11 @@ export function EmbeddedApp({ shell, bootstrap }: { shell: EmbedShell; bootstrap
     transportRef.current = transport;
     return () => { superseded = true; transport.destroy(); client?.clear(); };
   }, [shell, bootstrap]);
+  useEffect(() => {
+    if (state === 'ready' && appRef.current && transportRef.current) {
+      return observeEmbedHeight(appRef.current, transportRef.current.events.height);
+    }
+  }, [state, application]);
   // A modal dialog left open inside the hidden application would make the sibling Connect button inert; close dialogs whenever the app is not shown.
   useEffect(() => {
     if (state !== 'ready') appRef.current?.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(dialog => dialog.close());

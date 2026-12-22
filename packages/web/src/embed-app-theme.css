@@ -1,6 +1,8 @@
 /* Imported only by the FullApp frame. Only a configured token overrides a
    product style, including when the editor switches its own chrome theme. */
 .embed-theme { min-height: 100dvh; background: var(--embed-surface); color: var(--embed-text); }
+/* Keep the viewport minimum outside the measured application. */
+.app-shell { min-height: 0; }
 [data-embed-tokens~="surface"] :is(.app-shell, .product-navigation, .collection-card, .route-notice, .q-trigger, .published-dashboard > button) {
   background-color: var(--embed-surface);
 }

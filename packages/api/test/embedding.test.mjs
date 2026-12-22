@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
 import { RENDERER_LICENSE_NOTICE } from '@opensight/embedding-sdk/renderer';
+import { HostedUsage, SqliteMetadataDatabase } from '@opensight/api/metadata';
+import { coordinationFixture } from './coordination-helpers.mjs';
 import { organizationApi } from './organization-helpers.mjs';
 import { embedOrigin } from '../dist/embedding.js';
+import { digest } from '../dist/auth-crypto.js';
 const origin = 'https://api.example.com', parentOrigin = 'https://app.example.com';
 const endpoint = '/dashboards/sales-dashboard/embed-url';
 async function embeddedApi(t, options = {}) {
@@ -22,6 +25,82 @@ function retoken(url, update, secret) {
   result.searchParams.set('token', `${encoded}.${signature(encoded, secret)}`); return result;
 }
 async function load(api, url) { const parsed = new URL(url); return fetch(`${api.origin}${parsed.pathname}${parsed.search}`); }
+async function issueUrl(api, options = {}) {
+  const result = await api.api(endpoint, 'POST', { parentOrigin, ...options }, 'default-alice');
+  assert.equal(result.status, 200);
+  return result.body.url;
+}
+async function invalidUrl(response) {
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { errorCode: 'INVALID_EMBED_TOKEN', Message: 'Invalid or expired embed URL' });
+}
+
+test('#492 v1 embed accepts the first load and rejects replay before expiry', async t => {
+  const api = await embeddedApi(t);
+  const url = await issueUrl(api, { expiresInSeconds: 900 });
+  const first = await load(api, url);
+  assert.equal(first.status, 200);
+  assert.match(await first.text(), /id="opensight-embed-data"/);
+  await invalidUrl(await load(api, url));
+});
+
+test('#492 invalid v1 requests cannot spend a URL or redeem an unissued nonce', async t => {
+  const api = await embeddedApi(t);
+  const url = await issueUrl(api, { visualId: 'total-revenue' });
+  await invalidUrl(await load(api, retoken(url, () => {}, randomBytes(32))));
+  await invalidUrl(await load(api, retoken(url, claims => { claims.nonce = randomBytes(16).toString('hex'); }, api.secret)));
+  assert.equal((await load(api, url)).status, 200);
+});
+
+test('#492 v1 URLs issued for the same visual in the same second redeem independently', async t => {
+  const api = await embeddedApi(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const options = { visualId: 'total-revenue' };
+  const first = await issueUrl(api, options), second = await issueUrl(api, options);
+  assert.notEqual(first, second);
+  assert.equal((await load(api, first)).status, 200);
+  await invalidUrl(await load(api, first));
+  assert.equal((await load(api, second)).status, 200);
+  await invalidUrl(await load(api, second));
+});
+
+test('#492 v1 embed rejects an unused URL at expiry and prunes expired records', async t => {
+  const f = await coordinationFixture(t);
+  const api = await embeddedApi(t, { hostedUsage: new HostedUsage(f.db, f.entitlements) });
+  const start = Math.floor(Date.now() / 1000);
+  t.mock.timers.enable({ apis: ['Date'], now: start * 1000 });
+  const url = await issueUrl(api, { expiresInSeconds: 60 });
+  const [encoded] = new URL(url).searchParams.get('token').split('.');
+  const { nonce } = JSON.parse(Buffer.from(encoded, 'base64url'));
+  const pending = () => f.db.transaction(c => c.query('SELECT * FROM h6_embed_urls'));
+  assert.deepEqual((await pending()).map(row => ({ ...row })), [{ nonce_hash: digest(nonce), expires_at: start + 60 }]);
+  const live = await issueUrl(api, { expiresInSeconds: 900 });
+  t.mock.timers.tick(60000);
+  await invalidUrl(await load(api, url));
+  const fresh = await issueUrl(api);
+  assert.equal((await pending()).length, 2);
+  assert.equal((await load(api, live)).status, 200);
+  assert.equal((await load(api, fresh)).status, 200);
+  assert.deepEqual(await pending(), []);
+});
+
+test('#492 concurrent v1 redemptions across API instances admit exactly one', async t => {
+  const f = await coordinationFixture(t);
+  const api = await embeddedApi(t, { hostedUsage: new HostedUsage(f.db, f.entitlements) });
+  const url = await issueUrl(api, { visualId: 'total-revenue' });
+  const db = new SqliteMetadataDatabase(f.path);
+  t.after(() => db.close());
+  const peer = await organizationApi(t, { dataRoot: api.dataRoot, embedding: { origin, allowedParentOrigins: [parentOrigin] },
+    hostedUsage: new HostedUsage(db, f.entitlements) });
+  const other = await issueUrl(api, { visualId: 'total-revenue' });
+  assert.equal((await load(peer, other)).status, 200);
+  await invalidUrl(await load(api, other));
+  const responses = await Promise.all([load(api, url), load(peer, url)]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [200, 401]);
+  await invalidUrl(responses.find(r => r.status === 401));
+  await invalidUrl(await load(api, url));
+  await invalidUrl(await load(peer, url));
+});
 
 test('#450 an origin is at most 128 characters, bounding the maximum shell configuration', () => {
   const atCap = `https://${'a'.repeat(128 - 8 - '.example.com'.length)}.example.com`;
@@ -55,8 +134,10 @@ test('hosted iframe renders the selected visual using viewer RLS, existing chart
   assert.equal(data.visuals[0].source, 'api'); assert.ok(html.includes('opensight:ready'));
   assert.ok(!html.includes(api.secret)); assert.ok(!html.includes(new URL(signed.body.url).searchParams.get('token')));
   assert.ok(!payload.includes('<report>')); assert.equal(data.title, 'Sales <report>');
+  const pending = await issueUrl(api, { visualId: 'total-revenue' });
   await api.api('/api/datasets/sales/column-grants/deny', 'PUT', { column: 'revenue', effect: 'deny', principals: [{ type: 'user', id: 'alice' }] });
-  const denied = await load(api, signed.body.url); assert.equal(denied.status, 422); assert.equal((await denied.json()).errorCode, 'UNRESOLVED_BINDING'); // #180: planner conceals denied-column existence.
+  const denied = await load(api, pending); assert.equal(denied.status, 422); assert.equal((await denied.json()).errorCode, 'UNRESOLVED_BINDING'); // #180: planner conceals denied-column existence.
+  await invalidUrl(await load(api, pending));
 });
 test('full dashboard embedding renders all stored visuals and never falls back to fixture rows', async t => {
   const api = await embeddedApi(t);
@@ -78,25 +159,27 @@ test('embed tokens reject tampering, expiry, wrong resources, malformed claims a
   for (const url of invalids) { const response = await load(api, url); assert.equal(response.status, 401); assert.equal((await response.json()).errorCode, 'INVALID_EMBED_TOKEN'); }
   assert.equal((await fetch(`${api.origin}/embed/dashboards/sales-dashboard`)).status, 401);
   assert.equal((await api.api(`/api/assets?token=${new URL(signed).searchParams.get('token')}`, 'GET', undefined, '')).status, 401);
+  assert.equal((await load(api, signed)).status, 200); // Invalid requests cannot spend the real URL.
 });
 test('share and folder revocation and user/group changes invalidate existing URLs on their next load', async t => {
   const api = await embeddedApi(t);
   await api.api('/dashboards/sales-dashboard/shares/group/team', 'PUT', { role: 'viewer' });
-  const signed = (await api.api(endpoint, 'POST', { parentOrigin, visualId: 'total-revenue' }, 'default-alice')).body.url;
-  assert.equal((await load(api, signed)).status, 200);
+  const issue = () => issueUrl(api, { visualId: 'total-revenue' });
+  assert.equal((await load(api, await issue())).status, 200);
+  const group = await issue(), folder = await issue(), share = await issue(), user = await issue();
   await api.api('/api/groups/team', 'PUT', { name: 'Team', userIds: [] });
-  assert.equal((await load(api, signed)).status, 404);
+  assert.equal((await load(api, group)).status, 404);
   await api.api('/api/groups/team', 'PUT', { name: 'Team', userIds: ['alice'] });
   await api.api('/api/folders/private', 'PUT', { name: 'Private' });
   await api.api('/api/assets/dashboard/sales-dashboard/move', 'POST', { folderId: 'private' });
   await api.api('/api/folders/private/permissions', 'PUT', { grants: [] });
-  assert.equal((await load(api, signed)).status, 404);
+  assert.equal((await load(api, folder)).status, 404);
   await api.api('/api/folders/private/permissions', 'PUT', { grants: null });
   await api.api('/dashboards/sales-dashboard/shares/group/team', 'DELETE');
-  assert.equal((await load(api, signed)).status, 404);
+  assert.equal((await load(api, share)).status, 404);
   await api.api('/api/groups/team', 'PUT', { name: 'Team', userIds: [] });
   await api.api('/api/users/alice', 'DELETE');
-  assert.equal((await load(api, signed)).status, 401);
+  await invalidUrl(await load(api, user));
 });
 test('embed issuance validates origins, claims, TTL, methods, credentials and environment-only configuration', async t => {
   const api = await embeddedApi(t);
@@ -151,13 +234,11 @@ test('identical dashboard and user IDs in two namespaces embed against independe
 
 test('signed dashboard and single-visual embeds resolve the current tenant renderer without admin metadata', async t => {
   const api = await embeddedApi(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const config = { renderer: 'external', acknowledgedNotice: RENDERER_LICENSE_NOTICE };
   const set = user => api.api('/api/renderer/config', 'PUT', config, user, { 'If-Match': '"0"' });
-  const urls = [];
-  for (const selection of [{}, { visualId: 'total-revenue' }]) {
-    const signed = await api.api(endpoint, 'POST', { parentOrigin, ...selection }, 'default-alice');
-    urls.push(signed.body.url);
-  }
+  const issueBoth = () => Promise.all([issueUrl(api), issueUrl(api, { visualId: 'revenue-by-region' })]);
+  const urls = await issueBoth(), pending = await issueBoth();
   const payload = async url => {
     const response = await load(api, url);
     assert.equal(response.status, 200);
@@ -167,5 +248,8 @@ test('signed dashboard and single-visual embeds resolve the current tenant rende
   const before = await Promise.all(urls.map(payload));
   assert.ok(before.every(p => !Object.hasOwn(p, 'renderer')));
   assert.equal((await set('default-admin')).status, 200);
-  for (const [i, url] of urls.entries()) assert.deepEqual(await payload(url), { ...before[i], renderer: 'external' });
+  for (const [i, url] of pending.entries()) assert.deepEqual(await payload(url), { ...before[i], renderer: 'external' });
+  const native = await issueBoth();
+  assert.equal((await api.api('/api/renderer/config', 'PUT', { renderer: 'native' }, 'default-admin', { 'If-Match': '"1"' })).status, 200);
+  for (const [i, url] of native.entries()) assert.deepEqual(await payload(url), { ...before[i], renderer: 'native' });
 });

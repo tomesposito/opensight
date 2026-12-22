@@ -45,3 +45,8 @@ export function allowsHostAction(surface: EmbedSurface, action: EmbedHostAction)
   if (target.area === 'ask') return surface.actions.question === 'visible';
   return true;
 }
+
+/** The API checks both the enabled features and each submitted map. */
+export function allowsBookmarkChanges(surface: EmbedSurface): boolean {
+  return isEmbedSurface(surface) && (surface.actions.filtering === 'visible' || surface.actions.parameterControls === 'visible');
+}

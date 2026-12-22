@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import { TenantBudgets, validateBudgets } from '../dist/budgets.js';
 import { migrateBudgets, readBudgets } from '../dist/budget-store.js';
 import { sourceFixture } from './source-helpers.mjs';
@@ -7,6 +8,23 @@ import { budgetConfig } from './budget-helpers.mjs';
 const deferred = () => { let resolve; return { promise: new Promise(r => { resolve = r; }), resolve }; };
 const turn = () => new Promise(r => setImmediate(r));
 const gate = (f, config = budgetConfig) => new TenantBudgets(config, c => f.metadata.assertContext(c));
+
+test('#504 each work scope records its own wait and starts its execution clock at admission', async t => {
+  const f = await sourceFixture(t), context = await f.login(), budgets = gate(f), hold = deferred();
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  const run = () => budgets.run(context, false, async () => {}, async () => {
+    const scope = budgets.current(context);
+    await hold.promise;
+    return { wait: scope.queueMs, started: scope.started };
+  });
+  const first = run(), queued = run();
+  now += 37.6;
+  hold.resolve();
+  assert.deepEqual(await first, { wait: 0, started: 100 });
+  assert.deepEqual(await queued, { wait: 38, started: now });
+  assert.deepEqual(await run(), { wait: 0, started: now });
+});
 
 test('H4 queue bounds reject before callbacks; copied or absent tenant contexts cannot allocate', async t => {
   const f = await sourceFixture(t), a = await f.login(), b = await f.login('two'), g = gate(f), hold = deferred(); let io = 0;
@@ -99,4 +117,59 @@ test('H4 a larger admitted memory reservation keeps its fair turn while smaller 
   h1.resolve(); await one; await turn(); assert.deepEqual(order, []); assert.equal(g.node().running, 1);
   h2.resolve(); await two; await turn(); assert.deepEqual(order, ['b']);
   hb.resolve(); await large; await small; assert.deepEqual(order, ['b', 'a']);
+});
+
+test('#506 query cancellation uses the tenant timeout in either direction and leaves other work unchanged', async t => {
+  const f = await sourceFixture(t), a = await f.login(), b = await f.login('two');
+  const overrides = new Map([[a.tenantId, 1000]]);
+  const budgets = new TenantBudgets(budgetConfig, c => f.metadata.assertContext(c), id => overrides.get(id));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const expiresAt = async (context, expected, refresh = false) => {
+    let scope;
+    const pending = budgets.run(context, refresh, async () => {}, async () => {
+      scope = budgets.current(context);
+      await new Promise(resolve => scope.signal.addEventListener('abort', resolve, { once: true }));
+    });
+    const cancelled = assert.rejects(pending, { code: 'EXECUTION_CANCELLED' });
+    await turn();
+    assert.deepEqual(scope.limits, { ...budgetConfig.defaults, executionMs: expected });
+    t.mock.timers.tick(expected - 1);
+    assert.equal(scope.signal.aborted, false);
+    t.mock.timers.tick(1);
+    assert.equal(scope.signal.aborted, true);
+    await cancelled;
+  };
+  await expiresAt(a, 1000);
+  await expiresAt(b, budgetConfig.defaults.executionMs);
+  overrides.set(a.tenantId, 45000);
+  await expiresAt(a, 45000);
+  overrides.set(a.tenantId, 2_147_483_648);
+  await expiresAt(a, 2_147_483_648);
+  await expiresAt(a, budgetConfig.defaults.executionMs, true);
+  overrides.delete(a.tenantId);
+  await expiresAt(a, budgetConfig.defaults.executionMs);
+  assert.deepEqual(budgets.config, budgetConfig);
+  assert.deepEqual(budgets.node(), { running: 0, queued: 0 });
+});
+
+test('#506 queued work reads the timeout at admission and synchronous checks use that same snapshot', async t => {
+  const f = await sourceFixture(t), context = await f.login(), hold = deferred();
+  let ms = 45000, now = 0;
+  const budgets = new TenantBudgets(budgetConfig, c => f.metadata.assertContext(c), () => ms);
+  t.mock.method(performance, 'now', () => now);
+  const first = budgets.run(context, false, async () => {}, async () => {
+    await hold.promise;
+    assert.equal(budgets.current(context).limits.executionMs, 45000);
+  });
+  const queued = budgets.run(context, false, async () => {}, async () => {
+    const scope = budgets.current(context);
+    assert.equal(scope.limits.executionMs, 1000);
+    now += 1000;
+    scope.check();
+    assert.fail('work continued after its timeout');
+  });
+  const cancelled = assert.rejects(queued, { code: 'EXECUTION_CANCELLED' });
+  ms = 1000;
+  hold.resolve();
+  await Promise.all([first, cancelled]);
 });

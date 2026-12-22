@@ -61,7 +61,7 @@ export async function runtimeReadiness(db: InvocationDatabases, scope: Invocatio
           if (Number(marker?.version) !== 1 || marker?.checksum !== checksum) throw new MetadataError('WORKSPACE_MAINTENANCE', 503);
         }
       }
-      for (const table of ['h1_resources', 'h2_keys', 'h4_budget_config', 'h5_embedding_config', 'h6_sessions', 'h7_jobs']) await c.query(`SELECT 1 FROM ${table} WHERE 1 = 0`);
+      for (const table of ['h1_resources', 'h2_keys', 'h4_budget_config', 'h5_embedding_config', 'h6_sessions', 'h6_reader_bookmarks', 'h7_jobs']) await c.query(`SELECT 1 FROM ${table} WHERE 1 = 0`);
     });
     await db.tenant.transaction(async c => {
       await c.query('SET TRANSACTION READ ONLY');

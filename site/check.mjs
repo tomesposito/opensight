@@ -23,7 +23,7 @@ check(html.includes('<footer'), 'missing footer');
 // 2. Local references resolve.
 // Exception: demo/ is populated at deploy time (CI builds the single-file
 // offline demo into it); it is intentionally absent from the repo.
-const DEPLOY_TIME = new Set(['demo/']);
+const DEPLOY_TIME = new Set(['demo/', 'demo/#/sample/tour-orders']);
 const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map(m => m[1]);
 const local = refs.filter(r => !/^(https?:|mailto:|#)/.test(r) && !DEPLOY_TIME.has(r));
 check(local.length > 0, 'no local references found (unexpected)');

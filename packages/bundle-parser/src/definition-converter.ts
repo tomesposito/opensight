@@ -117,7 +117,7 @@ const tableStyle: Schema = { Border: ['border', { UniformBorder: ['uniformBorder
   SideSpecificBorder: ['sideSpecificBorder', { InnerHorizontal: ['innerHorizontal', border] }],
 }] };
 const visualBody: Schema = {
-  OpenSightPalette: ['opensightPalette'], OpenSightFormatting: ['opensightFormatting'],
+  OpenSightPalette: ['opensightPalette'], OpenSightFormatting: ['opensightFormatting'], OpenSightO: ['opensightO'],
   VisualId: ['visualId'], Title: ['title', title], Subtitle: ['subtitle', title],
   Actions: ['actions', {
     ...members('CustomActionId Name Status Trigger'), ActionOperations: ['actionOperations', {

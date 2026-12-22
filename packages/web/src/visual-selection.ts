@@ -1,6 +1,9 @@
 import type { CompiledVisual } from './compiler.js';
 import type { Selection } from './interactions.js';
 export interface VisualInteraction { onSelect: (selection: Selection) => void; onClear?: () => void; brush?: boolean }
+export function supportsPointSelection(kind: CompiledVisual['model']['kind']): boolean {
+  return !['wordCloud', 'histogram', 'box', 'treemap', 'filledMap', 'sankey'].includes(kind);
+}
 export function rowSelection(compiled: CompiledVisual<unknown>, index: number): Selection | undefined {
   const row = compiled.table.rows[index];
   if (!row || compiled.state !== 'ready' || compiled.table.rowKinds?.[index] && compiled.table.rowKinds[index] !== 'detail') return;

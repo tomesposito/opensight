@@ -203,3 +203,44 @@ test('branch output controls saved rows and Blaze; non-output paths remain bound
   assert.deepEqual((await call(`${path}/rows`)).body.rows, [{ amount: 5 }]);
   assert.equal((await call(`${path}/execution`, 'PUT', { mode: 'DIRECT_QUERY', intervalMinutes: null })).body.errorCode, 'BLAZE_MATERIALIZATION_REQUIRED');
 });
+
+test('incremental execution settings persist while the change report belongs to the in-process snapshot', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'blaze-incremental-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const prepStorePath = join(directory, 'prep.json'), call = await api(t, true, { prepStorePath });
+  await prepare(call);
+  const path = '/api/datasets/cached';
+  const settings = { ...blaze, refreshMode: 'INCREMENTAL', watermarkColumn: 'amount', keyColumns: ['id'] };
+  const invalid = await call(`${path}/execution`, 'PUT', { ...settings, keyColumns: [] });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.errorCode, 'BLAZE_CONFIG_INVALID');
+  const configured = await call(`${path}/execution`, 'PUT', settings);
+  assert.equal(configured.status, 200);
+  assert.equal(configured.body.watermark, null);
+  assert.equal(configured.body.lastChange, null);
+  const first = await call(`${path}/refresh`, 'POST', {});
+  assert.equal(first.status, 200);
+  assert.equal(first.body.watermark, 3);
+  assert.deepEqual(first.body.lastChange, { inserted: 2, updated: 0, unchanged: 0, watermarkBefore: null, watermarkAfter: 3 });
+
+  const scheduled = await call(`${path}/execution`, 'PUT', { ...settings, intervalMinutes: 10 });
+  assert.equal(scheduled.body.state, 'ready');
+  assert.deepEqual(scheduled.body.lastChange, first.body.lastChange);
+  const second = await call(`${path}/refresh`, 'POST', {});
+  assert.deepEqual(second.body.lastChange, { inserted: 0, updated: 0, unchanged: 2, watermarkBefore: 3, watermarkAfter: 3 });
+  assert.deepEqual((await call(`${path}/execution`)).body, second.body);
+  assert.deepEqual((await call('/api/prep-sources')).body.find(s => s.id === 'cached').execution, second.body);
+
+  const restarted = await api(t, true, { prepStorePath });
+  const status = (await restarted(`${path}/execution`)).body;
+  assert.equal(status.refreshMode, 'INCREMENTAL');
+  assert.equal(status.watermarkColumn, 'amount');
+  assert.deepEqual(status.keyColumns, ['id']);
+  assert.equal(status.intervalMinutes, 10);
+  assert.equal(status.watermark, null);
+  assert.equal(status.lastChange, null);
+  const full = await call(`${path}/execution`, 'PUT', blaze);
+  assert.equal(full.body.lastChange, null);
+  assert.equal(full.body.watermark, null);
+  assert.equal((await call(`${path}/rows`)).body.errorCode, 'BLAZE_INVALIDATED');
+});

@@ -16,6 +16,7 @@ export const manifest = [
   { source: 'docs/embedding-config.md', slug: 'embedding', title: 'Embedding configuration' },
   { source: 'docs/embed-sessions.md', slug: 'embedding-sessions', title: 'Embedded sessions' },
   { source: 'docs/permissions.md', slug: 'permissions', title: 'Permissions and row-level security', metaDescription: 'Access to an OpenSight analysis or dashboard and access to its data are separate permissions. Sharing a definition lets someone open the asset, not the data.' },
+  { source: 'docs/limits.md', slug: 'limits', title: 'Product limits and rate limits', metaDescription: 'Check OpenSight plan quotas, API rates, upload sizes and query limits. Find the error name, who shares each limit and when you can retry.' },
   { source: 'docs/open-economics.md', slug: 'open-economics', title: 'Open economics: never paywalled', metaTitle: 'Open economics: features never paywalled', metaDescription: 'OpenSight is Apache-2.0. The hosted service charges for running it, not unlocking it: SSO, row-level security and core governance are never paywalled.' },
   { source: 'docs/migrating-from-quicksight.md', slug: 'migrating-from-quicksight', title: 'Moving from QuickSight to OpenSight', metaDescription: 'A QuickSight bundle carries four kinds of thing: analyses, dashboards, datasets and data sources. OpenSight imports the bundle file directly. Here is the move.' },
 ];

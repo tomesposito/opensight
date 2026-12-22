@@ -32,7 +32,9 @@ function RendererForm({ client }: { client: Client }) {
     if (!canSave) return;
     setBusy(true); setError(''); setMessage('');
     try {
-      const current = await client.saveRendererSettings(choice === 'echarts' ? { renderer: choice } : { renderer: choice, acknowledgedNotice: RENDERER_LICENSE_NOTICE }, saved.revision);
+      const current = await client.saveRendererSettings(choice === 'external'
+        ? { renderer: choice, acknowledgedNotice: RENDERER_LICENSE_NOTICE }
+        : { renderer: choice }, saved.revision);
       setSaved(current); setChoice(current.config.renderer); setMessage('Renderer preference saved.');
     } catch (e) {
       if (e instanceof ApiError && e.status === 412) {
@@ -46,8 +48,13 @@ function RendererForm({ client }: { client: Client }) {
     <p>This setting applies to workspace charts and embeds.</p>
     {saved ? <form onSubmit={e => { e.preventDefault(); void save(); }}>
       <label>Renderer<select value={choice} disabled={busy} onChange={e => {
-        setChoice(e.target.value === 'external' ? 'external' : 'echarts'); setMessage(''); setError('');
-      }}><option value="echarts">ECharts (built in)</option>{saved.config.renderer === 'external' && <option value="external">External renderer</option>}</select></label>
+        const { value } = e.target;
+        setChoice(value === 'native' || value === 'external' ? value : 'echarts'); setMessage(''); setError('');
+      }}>
+        <option value="echarts">ECharts (built in)</option>
+        <option value="native">Native SVG (built in)</option>
+        {saved.config.renderer === 'external' && <option value="external">External renderer</option>}
+      </select></label>
       {choice === 'external' && saved.config.renderer === 'external' && <p>{RENDERER_LICENSE_NOTICE}</p>}
       {saved.config.attestation && <p>Attested by {saved.config.attestation.attestedBy} on <time dateTime={saved.config.attestation.attestedAt}>{saved.config.attestation.attestedAt}</time>.</p>}
       <button type="submit" disabled={!canSave}>{busy ? 'Saving…' : 'Save renderer'}</button>

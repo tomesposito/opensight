@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { hasCapability, isRole, type Role } from '@opensight/query-engine';
 import { MetadataError, missing, type Database, type SqlConnection } from './metadata-db.js';
 import { identifier, insertResource } from './metadata-resources.js';
+import { moveOwnedResources } from './member-assets.js';
 import { checksum, MetadataOperator, type TenantOperation } from './metadata-operator.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
 import type { HostedConfig } from './hosted-config.js';
@@ -14,11 +15,16 @@ import { appendOperatorAudit } from './operator-audit.js';
 import { applyDisposition, disposition, type JobDisposition, type JobOwnership } from './job-ownership.js';
 import { deriveWorkspaceSlug, parseWorkspaceSlug, workspaceLabel } from './workspace-naming.js';
 import type { TenantContext } from './metadata.js';
+import type { AssetGrant } from './organization.js';
 import { parseHearAbout, type HearAboutInput } from './hear-about.js';
 
 export interface OnboardingInput extends HearAboutInput { name: string; displayName: string; slug?: string; administrator: { email: string; name: string } }
 export interface InvitationInput { email: string; name: string; role: Role }
 export interface PendingInvitation { id: string; namespaceId: string; email: string; name: string; role: Role; expiresAt: string }
+export interface RemovedMember {
+  userId: string; namespaceId: string; name: string; role: Role;
+  ownedAssetCount: number; grantCount: number; groupCount: number;
+}
 export interface InvitationDispatch {
   readonly configured: boolean;
   create<T>(context: TenantContext, invitationId: string, requestHash: string, work: (c: SqlConnection) => Promise<T>): Promise<T | undefined>;
@@ -161,11 +167,14 @@ export class HostedProvisioning {
       const rows = await c.query("UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING tenant_id", [tenantId]);
       if (!rows.length) throw new MetadataError('TENANT_UNAVAILABLE', 403);
       if (context) await this.tenantAdmin(c, context);
+      const existing = (await c.query(`SELECT m.status FROM h2_memberships m JOIN h2_identities i ON i.subject = m.subject
+        WHERE m.tenant_id = ? AND i.email = ?`, [tenantId, input.email]))[0];
+      // Even an operator retry must not deliver a pending invitation after removal.
+      if (existing?.status === 'removed') throw new MetadataError('MEMBERSHIP_REMOVED', 409);
       const prior = (await c.query('SELECT * FROM h2_onboarding WHERE operation_id = ?', [operationId]))[0];
       if (prior) { if (prior.request_hash !== hash) throw new MetadataError('OPERATION_ID_REUSED'); return; }
+      if (existing) throw new MetadataError('MEMBERSHIP_EXISTS', 409);
       const namespaceId = String((await c.query('SELECT namespace_id FROM h1_namespaces WHERE tenant_id = ?', [tenantId]))[0]!.namespace_id), userId = randomUUID();
-      if (context && (await c.query(`SELECT m.user_id FROM h2_memberships m JOIN h2_identities i ON i.subject = m.subject
-        WHERE m.tenant_id = ? AND i.email = ?`, [tenantId, input.email])).length) throw new MetadataError('MEMBERSHIP_EXISTS', 409);
       await insertResource(c, { tenantId, namespaceId }, { kind: 'user', id: userId }, { name: input.name, role: input.role });
       const invitation = await this.invite(c, operationId, tenantId, namespaceId, userId, input.email);
       await c.query('INSERT INTO h2_onboarding VALUES (?,?,?,?)', [operationId, hash, tenantId, operationId]);
@@ -193,6 +202,53 @@ export class HostedProvisioning {
     if (!row || !hasCapability((JSON.parse(String(row.body)) as { role: Role }).role, 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
     if (Number(row.authorization) !== context.authorizationRevision) throw new MetadataError('AUTHORIZATION_REVISED', 403);
   }
+  /** Membership data stays on the privileged pool, separate from tenant resources. */
+  async listTenantActivity(context: TenantContext): Promise<Map<string, string>> {
+    return this.database.transaction(async c => {
+      await this.tenantAdmin(c, context);
+      const rows = await c.query(`SELECT user_id, last_activity_at FROM h2_memberships
+        WHERE tenant_id = ? AND namespace_id = ? AND last_activity_at IS NOT NULL`, [context.tenantId, context.namespaceId]);
+      return new Map(rows.map(row => [String(row.user_id), new Date(Number(row.last_activity_at)).toISOString()]));
+    });
+  }
+  async listRemovedMembers(context: TenantContext): Promise<RemovedMember[]> {
+    return this.database.transaction(async c => {
+      await this.tenantAdmin(c, context);
+      const scope = [context.tenantId, context.namespaceId];
+      const rows = await c.query(`SELECT m.user_id, u.body FROM h2_memberships m
+        LEFT JOIN h1_resources u ON u.tenant_id = m.tenant_id AND u.namespace_id = m.namespace_id
+          AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = m.user_id
+        WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.status = 'removed' ORDER BY m.user_id`, scope);
+      if (!rows.length) return [];
+      const members = new Map<string, RemovedMember>();
+      for (const row of rows) {
+        if (!row.body) missing();
+        const userId = String(row.user_id), user = JSON.parse(String(row.body)) as { name: string; role: Role };
+        members.set(userId, { userId, namespaceId: context.namespaceId, name: user.name, role: user.role,
+          ownedAssetCount: 0, grantCount: 0, groupCount: 0 });
+      }
+      const owners = await c.query(`SELECT owner_id, COUNT(*) AS owned FROM h1_resources
+        WHERE tenant_id = ? AND namespace_id = ? AND owner_id <> '' GROUP BY owner_id`, scope);
+      for (const row of owners) {
+        const member = members.get(String(row.owner_id));
+        if (member) member.ownedAssetCount = Number(row.owned);
+      }
+      // User links also include authors and policy principals. Count only
+      // explicit grants and group memberships, once per resource.
+      const resources = await c.query(`SELECT kind, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?
+        AND kind IN ('folder','analysis','dashboard','group')`, scope);
+      for (const row of resources) {
+        const body = JSON.parse(String(row.body)) as { grants?: AssetGrant[]; userIds?: string[] };
+        const group = row.kind === 'group';
+        const ids = group ? body.userIds : body.grants?.filter(g => g.principal.type === 'user').map(g => g.principal.id);
+        for (const id of new Set(ids)) {
+          const member = members.get(id);
+          if (member) member[group ? 'groupCount' : 'grantCount']++;
+        }
+      }
+      return [...members.values()];
+    });
+  }
   async listTenantInvitations(context: TenantContext): Promise<PendingInvitation[]> {
     return this.database.transaction(async c => {
       await this.tenantAdmin(c, context);
@@ -219,6 +275,40 @@ export class HostedProvisioning {
       await appendMetadataEvent(c, context, 'membership.invitation-revoked');
       await appendOperatorAudit(c, { actor: context.userId, action: 'membership.invitation-revoked', tenantId: context.tenantId, subject: String(rows[0]!.subject), detail: { invitationId } });
     });
+  }
+  async reinstateMember(context: TenantContext, userId: string): Promise<void> {
+    identifier(userId);
+    await this.database.transaction(async c => {
+      await this.tenantAdmin(c, context);
+      const member = [context.tenantId, context.namespaceId, userId];
+      const changed = await c.query(`UPDATE h2_memberships SET status = 'active', version = version + 1
+        WHERE tenant_id = ? AND namespace_id = ? AND user_id = ? AND status = 'removed' RETURNING user_id`, member);
+      if (!changed.length) {
+        if (!(await c.query('SELECT user_id FROM h2_memberships WHERE tenant_id = ? AND namespace_id = ? AND user_id = ?', member)).length) missing();
+        throw new MetadataError('MEMBERSHIP_NOT_REMOVED', 409);
+      }
+      await this.recordMemberChange(c, context, 'membership.reinstated', userId);
+    });
+  }
+  async transferMemberAssets(context: TenantContext, fromUserId: string, toUserId: string): Promise<{ moved: number }> {
+    identifier(fromUserId); identifier(toUserId);
+    return this.database.transaction(async c => {
+      await this.tenantAdmin(c, context);
+      if (fromUserId === toUserId) throw new MetadataError('METADATA_INVALID', 400);
+      const members = await c.query(`SELECT user_id, status FROM h2_memberships
+        WHERE tenant_id = ? AND namespace_id = ? AND user_id IN (?,?)`, [context.tenantId, context.namespaceId, fromUserId, toUserId]);
+      const source = members.find(m => m.user_id === fromUserId), target = members.find(m => m.user_id === toUserId);
+      if (!source || source.status !== 'removed' && source.status !== 'active' || !target) missing();
+      if (target.status !== 'active') throw new MetadataError('TRANSFER_TARGET_NOT_ACTIVE', 409);
+      const moved = await moveOwnedResources(c, context, fromUserId, toUserId, this.config.encryptionKey.toString('base64'));
+      await this.recordMemberChange(c, context, 'membership.assets-transferred', fromUserId, { fromUserId, toUserId, moved });
+      return { moved };
+    });
+  }
+  private async recordMemberChange(c: SqlConnection, context: TenantContext, action: string, subject: string, detail?: unknown): Promise<void> {
+    await c.query('UPDATE h1_revisions SET "authorization" = "authorization" + 1 WHERE tenant_id = ? AND namespace_id = ?', [context.tenantId, context.namespaceId]);
+    await appendMetadataEvent(c, context, action);
+    await appendOperatorAudit(c, { actor: context.userId, action, tenantId: context.tenantId, subject, detail });
   }
   /** Removal is an admission tombstone, preserving referenced owners/assets until their lifecycle handles them. */
   async removeMember(tenantId: string, userId: string, raw?: JobDisposition): Promise<void> {

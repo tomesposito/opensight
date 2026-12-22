@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { init } from './echarts.js';
 import { insightGraphic } from './insight-graphic.js';
 import { LIGHT_THEME } from './themes.js';
-import { rowSelection, brushSelection } from './visual-selection.js';
+import { rowSelection, brushSelection, supportsPointSelection } from './visual-selection.js';
 import type { CompiledVisual } from './compiler.js';
 import type { ChartInteractionProps } from './renderer.js';
 
@@ -19,7 +19,7 @@ export function EChartsVisual({ compiled, interaction, onResultSelect }: ChartIn
       if (row) onResultSelect(row, compiled);
     });
     if (interaction) {
-      chart.on('click', event => { if (!['wordCloud', 'histogram', 'box', 'treemap', 'filledMap', 'sankey'].includes(compiled.model.kind) && (event.componentType === 'series' && typeof event.dataIndex === 'number')) { const selection = rowSelection(compiled, event.dataIndex); if (selection) interaction.onSelect(selection); } });
+      chart.on('click', event => { if (supportsPointSelection(compiled.model.kind) && (event.componentType === 'series' && typeof event.dataIndex === 'number')) { const selection = rowSelection(compiled, event.dataIndex); if (selection) interaction.onSelect(selection); } });
       if (interaction.brush) chart.on('brushEnd', (event: unknown) => {
         const areas = (event as { areas?: { coordRange?: unknown }[] }).areas;
         if (!areas?.length) interaction.onClear?.();

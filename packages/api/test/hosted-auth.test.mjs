@@ -2,11 +2,73 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { authFixture, database } from './hosted-helpers.mjs';
+import { initializeAuth } from '../dist/auth-schema.js';
 import { HostedAuth, activateAuthKey } from '../dist/hosted-auth.js';
 import { digest } from '../dist/auth-crypto.js';
 import { HostedProvisioning } from '../dist/hosted-provisioning.js';
 import { SqliteMetadataDatabase } from '../dist/metadata-db.js';
 import { StubMailTransport } from '../dist/mail.js';
+
+test('Issue #503: new and upgraded memberships start with null activity and reinitialization preserves recorded times', async t => {
+  const f = await authFixture(t);
+  const membership = async () => (await f.db.transaction(c => c.query('SELECT * FROM h2_memberships')))[0];
+  const original = await membership();
+  assert.equal(original.last_activity_at, null);
+  await f.db.transaction(c => c.query('ALTER TABLE h2_memberships DROP COLUMN last_activity_at'));
+  await initializeAuth(f.db);
+  assert.deepEqual(await membership(), original);
+  await f.db.transaction(c => c.query('UPDATE h2_memberships SET last_activity_at = ?', [f.clock()]));
+  await initializeAuth(f.db);
+  assert.equal((await membership()).last_activity_at, f.clock());
+});
+
+test('Issue #503: the throttle skips the activity write across sessions and isolates workspaces for one identity', async t => {
+  const f = await authFixture(t);
+  const other = await f.provisioning.provision('onboard-two', { ...f.input, name: 'Second', displayName: 'Second' });
+  const invitation = f.mail.messages.at(-1).html.match(/<code>([^<]+)<\/code>/)[1];
+  await f.auth.accept(invitation, f.password, f.code(), 'local');
+  f.advance();
+  const first = await f.login(), second = await f.login();
+  const writes = [];
+  const transaction = f.db.transaction.bind(f.db);
+  t.mock.method(f.db, 'transaction', work => transaction(c => work({ query(sql, values) {
+    if (/UPDATE h2_memberships SET last_activity_at/i.test(sql)) writes.push(sql);
+    return c.query(sql, values);
+  } })));
+  const activity = async tenantId => (await transaction(c => c.query('SELECT last_activity_at FROM h2_memberships WHERE tenant_id = ?', [tenantId])))[0].last_activity_at;
+  const firstTime = f.clock();
+  await f.auth.verify(first.token);
+  f.advance();
+  await f.auth.verify(second.token);
+  assert.equal(writes.length, 1);
+  assert.equal(await activity(f.tenant.tenantId), firstTime);
+  assert.equal(await activity(other.tenantId), null);
+  const switched = await f.auth.switchTenant(second.token, other.tenantId);
+  await f.auth.verify(switched.token);
+  assert.equal(await activity(other.tenantId), f.clock());
+  assert.equal(await activity(f.tenant.tenantId), firstTime);
+  f.advance(300000);
+  await transaction(c => c.query("UPDATE h2_memberships SET status = 'removed' WHERE tenant_id = ?", [other.tenantId]));
+  await assert.rejects(f.auth.verify(switched.token), { code: 'AUTHENTICATION_FAILED' });
+  assert.equal(writes.length, 2);
+});
+
+test('Issue #503: activity write failure leaves admission and cookie rotation intact, and a stale cookie probe records nothing', async t => {
+  const f = await authFixture(t), session = await f.login();
+  const query = sql => f.db.transaction(c => c.query(sql));
+  const activity = async () => (await query('SELECT last_activity_at FROM h2_memberships'))[0].last_activity_at;
+  await query(`CREATE TRIGGER reject_activity BEFORE UPDATE OF last_activity_at ON h2_memberships
+    BEGIN SELECT RAISE(ABORT, 'activity unavailable'); END`);
+  assert.equal((await f.auth.verify(session.token)).namespaceId, f.tenant.namespaceId);
+  const restored = await f.auth.restore(session.refreshToken);
+  await assert.rejects(f.auth.verify(session.token), { code: 'AUTHENTICATION_FAILED' });
+  assert.equal(await activity(), null);
+  await query('DROP TRIGGER reject_activity');
+  assert.equal(await f.auth.restoreSuperseded(session.refreshToken), true);
+  assert.equal(await activity(), null);
+  await f.auth.restore(restored.refreshToken);
+  assert.equal(await activity(), f.clock());
+});
 
 test('H2 preprovisioned enrollment is confirmed by MFA, cannot reset credentials and replays without issuing sessions', async t => {
   const f = await authFixture(t);

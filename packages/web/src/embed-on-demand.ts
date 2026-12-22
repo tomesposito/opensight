@@ -1,5 +1,6 @@
+import { BookmarkError, checkBookmarkError } from './embed-bookmarks.js';
 import { createEmbedChannel } from './embed-channel.js';
-import type { EmbedShell, EmbedTransport, SessionState } from './embed-transport.js';
+import type { EmbedRequestAction, EmbedShell, EmbedTransport, SessionState } from './embed-transport.js';
 import { createWorkspaceStartup } from './workspace-startup.js';
 import { assembleResult, TransferError } from './object-transfers.js';
 
@@ -45,7 +46,7 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
     else if (redeeming || status === 401 || status === 403) finish('error');
     else hide('unavailable');
   };
-  const call = async <T>(action: string, body?: unknown, options?: { signal?: AbortSignal; preserve?: boolean }): Promise<T> => {
+  const call = async <T>(action: string, body?: unknown, options?: { signal?: AbortSignal; preserve?: boolean }, method?: 'DELETE'): Promise<T> => {
     if (destroyed || terminal) throw new Error('EMBED_UNAVAILABLE');
     const current = generation, started = Date.now(), controller = new AbortController(); controllers.add(controller);
     const forwardAbort = () => controller.abort();
@@ -56,12 +57,13 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
     try {
       const result = await Promise.race([aborted, (async () => {
         const route = action.startsWith('/api/operations/') ? `/api${action}` : `/api/embed/sessions/${shell.sessionId}/${action}`;
-        const response = await fetcher(route, { method: body === undefined ? 'GET' : 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal,
+        const response = await fetcher(route, { method: method ?? (body === undefined ? 'GET' : 'POST'), credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal,
           headers: { ...(credential ? { Authorization: `Embed ${credential}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
         const value: unknown = await response.json().catch(() => undefined);
         if (current !== generation || destroyed || terminal || controller.signal.aborted) throw new Error('EMBED_UNAVAILABLE');
         if (!response.ok) {
           const code = value && typeof value === 'object' && 'errorCode' in value ? value.errorCode : undefined;
+          checkBookmarkError(action, code);
           if (options?.preserve) {
             // Preserve mode (result chunks for a full-app download): only terminal authority codes end the session;
             // operation-specific codes reach the caller named, and the frame is never hidden for a chunk failure.
@@ -82,6 +84,7 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
       if (current !== generation || destroyed || terminal || controller.signal.aborted || (action !== 'redeem' && !valid())) throw new Error('EMBED_UNAVAILABLE');
       return result as T;
     } catch (error) {
+      if (error instanceof BookmarkError) throw error;
       if (options?.preserve) {
         if (named) throw named;
         // A caller cancelling its own download is request-local: surface its abort reason, never a session state change.
@@ -185,7 +188,7 @@ export function startOnDemandEmbed(shell: EmbedShell, initialBootstrap: string, 
     events: channel,
     connect,
     ...(shell.fullApp ? { app } : {}),
-    async request<T>(action: 'content' | 'question' | 'analysis' | 'save', body?: unknown) { if (!valid()) throw new Error('EMBED_UNAVAILABLE'); return call<T>(action, body); },
+    async request<T>(action: EmbedRequestAction, body?: unknown, method?: 'DELETE') { if (!valid()) throw new Error('EMBED_UNAVAILABLE'); return call<T>(action, body, undefined, method); },
     ready() { if (valid()) { state = 'ready'; changed(state); channel.status('ready'); if (frame === undefined) frame = view.requestAnimationFrame(guard); } },
     saved() { if (valid()) finish('saved'); },
     destroy() {

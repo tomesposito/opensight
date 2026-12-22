@@ -44,7 +44,7 @@ export const descriptions: Record<string, string> = {
   set_dashboard_share: 'Set the target user or group share role using the current quoted version.',
   delete_dashboard_share: 'Remove a dashboard share for the target user or group.',
   query_dashboard_visual: 'Query a visual from a specific published dashboard version with parameter bindings.',
-  create_dashboard_export: 'Export a dashboard as CSV or PDF. Supply --body with {"format":"csv"} or {"format":"pdf"}; global --format controls CLI output. Bytes are returned as base64.',
+  create_dashboard_export: 'Export a dashboard as CSV, PDF or XLSX. Supply --body with {"format":"csv"}, {"format":"pdf"} or {"format":"xlsx"}. Global --format controls CLI output. Bytes are returned as base64.',
   list_assets: 'List accessible analysis, dashboard and dataset summaries.',
   list_analyses_summary: 'List accessible analysis asset summaries.',
   list_dashboards_summary: 'List accessible dashboard asset summaries.',

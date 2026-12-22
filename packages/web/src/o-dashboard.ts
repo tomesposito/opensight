@@ -28,20 +28,43 @@ export function prepareOPlan(plan: OPlan | StagedPlan, draft: AuthorDraft): Stag
   });
   return { ...plan, tiles };
 }
-/** Stable class order, with a fresh row at each class boundary. */
-export function packOTiles(visuals: readonly Pick<AuthorVisual, 'id' | 'kind'>[], bottom = 0): Placement[] {
+/** Stable class order (KPIs, charts, tables), packed greedily into 12-wide rows
+ * (#486): a KPI sits beside the first chart instead of alone on a mostly empty
+ * row, and the last chart in a row widens to fill any unused width, so no row
+ * ends in an orphaned half row. Row height is the tallest tile in the row;
+ * placements stay monotonic in plan order, which is the reading order. */
+export function packOTiles(visuals: readonly Pick<AuthorVisual, 'id' | 'kind'>[], bottom = 0, leadId?: string): Placement[] {
+  const size = (kind: string) => kind === 'kpi' ? { w: 3, h: 4 } : kind === 'table' ? { w: 12, h: 8 } : { w: 6, h: 8 };
+  // A build-around proposal leads with its reviewed chart (#485): it stays first
+  // and the complementary tiles pack after it in class order.
+  const lead = leadId ? visuals.find(v => v.id === leadId) : undefined;
+  const rest = lead ? visuals.filter(v => v !== lead) : visuals;
+  const ordered = [...(lead ? [lead] : []), ...[['kpi'], ['bar', 'line', 'pie'], ['table']].flatMap(kinds => rest.filter(v => kinds.includes(v.kind)))];
+  const rows: (typeof ordered)[] = [];
+  let row: typeof ordered = [], used = 0;
+  for (const v of ordered) {
+    const { w } = size(v.kind);
+    if (used && used + w > 12) { rows.push(row); row = []; used = 0; }
+    row.push(v); used += w;
+  }
+  if (row.length) rows.push(row);
   const result: Placement[] = [];
   let y = bottom;
-  for (const kinds of [['kpi'], ['bar', 'line', 'pie'], ['table']]) {
-    const group = visuals.filter(v => kinds.includes(v.kind));
-    const w = kinds[0] === 'kpi' ? 3 : kinds[0] === 'table' ? 12 : 6, h = w === 3 ? 4 : 8;
-    group.forEach((v, i) => result.push({ i: v.id, x: (i % (12 / w)) * w, y: y + Math.floor(i / (12 / w)) * h, w, h }));
-    y += Math.ceil(group.length / (12 / w)) * h;
+  for (const r of rows) {
+    let x = 0;
+    const rowHeight = Math.max(...r.map(v => size(v.kind).h));
+    r.forEach((v, index) => {
+      const s = size(v.kind);
+      const w = index === r.length - 1 && v.kind !== 'kpi' && v.kind !== 'table' ? 12 - x : s.w;
+      result.push({ i: v.id, x, y, w, h: s.h });
+      x += w;
+    });
+    y += rowHeight;
   }
   return result;
 }
-export function oPlanItems(plan: StagedPlan, draft: AuthorDraft, bottom = 0) {
+export function oPlanItems(plan: StagedPlan, draft: AuthorDraft, bottom = 0, leadFirst = false) {
   const ready = prepareOPlan(plan, draft).tiles.flatMap((tile, index) => tile.kept && tile.status === 'ok' && tile.prepared ? [{ ...tile.prepared, visual: { ...tile.prepared.visual, id: `o-plan-${index}` } }] : []);
-  const placements = packOTiles(ready.map(p => p.visual), bottom);
+  const placements = packOTiles(ready.map(p => p.visual), bottom, leadFirst ? ready[0]?.visual.id : undefined);
   return ready.map(p => ({ ...p, placement: placements.find(l => l.i === p.visual.id)! }));
 }

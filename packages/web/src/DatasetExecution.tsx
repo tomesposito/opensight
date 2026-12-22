@@ -9,11 +9,18 @@ export function ExecutionBadge({ status }: { status?: ExecutionStatus }) {
   if (!status) return null;
   return <span className="dataset-badge" data-mode={status.mode.toLowerCase()}>{status.mode === 'DIRECT_QUERY' ? 'DIRECT QUERY' : status.mode}</span>;
 }
+export function IncrementalReport({ status }: { status?: ExecutionStatus }) {
+  if (!status?.lastChange) return null;
+  const change = status.lastChange;
+  return <p className="execution-status">Last incremental refresh · {change.inserted} inserted · {change.updated} updated · {change.unchanged} unchanged
+    <br />Watermark ({status.watermarkColumn}) · {change.watermarkBefore ?? 'None'} → {status.watermark ?? 'None'}</p>;
+}
 /** Status is scoped to the current client/dataset; late requests cannot relabel another dataset. */
 export function DatasetExecution({ client, datasetId, saved = true, dirty = false, onChanged, compact = false }: { client?: ExecutionClient; datasetId: string; saved?: boolean; dirty?: boolean; onChanged?: () => void; compact?: boolean }) {
   const [result, setResult] = useState<{ key: string; client: ExecutionClient; status?: ExecutionStatus; error?: string }>();
   const [busy, setBusy] = useState(false), [actionError, setActionError] = useState('');
   const [interval, setIntervalValue] = useState('');
+  const [incremental, setIncremental] = useState(false), [watermark, setWatermark] = useState(''), [keys, setKeys] = useState('');
   const [output, setOutput] = useState<PreparedRows>();
   const [check, setCheck] = useState(0);
   const generation = useRef(0), requestVersion = useRef(0), acting = useRef(false);
@@ -34,6 +41,13 @@ export function DatasetExecution({ client, datasetId, saved = true, dirty = fals
   }, [client, datasetId, saved, dirty, check]);
   const current = result?.key === datasetId && result.client === client && saved ? result : undefined, status = current?.status;
   useEffect(() => setIntervalValue(status?.intervalMinutes?.toString() ?? ''), [status?.intervalMinutes, datasetId]);
+  // Polling returns a new key array each time. Only reset drafts when the saved values change.
+  const savedKeys = status?.keyColumns?.join('\n') ?? '';
+  useEffect(() => {
+    setIncremental(status?.refreshMode === 'INCREMENTAL');
+    setWatermark(status?.watermarkColumn ?? '');
+    setKeys(savedKeys);
+  }, [datasetId, status?.refreshMode, status?.watermarkColumn, savedKeys]);
   const action = async (run: () => Promise<ExecutionStatus | PreparedRows>) => {
     const currentGeneration = generation.current;
     acting.current = true; requestVersion.current++;
@@ -50,14 +64,33 @@ export function DatasetExecution({ client, datasetId, saved = true, dirty = fals
   };
   const disabled = !client || !saved || dirty || busy || !status;
   const expected = status?.version === undefined ? {} : { expectedVersion: status.version };
+  const scheduleDisabled = disabled || client?.onDemand || status?.mode !== 'BLAZE';
+  const supportsIncremental = status?.mode === 'BLAZE' && status.watermark !== undefined && !client?.onDemand;
+  const apply = () => {
+    if (!client || scheduleDisabled) return;
+    const refresh: Partial<ExecutionSettings> = supportsIncremental && incremental
+      ? { refreshMode: 'INCREMENTAL', watermarkColumn: watermark.trim(), keyColumns: keys.trim().split('\n').map(name => name.trim()) }
+      : {};
+    void action(() => client.setDatasetExecution(datasetId, { mode: 'BLAZE', intervalMinutes: interval === '' ? null : Number(interval), ...refresh, ...expected }));
+  };
   const select = (mode: ExecutionSettings['mode']) => { if (!client || disabled) return; void action(() => client.setDatasetExecution(datasetId, { mode, intervalMinutes: mode !== 'BLAZE' || client.onDemand ? null : status!.intervalMinutes, ...expected })); };
   return <section className={`dataset-execution${compact ? ' compact' : ''}`} aria-label="Dataset execution">
     {client?.onDemand && <p>Recurring refresh schedules are unavailable in this workspace.</p>}
     <div className="execution-controls">{client?.onDemand && <button disabled={!saved || busy} onClick={() => setCheck(n => n + 1)}>Check status</button>}<label>Execution mode<select aria-label="Execution mode" disabled={disabled} value={status?.mode ?? 'DIRECT_QUERY'} onChange={e => select(e.target.value as ExecutionSettings['mode'])}><option value="DIRECT_QUERY" disabled={!!status?.materializationReason}>DIRECT QUERY</option><option value="BLAZE">BLAZE</option><option value="STORED">STORED</option></select></label>
       <button disabled={disabled || status?.mode !== 'BLAZE'} onClick={() => void action(() => client!.refreshBlaze(datasetId))}>{busy ? 'Working…' : 'Refresh Blaze'}</button>
-      {!compact && <form onSubmit={e => { e.preventDefault(); if (!client?.onDemand && !disabled && status?.mode === 'BLAZE') void action(() => client!.setDatasetExecution(datasetId, { mode: 'BLAZE', intervalMinutes: interval === '' ? null : Number(interval), ...expected })); }}><label>Refresh interval (minutes)<input aria-label="Refresh interval (minutes)" type="number" min="1" max="525600" placeholder="Manual only" disabled={disabled || client?.onDemand || status?.mode !== 'BLAZE'} value={interval} onChange={e => setIntervalValue(e.target.value)} /></label><button disabled={disabled || client?.onDemand || status?.mode !== 'BLAZE'}>Apply schedule</button></form>}
+      {!compact && <form onSubmit={e => { e.preventDefault(); apply(); }}>
+        {supportsIncremental && <label>Refresh mode<select aria-label="Refresh mode" disabled={scheduleDisabled} value={incremental ? 'INCREMENTAL' : 'FULL'} onChange={e => setIncremental(e.target.value === 'INCREMENTAL')}><option value="FULL">Full</option><option value="INCREMENTAL">Incremental</option></select></label>}
+        {supportsIncremental && incremental && <>
+          <label>Watermark column<input aria-label="Watermark column" required disabled={scheduleDisabled} value={watermark} onChange={e => setWatermark(e.target.value)} /></label>
+          <label>Key columns (one per line)<textarea aria-label="Key columns" rows={2} required disabled={scheduleDisabled} value={keys} onChange={e => setKeys(e.target.value)} /></label>
+        </>}
+        <label>Refresh interval (minutes)<input aria-label="Refresh interval (minutes)" type="number" min="1" max="525600" placeholder="Manual only" disabled={scheduleDisabled} value={interval} onChange={e => setIntervalValue(e.target.value)} /></label>
+        <button disabled={scheduleDisabled}>{supportsIncremental ? 'Apply settings' : 'Apply schedule'}</button>
+      </form>}
       {!compact && <button disabled={disabled || status?.mode !== 'BLAZE' || status.state !== 'ready'} onClick={() => void action(() => client!.getPreparedRows(datasetId))}>View cached output</button>}
     </div>
+    {!compact && supportsIncremental && incremental && <p className="execution-status">Each refresh runs the full pipeline, updates matching keys and keeps rows missing from the new output.</p>}
+    <IncrementalReport status={status} />
     <p className="execution-status" role="status">{!client ? 'Needs hosted API · Blaze materialization and refresh are unavailable in the offline demo.' : !saved ? 'Save the pipeline to configure dataset execution.' : current?.error ? current.error : !status ? 'Loading execution status…' : <><ExecutionBadge status={status} /> {status.mode === 'DIRECT_QUERY' ? 'Queries execute the saved pipeline.' : status.mode === 'STORED' ? 'Publish creates a durable table. Refresh it manually when inputs change.' : status.state === 'unknown' ? 'Cache status is not supplied by the hosted API.' : <>Cached data · {status.state}{status.rowCount !== null ? ` · ${status.rowCount} rows` : ' · no readable snapshot'}<br />{status.lastRefreshedAt ? <>Last successful refresh: <time dateTime={status.lastRefreshedAt}>{status.lastRefreshedAt}</time></> : status.state === 'running' ? 'Preparing cached data…' : 'Choose Refresh Blaze to prepare data for your charts.'}{status.nextRefreshAt && <><br />Next refresh: <time dateTime={status.nextRefreshAt}>{status.nextRefreshAt}</time></>}</>}{status.error && <><br />{status.error.code}{status.error.causeCode ? ` (${status.error.causeCode})` : ''}: {status.error.message}</>}</>}{client && saved && dirty && <><br />Save pipeline changes before changing execution or refreshing.</>}</p>
     {actionError && <p className="prep-error" role="alert">{actionError}</p>}
     {status?.mode !== 'STORED' && status?.materializationReason && <p className="execution-requirement">{status.materializationReason}{status.state !== 'ready' && ' Refresh the saved pipeline before querying its output.'}</p>}

@@ -3,7 +3,7 @@
 H6 implements the recorded HQ-5/HQ-6/HQ-7/HQ-12 decisions. Registered dashboard,
 visual, Q search and authoring experiences, and anonymous dashboard/visual sessions
 use the hosted tenant stack. The H5 configuration API and Phase 3c v1 signed URL
-API remain available with their existing semantics. No AWS adapter, infrastructure
+API remain available. No AWS adapter, infrastructure
 or deployment is supplied. The static demo is still an offline fixture.
 
 ## Configuration and keys
@@ -14,8 +14,9 @@ ceiling of at least 900 seconds; 36,000 permits the default ten-hour session.
 Existing lower H5 ceilings remain valid configuration but cannot authorize an H6
 session. Set `features.anonymous` and/or `features.authoring` explicitly to enable
 those experiences; both default to false. Registered consumption flags retain
-their meaning. Filtering and parameter controls are opt-in. Export, download and persistent
-reader state remain unsupported.
+their meaning. Filtering and parameter controls are opt-in. Readers can
+[bookmark their selections](#durable-reader-bookmarks-505) across sessions.
+Export and download remain unsupported.
 
 Two additional environment variables configure the shared embed signing key:
 
@@ -30,7 +31,8 @@ from `@opensight/api/metadata` after validating that a key is configured. Rotati
 retires the previous version immediately, invalidating its bootstraps and sessions.
 Start serving nodes with the new environment; stale nodes cannot issue or validate
 retired keys, and retired IDs cannot be reused. No key material is stored in SQL.
-Do not grant tenant SQL roles access to `h6_keys` or `h6_sessions`.
+Keep `h6_keys`, `h6_sessions`, `h6_reader_bookmarks` and the v1 `h6_embed_urls`
+table private to the operator SQL role.
 
 ### Tenant design tokens (#339, D-102 Q5)
 
@@ -41,11 +43,47 @@ frame-scoped CSS variables and uses the same colors and local fonts in the chart
 compiler. Existing preset-only sessions keep their styling. See the
 [configuration values and replacement example](embedding-config.md#design-tokens-339).
 
-Configure the tenant through the admin API. Session requests, SDK mount options
-and parent messages provide no styling channel. An appearance update requires
-a fresh session under the new configuration revision. Surface ceilings, feature
-flags and membership checks continue to apply. All queries use the existing
-planner with the viewer's row and column permissions.
+### Per-embed appearance presets (#490)
+
+Tenant administrators can save up to eight complete appearances in the optional
+`appearance.presets` array through `PUT /api/embedding/config`. Each entry needs
+a unique, case-sensitive plain-text `name` of 1–40 characters. The remaining
+fields follow the base appearance rules, including tenant-owned logo and favicon
+checks and optional design tokens. Presets cannot contain other presets.
+
+For example, a tenant can keep its default appearance and include this array
+as `appearance.presets` in the configuration replacement.
+
+```json
+[
+  {
+    "name": "Partner",
+    "palette": "plum",
+    "font": "sans",
+    "layout": "compact",
+    "productName": "Atlas",
+    "iframeTitle": "Atlas report",
+    "logoAssetId": null,
+    "faviconAssetId": null,
+    "tokens": { "accent": "#552255", "radius": 4 }
+  }
+]
+```
+
+Both registered and anonymous H6 requests can select a saved appearance with
+`"AppearancePreset": "Partner"`. Omit the field to use the tenant's base
+appearance. An unknown name or a non-string value returns HTTP 422
+`EMBED_APPEARANCE_PRESET_UNKNOWN`. The server binds the name and complete
+appearance to the signed grant. The frame receives only the selected appearance
+and links to its logo and favicon, if configured.
+
+Each session check resolves the name again. Removing the preset or changing
+any of its fields revokes the session with HTTP 401 `EMBED_SESSION_REVOKED`.
+The existing configuration revision checks still apply to all sessions,
+including those using the base appearance. Renewal requests the original name
+against the current configuration. Surface limits and data permissions are
+unchanged. Issuance and mount accept only a preset name for styling, and
+parent messages cannot change the appearance.
 
 ## Issuance contracts
 
@@ -121,8 +159,8 @@ normalization tricks and same-origin parent/embed deployments are refused. A
 separate iframe origin is required to preserve the credential boundary.
 
 The response includes `sessionId`, `EmbedUrl`, `bootstrapExpiresAt`,
-`SessionLifetimeInMinutes` and `configRevision`. If the request includes
-`Surface`, the response also echoes the accepted declaration. `EmbedUrl` is
+`SessionLifetimeInMinutes`, `configRevision` and `ShellVersion`. It echoes the accepted
+`Surface` and `AppearancePreset` when supplied. `EmbedUrl` is
 `https://embed.example/embed/sessions/{id}#bootstrap=...`; the fragment never enters
 the HTTP URL or Referer. Unknown fields and unresolved subjects fail closed.
 
@@ -135,16 +173,39 @@ blocks renewal. Concurrent renewals have one winner and losing new grants are
 revoked. A frame credential can perform neither operation and cannot
 authenticate the general API.
 
+## Shell version pinning and change policy
+
+To pin the UI that loads in the frame, include `"ShellVersion": "1"` when
+issuing a registered or anonymous session. Version `"1"` is the current shell.
+The issuance response always reports the resolved `ShellVersion`. The shell
+payload reports the version served as `shellVersion`. A malformed or unknown
+pin returns HTTP 422 `EMBED_SHELL_VERSION_UNSUPPORTED`.
+
+Omit `ShellVersion` to always load the current shell, even if it changes
+between issuance and loading the frame. A pinned session loads the requested
+version for as long as it remains supported. Renewal keeps the original pin
+or leaves the session unpinned.
+
+Bug fixes and accessibility fixes can ship within a version if they preserve
+the frame's DOM contract, event names and payloads, and appearance tokens.
+Changing any of these requires a new shell version. We announce changes in
+the CHANGELOG and in this document before the new version becomes current.
+
+We continue serving a version to pinned sessions for at least **180 days**
+after it stops being current. We announce retirement at least **90 days**
+before it takes effect. Once a version retires, session checks for that pin
+fail with HTTP 401 `EMBED_SHELL_VERSION_UNSUPPORTED`. Issue a new session
+without a pin or pin it to a supported version.
+
 ## Data and authoring authorization
 
-A dashboard/analysis binds one supported dataset through its durable `datasets`
-reference. That dataset's `sources` reference explicitly identifies one H3 source
+In a fixed dashboard, visual or console experience, a dashboard or analysis
+binds one supported dataset through its durable `datasets` reference. That dataset's `sources` reference explicitly identifies one H3 source
 and its owner: `{kind: "source", id, ownerId}`. This relationship is validated by
 H1 tenant-scoped foreign keys. The embed-only source adapter follows that link to
-encrypted source storage **after** asset authorization; it applies the viewer's
-security, never the owner's. General H3 source routes stay owner-only. No prepared
-dataset, protected pipeline, arbitrary secret or foreign-tenant traversal is added.
-Multi-source execution is refused until supported by an authorized dataset path.
+encrypted source storage **after** asset authorization and applies the viewer's
+security. General H3 source routes stay owner-only. The adapter cannot traverse
+prepared datasets or multi-source pipelines.
 
 Registered reads intersect source and dataset RLS, and union their CLS denials.
 Protected imported dataset metadata without a corresponding policy fails closed.
@@ -203,10 +264,54 @@ subject to normal authorization and revocation checks. Registered claimed
 legacy grants and already-redeemed anonymous claimed legacy grants require
 fresh issuance.
 
-Full-app dashboard and Ask O queries use the same dataset tag rules. Direct
-source reads and prepared pipelines lack a dataset tag-rule binding and deny
-access for sessions carrying claims. Cached query and AI retries are scoped
-to the claimed session.
+Full-app dashboard and Ask O queries use the same dataset tag rules.
+Cached query and AI retries are scoped to the claimed session.
+
+### Prepared datasets in full-app sessions (#502)
+
+A hosted author can include `RowLevelPermissionTagConfiguration` alongside
+`name`, `pipeline` and `expectedVersion` in `PUT /api/datasets/{id}/prep`.
+Use the column names **after** preparation. For example, if the pipeline
+renames `region` to `area`, use this configuration.
+
+```json
+{
+  "RowLevelPermissionTagConfiguration": {
+    "Status": "ENABLED",
+    "TagRules": [{ "TagKey": "region", "ColumnName": "area" }]
+  }
+}
+```
+
+Saving a pipeline without the field preserves its existing rules.
+`POST /api/prep-datasets/import` also accepts the configuration on the
+dataset resource, including the camelCase bundle spelling
+`rowLevelPermissionTagConfiguration`. Save and import validate the rules
+against the output schema. Imported row permission datasets and column
+permission rules still fail with `PREP_SECURITY_REJECTED`.
+
+For registered full-app sessions with claims, OpenSight checks the binding
+during catalog and schema reads. It filters the prepared output on each
+request before counting, limiting or aggregating rows for queries and
+dashboard visuals. Direct queries, shared BLAZE snapshots and STORED
+generations use the same filter. Catalog responses omit unfiltered STORED
+samples and counts. Pinned dashboards use the publisher's current rules
+with the pinned pipeline. Reader grants and source security still apply
+before preparation.
+
+Missing, disabled or invalid rules, an uncovered session key or a missing
+output column return HTTP 403 `EMBED_TAG_CONFIGURATION_REQUIRED`. If the
+session supplies no complete rule group, the response is HTTP 403
+`ROW_ACCESS_DENIED`. The catalog lists denied datasets as unavailable
+with the corresponding code.
+
+A nested dataset with its own tag rules is supported only through unchanged
+pass-through pipelines with identical outer rules. Other such reads fail
+with `EMBED_TAG_CONFIGURATION_REQUIRED` because an outer filter cannot
+enforce the nested rules across transformations. Claimed sessions still
+cannot read sources directly, save or preview pipelines, refresh shared
+data or download stored tables. Untagged sessions retain their existing
+access. Anonymous sessions continue to use the separate tag path above.
 
 ## Filtering and parameter controls (#335)
 
@@ -271,6 +376,96 @@ retain the planner's concealed `UNRESOLVED_BINDING` diagnostic. A selection for 
 RLS-denied region yields no authorized matching rows and cannot widen access.
 H4 budgets, contained workers, and revision checks before publication still apply.
 
+## Durable reader bookmarks (#505)
+
+In a hosted dashboard or single visual, apply the filters and parameters you
+want, open **Bookmarks**, enter a name and choose **Save current view**.
+The frame saves the selections used by the displayed view. Edits still waiting
+for **Apply** stay in the form. Choose a saved name and **Apply bookmark** to
+refresh the view, or choose **Delete** and **Confirm delete** to remove it.
+A new session starts at the asset defaults until you apply a bookmark.
+
+Bookmarks use the existing `filtering` and `parameterControls` flags independently.
+The frame shows Bookmarks when at least one control is editable. With both
+features off, save and apply are unavailable. A bookmark containing a disabled
+or hidden control group cannot be partly applied. Q, console, FullApp, v1
+snapshots and the static demo do not provide these controls.
+
+### Storage and identity
+
+Run the normal metadata migration on upgrade. The operator-owned
+`h6_reader_bookmarks` table holds an opaque ID, name, state JSON, creation
+and update timestamps, tenant, namespace and scoped subject and asset keys.
+It participates in backup, restore and tenant erasure. Ending or revoking
+a session leaves its bookmarks available to an authorized future session.
+
+The server derives both keys from the verified grant. A registered bookmark
+belongs to the viewer's user ID, including when an administrator issued the
+session for that viewer. An anonymous subject combines the virtual namespace
+and the entire session tag map, sorted by key. Reordering tags preserves access.
+Identical virtual namespaces and tags, including empty tag maps, identify the
+same anonymous reader within a tenant and namespace. Use distinct grant
+identities for readers who must keep separate selections. A dashboard key uses
+the dashboard ID. A visual key also includes the sheet and visual IDs, so a
+dashboard and its individual visuals have separate lists.
+
+Each reader can keep **25 bookmarks per asset**. Names are 1–40 Unicode code
+points of plain text. Blank names, markup delimiters, control characters and
+line breaks are invalid. Names are trimmed and compared case-sensitively.
+The compact UTF-8 JSON encoding of `state` can occupy **64 KiB** (65,536 bytes).
+Only selections are stored. Rows, credentials and permission grants are excluded.
+
+### Session API
+
+Use the redeemed frame's `Authorization: Embed …` credential. All paths below
+are relative to `/api/embed/sessions/{sessionId}`. Responses use `no-store`.
+Metadata consists of `id`, `name`, `createdAt` and `updatedAt` (UTC timestamps).
+
+| Method and path | Result |
+| --- | --- |
+| `POST /bookmarks` | Send `{"name":"East","state":{"filters":{"region-filter":["east"]},"parameters":{"Minimum":[25]}}}` to create a bookmark and receive its metadata. |
+| `GET /bookmarks` | Returns `{"bookmarks":[…]}` with metadata only for this reader and asset. |
+| `GET /bookmarks/{id}` | Returns metadata and the revalidated `state`. The frame applies it by posting that state to `/content`. |
+| `DELETE /bookmarks/{id}` | Deletes one owned bookmark and returns `{"deleted":true}`. |
+
+Every operation checks session expiry, revocation, configuration, membership
+and asset access. The server accepts no caller-supplied subject or asset in the
+save body. Missing IDs and IDs belonging to another reader, tenant, namespace,
+dashboard or visual return the same 404 `RESOURCE_NOT_FOUND` for lookup and
+deletion. List and delete remain available when a saved selection can no
+longer be applied.
+
+Save and apply both validate the [reader state](#filtering-and-parameter-controls-335)
+against the current features, issued surface and authorized visual plans.
+A disabled group returns 403 `EMBED_FEATURE_DISABLED`. An obsolete binding or
+invalid value returns 422 `EMBED_STATE_INVALID`. The frame never restores
+cached query results. Applying runs the usual content request with current
+row and column security. Invalid names return 422 `EMBED_BOOKMARK_NAME_INVALID`,
+duplicate names 409 `EMBED_BOOKMARK_NAME_CONFLICT`, a full list 422
+`EMBED_BOOKMARK_LIMIT_EXCEEDED` and oversized state 413
+`EMBED_BOOKMARK_STATE_TOO_LARGE`.
+
+### Mounted SDK
+
+After `onReady`, use the handle returned by `createSessionEmbeddingClient`'s
+`mount`. The SDK exports the `EmbedBookmark` metadata type.
+
+```ts
+const saved = await handle.saveBookmark('East');
+const bookmarks = await handle.listBookmarks();
+await handle.applyBookmark(saved.id);
+await handle.deleteBookmark(saved.id);
+```
+
+Save resolves to one metadata record and list resolves to an array. Apply and
+delete resolve to `void`. Await one request before starting the next. The v2
+channel checks the sending window, origin, session, channel and request ID.
+Bookmark replies carry metadata or a result code. The credential and saved
+parameter values stay inside the frame. Normal `filterState` events still fire
+when applied filters change. A refresh, disconnect, expiry, revocation or
+destroy rejects pending requests. A timeout after 30 seconds rejects the
+request without retrying a write. List again to check whether a save succeeded.
+
 ## Per-embed surface control (#337)
 
 Both issuance endpoints accept an optional `Surface` object. A v2 SDK client
@@ -281,25 +476,27 @@ issuance endpoint, alongside the backend-selected subject and experience.
 ```ts
 const client = createSessionEmbeddingClient({
   allowedEmbedOrigins: ['https://embed.example'],
-  async getEmbedUrl(signal, surface) {
+  async getEmbedUrl(signal, surface, appearancePreset) {
     const response = await fetch('/product/embed-session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ surface }),
+      body: JSON.stringify({ surface, appearancePreset }),
       signal,
     });
     if (!response.ok) throw new Error('Session issuance failed');
     return response.json();
   },
 });
-await client.mount(portal, { surface: { actions: { authoring: 'hidden' } } });
+await client.mount(portal, { appearancePreset: 'Partner', surface: { actions: { authoring: 'hidden' } } });
 await client.mount(internalTool, { surface: { actions: { authoring: 'visible' } } });
 ```
 
-For these two mounts, use the same registered author and enable both
+Save the `Partner` preset above for the portal. The internal tool uses the
+base appearance. For these two mounts, use the same registered author and enable both
 `features.registeredDashboards` and `features.authoring`. The tenant ceiling
 must allow `full-app` and the `authoring` action. The product backend sends each
-mount's declaration with its own H2 credential and returns the issuance response
+mount's `surface` as `Surface` and its optional `appearancePreset` as
+`AppearancePreset` with its own H2 credential and returns the issuance response
 to the SDK. This example requests 15 minutes and also sets the account menu and
 header states. It requires `maxSessionSeconds` of at least 900 and a ceiling
 that includes `menus.account` and `chrome.header`.
@@ -308,6 +505,7 @@ that includes `menus.account` and `chrome.header`.
 {
   "ExperienceConfiguration": { "FullApp": { "InitialPath": "/dashboards" } },
   "SessionLifetimeInMinutes": 15,
+  "AppearancePreset": "Partner",
   "Surface": {
     "actions": { "authoring": "hidden" },
     "menus": { "account": "disabled" },
@@ -353,9 +551,21 @@ the existing hosted handlers for every presentation.
 v2 SDK entry point. The trusted application supplies exact embed origins and a
 callback to its own authenticated backend; the SDK does not receive the backend's
 API credential. `mount(container, options)` accepts lifecycle callbacks,
-`onDataEvent`, `surface` and `customActions`. It returns
-`{iframe, refresh, sendAction, destroy}`.
-The v1 `createEmbeddingClient` exports and TTL validation are unchanged.
+`onHeight`, `autoResize`, `onDataEvent`, `surface`, `appearancePreset` and `customActions`. It returns
+`iframe`, `refresh`, `sendAction`, `destroy` and the
+[bookmark methods](#mounted-sdk).
+
+The v1 `createEmbeddingClient` keeps its signed URL format and 60–900 second
+TTL. Each URL loads one snapshot. Reusing it returns the same
+`401 INVALID_EMBED_TOKEN` as an expired URL. Call `refresh()` for a fresh URL
+or request one from the issuer for each manual iframe load (#492).
+
+The SDK passes the mount's `appearancePreset` as the third argument to
+`getEmbedUrl(signal, surface, appearancePreset)` on initial load and refresh.
+An empty or blank name, a non-string value or a name longer than 40 characters
+raises `EMBED_APPEARANCE_PRESET_INVALID` before issuance. If the returned
+`AppearancePreset` is missing or differs from the requested name, the SDK raises
+`EMBED_APPEARANCE_PRESET_MISMATCH` before assigning the iframe URL.
 
 The iframe removes its fragment immediately, accepts one versioned initialization
 message from its actual parent at an allowed origin, and redeems through
@@ -395,6 +605,41 @@ Application code does not log bodies, Authorization headers or credentials. Any
 operator-installed proxy/telemetry must also exclude them; do not enable request
 body capture on redemption. V1 still uses its existing bearer query URL and needs
 its documented proxy query redaction.
+
+## Responsive iframe height (#489)
+
+For a dashboard or full-app session, set `autoResize: true` to let the host
+page scroll through the entire embed. The SDK sets the iframe height in CSS
+pixels as the content grows or shrinks. The width stays at `100%`.
+
+```ts
+const view = await client.mount(container, {
+  autoResize: true,
+  onHeight(height) {
+    console.log('Embed height in CSS pixels', height);
+  },
+});
+```
+
+Both options are independent. With `autoResize` omitted or false, the iframe
+keeps its default `height: 100%`. Use `onHeight(height: number)` alone to
+manage the layout yourself. A ready frame reports its initial height and
+then only changes caused by rendering or resizing. Reporting pauses while
+a session is idle and stops when it ends.
+
+The v2 message is `{ version: 2, type: 'opensight:height', sessionId, channelId, payload: { height } }`.
+The SDK checks the sending iframe, its exact origin and the current session
+and channel before applying the height or calling `onHeight`. Height is a
+finite, non-negative number. The payload contains no credentials or content
+data. Only `onHeight` receives the number. The SDK keeps these layout
+updates separate from `onDataEvent`.
+
+For signed v1 dashboards and visuals, pass the same options as the third
+argument to `embedDashboard(container, request, options)` or
+`embedVisual(container, request, options)`. These frames send
+`{ version: 1, type: 'opensight:height', dashboardId, visualId, height }`.
+The SDK verifies the iframe, API origin and resource IDs. For a dashboard,
+`visualId` is `undefined`.
 
 ## Host actions and data events (#340)
 
@@ -459,7 +704,7 @@ session has a valid display lease. Host actions cannot wake an idle embed.
 
 ## Branding removal (#341, D-102 Q7)
 
-A session whose tenant appearance supplies its own product name and logo renders
+A session whose selected appearance supplies its own product name and logo renders
 its frames with no OpenSight name, logo or notice strings: the frame footer is
 omitted and a default iframe title falls back to the tenant's product name.
 Tenants with partial or no branding of their own keep the notices exactly as
@@ -477,6 +722,9 @@ filter scope, reset/default isolation, frame refresh behavior, RLS intersection,
 anonymous-tag bypass attempts and direct/calculated CLS-denied bindings rejected
 before source I/O. The browser harness also changes live dashboard/visual controls,
 checks resulting totals and flags-off behavior, and captures narrow-screen layouts.
+Issue #505 tests cover reopening bookmarks in new sessions, reader and asset
+isolation, changed permissions and control bindings, concurrent saves, count
+and size limits, and the mounted SDK's request and response checks.
 The live Postgres test uses independent pools to prove atomic consumption and
 revocation across service instances.
 

@@ -124,7 +124,11 @@ export interface MultiplesOptions {
   gutter: boolean;
   background: boolean;
 }
-export interface FixtureVisual {
+export interface QueryTiming {
+  elapsedMs?: number;
+  queueMs?: number;
+}
+export interface FixtureVisual extends QueryTiming {
   theme?: AnalysisTheme;
   metrics?: readonly import('@opensight/query-engine/browser').PublishedMetric[];
   source: 'bundle' | 'api';

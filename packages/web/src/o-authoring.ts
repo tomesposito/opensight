@@ -1,4 +1,4 @@
-import { oQuestion, oTitle } from './o-provenance.js';
+import { oMeasureDisplayName, oQuestion, oTitle } from './o-provenance.js';
 import { metricColumn } from '@opensight/query-engine/browser';
 import { withGovernedMetrics, datetime, numeric, type Interpretation } from '@opensight/o-interpreter';
 import { calculationInfo, dataFields, defaults, type AuthorDataset, type AuthorVisual, type CalculatedField } from './authoring.js';
@@ -68,6 +68,10 @@ export function prepareOVisual(interpretation: Interpretation, existing: readonl
   }
   return { calculatedFields, visual: {
     ...defaults(), id: 'o-preview', kind, title: oTitle(interpretation), o: { question: oQuestion(interpretation), interpretation: structuredClone(interpretation) },
+    // Display name only (#486): the legend shows "Revenue", never the internal
+    // "O sum revenue" helper identifier. Governed metrics already get their
+    // declared name and format from metricFormatting at compile time.
+    ...(governed ? {} : { formatting: { names: { [measure]: oMeasureDisplayName(interpretation) } } }),
     dimension: dimensions[0] ?? null, rows: kind === 'table' ? dimensions : [], measures: [measure],
     donut: false, filters, ...(dates.length === 1 ? { dateGrain: grain } : {}),
   } };

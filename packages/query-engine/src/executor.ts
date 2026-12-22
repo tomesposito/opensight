@@ -52,6 +52,7 @@ async function runLocal(request: PlanRequest, options: ExecuteOptions, refresh: 
   const fill = cache?.cache.beginFill(key);
   try {
     return await withLocalTable(bindMetadata(request.dataSet, request.dataSource, request.localData, request.security !== undefined), options, async connection => {
+        options.signal?.throwIfAborted();
         const reader = await connection.runAndReadAll(refresh ? `SELECT COUNT(*) AS rows FROM ${q(plan.tableName)}` : plan.sql, refresh ? [] : [...plan.parameters]);
         const names = reader.columnNames();
         const rows = reader.getRows().map((values) => Object.fromEntries(names.map((name, i) => [name, resultValue(values[i])])));
@@ -90,7 +91,10 @@ async function withLocalTable<T>(metadata: ReturnType<typeof bindMetadata>, opti
   });
   try {
     const connection = await instance.connect();
+    const interrupt = () => connection.interrupt();
+    options.signal?.addEventListener('abort', interrupt, { once: true });
     try {
+      options.signal?.throwIfAborted();
       // ICU settings register after instance creation, so set the session timezone here.
       await connection.run("SET TimeZone = 'UTC'");
       const header = await connection.runAndReadAll(
@@ -110,6 +114,7 @@ async function withLocalTable<T>(metadata: ReturnType<typeof bindMetadata>, opti
       await connection.run('SET enable_external_access = false');
       return await run(connection);
     } finally {
+      options.signal?.removeEventListener('abort', interrupt);
       connection.closeSync();
     }
   } catch (error) {

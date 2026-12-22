@@ -1,3 +1,36 @@
+/* The offline tour opens a single Ask O form with room for its chart and table. */
+.tour-sample { font: 14px/1.5 Arial, "Helvetica Neue", Helvetica, sans-serif; }
+.tour-sample .product-header, .tour-sample-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.tour-sample .product-header { padding: 8px 20px; min-height: 48px; background: #16264a; }
+.tour-sample .product-header a { padding: 4px; color: #fff; }
+.tour-sample main { max-width: 864px; padding: 20px 16px; }
+.tour-sample-actions { color: #2b5189; font-size: 13px; }
+.tour-sample h1 { margin: 12px 0 4px; font-size: clamp(22px, 4vw, 30px); line-height: 1.2; }
+.tour-sample main > p { margin: 8px 0 16px; color: #41516a; }
+.tour-sample main > p:last-child { font-size: 13px; }
+.tour-sample button { padding: 6px 12px; border: 1px solid #abbcd3; border-radius: 5px; background: #fff; color: #233b65; font-size: 13px; }
+.tour-sample button:hover { background: #eef3fd; }
+.tour-sample .o-entry { padding: 16px; }
+.tour-sample .o-bar { margin-bottom: 4px; }
+.tour-sample .o-bar label { flex-basis: 100%; }
+.tour-sample .o-bar input { flex: 1 1 0; font-size: 16px; }
+.tour-sample .o-bar button { padding: 8px 20px; background: #245cc3; color: #fff; font-size: 16px; font-weight: 600; border-color: transparent; }
+.tour-sample .o-bar button:hover { background: #1d4899; }
+.tour-sample .o-local-label, .tour-sample .o-source { color: #455974; }
+.tour-sample .o-explanation, .tour-sample .o-diagnostic { margin: 4px 0; }
+.tour-sample .o-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border: 0; padding: 0; }
+.tour-sample .o-step-chip button { padding: 4px 10px; border: none; }
+.tour-sample .card-heading { padding: 12px 16px 0; }
+.tour-sample .card-footer summary { color: #214f9b; font-size: 13px; font-weight: 600; }
+@media (max-width: 480px) {
+  .tour-sample main, .tour-sample .o-entry { padding: 12px; }
+  .tour-sample .o-bar button { padding: 8px 12px; }
+  .tour-sample .o-steps { gap: 8px; }
+  .tour-sample .o-answer-actions { flex-wrap: wrap; }
+  .tour-sample .o-result { margin-inline: -12px; }
+  .tour-sample .o-result .visual-content { margin-inline: 0; min-height: 220px; }
+}
+
 /* Application layout: OpenSight palette, compact identity band and landing rail.
    Keep chart/theme typography and standalone/embedded editors independent. */
 .app-shell { --app-rail: 192px; --app-band: 48px; padding-left: var(--app-rail); min-height: 100dvh; font: 13px/1.5 Arial, "Helvetica Neue", Helvetica, sans-serif; }

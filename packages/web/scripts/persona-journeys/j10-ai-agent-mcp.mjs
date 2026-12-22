@@ -141,7 +141,16 @@ async function fixtures(stack) {
 }
 
 await runJourney('j10-ai-agent-mcp', 'AI Agent', async j => {
-  const stack = await startHostedStack({ aiStub: true, entitlements: { computeAttempts: 1, aiSpendCapCents: 12, aiCostCentsPerMillionTokens: 1_000_000 } }); j.cleanup(stack.stop);
+  // Compute quota arithmetic (#479): since #465, ordinary queries, dashboard
+  // visuals and refreshes share the one monthly computeAttempts quota. The
+  // journey's admitted attempts before the quota step are: governed-metric
+  // query 1, metric-discovery historical query 1, cls allowed visuals 2,
+  // ai-spend executed query 1 = 5. computeAttempts: 6 therefore lets the
+  // quota step's first refresh spend the final attempt and its second
+  // refresh stop at the quota. Calls denied before execution (unpublished
+  // metric versions, PII stops, unresolved bindings) consume nothing.
+  // Metric discovery reads (list/describe/versions) are not metered.
+  const stack = await startHostedStack({ aiStub: true, entitlements: { computeAttempts: 6, aiSpendCapCents: 12, aiCostCentsPerMillionTokens: 1_000_000 } }); j.cleanup(stack.stop);
   const { member, probes, baseline, publishedVersion, piiSourceId } = await fixtures(stack);
   let client, toolNames, draft, dashboardsBefore;
   const calls = [], receipts = [];
@@ -296,13 +305,6 @@ await runJourney('j10-ai-agent-mcp', 'AI Agent', async j => {
     return { field: 'jane.doe@example.com (email-shaped column name)', stops,
       detail: 'run_dataset_query stops on the dataset schema and on a caller-supplied name; create_analysis stops and stores nothing. The error never echoes the name and no rows are returned.' };
   });
-  await j.step('compute-quota-stops-refresh', null, async () => {
-    const first = await success('refresh_dataset', { id: 'refresh-sales', idempotencyKey: randomUUID() });
-    assert.equal(first.refreshed, true); assert.equal(first.mode, 'BLAZE'); assert.equal(first.state, 'ready');
-    const second = await call('refresh_dataset', { id: 'refresh-sales', idempotencyKey: randomUUID() });
-    assert.equal(second.isError, true); assert.equal(second.status, 429); assert.equal(second.body.errorCode, 'USAGE_LIMIT_EXCEEDED');
-    return { entitlement: { computeAttempts: 1 }, first, second, detail: 'Distinct idempotency keys exercise two real refresh attempts; the second stops at the compute quota. This is not an AI-spend-cap assertion.' };
-  });
   await j.step('ai-spend-cap-binding', null, async () => {
     const body = { question: 'sum revenue by region', datasetId: 'ai-sales' };
     const answer = await success('ask_question', { body });
@@ -326,6 +328,16 @@ await runJourney('j10-ai-agent-mcp', 'AI Agent', async j => {
     return { answer, rows: executed.rows, denied, credits,
       entitlement: { aiSpendCapCents: 12, aiCostCentsPerMillionTokens: 1_000_000 },
       detail: 'The managed test completion reports 12 tokens and records exactly 12 cents. A separate MCP query executes its interpretation against the member-owned ai-sales fixture. The next ask is denied by the workspace spend cap before provider transport.' };
+  });
+  // This step runs after every other compute consumer in the journey: the
+  // first refresh spends the quota's final attempt (see the arithmetic at
+  // the stack setup), so the second refresh is the one that stops.
+  await j.step('compute-quota-stops-refresh', null, async () => {
+    const first = await success('refresh_dataset', { id: 'refresh-sales', idempotencyKey: randomUUID() });
+    assert.equal(first.refreshed, true); assert.equal(first.mode, 'BLAZE'); assert.equal(first.state, 'ready');
+    const second = await call('refresh_dataset', { id: 'refresh-sales', idempotencyKey: randomUUID() });
+    assert.equal(second.isError, true); assert.equal(second.status, 429); assert.equal(second.body.errorCode, 'USAGE_LIMIT_EXCEEDED');
+    return { entitlement: { computeAttempts: 6 }, first, second, detail: 'Distinct idempotency keys exercise two real refresh attempts; the first spends the final compute attempt left by the earlier queries and the second stops at the compute quota. This is not an AI-spend-cap assertion.' };
   });
   await j.step('human-reviews-unpublished-draft', null, async () => {
     // The delegating human uses their own member session directly, not the

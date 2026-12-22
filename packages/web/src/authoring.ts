@@ -1,4 +1,4 @@
-import { validOProvenance, oTitle, type OProvenance } from './o-provenance.js';
+import { validOProvenance, oLegacyTitle, oMeasureDisplayName, oTitle, type OProvenance } from './o-provenance.js';
 import { parseKpiOptions, type KpiOptions, metricColumn, parseMetricReference, resolveMetricPublication, type PublishedMetric } from '@opensight/query-engine/browser';
 import { metricFormatting, validMetricFormat } from './governed-metrics.js';
 import { defaultTextStyle, sheetObjectValid, serializeObjects, objectElementType, type SheetObject, type TextObject, type TextStyle } from './sheet-objects.js';
@@ -742,8 +742,24 @@ export function authorReducer(draft: AuthorDraft, action: AuthorAction): AuthorD
     const previous = sheet.visuals.find(v => v.id === action.id);
     if (!previous?.o || !validOProvenance(action.visual.o)) return draft;
     const { kind, dimension, rows, columns, measures, filters, dateGrain, donut, o, trendField, targetField, targetAggregation } = action.visual;
-    const visual = cleanKpiTrend(cleanPivotRowSort(cleanPivotColumnSort(cleanPivotColumnLabelSorts(cleanPivotRowLabelSorts(structuredClone({ ...previous, kind, trendField, targetField, targetAggregation, dimension, rows, columns, measures, filters, dateGrain, donut, o,
-      title: previous.title === oTitle(previous.o.interpretation) ? oTitle(o.interpretation) : previous.title }))))));
+    // An untouched auto title advances to the new calculation's title — in both
+    // the current short form and the pre-#486 long form, so older sheets are not
+    // stranded with a stale title. A user-edited title is kept as-is.
+    const autoTitle = previous.title === oTitle(previous.o.interpretation) || previous.title === oLegacyTitle(previous.o.interpretation);
+    // Display names follow the measure (#486): the new visual's defaults apply,
+    // and a name the user customized for the old measure is re-keyed to the new
+    // one instead of silently reverting to the internal helper identifier.
+    let formatting = previous.formatting;
+    const nextNames = action.visual.formatting?.names;
+    if (nextNames) {
+      const names = { ...nextNames }, prevNames = previous.formatting?.names;
+      const oldMeasure = previous.measures[0], newMeasure = measures[0];
+      if (oldMeasure && newMeasure && prevNames?.[oldMeasure] !== undefined && prevNames[oldMeasure] !== oMeasureDisplayName(previous.o.interpretation)) names[newMeasure] = prevNames[oldMeasure];
+      for (const [key, value] of Object.entries(prevNames ?? {})) if (key !== oldMeasure && !(key in names)) names[key] = value;
+      formatting = { ...previous.formatting, names };
+    }
+    const visual = cleanKpiTrend(cleanPivotRowSort(cleanPivotColumnSort(cleanPivotColumnLabelSorts(cleanPivotRowLabelSorts(structuredClone({ ...previous, kind, trendField, targetField, targetAggregation, dimension, rows, columns, measures, filters, dateGrain, donut, o, formatting,
+      title: autoTitle ? oTitle(o.interpretation) : previous.title }))))));
     const calculatedFields = structuredClone(draft.calculatedFields);
     for (const c of action.calculatedFields) {
       const existing = calculatedFields.find(f => f.name === c.name);

@@ -1,6 +1,6 @@
 import { PREP_JOIN_SAMPLE_LIMIT } from './prep-join-diagnostics.js';
 import { rowFilterSql } from './row-filter.js';
-import { validatePrepPipeline, prepFail, prepName, prepTypes, type PrepColumn, type PrepPipeline, type PrepType, type PrepJoinInput } from '@opensight/bundle-parser/prep';
+import { validatePrepPipeline, validatePrepDateSpineConfig, prepFail, prepName, prepTypes, type PrepColumn, type PrepPipeline, type PrepType, type PrepJoinInput, type PrepJoinKey, type PrepJoinRange } from '@opensight/bundle-parser/prep';
 import { connectorDefinition, connectorDialect } from './connectors.js';
 import { parseExpression, expressionSql } from './expressions.js';
 import { compilePrepWindow } from './prep-window.js';
@@ -75,7 +75,7 @@ function compile(raw: unknown, sources: readonly PrepSource[], options: PrepComp
   const bind = (value: string | number): string => { parameters.push(value); return `$${parameters.length}`; };
   let selectedParameters = 0, selectedCtes = 0;
   const sampled = new Map<string, { source: PrepSource; from: string }>();
-  let diagnostic: { left: Stage; right: Stage; keys: { left: string; right: string }[]; ctes: number; parameters: number } | undefined;
+  let diagnostic: { left: Stage; right: Stage; keys: PrepJoinKey[]; range?: PrepJoinRange; on: string; ctes: number; parameters: number } | undefined;
   const physical = (source: PrepSource, path: string): Stage => {
     let from = relation(source);
     if (diagnosticStep !== undefined) {
@@ -183,19 +183,45 @@ function compile(raw: unknown, sources: readonly PrepSource[], options: PrepComp
           sql = `SELECT ${projections.join(', ')} FROM ${from}${groups.length ? ` GROUP BY ${groups.map(g => q(g.name)).join(', ')}` : ''}`;
           columns = [...groups, ...measures]; break;
         }
+        case 'dateSpine': {
+          const c = step.config;
+          validatePrepDateSpineConfig(c, path);
+          if (columns.some(col => col.name.toLowerCase() === c.column.toLowerCase())) prepFail('PREP_SCHEMA_MISMATCH', `${path}.column`, 'Date spine column conflicts with an input column');
+          const interval = { day: '1 day', week: '7 days', month: '1 month' }[c.grain];
+          sql = `SELECT spine.dt AS ${q(c.column)} FROM generate_series(CAST(${bind(c.start)} AS TIMESTAMP), CAST(${bind(c.end)} AS TIMESTAMP), INTERVAL '${interval}') AS spine(dt)`;
+          columns = [{ name: c.column, type: 'DATETIME' }];
+          inputs = []; // Generated rows cannot inherit truncation from the preceding source.
+          break;
+        }
         case 'join': {
           const c = step.config, right = resolve(c.source, previous, `${path}.source`, depth);
           nesting = Math.max(nesting, right.nesting);
-          const keys = c.keys.map((k, n) => {
+          const keys = c.keys ?? [];
+          const predicates = keys.map((k, n) => {
             const leftCol = column(k.left), rightCol = column(k.right, right.columns);
             if (leftCol.type !== rightCol.type) prepFail('PREP_SCHEMA_MISMATCH', `${path}.keys[${n}]`, `Join keys must have identical types: ${k.left} (${leftCol.type}) and ${k.right} (${rightCol.type})`);
             return `l.${q(k.left)} = r.${q(k.right)}`;
           });
-          if (root && step.id === diagnosticStep) diagnostic = { left: { from, columns, nesting, inputs }, right, keys: c.keys, ctes: ctes.length, parameters: parameters.length };
+          if (c.range) {
+            const { left, rightLow, rightHigh, inclusive = 'both' } = c.range;
+            const value = column(left), low = column(rightLow, right.columns), high = column(rightHigh, right.columns);
+            if (value.type !== low.type || value.type !== high.type) prepFail('PREP_SCHEMA_MISMATCH', `${path}.range`, `Range columns must have identical types: ${left} (${value.type}), ${rightLow} (${low.type}) and ${rightHigh} (${high.type})`);
+            predicates.push(`l.${q(left)} ${inclusive === 'both' || inclusive === 'low' ? '>=' : '>'} r.${q(rightLow)}`,
+              `l.${q(left)} ${inclusive === 'both' || inclusive === 'high' ? '<=' : '<'} r.${q(rightHigh)}`);
+          }
+          const on = predicates.join(' AND ');
+          if (root && step.id === diagnosticStep) {
+            diagnostic = { left: { from, columns, nesting, inputs }, right, keys, range: c.range, on, ctes: ctes.length, parameters: parameters.length };
+          }
           inputs = [...new Set([...inputs, ...right.inputs])];
           const outputs = c.columns ?? right.columns.map(col => ({ column: col.name, name: `${c.prefix}${col.name}` }));
           const added = outputs.map(c => ({ ...column(c.column, right.columns), name: c.name }));
-          sql = `SELECT ${[...columns.map(c => `l.${q(c.name)}`), ...outputs.map(c => `r.${q(c.column)} AS ${q(c.name)}`)].join(', ')} FROM ${from} l ${c.joinType.toUpperCase()} JOIN ${right.from} r ON ${keys.join(' AND ')}`;
+          const rightFields = outputs.map(c => `r.${q(c.column)} AS ${q(c.name)}`);
+          // Postgres requires a hashable or mergeable key for native FULL JOIN.
+          const fullRange = dialect === 'postgres' && c.joinType === 'full' && !keys.length;
+          const joinType = fullRange ? 'LEFT' : c.joinType.toUpperCase();
+          sql = `SELECT ${[...columns.map(c => `l.${q(c.name)}`), ...rightFields].join(', ')} FROM ${from} l ${joinType} JOIN ${right.from} r ON ${on}`;
+          if (fullRange) sql += ` UNION ALL SELECT ${[...columns.map(() => 'NULL'), ...rightFields].join(', ')} FROM ${right.from} r WHERE NOT EXISTS (SELECT 1 FROM ${from} l WHERE ${on})`;
           columns = [...columns, ...added]; break;
         }
         case 'append': {
@@ -237,37 +263,46 @@ function compile(raw: unknown, sources: readonly PrepSource[], options: PrepComp
     if (!diagnostic) prepFail('PREP_NOT_FOUND', '$.through', 'Configured join step not found');
     const d = diagnostic;
     // Counts are computed by the engine itself over the bounded samples, using
-    // native join equality on the raw key values. Shipping keys to JS — as
+    // native comparisons on the raw column values. Shipping keys to JS — as
     // millisecond-formatted datetimes or Numbers — counted matches a real join
     // never makes (sub-millisecond timestamps, precision-sensitive decimals,
     // mixed native types), so no key value leaves the engine here.
     const keyNames = d.keys.map((_, i) => q(`key_${i}`));
     const sample = (stage: Stage, which: 'left' | 'right', tag: string) => {
-      const projection = d.keys.map((k, i) => `${q(k[which])} AS ${q(`key_${i}`)}`).join(', ');
-      const raw = `${prefix}diag_${tag}`, grouped = `${prefix}grp_${tag}`;
+      const fields = d.keys.map(k => k[which]);
+      if (d.range) fields.push(...(which === 'left' ? [d.range.left] : [d.range.rightLow, d.range.rightHigh]));
+      const projection = d.range ? [...new Set(fields)].map(name => q(name)) : fields.map((name, i) => `${q(name)} AS ${keyNames[i]}`);
+      const raw = q(`${prefix}diag_${tag}`), rows = q(`${prefix}rows_${tag}`);
       const probes = [...new Set(stage.inputs)].map(id => `EXISTS (SELECT 1 FROM ${sampled.get(id)!.from} OFFSET ${PREP_JOIN_SAMPLE_LIMIT} LIMIT 1)`);
-      return { raw, grouped,
-        ctes: [`${q(raw)} AS (SELECT ${projection} FROM ${stage.from} LIMIT ${PREP_JOIN_SAMPLE_LIMIT + 1})`,
-          `${q(grouped)} AS (SELECT ${keyNames.join(', ')}, COUNT(*) AS ${q('n')} FROM (SELECT * FROM ${q(raw)} LIMIT ${PREP_JOIN_SAMPLE_LIMIT}) GROUP BY ${keyNames.join(', ')})`],
-        truncated: `(EXISTS (SELECT 1 FROM ${q(raw)} OFFSET ${PREP_JOIN_SAMPLE_LIMIT} LIMIT 1)${probes.length ? ` OR ${probes.join(' OR ')}` : ''})` };
+      const bounded = `(SELECT * FROM ${raw} LIMIT ${PREP_JOIN_SAMPLE_LIMIT}) AS bounded`;
+      let id = '__row_id';
+      while (fields.some(name => name.toLowerCase() === id)) id += '_';
+      const sampleSql = d.range
+        ? `SELECT *, ROW_NUMBER() OVER () AS ${q(id)} FROM ${bounded}`
+        : `SELECT ${keyNames.join(', ')}, COUNT(*) AS ${q('n')} FROM ${bounded} GROUP BY ${keyNames.join(', ')}`;
+      return { rows, id: q(id),
+        ctes: [`${raw} AS MATERIALIZED (SELECT ${projection.join(', ')} FROM ${stage.from} LIMIT ${PREP_JOIN_SAMPLE_LIMIT + 1})`,
+          `${rows} AS MATERIALIZED (${sampleSql})`],
+        truncated: `(EXISTS (SELECT 1 FROM ${raw} OFFSET ${PREP_JOIN_SAMPLE_LIMIT} LIMIT 1)${probes.length ? ` OR ${probes.join(' OR ')}` : ''})` };
     };
     const l = sample(d.left, 'left', 'l'), r = sample(d.right, 'right', 'r');
     const eq = keyNames.map(name => `l.${name} = r.${name}`).join(' AND ');
     const count = (expr: string) => `CAST(${expr} AS BIGINT)`;
-    const sql = `WITH ${[...ctes.slice(0, d.ctes), ...l.ctes, ...r.ctes].join(',\n')}\nSELECT ${[
-      `${count(`COALESCE((SELECT SUM(l.${q('n')} * r.${q('n')}) FROM ${q(l.grouped)} l JOIN ${q(r.grouped)} r ON ${eq}), 0)`)} AS ${q('matchedRows')}`,
-      `${count(`COALESCE((SELECT SUM(l.${q('n')}) FROM ${q(l.grouped)} l WHERE NOT EXISTS (SELECT 1 FROM ${q(r.grouped)} r WHERE ${eq})), 0)`)} AS ${q('unmatchedLeft')}`,
-      `${count(`COALESCE((SELECT SUM(r.${q('n')}) FROM ${q(r.grouped)} r WHERE NOT EXISTS (SELECT 1 FROM ${q(l.grouped)} l WHERE ${eq})), 0)`)} AS ${q('unmatchedRight')}`,
+    const metrics = d.range ? rangeJoinMetrics(l, r, d.on) : `SELECT ${[
+      `${count(`COALESCE((SELECT SUM(l.${q('n')} * r.${q('n')}) FROM ${l.rows} l JOIN ${r.rows} r ON ${eq}), 0)`)} AS ${q('matchedRows')}`,
+      `${count(`COALESCE((SELECT SUM(l.${q('n')}) FROM ${l.rows} l WHERE NOT EXISTS (SELECT 1 FROM ${r.rows} r WHERE ${eq})), 0)`)} AS ${q('unmatchedLeft')}`,
+      `${count(`COALESCE((SELECT SUM(r.${q('n')}) FROM ${r.rows} r WHERE NOT EXISTS (SELECT 1 FROM ${l.rows} l WHERE ${eq})), 0)`)} AS ${q('unmatchedRight')}`,
       // Multiplicities sum every group matching one opposing key before the
       // maximum: groups are formed in each side's native type, so two distinct
       // high-precision keys can both equal one floating-point key under the
       // database's cross-type equality — taking the largest single group
       // would report 1 for both and suppress the fan-out warning.
-      `${count(`COALESCE((SELECT MAX(${q('s')}) FROM (SELECT SUM(l.${q('n')}) AS ${q('s')} FROM ${q(l.grouped)} l JOIN ${q(r.grouped)} r ON ${eq} GROUP BY ${keyNames.map(name => `r.${name}`).join(', ')}) summed), 0)`)} AS ${q('maxLeftMultiplicity')}`,
-      `${count(`COALESCE((SELECT MAX(${q('s')}) FROM (SELECT SUM(r.${q('n')}) AS ${q('s')} FROM ${q(l.grouped)} l JOIN ${q(r.grouped)} r ON ${eq} GROUP BY ${keyNames.map(name => `l.${name}`).join(', ')}) summed), 0)`)} AS ${q('maxRightMultiplicity')}`,
-      `${count(`COALESCE((SELECT SUM(${q('n')}) FROM ${q(l.grouped)}), 0)`)} AS ${q('leftRowsSampled')}`,
-      `${count(`COALESCE((SELECT SUM(${q('n')}) FROM ${q(r.grouped)}), 0)`)} AS ${q('rightRowsSampled')}`,
-      `${l.truncated} AS ${q('leftTruncated')}`, `${r.truncated} AS ${q('rightTruncated')}`].join(', ')}`;
+      `${count(`COALESCE((SELECT MAX(${q('s')}) FROM (SELECT SUM(l.${q('n')}) AS ${q('s')} FROM ${l.rows} l JOIN ${r.rows} r ON ${eq} GROUP BY ${keyNames.map(name => `r.${name}`).join(', ')}) summed), 0)`)} AS ${q('maxLeftMultiplicity')}`,
+      `${count(`COALESCE((SELECT MAX(${q('s')}) FROM (SELECT SUM(r.${q('n')}) AS ${q('s')} FROM ${l.rows} l JOIN ${r.rows} r ON ${eq} GROUP BY ${keyNames.map(name => `l.${name}`).join(', ')}) summed), 0)`)} AS ${q('maxRightMultiplicity')}`,
+      `${count(`COALESCE((SELECT SUM(${q('n')}) FROM ${l.rows}), 0)`)} AS ${q('leftRowsSampled')}`,
+      `${count(`COALESCE((SELECT SUM(${q('n')}) FROM ${r.rows}), 0)`)} AS ${q('rightRowsSampled')}`].join(', ')}`;
+    const sql = `WITH ${[...ctes.slice(0, d.ctes), ...l.ctes, ...r.ctes].join(',\n')}\nSELECT metrics.*,
+      ${l.truncated} AS ${q('leftTruncated')}, ${r.truncated} AS ${q('rightTruncated')} FROM (${metrics}) AS metrics`;
     return { dialect, pipeline, stages, through: diagnosticStep, limit: PREP_JOIN_SAMPLE_LIMIT,
       columns: [{ name: 'matchedRows', type: 'INTEGER' }, { name: 'unmatchedLeft', type: 'INTEGER' }, { name: 'unmatchedRight', type: 'INTEGER' },
         { name: 'maxLeftMultiplicity', type: 'INTEGER' }, { name: 'maxRightMultiplicity', type: 'INTEGER' },
@@ -278,6 +313,21 @@ function compile(raw: unknown, sources: readonly PrepSource[], options: PrepComp
   const projection = selectedColumns.map(c => `${c.type === 'DATETIME' ? timestamp(q(c.name), dialect) : q(c.name)} AS ${q(c.name)}`).join(', ');
   const withSql = selectedCtes ? `WITH ${ctes.slice(0, selectedCtes).join(',\n')}\n` : '';
   return { dialect, pipeline, columns: selectedColumns, stages, parameters: parameters.slice(0, selectedParameters), sql: `${withSql}SELECT ${projection} FROM ${selectedFrom} LIMIT ${options.executionLimit ?? limit + 1}`, limit, through };
+}
+// One inner join feeds both per-row counts. GROUPING SETS produces a row for
+// each matched left ID and another for each matched right ID, even when the
+// original values repeat. No expanded list of matching pairs is materialized.
+function rangeJoinMetrics(l: { rows: string; id: string }, r: { rows: string; id: string }, on: string): string {
+  const left = `(SELECT COUNT(*) FROM ${l.rows})`, right = `(SELECT COUNT(*) FROM ${r.rows})`;
+  return `SELECT
+    CAST(COALESCE(SUM(n) FILTER (WHERE lid IS NOT NULL), 0) AS BIGINT) AS "matchedRows",
+    ${left} - COUNT(lid) AS "unmatchedLeft", ${right} - COUNT(rid) AS "unmatchedRight",
+    COALESCE(MAX(n) FILTER (WHERE rid IS NOT NULL), 0) AS "maxLeftMultiplicity",
+    COALESCE(MAX(n) FILTER (WHERE lid IS NOT NULL), 0) AS "maxRightMultiplicity",
+    ${left} AS "leftRowsSampled", ${right} AS "rightRowsSampled"
+    FROM (SELECT l.${l.id} AS lid, r.${r.id} AS rid, COUNT(*) AS n
+          FROM ${l.rows} l JOIN ${r.rows} r ON ${on}
+          GROUP BY GROUPING SETS ((l.${l.id}), (r.${r.id}))) AS matches`;
 }
 function timestamp(value: string, dialect: PrepPlan['dialect']): string {
   return dialect === 'postgres' ? `TO_CHAR(${value}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` : `STRFTIME(${value}, '%Y-%m-%dT%H:%M:%S.%gZ')`;

@@ -432,7 +432,7 @@ test('Steps stays grouped while Configure and Preview switch without losing edit
   const ui = await mount(t);
   const sidebar = ui.renderer.root.findByProps({ 'aria-label': 'Steps' });
   assert.deepEqual(sidebar.findAllByType('h3').map(n => n.props.children), ['Input', 'Column transformations', 'Combine transformations', 'Other', 'Recipes']);
-  assert.deepEqual(prepCatalog.map(c => c.label), ['Add calculated columns', 'Window (rank, running totals)', 'Change data type', 'Rename columns', 'Select columns', 'Append', 'Join', 'Aggregate', 'Filter', 'Pivot', 'Unpivot']);
+  assert.deepEqual(prepCatalog.map(c => c.label), ['Add calculated columns', 'Window (rank, running totals)', 'Change data type', 'Rename columns', 'Select columns', 'Append', 'Join', 'Aggregate', 'Filter', 'Pivot', 'Unpivot', 'Generate date spine']);
   await ui.click('＋ Rename columns');
   await field(ui.renderer, 'New name', 'territory');
   await ui.click('Preview');
@@ -583,4 +583,53 @@ for (const connectorId of ['mysql', 'mariadb', 'redshift-manual']) test(`${conne
   assert.equal(plan.dialect, 'duckdb'); assert.deepEqual(plan.parameters, ['east']);
   assert.deepEqual(plan.columns, [{ name: 'area', type: 'STRING' }, { name: 'amount', type: 'DECIMAL' }]);
   assert.throws(() => prepPlan(transformed, [{ ...database, available: false }]), { code: 'PREP_SECURITY_REJECTED' });
+});
+
+test('date spine editor defaults to a UTC month, rejects invalid dates and replaces the schema', async t => {
+  const defaults = newPrepStep('dateSpine', [{ name: 'SPINE_DATE', type: 'DATETIME' }], [source], source.id);
+  assert.equal(defaults.config.column, 'spine_date_1');
+  assert.match(defaults.config.start, /^\d{4}-\d{2}-01$/);
+  assert.equal(new Date(Date.parse(defaults.config.end) + 86400000).getUTCDate(), 1);
+  assert.equal(prepStepIssue(defaults), '');
+  assert.match(prepStepIssue({ ...defaults, config: { ...defaults.config, start: '2025-02-29' } }), /INVALID_PREP_PIPELINE/);
+  const ui = await mount(t);
+  await ui.click('＋ Generate date spine');
+  await field(ui.renderer, 'Start date', '');
+  assert.equal(ui.button('Apply step').props.disabled, true);
+  await field(ui.renderer, 'Start date', '2024-01-31');
+  await field(ui.renderer, 'End date', '2024-04-30');
+  await field(ui.renderer, 'Grain', 'month');
+  await field(ui.renderer, 'Column name', 'order_date');
+  assert.equal(ui.button('Apply step').props.disabled, true);
+  await field(ui.renderer, 'Column name', 'calendar');
+  assert.equal(ui.button('Apply step').props.disabled, false);
+  await submitStep(ui.renderer);
+  const p = graphPipeline(ui);
+  assert.deepEqual(p.steps[0].config, { start: '2024-01-31', end: '2024-04-30', grain: 'month', column: 'calendar' });
+  assert.deepEqual(prepSchema(p, [{ ...source, id: p.input }]), [{ name: 'calendar', type: 'DATETIME' }]);
+});
+
+test('a complete range replaces or supplements keys and survives right output changes', async t => {
+  const ui = await mount(t);
+  await ui.click('＋ Join'); await ui.click('Add range condition');
+  await field(ui.renderer, 'Left value', 'region');
+  await field(ui.renderer, 'Right lower bound', 'region');
+  assert.equal(ui.button('Apply step').props.disabled, true);
+  await field(ui.renderer, 'Right upper bound', 'manager');
+  await field(ui.renderer, 'Include bounds', 'high');
+  assert.equal(ui.button('Apply step').props.disabled, false);
+  await field(ui.renderer, 'Right output mode', 'Explicit aliases');
+  await field(ui.renderer, 'Output name', 'first');
+  await field(ui.renderer, 'Right output mode', 'All columns with prefix');
+  await submitStep(ui.renderer);
+  const step = graphPipeline(ui).steps[0];
+  assert.deepEqual(step.config.keys, []);
+  assert.deepEqual(step.config.range, { left: 'region', rightLow: 'region', rightHigh: 'manager', inclusive: 'high' });
+  assert.equal(prepStepIssue(step), '');
+  await ui.click('Configure step'); await ui.click('Use suggested key: region = region');
+  await submitStep(ui.renderer);
+  assert.deepEqual(graphPipeline(ui).steps[0].config.range, step.config.range);
+  await ui.click('Configure step'); await ui.click('Remove range condition');
+  await submitStep(ui.renderer);
+  assert.equal(Object.hasOwn(graphPipeline(ui).steps[0].config, 'range'), false);
 });

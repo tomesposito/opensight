@@ -1,4 +1,5 @@
-import { allowsHostAction } from '@opensight/embedding-sdk/surface';
+import { isBookmarkMessage, isBookmarkCommand, isBookmarkResult, type BookmarkCommand, type BookmarkResult } from '@opensight/embedding-sdk/events';
+import { allowsBookmarkChanges, allowsHostAction } from '@opensight/embedding-sdk/surface';
 import { embedOriginAllowed } from '@opensight/embedding-sdk/origins';
 import { isActionMessage, isCustomActions, isEmbedDataEvent, type EmbedCustomAction, type EmbedDataEvent, type EmbedHostAction } from '@opensight/embedding-sdk/events';
 import type { EmbedShell } from './embed-transport.js';
@@ -6,6 +7,9 @@ import type { EmbedShell } from './embed-transport.js';
 /** One parent, exact origin and nonce for the lifetime of this frame. */
 export function createEmbedChannel(shell: EmbedShell, view: Window, live: () => boolean) {
   let binding: { parentOrigin: string; channelId: string } | undefined;
+  let lastHeight: number | undefined;
+  type BookmarkHandler = (command: BookmarkCommand) => Promise<BookmarkResult>;
+  let handleBookmark: BookmarkHandler | undefined, lastRequest = 0;
   let customActions: EmbedCustomAction[] = [];
   const listeners = new Set<(action: EmbedHostAction) => void>();
   return {
@@ -15,8 +19,27 @@ export function createEmbedChannel(shell: EmbedShell, view: Window, live: () => 
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
+    onBookmark(handler: BookmarkHandler) {
+      handleBookmark = handler;
+      return () => { if (handleBookmark === handler) handleBookmark = undefined; };
+    },
     receive(event: MessageEvent<unknown>) {
-      if (!binding || event.source !== view.parent || event.origin !== binding.parentOrigin || !isActionMessage(event.data, shell.sessionId, binding.channelId)) return;
+      if (!binding || event.source !== view.parent || event.origin !== binding.parentOrigin) return;
+      if (isBookmarkMessage(event.data, shell.sessionId, binding.channelId, 'opensight:bookmark')) {
+        const { requestId, payload } = event.data, { parentOrigin, channelId } = binding;
+        if (!isBookmarkCommand(payload) || requestId <= lastRequest || !live()) return;
+        lastRequest = requestId;
+        const reply = (result: BookmarkResult) => {
+          if (live() && isBookmarkResult(result)) view.parent.postMessage({ version: 2, type: 'opensight:bookmarkResult',
+            sessionId: shell.sessionId, channelId, requestId, payload: result }, parentOrigin);
+        };
+        if (!handleBookmark) reply({ action: 'error', code: 'EMBED_SCOPE_DENIED' });
+        else if ((payload.action === 'save' || payload.action === 'apply') && !allowsBookmarkChanges(shell.surface))
+          reply({ action: 'error', code: 'EMBED_FEATURE_DISABLED' });
+        else void handleBookmark(payload).then(reply, () => reply({ action: 'error', code: 'EMBED_UNAVAILABLE' }));
+        return;
+      }
+      if (!isActionMessage(event.data, shell.sessionId, binding.channelId)) return;
       const action = event.data.payload;
       if (!allowsHostAction(shell.surface, action) || !live()) return;
       for (const listener of listeners) listener(action);
@@ -46,6 +69,11 @@ export function createEmbedChannel(shell: EmbedShell, view: Window, live: () => 
     },
     status(event: string) {
       if (binding) view.parent.postMessage({ version: 2, type: 'opensight:session', sessionId: shell.sessionId, channelId: binding.channelId, event }, binding.parentOrigin);
+    },
+    height(height: number) {
+      if (!binding || !live() || !Number.isFinite(height) || height < 0 || height === lastHeight) return;
+      lastHeight = height;
+      view.parent.postMessage({ version: 2, type: 'opensight:height', sessionId: shell.sessionId, channelId: binding.channelId, payload: { height } }, binding.parentOrigin);
     },
     emit(payload: EmbedDataEvent) {
       if (binding && live() && isEmbedDataEvent(payload, customActions)) view.parent.postMessage({ version: 2, type: 'opensight:data', sessionId: shell.sessionId, channelId: binding.channelId, payload }, binding.parentOrigin);

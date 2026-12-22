@@ -193,6 +193,19 @@ test('D-86 tenant invitations work through edge and Lambda and cannot cross tena
   const revoked = await f.call(`/api/invitations/${created.body.invitation.id}`, 'DELETE'); assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
   assert.equal(f.queued.length, 2); assert.ok(f.queued.every(e => Object.keys(e).sort().join() === 'deploymentEpoch,eventId,kind,version'));
 });
+test('#511 the generated edge and invocation handler serve scoped member recovery', async t => {
+  const f = await fixture(t);
+  await f.db.transaction(async c => {
+    await c.query("INSERT INTO h2_identities (subject,email,status) VALUES ('other','other@example.test','active')");
+    await c.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('other','tenant-one','one','other','removed')");
+  });
+  const path = '/api/namespaces/one/users';
+  assert.equal((await f.call(path + '/removed')).body[0].userId, 'other');
+  assert.equal((await f.call(path + '/other/reinstate', 'POST', {})).body.reinstated, true);
+  const result = await f.call(path + '/admin/transfer-assets', 'POST', { toUserId: 'other' });
+  assert.deepEqual(result.body, { moved: 3 }); // source, encrypted upload and sample
+  assert.deepEqual((await f.call(path + '/removed')).body, []);
+});
 test('D-86 concurrent publishes and revoked access cannot reuse a receipt unsafely', async t => {
   const f = await fixture(t); assert.equal((await f.call('/api/v1/analyses', 'POST', draft('draft'))).status, 201);
   const call = () => f.call('/api/v1/analyses/draft/publish', 'POST', {}, { 'if-match': '"1"', 'idempotency-key': 'publish' });
@@ -329,6 +342,7 @@ test('#190 edge and serverless composition forward AI routes and commit managed 
   const budgets = new TenantBudgets(f.budgets, c => f.metadata.assertContext(c)); t.after(() => budgets.shutdown());
   const prep = new HostedPrep(new HostedData(f.sources, undefined, budgets));
   await prep.save(f.contexts[0], 'sales', { name: 'Sales', expectedVersion: 0, pipeline: { version: 1, input: f.uploaded[0].id, steps: [{ id: 'rename', kind: 'rename', config: { column: 'amount', name: 'revenue' } }] } });
+  assert.equal((await f.call('/api/admin/ai', 'POST', { mode: 'managed' })).status, 200);
   const status = await f.call('/api/o/status'); assert.equal(status.status, 200, JSON.stringify(status.body)); assert.equal(status.body.credits.remaining, 10);
   const answer = await f.call('/api/o/generate', 'POST', { question: 'Which region drove revenue?', datasetId: 'sales' });
   assert.equal(answer.status, 200, JSON.stringify(answer.body)); assert.equal(answer.body.interpretations[0].measure, 'revenue');

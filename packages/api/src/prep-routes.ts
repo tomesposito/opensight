@@ -9,7 +9,7 @@ import { disabledAnalytics } from './analytics.js';
 import { MetadataError } from './metadata-db.js';
 import { randomUUID } from 'node:crypto';
 import { materializationReason } from './blaze-policy.js';
-import { BlazeStore, BlazeError, directSettings, executionSettings, BlazeTable, type ExecutionSettings, type CachedInput } from './blaze.js';
+import { BlazeStore, BlazeError, addCachedInput, directSettings, executionSettings, sameSnapshotSettings, BlazeTable, type ExecutionSettings, type CachedInput } from './blaze.js';
 import { streamPrepPostgres, queryPrepared, planPreparedVisual, queryPreparedVisual, type PrepMemoryTable } from '@opensight/query-engine';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { parseBundleResource, type BundleDataSet } from '@opensight/bundle-parser';
@@ -17,7 +17,8 @@ import { PrepError, prepFail, prepName, prepObject, validatePrepPipeline, type P
 import { compilePrep, prepSource, previewPrepPostgres, QueryEngineError, validateConnectorConfig, type PrepSource, type PrepPreviewOptions, type PrepDataset } from '@opensight/query-engine';
 import { AutomationStore } from './automation-store.js';
 import type { ConnectorRoutes } from './connector-routes.js';
-import { readBody, readQuery, RequestError, SecurityError } from './query.js';
+import type { TenantBudgets, WorkScope } from './budgets.js';
+import { localQuery, readBody, readQuery, RequestError, SecurityError, startQueryTimer } from './query.js';
 import { method } from './automation-routes.js';
 import type { Identity } from './security.js';
 import { RESOURCE_ID } from './store.js';
@@ -52,6 +53,7 @@ function send(response: ServerResponse, status: number, body: unknown): void {
 export class PrepRoutes {
   analytics = disabledAnalytics;
   downloadsEnabled = true;
+  queryBudgets?: TenantBudgets;
   downloadUsage?: HostedUsage;
   /** Same entitlement snapshot supplied to the local composition; absent means unlimited. */
   storageLimit: (identity: Identity) => number = () => Number.MAX_SAFE_INTEGER;
@@ -179,12 +181,8 @@ export class PrepRoutes {
           : budget ? this.blaze.boundedSample(key, () => budget.check()) : this.blaze.read(key);
         const source: PrepSource = { id: `blaze_${randomUUID().replaceAll('-', '')}`, table: `blaze_${randomUUID().replaceAll('-', '')}`, connectorId: 'file', columns: table.columns, security: 'unrestricted' };
         d.materialized = source; tables.push({ source, rowCount: table.rowCount, value: table.value });
-        const add = (input: CachedInput) => {
-          const key = JSON.stringify([input.datasetId, input.refreshedAt]);
-          if (!cachedInputs.has(key) && cachedInputs.size >= 1000) throw new BlazeError('BLAZE_DATASET_TOO_LARGE', 'Cached input provenance exceeds 1000 snapshots');
-          cachedInputs.set(key, input);
-        };
-        add({ datasetId: d.id, refreshedAt }); for (const input of table.cachedInputs) add(input);
+        addCachedInput(cachedInputs, { datasetId: d.id, refreshedAt });
+        for (const input of table.cachedInputs) addCachedInput(cachedInputs, input);
       } else for (const r of this.references(d.pipeline)) await visit(r);
     };
     for (const ref of this.references(pipeline)) await visit(ref);
@@ -196,13 +194,14 @@ export class PrepRoutes {
     for (const table of (budget ? [] : this.inputTableTables?.(identity)) ?? []) if (referenced.has(table.source.id) && !tables.some(t => t.source.id === table.source.id)) tables.push(table);
     return { ...await this.context(identity, pipeline.input, datasets), datasets, tables, cachedInputs: [...cachedInputs.values()] };
   }
-  private async materialize(identity: Identity, id: string, table: BlazeTable, pins?: DashboardPins): Promise<void> {
+  private async materialize(identity: Identity, id: string, table: BlazeTable, pins?: DashboardPins, scope?: WorkScope): Promise<void> {
     const pipeline = pins ? recipeRevision(pins, id).pipeline : this.find(identity, id).resource.opensightPrep!;
     const context = await this.resolve(identity, pipeline, id, undefined, pins);
     const options = { datasets: context.datasets, datasetId: id };
     const limits = this.blaze.limits;
-    if (context.binding) await streamPrepPostgres(pipeline, context.sources, context.binding.config, options, limits, table);
-    else await this.connectors.streamPrep(identity, pipeline, options, limits, table, context.tables);
+    scope?.check();
+    if (context.binding) await streamPrepPostgres(pipeline, context.sources, context.binding.config, options, limits, table, scope?.signal);
+    else await this.connectors.streamPrep(identity, pipeline, options, limits, table, context.tables, scope?.signal);
     table.setCachedInputs(context.cachedInputs);
   }
   async tick(authorize: (identity: Identity) => void): Promise<void> {
@@ -236,9 +235,9 @@ export class PrepRoutes {
           e.execution = settings; e.version = (e.version ?? 1) + 1; e.updatedAt = new Date().toISOString();
           this.enforceModes(draft);
         });
-        const previous = this.blaze.status(key).mode;
+        const previous = this.blaze.status(key);
         this.syncModes();
-        if (previous !== settings.mode) await this.invalidate(identity, id);
+        if (!sameSnapshotSettings(previous, settings)) await this.invalidate(identity, id);
       }
       send(response, 200, this.status(identity, id)); return;
     }
@@ -253,19 +252,26 @@ export class PrepRoutes {
     let metrics: readonly import('@opensight/query-engine').PublishedMetric[] | undefined;
     let body = action === 'query' ? await readQuery(request) : undefined;
     if (body && this.metricLookup) body = await metricQuery(body, { kind: 'prepared-dataset', id, ownerId: identity.userId }, this.metricLookup(identity), value => { metrics = value; });
+    const timing = body && startQueryTimer();
     const use = (table: BlazeTable, refreshedAt: string | null) => ({
       ...(body ? queryPrepared(table.columns, table.rowCount, table.value, body) : { columns: table.columns, rows: table.rows(100), rowCount: table.rowCount, truncated: table.rowCount > 100 }),
+      ...timing?.(),
       ...(metrics ? { metrics } : {}),
       execution: { mode: refreshedAt ? existing.execution?.mode ?? 'BLAZE' : 'DIRECT_QUERY', cached: !!refreshedAt, refreshedAt, cachedInputs: table.cachedInputs },
     });
-    if (existing.execution?.mode === 'STORED') {
-      const table = await this.files.read(key, existing.materialization, this.blaze.limits); send(response, 200, use(table, existing.materialization!.lastRefreshedAt));
-    } else if (this.blaze.status(key).mode === 'BLAZE') {
-      const { table, refreshedAt } = this.blaze.read(key); send(response, 200, use(table, refreshedAt));
-    } else {
+    const result = await localQuery(body ? this.queryBudgets : undefined, identity, async scope => {
+      if (existing.execution?.mode === 'STORED') {
+        const table = await this.files.read(key, existing.materialization, this.blaze.limits);
+        return use(table, existing.materialization!.lastRefreshedAt);
+      }
+      if (this.blaze.status(key).mode === 'BLAZE') {
+        const { table, refreshedAt } = this.blaze.read(key);
+        return use(table, refreshedAt);
+      }
       this.requireDirect(identity, id);
-      send(response, 200, await this.blaze.transient(table => this.materialize(identity, existing.resource.dataSetId, table), table => use(table, null)));
-    }
+      return this.blaze.transient(table => this.materialize(identity, existing.resource.dataSetId, table, undefined, scope), table => use(table, null));
+    });
+    send(response, 200, result);
   }
 
   async dashboardVisual(identity: Identity, id: string, definition: unknown, visualId: string, dataSetArn: string, pins?: DashboardPins) {
@@ -280,12 +286,15 @@ export class PrepRoutes {
       const plan = planPreparedVisual(table.columns, analysis, visualId, dataSetArn);
       return { ...(metrics ? { metrics } : {}), ...queryPreparedVisual(table.columns, table.rowCount, table.value, analysis, visualId, dataSetArn), bindings: Object.fromEntries([...plan.dimensions, ...plan.measures].map(f => [f.fieldId, f.outputName])) };
     };
-    if (pins) return this.blaze.transient(table => this.materialize(identity, id, table, pins), run);
-    const entry = this.find(identity, id);
-    if (entry.execution?.mode === 'STORED') return run(await this.files.read(this.key(identity, id), entry.materialization, this.blaze.limits));
-    if (this.blaze.status(this.key(identity, id)).mode === 'BLAZE') return run(this.blaze.read(this.key(identity, id)).table);
-    this.requireDirect(identity, id);
-    return this.blaze.transient(table => this.materialize(identity, id, table), run);
+    return localQuery(this.queryBudgets, identity, async scope => {
+      const direct = () => this.blaze.transient(table => this.materialize(identity, id, table, pins, scope), run);
+      if (pins) return direct();
+      const entry = this.find(identity, id);
+      if (entry.execution?.mode === 'STORED') return run(await this.files.read(this.key(identity, id), entry.materialization, this.blaze.limits));
+      if (this.blaze.status(this.key(identity, id)).mode === 'BLAZE') return run(this.blaze.read(this.key(identity, id)).table);
+      this.requireDirect(identity, id);
+      return direct();
+    });
   }
 
   private constructor(private readonly store: AutomationStore<State>, private readonly connectors: ConnectorRoutes, private readonly bindings: readonly PrepPostgresBinding[], private readonly persistent: boolean, private readonly files: StoredTableFiles) {}

@@ -4,7 +4,7 @@ import { QSidePanel } from './QSidePanel.js';
 import { publishedQuestionDraft } from './published-question.js';
 import { allowed, useAccess, type Session } from './access.js';
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import type { createApiClient } from './api-client.js';
+import type { createApiClient, QueryResponse } from './api-client.js';
 import type { PublishedDashboard as Definition, ControlValues } from './published-dashboard.js';
 import { publishedBindings, readerControls } from './published-dashboard.js';
 import { buildApiPreview } from './api-preview.js';
@@ -49,7 +49,8 @@ function PublishedContent({ value, client }: { value: Definition; client: Reader
   const [controlValues, setControlValues] = useState<ControlValues>({});
   const controls = useMemo(() => rawSheet ? readerControls(value.definition, rawSheet) : { bindings: [], messages: [] }, [value, rawSheet]);
   return <>
-    <QSidePanel draft={questionDraft} client={questionClient} dashboardId={value.id} />
+    <QSidePanel draft={questionDraft} client={questionClient} dashboardId={value.id}
+      dashboardContext={JSON.stringify([value.version, sheetId, controlValues])} />
     <div className="dashboard-heading"><h1>{value.name}</h1><span className="phase-badge">Published · Version {value.version}</span></div>
     {value.errors.map((error, i) => <p role="alert" key={i}>{error.errorCode}: {error.message}</p>)}
     <nav className="sheet-tabs" aria-label="Sheets">{preview.sheets.map(s => <button key={s.id} aria-current={s.id === sheetId ? 'page' : undefined} onClick={() => setSheetId(s.id)}>{s.name}</button>)}</nav>
@@ -69,26 +70,27 @@ function PublishedContent({ value, client }: { value: Definition; client: Reader
 function PublishedVisual({ visual, value, controls, client }: { visual: FixtureVisual; value: Definition; controls: ControlValues; client: ReaderClient }) {
   const events = useAccess().embed?.events;
   const key = JSON.stringify([value.id, value.version, viewVisualId(visual), controls]);
-  const [state, setState] = useState<{ key: string; rows: FixtureVisual['rows']; contextColumns?: Record<string, string>; metrics?: import('./api-client.js').QueryResponse['metrics']; error?: string; provenance?: import('./api-client.js').QueryResponse['provenance'] }>();
+  const [state, setState] = useState<{ key: string; result?: QueryResponse; error?: string }>();
   useEffect(() => {
     const abort = new AbortController();
     void client.queryDashboardVisual(value.id, value.version, viewVisualId(visual), controls, abort.signal)
-      .then(result => { if (!abort.signal.aborted) setState({ key, rows: result.rows, contextColumns: result.contextColumns, metrics: result.metrics, provenance: result.provenance }); })
-      .catch((error: unknown) => { if (!abort.signal.aborted) setState({ key, rows: null, error: error instanceof Error ? error.message : String(error) }); });
+      .then(result => { if (!abort.signal.aborted) setState({ key, result }); })
+      .catch((error: unknown) => { if (!abort.signal.aborted) setState({ key, error: error instanceof Error ? error.message : String(error) }); });
     return () => abort.abort();
   }, [client, key]);
-  const current = state?.key === key ? state : undefined;
+  const current = state?.key === key ? state : undefined, result = current?.result;
   const bindings = useMemo(() => { try { return publishedBindings(visual); } catch { return {}; } }, [visual]);
   const definition = useMemo(() => {
-    if (!current?.metrics) return visual.definition;
+    if (!result?.metrics) return visual.definition;
     const wire = structuredClone(visual.definition) as Record<string, Record<string, unknown>>;
     const body = Object.values(wire)[0];
-    if (body) body.OpenSightFormatting = metricFormatting(body.OpenSightFormatting as import('./formatting.js').VisualFormatting | undefined, current.metrics);
+    if (body) body.OpenSightFormatting = metricFormatting(body.OpenSightFormatting as import('./formatting.js').VisualFormatting | undefined, result.metrics);
     return wire as FixtureVisual['definition'];
-  }, [visual.definition, current?.metrics]);
-  const source = { ...visual, definition, bindings, metrics: current?.metrics, rows: current?.rows ?? null };
-  const card = { loading: !current, dataMessage: current?.error, provenance: current?.provenance };
-  return events ? <EmbedVisualCard visual={{ ...source, id: viewVisualId(visual), contextColumns: current?.contextColumns }} events={events} {...card} />
+  }, [visual.definition, result?.metrics]);
+  const source = { ...visual, definition, bindings, metrics: result?.metrics, rows: result?.rows ?? null,
+    elapsedMs: result?.elapsedMs, queueMs: result?.queueMs };
+  const card = { loading: !current, dataMessage: current?.error, provenance: result?.provenance };
+  return events ? <EmbedVisualCard visual={{ ...source, id: viewVisualId(visual), contextColumns: result?.contextColumns }} events={events} {...card} />
     : <VisualCard visual={source} {...card} />;
 }
 

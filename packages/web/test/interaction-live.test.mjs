@@ -19,8 +19,11 @@ test('actions and clearing debounce, hide stale results, cancel superseded queri
   t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = old; });
   const card = () => renderer.root.findByType(VisualCard).props;
   await act(() => t.mock.timers.tick(250));
-  await act(() => requests[0].resolve({ rows: [{ region: 'East', revenue: 500 }, { region: 'West', revenue: 400 }] }));
+  await act(() => requests[0].resolve({ rows: [{ region: 'East', revenue: 500 }, { region: 'West', revenue: 400 }], elapsedMs: 23, queueMs: 17 }));
+  const timings = () => renderer.root.findAllByProps({ className: 'query-timing' }).map(node => node.children.join(''));
+  assert.deepEqual(timings(), ['Query took 23 ms · Queued 17 ms']);
   await act(() => renderer.update(render('East'))); assert.equal(card().visual.rows, null); assert.equal(card().loading, true);
+  assert.deepEqual(timings(), []);
   await act(() => t.mock.timers.tick(100)); await act(() => renderer.update(render('West')));
   await act(() => t.mock.timers.tick(249)); assert.equal(requests.length, 1);
   await act(() => t.mock.timers.tick(1)); assert.equal(requests.length, 2);
@@ -28,4 +31,5 @@ test('actions and clearing debounce, hide stale results, cancel superseded queri
   await act(() => t.mock.timers.tick(250)); assert.equal(requests[2].query.filters.length, 0);
   await act(() => requests[2].resolve({ rows: [{ region: 'East', revenue: 500 }, { region: 'West', revenue: 400 }] }));
   await act(() => requests[1].reject(new Error('Late failure'))); assert.equal(card().visual.rows.length, 2); assert.equal(card().dataMessage, undefined);
+  assert.deepEqual(timings(), []);
 });

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { resourceLinks } from './metadata-resources.js';
 import { isRole, hasCapability, type Role, type Capability } from '@opensight/query-engine';
 import { validateOrganization, type Folder, type OrganizedAsset } from './organization.js';
@@ -145,6 +146,22 @@ export class SecurityService {
     if (!hasCapability(this.user(identity, state).role, capability)) throw new SecurityError(403, `SECURITY_${capability.toUpperCase()}_REQUIRED`, `${capability} capability required`);
   }
   admin(identity: Identity, state = this.store.read()): void { this.require(identity, 'admin', state); }
+  // Self-hosted settings share the renderer key. Namespace deletion retires it,
+  // so reusing a namespace ID never restores the previous tenant's settings.
+  settingsScope(namespaceId: string): string | undefined {
+    return this.store.project(state => state.rendererScopes?.find(s => s.namespaceId === namespaceId)?.tenantId);
+  }
+  createSettingsScope(identity: Identity): Promise<string> {
+    return this.store.change(state => {
+      this.admin(identity, state);
+      const scopes = state.rendererScopes ??= [];
+      const existing = scopes.find(s => s.namespaceId === identity.namespaceId);
+      if (existing) return existing.tenantId;
+      const tenantId = randomUUID();
+      scopes.push({ namespaceId: identity.namespaceId, tenantId });
+      return tenantId;
+    });
+  }
   context(identity?: Identity): SecurityContext {
     const state = this.store.read(), namespaceId = identity?.namespaceId ?? 'default';
     const stored = state.datasets.find(d => d.namespaceId === namespaceId && d.datasetId === 'sales');

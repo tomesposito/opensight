@@ -1,3 +1,4 @@
+import { BookmarkError, checkBookmarkError } from './embed-bookmarks.js';
 import { createEmbedChannel } from './embed-channel.js';
 import { assembleResult } from './object-transfers.js';
 import { startOnDemandEmbed } from './embed-on-demand.js';
@@ -6,10 +7,11 @@ import type { EmbedBrand } from './EmbedFrame.js';
 export interface BrandedEmbedShell extends EmbedShell { appearance: EmbedBrand; assets: Record<string, string> }
 export interface EmbedShell { surface: EmbedSurface; sessionId: string; allowedDomains?: string[]; allowedDomainFilter?: string; resultMaxBytes?: number; idleReconnect?: boolean; fullApp?: { landingRoute: string } }
 export type SessionState = 'loading' | 'ready' | 'error' | 'expired' | 'revoked' | 'saved' | 'idle' | 'connecting' | 'unavailable';
+export type EmbedRequestAction = 'content' | 'question' | 'analysis' | 'save' | 'bookmarks' | `bookmarks/${string}`;
 export interface EmbedTransport {
   app?(path: string, init?: RequestInit): Promise<Response>;
-  request<T>(action: 'content' | 'question' | 'analysis' | 'save', body?: unknown): Promise<T>;
-  events: Pick<ReturnType<typeof createEmbedChannel>, 'emit' | 'onAction' | 'live' | 'customActions'>;
+  request<T>(action: EmbedRequestAction, body?: unknown, method?: 'DELETE'): Promise<T>;
+  events: Pick<ReturnType<typeof createEmbedChannel>, 'emit' | 'height' | 'onAction' | 'onBookmark' | 'live' | 'customActions'>;
   ready(): void; saved(): void; destroy(): void;
   connect?(): Promise<void>;
 }
@@ -31,16 +33,16 @@ export function startEmbedTransport(shell: EmbedShell, bootstrapValue: string, c
   };
   const failure = (code: unknown) => stop(code === 'EMBED_SESSION_EXPIRED' || code === 'EMBED_BOOTSTRAP_EXPIRED' ? 'expired'
     : ['EMBED_SESSION_REVOKED', 'EMBED_KEY_REVOKED', 'AUTHORIZATION_REVISED', 'TENANT_UNAVAILABLE', 'EMBED_SUBJECT_UNRESOLVED'].includes(String(code)) ? 'revoked' : 'error');
-  const call = async <T>(action: string, body?: unknown): Promise<T> => {
+  const call = async <T>(action: string, body?: unknown, method?: 'DELETE'): Promise<T> => {
     if (destroyed || terminal) throw new Error('EMBED_UNAVAILABLE');
     const controller = new AbortController(); controllers.add(controller);
     const timeout = view.setTimeout(() => controller.abort(), 8000);
     try {
       const route = action.startsWith('/api/operations/') ? `/api${action}` : `/api/embed/sessions/${shell.sessionId}/${action}`;
-      const response = await fetcher(route, { method: body === undefined ? 'GET' : 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal,
+      const response = await fetcher(route, { method: method ?? (body === undefined ? 'GET' : 'POST'), credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal,
         headers: { ...(credential ? { Authorization: `Embed ${credential}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       const result = await response.json() as T & { errorCode?: string };
-      if (!response.ok) { failure(result.errorCode); throw new Error('EMBED_UNAVAILABLE'); }
+      if (!response.ok) { checkBookmarkError(action, result.errorCode); failure(result.errorCode); throw new Error('EMBED_UNAVAILABLE'); }
       if (destroyed || terminal) throw new Error('EMBED_UNAVAILABLE');
       if (response.status === 202) {
         if (!Number.isSafeInteger(shell.resultMaxBytes) || shell.resultMaxBytes! < 1 || shell.resultMaxBytes! > 2147483647) throw new Error('RESULT_TRANSPORT_REQUIRED');
@@ -49,7 +51,10 @@ export function startEmbedTransport(shell: EmbedShell, bootstrapValue: string, c
         }) as T;
       }
       return result;
-    } catch { stop('error'); throw new Error('EMBED_UNAVAILABLE'); }
+    } catch (error) {
+      if (error instanceof BookmarkError) throw error;
+      stop('error'); throw new Error('EMBED_UNAVAILABLE');
+    }
     finally { view.clearTimeout(timeout); controllers.delete(controller); }
   };
   const status = (): Promise<void> => {
@@ -114,9 +119,9 @@ export function startEmbedTransport(shell: EmbedShell, bootstrapValue: string, c
         return response;
       } finally { view.clearTimeout(timeout); controllers.delete(controller); }
     } } : {}),
-    async request<T>(action: 'content' | 'question' | 'analysis' | 'save', body?: unknown): Promise<T> {
+    async request<T>(action: EmbedRequestAction, body?: unknown, method?: 'DELETE'): Promise<T> {
       if (!credential || Date.now() >= expiresAt || Date.now() >= deadline) { stop('revoked'); throw new Error('EMBED_UNAVAILABLE'); }
-      return call<T>(action, body);
+      return call<T>(action, body, method);
     },
     ready() { if (!terminal && !destroyed) { displayed = true; changed('ready'); channel.status('ready'); } },
     saved() { stop('saved'); },

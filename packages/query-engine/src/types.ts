@@ -128,6 +128,8 @@ export interface QueryResult {
   };
 }
 export interface ExecuteOptions {
+  /** Cancellation of work on the dedicated local DuckDB connection. */
+  readonly signal?: AbortSignal;
   /** CSV must resolve to a regular file inside this caller-selected directory. */
   readonly dataRoot: string;
   /** Trusted caller-owned configuration; do not accept assertions from an imported asset. */

@@ -160,3 +160,17 @@ test('detail/edit/reuse routes round trip and reject malformed dataset IDs', () 
   for (const route of [{ page: 'data', datasetId: 'orders' }, { page: 'data-prep', datasetId: 'orders' }, { page: 'data-prep', baseDatasetId: 'orders' }]) assert.deepEqual(parseRoute(routeHash(route)), route);
   for (const hash of ['#/data/datasets/%2F', '#/data/datasets/', '#/data/preparation/edit/%00']) assert.equal(parseRoute(hash), undefined);
 });
+
+test('the Refresh tab labels incremental runs and keeps the refresh definition when removing a schedule', async t => {
+  const settings = { mode: 'BLAZE', refreshMode: 'INCREMENTAL', watermarkColumn: 'amount', keyColumns: ['region'] };
+  const calls = [];
+  const ui = await mount(t, { client: { ...client,
+    getDatasetExecution: async () => ({ ...execution, ...settings, intervalMinutes: 15, watermark: 5,
+      lastChange: { inserted: 2, updated: 0, unchanged: 0, watermarkBefore: null, watermarkAfter: 5 } }),
+    setDatasetExecution: async (_, value) => { calls.push(value); return { ...execution, ...value }; },
+  } }, DatasetRefresh);
+  assert.match(ui.text(), /Incremental refresh/);
+  assert.match(ui.text(), /Last incremental refresh/);
+  await click(ui, 'Remove');
+  assert.deepEqual(calls, [{ ...settings, intervalMinutes: null }]);
+});

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as XLSX from 'xlsx';
 import { authFixture } from './hosted-helpers.mjs';
 import { serving } from './v1-helpers.mjs';
 import { upload } from './source-helpers.mjs';
@@ -213,9 +214,15 @@ test('Issue 155 HTTP: reader query/export use independent source rows, isolate r
   good(await f.request(`${path}/shares/user/${c.userId}`, { method: 'PUT', body: { role: 'viewer' }, headers: at(1) }));
   token = (await reader.login()).token;
   const queryPath = `${path}/versions/1/visuals/total/query`, query = { method: 'POST', body: {}, headers: { 'Idempotency-Key': 'same-owner-reader-key' } };
-  assert.deepEqual(good(await f.request(queryPath, query)).body.rows, [{ value: 60 }]);
-  assert.deepEqual(good(await f.call(queryPath, { ...query, token })).body.rows, [{ value: 3 }]);
-  assert.deepEqual(good(await f.call(queryPath, { ...query, token })).body.rows, [{ value: 3 }]);
+  const ownerResult = good(await f.request(queryPath, query)).body;
+  const readerResult = good(await f.call(queryPath, { ...query, token })).body;
+  for (const result of [ownerResult, readerResult]) {
+    assert.ok(Number.isInteger(result.elapsedMs) && result.elapsedMs >= 0);
+    assert.equal(result.queueMs, 0);
+  }
+  assert.deepEqual(ownerResult.rows, [{ value: 60 }]);
+  assert.deepEqual(readerResult.rows, [{ value: 3 }]);
+  assert.deepEqual(good(await f.call(queryPath, { ...query, token })).body, readerResult);
   const attempts = () => f.db.transaction(c => c.query("SELECT * FROM h8_usage_events WHERE metric = 'computeAttempts'"));
   assert.equal((await attempts()).length, 2, 'one charge per principal even when the reader query is rechecked on replay');
   const artifact = { method: 'POST', body: { format: 'csv' }, headers: { 'Idempotency-Key': 'reader-export' }, token };
@@ -308,6 +315,63 @@ test('v1 dashboards #469: export returns the reader table under current controls
   assert.match(legacy.headers['content-disposition'], new RegExp(`filename="${id}-v1-whole-dashboard-legacy\\.csv"`));
   error(await f.request(path, { method: 'POST', body: { format: 'csv', controlValues: { unknown: ['east'] } } }), 422, 'DASHBOARD_UNDECLARED_CONTROL');
   error(await f.request(path, { method: 'POST', body: { format: 'csv', exportKind: 'whole' } }), 422, 'DASHBOARD_EXPORT_FORMAT_INVALID');
+});
+
+function workbook(response) {
+  good(response);
+  assert.equal(response.headers['content-type'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.equal(Number(response.headers['content-length']), response.body.length);
+  return XLSX.read(response.body, { type: 'buffer' });
+}
+function cells(book, name) {
+  return XLSX.utils.sheet_to_json(book.Sheets[name], { header: 1, defval: null });
+}
+
+test('v1 dashboards #509: XLSX keeps separate visual tables on the same dashboard sheet under current controls', async t => {
+  const f = await hosted(t, {}, true), body = controlledInput();
+  body.definition.sheets[0].visuals.push({ tableVisual: { visualId: 'by-region', chartConfiguration: { fieldWells: {
+    tableAggregatedFieldWells: {
+      groupBy: [{ categoricalDimensionField: { fieldId: 'region', column: { dataSetIdentifier: 'sales', columnName: 'region' } } }],
+      values: visual().kpiVisual.chartConfiguration.fieldWells.values,
+    },
+  } } } });
+  good(await f.request(analyses, { method: 'POST', body }), 201);
+  const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}/exports`;
+  const download = controlValues => f.request(path, { method: 'POST', binary: true, body: { format: 'xlsx', controlValues } });
+  const defaults = workbook(await download());
+  assert.deepEqual(defaults.SheetNames, ['sheet-total', 'sheet-by-region']);
+  assert.deepEqual(cells(defaults, 'sheet-total'), [['scaled'], [120]]);
+  assert.deepEqual(cells(defaults, 'sheet-by-region'), [['region', 'amount'], ['east', 40], ['west', 20]]);
+
+  const west = workbook(await download({ 'region-control': ['west'], 'scale-control': [3] }));
+  assert.deepEqual(west.SheetNames, defaults.SheetNames);
+  assert.deepEqual(cells(west, 'sheet-total'), [['scaled'], [60]]);
+  assert.deepEqual(cells(west, 'sheet-by-region'), [['region', 'amount'], ['west', 20]]);
+  error(await download({ unknown: ['west'] }), 422, 'DASHBOARD_UNDECLARED_CONTROL');
+});
+
+test('v1 dashboards #509: single-visual XLSX matches the west query, replays bytes and honors explicit legacy defaults', async t => {
+  const f = await hosted(t, {}, true);
+  good(await f.request(analyses, { method: 'POST', body: controlledInput() }), 201);
+  const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}`;
+  const controlValues = { 'region-control': ['west'] };
+  const query = good(await f.request(`${path}/versions/1/visuals/total/query`, { method: 'POST', body: { controlValues } }));
+  assert.deepEqual(query.body.rows, [{ value: 40 }]);
+  const body = { format: 'xlsx', version: 1, controlValues };
+  const request = { method: 'POST', binary: true, body, headers: { 'Idempotency-Key': 'xlsx-west' } };
+  const first = await f.request(`${path}/exports`, request), west = workbook(first);
+  assert.equal(first.headers['content-disposition'], `attachment; filename="${id}-v1.xlsx"`);
+  assert.equal(first.headers.etag, '"1"');
+  assert.deepEqual(west.SheetNames, ['sheet-total']);
+  assert.deepEqual(cells(west, 'sheet-total'), [['scaled'], [query.body.rows[0].value]]);
+  const replay = good(await f.request(`${path}/exports`, request));
+  assert.equal(replay.headers['idempotent-replayed'], 'true');
+  assert.ok(replay.body.equals(first.body));
+
+  const legacy = await f.request(`${path}/exports`, { method: 'POST', binary: true, body: { ...body, exportKind: 'whole-dashboard-legacy' } });
+  assert.deepEqual(cells(workbook(legacy), 'sheet-total'), [['scaled'], [120]]);
+  assert.equal(legacy.headers['content-disposition'], `attachment; filename="${id}-v1-whole-dashboard-legacy.xlsx"`);
 });
 
 async function pdfFixture(t) {
@@ -429,14 +493,17 @@ test('v1 dashboards local authenticated: grants and frozen versions survive rest
   assert.equal(claims(signed).expiresAt - claims(signed).issuedAt, 300);
   const render = async value => { const u = new URL(value); return f.request(u.pathname + u.search); };
   assert.match(good(await render(signed)).body, /Published analysis/); assert.match(good(await render(latest)).body, /Second/);
+  const pendingPinned = good(await request(url, { method: 'POST', body: { ...body, version: 1 } })).body.url;
+  const pendingLatest = good(await request(url, { method: 'POST', body })).body.url;
   const share = `${dashboards}/${id}/shares/group/readers`;
   good(await request(share, { method: 'PUT', body: { role: 'viewer' }, headers: at(2) }, 'admin'));
   good(await request(`${dashboards}/${id}`, {}, 'reader'));
   good(await request(share, {}, 'author')); // D-58: a build-capable co-owner manages grants.
   await f.restart(); good(await request(share, {}, 'admin')); good(await request(`${dashboards}/${id}`, {}, 'reader'));
+  error(await render(signed), 401, 'INVALID_EMBED_TOKEN'); error(await render(latest), 401, 'INVALID_EMBED_TOKEN');
   assert.equal((await request(`/dashboards/${id}/definition`)).body.Name, 'Second');
   good(await request(`${dashboards}/${id}/versions/1`, { method: 'DELETE', headers: at(2) }));
-  error(await render(signed), 404, 'RESOURCE_NOT_FOUND'); good(await render(latest));
+  error(await render(pendingPinned), 404, 'RESOURCE_NOT_FOUND'); good(await render(pendingLatest));
   const state = JSON.parse(await readFile(join(f.directory, 'security.json'), 'utf8'));
   assert.deepEqual(state.assets.find(a => a.kind === 'dashboard').dashboard.versions.map(v => v.version), [2]);
 });
@@ -447,6 +514,8 @@ test('v1 dashboards local legacy: live query/export, maintenance fencing and tra
   good(await f.request(analyses, { method: 'POST', body }), 201);
   const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}`;
   const result = good(await f.request(`${path}/versions/1/visuals/total/query`, { method: 'POST', body: {} })); assert.ok(result.body.rows[0].value > 0);
+  assert.ok(Number.isInteger(result.body.elapsedMs) && result.body.elapsedMs >= 0);
+  assert.equal(result.body.queueMs, 0);
   const before = await readFile(join(f.root, '.opensight-analyses.json'), 'utf8');
   const csv = good(await f.request(`${path}/exports`, { method: 'POST', body: { format: 'csv' } })); assert.match(csv.body, /^revenue\r\n900\r\n$/);
   const legacyCsv = good(await f.request(`${path}/exports`, { method: 'POST', body: { format: 'csv', exportKind: 'whole-dashboard-legacy' } })); assert.match(legacyCsv.body, /sheetId,visualId,row,column,value/);
@@ -576,7 +645,7 @@ test('v1 dashboards: hosted embed/report legacy paths cannot reinterpret a publi
   await assert.rejects(jobs.authorize(context, { kind: 'report', dashboardId: id }), e => e.code === 'JOB_DATASET_UNSUPPORTED');
 });
 
-async function inputGrantFixture(t, { ai = false, controlled = false, env = {} } = {}) {
+async function inputGrantFixture(t, { ai = false, controlled = false, env = {}, analysis = input('analysis', true) } = {}) {
   const f = await hosted(t, env), reader = await readerMember(f), userId = reader.identity.userId;
   if (ai) await put(f, 'user', userId, { name: 'Reader', role: 'reader_ai' });
   await f.renew();
@@ -584,18 +653,41 @@ async function inputGrantFixture(t, { ai = false, controlled = false, env = {} }
   await f.renew();
   good(await f.request('/api/datasets/sales/prep', { method: 'PUT', body: { name: 'Sales', pipeline: { version: 1, input: sourceId, steps: [] }, expectedVersion: 0 } }));
   await f.renew();
-  const analysis = input('analysis', true);
   if (controlled) {
     const d = controlledInput().definition;
     analysis.definition.filterGroups = d.filterGroups;
     analysis.definition.sheets[0].filterControls = d.sheets[0].filterControls;
   }
   good(await f.request(analyses, { method: 'POST', body: analysis }), 201);
-  const id = good(await publish(f), 201).body.DashboardId, path = `${dashboards}/${id}`, version = `${path}/versions/1`;
+  const id = good(await publish(f, analysis.analysisId), 201).body.DashboardId, path = `${dashboards}/${id}`, version = `${path}/versions/1`;
   const grant = `${version}/input-grants/user/${userId}`, share = `${path}/shares/user/${userId}`;
   const east = { sourceId, columns: ['region', 'amount'], predicate: { column: 'region', operator: 'eq', value: 'east' } };
   return { ...f, id, reader, userId, sourceId, path, version, grant, share, east };
 }
+
+test('#483 hosted reader plans the stored Ask O visual using only the granted rows', async t => {
+  const analysis = input('ask-o', true);
+  const provenance = {
+    question: 'Sum amount',
+    interpretation: {
+      measure: 'amount', aggregation: 'SUM', dimensions: [], granularity: null, filters: [], topN: null,
+      suggestedVisualType: 'kpi', confidence: 1, explanation: 'Showing total amount.',
+      grounding: { fieldsUsed: ['amount'], synonymsMatched: [], unmatchedTerms: [] },
+    },
+  };
+  analysis.definition.sheets[0].visuals[0].kpiVisual.opensightO = provenance;
+  const f = await inputGrantFixture(t, { analysis });
+  const query = `${f.version}/visuals/total/query`, token = (await f.reader.login()).token;
+  const read = () => f.call(query, { token, method: 'POST', body: {} });
+  error(await read(), 404, 'RESOURCE_NOT_FOUND');
+  good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
+  const published = good(await f.call(f.version, { token })).body;
+  assert.deepEqual(published.Errors, []);
+  assert.deepEqual(published.Definition.Sheets[0].Visuals[0].KPIVisual.OpenSightO, provenance);
+  error(await read(), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
+  good(await f.request(f.grant, { method: 'PUT', headers: at(2), body: { inputs: [f.east] } }));
+  assert.deepEqual(good(await read()).body.rows, [{ value: 40 }]);
+});
 
 test('Issue 459 HTTP: private pre-share diagnostics, validated versioned promotion, revocation and safe write retries', async t => {
   const f = await inputGrantFixture(t);
@@ -640,6 +732,7 @@ test('Issue 459 HQ-4: one upload, owner 60, east-only reader 40, empty west, pri
   const query = { method: 'POST', body: {}, headers: { 'Idempotency-Key': 'regional-query' } };
   const artifact = { method: 'POST', body: { format: 'csv' }, headers: { 'Idempotency-Key': 'regional-export' } };
   const pdf = { method: 'POST', body: { format: 'pdf' }, headers: { 'Idempotency-Key': 'regional-pdf' } };
+  const xlsx = { method: 'POST', binary: true, body: { format: 'xlsx' }, headers: { 'Idempotency-Key': 'regional-xlsx' } };
   const token = (await f.reader.login()).token, asReader = (path, options) => f.call(path, { ...options, token });
   good(await f.request(f.share, { method: 'PUT', headers: at(1), body: { role: 'viewer' } }));
   good(await asReader(f.path));
@@ -659,12 +752,13 @@ test('Issue 459 HQ-4: one upload, owner 60, east-only reader 40, empty west, pri
   const csv = good(await asReader(`${f.path}/exports`, artifact));
   assert.equal(csv.body, 'amount\r\n40\r\n');
   assert.equal(good(await asReader(`${f.path}/exports`, artifact)).headers['idempotent-replayed'], 'true');
+  assert.deepEqual(cells(workbook(await asReader(`${f.path}/exports`, xlsx)), 'sheet-total'), [['amount'], [40]]);
   assert.match(good(await asReader(`${f.path}/exports`, pdf)).body, /^%PDF-/);
   const html = await report();
   assert.match(html, />40<\/td>/);
   assert.doesNotMatch(html, /private|upload_|>60<\/td>/);
   good(await f.request(f.grant, { method: 'DELETE', headers: at(3) }));
-  for (const [path, options] of [[queryPath, query], [queryPath, { method: 'POST', body: {} }], [`${f.path}/exports`, artifact], [`${f.path}/exports`, pdf]]) {
+  for (const [path, options] of [[queryPath, query], [queryPath, { method: 'POST', body: {} }], [`${f.path}/exports`, artifact], [`${f.path}/exports`, pdf], [`${f.path}/exports`, xlsx]]) {
     error(await asReader(path, options), 403, 'DASHBOARD_DATASET_ACCESS_DENIED');
   }
 });

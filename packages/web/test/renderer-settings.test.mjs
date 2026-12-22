@@ -44,10 +44,29 @@ test('renderer form does not offer the external choice to a tenant that has not 
     async getRendererSettings() { return initial; },
     async saveRendererSettings() { throw new Error('must not save'); },
   });
-  assert.deepEqual(view.root.findAllByType('option').map(option => option.props.value), ['echarts']);
+  assert.deepEqual(view.root.findAllByType('option').map(option => option.props.value), ['echarts', 'native']);
   assert.ok(!JSON.stringify(view.toJSON()).includes('External renderer'));
   assert.ok(!JSON.stringify(view.toJSON()).includes(RENDERER_LICENSE_NOTICE));
   assert.equal(view.root.findAllByType('input').length, 0);
+  assert.equal(view.root.findByType('button').props.disabled, true);
+});
+
+test('native SVG saves as a built-in preference without a license notice', async t => {
+  const writes = [];
+  const view = await mount(t, { mode: 'hosted', session }, {
+    async getRendererSettings() { return initial; },
+    async saveRendererSettings(update, revision) {
+      writes.push({ update, revision });
+      return { revision: 1, config: { renderer: 'native', attestation: null } };
+    },
+  });
+  assert.deepEqual(view.root.findByProps({ value: 'native' }).children, ['Native SVG (built in)']);
+  await act(() => view.root.findByType('select').props.onChange({ target: { value: 'native' } }));
+  assert.equal(view.root.findByType('button').props.disabled, false);
+  assert.ok(!JSON.stringify(view.toJSON()).includes(RENDERER_LICENSE_NOTICE));
+  await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  assert.deepEqual(writes, [{ update: { renderer: 'native' }, revision: 0 }]);
+  assert.equal(view.root.findByType('select').props.value, 'native');
   assert.equal(view.root.findByType('button').props.disabled, true);
 });
 
@@ -65,7 +84,7 @@ test('saved external preference stays as the current value, displays the saved s
   const choose = value => act(() => view.root.findByType('select').props.onChange({ target: { value } }));
   const submit = () => act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
   assert.equal(view.root.findByType('select').props.value, 'external');
-  assert.deepEqual(view.root.findAllByType('option').map(option => option.props.value), ['echarts', 'external']);
+  assert.deepEqual(view.root.findAllByType('option').map(option => option.props.value), ['echarts', 'native', 'external']);
   assert.ok(JSON.stringify(view.toJSON()).includes(RENDERER_LICENSE_NOTICE));
   assert.ok(JSON.stringify(view.toJSON()).includes(attestation.attestedBy));
   assert.equal(view.root.findByType('time').props.dateTime, attestation.attestedAt);
@@ -78,7 +97,14 @@ test('saved external preference stays as the current value, displays the saved s
   await submit();
   assert.deepEqual(writes[1], { update: { renderer: 'echarts' }, revision: 1 });
   assert.equal(view.root.findByType('select').props.value, 'echarts');
-  assert.deepEqual(view.root.findAllByType('option').map(option => option.props.value), ['echarts']);
+  assert.deepEqual(view.root.findAllByType('option').map(option => option.props.value), ['echarts', 'native']);
+});
+
+test('web client accepts a native session and drops an unknown renderer', async () => {
+  for (const [renderer, expected] of [['native', 'native'], ['unknown', undefined]]) {
+    const client = createApiClient('/', async () => Response.json({ ...session, renderer }));
+    assert.equal((await client.getSession()).renderer, expected);
+  }
 });
 
 test('web client reads the tenant choice from the session and uses a quoted revision for renderer writes', async () => {

@@ -124,6 +124,7 @@ export async function startHostedStack({ invitationSeconds, aiStub = false, usag
         'content-type': 'application/json', 'idempotency-key': randomUUID(), ...headers }, body === undefined ? undefined : JSON.stringify(body));
       return { status: response.status, headers: response.headers, body: JSON.parse(response.body) };
     };
+    if (aiStub) assert.equal((await stack.request('/api/admin/ai', 'POST', { mode: 'managed' })).status, 200);
     return stack;
   } catch (error) { await stack.stop(); throw error; }
 }

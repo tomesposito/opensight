@@ -42,9 +42,23 @@ export class WorkScope {
   private readonly rollback: (() => void)[] = [];
   onFailure(work: () => void): void { this.rollback.push(work); }
   failed(): void { for (const work of this.rollback) work(); }
-  constructor(readonly tenantId: string, readonly limits: WorkLimits, private readonly account: Usage) {}
+  constructor(readonly tenantId: string, readonly limits: WorkLimits, private readonly account: Usage, readonly queueMs: number) {}
   get signal(): AbortSignal { return this.controller.signal; }
   cancel(): void { this.controller.abort(); this.failed(); }
+  startTimer(): () => void {
+    // A deployment can allow safe integers beyond Node's signed 32-bit
+    // timer range. Passing such a delay directly would fire after 1 ms.
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = (remaining: number) => {
+      const delay = Math.min(remaining, 2_147_483_647);
+      timer = setTimeout(() => {
+        if (remaining > delay) arm(remaining - delay);
+        else this.cancel();
+      }, delay);
+    };
+    arm(this.limits.executionMs);
+    return () => clearTimeout(timer);
+  }
   check(): void {
     if (performance.now() - this.started >= this.limits.executionMs) this.cancel();
     if (this.signal.aborted) budgetError('EXECUTION_CANCELLED');
@@ -74,8 +88,33 @@ export class TenantBudgets {
   private closed = false;
   private readonly drained: (() => void)[] = [];
   async shutdown(): Promise<void> { this.close(); if (this.running) await new Promise<void>(resolve => this.drained.push(resolve)); }
-  constructor(config: BudgetConfig, private readonly context: (context: TenantContext) => void) { this.config = validateBudgets(config); }
+  constructor(config: BudgetConfig, private readonly context: (context: TenantContext) => void,
+    private readonly queryTimeoutMs?: (tenantId: string, defaultMs: number) => number | undefined) { this.config = validateBudgets(config); }
   limits(tenantId: string): WorkLimits { return Object.hasOwn(this.config.tenants, tenantId) ? this.config.tenants[tenantId]! : this.config.defaults; }
+  private queryLimits(id: string): WorkLimits {
+    const limits = this.limits(id);
+    const executionMs = this.queryTimeoutMs?.(id, limits.executionMs);
+    return executionMs === undefined || executionMs === limits.executionMs ? limits : { ...limits, executionMs };
+  }
+
+  // Authenticated local queries have no admission queue or shared worker
+  // reservations. Apply the same clock and publication check without adding
+  // the download scheduler's one-at-a-time restriction to dashboard charts.
+  async runLocalQuery<T>(context: TenantContext, work: (scope: WorkScope) => Promise<T>): Promise<T> {
+    this.context(context);
+    if (this.closed) budgetError('NODE_ADMISSION_REFUSED');
+    const scope = new WorkScope(context.tenantId, this.queryLimits(context.tenantId), usage(), 0);
+    this.scopes.add(scope);
+    const stop = scope.startTimer();
+    try {
+      const result = await work(scope);
+      this.context(context);
+      return result;
+    } finally {
+      stop(); this.scopes.delete(scope);
+      scope.check(); // A source interrupt or late result is always reported as cancellation.
+    }
+  }
   snapshot(tenantId: string): Usage { return { ...this.account(tenantId) }; }
   node(): { running: number; queued: number } { return { running: this.running, queued: this.queued }; }
   private account(id: string): Usage { let a = this.accounts.get(id); if (!a) { a = usage(); this.accounts.set(id, a); } return a; }
@@ -146,19 +185,23 @@ export class TenantBudgets {
           remove(); state = 'done'; signal?.removeEventListener('abort', abort); a.rejected++; fail(error); this.drain();
         },
         start: () => {
+          let admitted: WorkLimits;
+          try { admitted = refresh ? limits : this.queryLimits(id); }
+          catch (error) { job.reject(error); return; }
           remove(); state = 'running'; this.lastTenant = id;
-          a.maxQueueMs = Math.max(a.maxQueueMs, performance.now() - job.enqueued);
+          const wait = performance.now() - job.enqueued;
+          a.maxQueueMs = Math.max(a.maxQueueMs, wait);
           a.running++; this.running++; if (!refresh) this.queries++;
           a.peakRunning = Math.max(a.peakRunning, a.running);
-          scope = new WorkScope(id, limits, a); this.scopes.add(scope);
-          timer = setTimeout(() => scope!.cancel(), limits.executionMs);
+          scope = new WorkScope(id, admitted, a, immediate ? 0 : Math.round(wait)); this.scopes.add(scope);
+          const stop = scope.startTimer();
           void this.local.run(scope, async () => {
             try { scope!.check(); await recheck(); scope!.check(); const result = await work(); scope!.check(); await recheck(); scope!.check(); a.completed++; resolve(result); }
             catch (error) {
               if (error && typeof error === 'object' && 'code' in error && error.code === 'EXECUTION_CANCELLED') scope!.cancel();
               scope!.failed(); if (scope!.signal.aborted) { a.cancelled++; fail(new MetadataError('EXECUTION_CANCELLED')); } else fail(error); }
             finally {
-              clearTimeout(timer); signal?.removeEventListener('abort', abort); state = 'done';
+              stop(); signal?.removeEventListener('abort', abort); state = 'done';
               const elapsed = performance.now() - scope!.started; a.executionMs += elapsed; a.maxExecutionMs = Math.max(a.maxExecutionMs, elapsed);
               this.scopes.delete(scope!); a.running--; this.running--; if (!refresh) this.queries--; this.drain();
               if (!this.running) for (const resolve of this.drained.splice(0)) resolve();

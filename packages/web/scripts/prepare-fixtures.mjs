@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseQsBundle, parseSyntheticAnalysis } from '@opensight/bundle-parser';
+import { orderRows } from './marketing-tour/orders.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pins = JSON.parse(await readFile(new URL('./fixture-pins.json', import.meta.url), 'utf8'));
@@ -49,6 +50,7 @@ export async function prepareFixtures(root = resolve(here, '../../../fixtures'))
   if (csv[0].join(',') !== 'order_id,order_date,region,category,revenue,profit') throw new Error('Unexpected pinned sales CSV header');
   const rows = csv.slice(1).map(row => Object.fromEntries(csv[0].map((name, i) => [name, row[i] === '' ? null : ['order_id', 'revenue', 'profit'].includes(name) ? Number(row[i]) : row[i]])));
   await writeFile(resolve(here, '../src/sales.generated.json'), JSON.stringify({ rows, metadata: { dataSet: json('renderable-sales/describe-data-set.response.json'), dataSource: json('renderable-sales/describe-data-source.response.json'), localData: local } }));
+  await writeFile(resolve(here, '../src/tour-orders.generated.json'), JSON.stringify(orderRows));
   const used = new Set();
   const synthetic = {
     id: sales.AnalysisId, name: sales.Name,

@@ -42,7 +42,7 @@ export function publicPath(path: unknown): string {
   let internal: string;
   // Embed routes have literal public paths and cannot be namespace-scoped.
   if (/^\/embed\/sessions\/[A-Za-z0-9_-]+(?:\/assets\/(?:[A-Za-z0-9_-]{1,512}|[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]+\.(?:js|css)))?$/.test(path)
-    || /^\/api\/embed\/sessions\/[A-Za-z0-9_-]+\/(redeem|status|content|question|analysis|save|app\/[A-Za-z0-9_/-]+)$/.test(path)) return path;
+    || /^\/api\/embed\/sessions\/[A-Za-z0-9_-]+\/(redeem|status|content|question|analysis|save|bookmarks(?:\/[A-Za-z0-9_-]{1,512})?|app\/[A-Za-z0-9_/-]+)$/.test(path)) return path;
   if (path === '/api/access-requests' || isMcpPublicPath(path)) internal = path;
   else if (path.startsWith('/api/api/')) internal = path.slice(4);
   else throw new MetadataError('RESOURCE_NOT_FOUND', 404);
@@ -54,6 +54,7 @@ export function publicPath(path: unknown): string {
     && !serverlessV1Methods(unscoped)
     && !/^\/api\/(?:o\/(?:status|generate|calculation|query|plan|revise)|admin\/ai(?:\/(?:key|test))?)$/.test(unscoped)
     && !/^\/api\/invitations(?:\/[A-Za-z0-9_-]+)?$/.test(unscoped)
+    && !/^\/api\/users\/(?:removed|[A-Za-z0-9_-]+\/(?:reinstate|transfer-assets))$/.test(unscoped)
     && !/^\/api\/(?:startup|session|ideas|namespaces|users|groups|connectors|sources|prep-sources|uploads|prep-datasets|automation-status|job-recipients|jobs)$/.test(unscoped)
     && !/^\/api\/auth\/(?:enroll|accept|login(?:\/select)?|switch|logout|restore)$/.test(unscoped)
     && unscoped !== '/api/connectors/s3/browse'
@@ -71,6 +72,7 @@ function routeMethod(path: string, method: string): void {
   let allowed: readonly string[] = ['GET'];
   if (isMcpPublicPath(path)) allowed = path.startsWith('/.well-known/') ? ['GET'] : path.endsWith('/connections') ? ['GET', 'POST'] : path === '/api/mcp' ? ['POST', 'GET', 'DELETE'] : ['POST'];
   else if (/^\/api\/embed\/sessions\/[^/]+\/app\//.test(p)) allowed = fullAppMethods(p);
+  else if (/^\/api\/embed\/sessions\/[^/]+\/bookmarks(?:\/|$)/.test(p)) allowed = p.includes('/bookmarks/') ? ['GET', 'DELETE'] : ['GET', 'POST'];
   else if (serverlessV1Methods(p)) allowed = serverlessV1Methods(p)!;
   else if (p === '/api/connectors/s3/browse') allowed = ['POST'];
   else if (path === '/api/access-requests') allowed = ['POST', 'OPTIONS'];
@@ -78,6 +80,7 @@ function routeMethod(path: string, method: string): void {
   else if (/^\/api\/(?:o\/(?:generate|calculation|query|plan|revise)|admin\/ai\/(?:key|test))$/.test(p)) allowed = ['POST'];
   else if (p === '/api/ideas') allowed = ['GET', 'POST'];
   else if (p === '/api/invitations') allowed = ['GET', 'POST'];
+  else if (/^\/api\/users\/[A-Za-z0-9_-]+\/(?:reinstate|transfer-assets)$/.test(p)) allowed = ['POST'];
   else if (/^\/api\/invitations\/[A-Za-z0-9_-]+$/.test(p)) allowed = ['DELETE'];
   else if (p === '/api/startup' || p.startsWith('/api/auth/') || /^\/api\/embedding\/(?:sessions$|Generate)/.test(p) || p.endsWith('/renew')) allowed = ['POST'];
   else if (p === '/api/embedding/config') allowed = ['GET', 'PUT'];

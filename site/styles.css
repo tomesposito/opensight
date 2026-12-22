@@ -114,6 +114,9 @@ img { max-width: 100%; height: auto; display: block; }
 .hero summary:hover, .hero-star:hover { color: #fff; }
 .hero-about { margin-top: 11px; }
 .hero details p, .tour-notes ol { color: #dae6ff; font-size: .94rem; margin: 12px 0 0; }
+.tour-question { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 16px; margin-top: 16px; color: #dae6ff; font-size: .86rem; text-align: center; }
+.tour-question .btn { padding: 9px 16px; }
+.tour-question .btn:focus-visible { outline: 2px solid #86dfff; outline-offset: 3px; }
 .tour-notes { margin: 14px 4px 0; }
 .tour-notes summary { margin: 0 auto; color: #e0ebff; }
 .tour-notes summary span { color: #bfceec; }

@@ -77,6 +77,19 @@ export function isDataMessage(value: unknown, sessionId: string, channelId: stri
     && value.type === 'opensight:data' && value.sessionId === sessionId && value.channelId === channelId && isEmbedDataEvent(value.payload, customActions);
 }
 
+const isHeight = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+export function isHeightMessage(value: unknown, sessionId: string, channelId: string): value is { payload: { height: number } } {
+  return record(value) && exact(value, 'version', 'type', 'sessionId', 'channelId', 'payload') && value.version === 2
+    && value.type === 'opensight:height' && value.sessionId === sessionId && value.channelId === channelId
+    && record(value.payload) && exact(value.payload, 'height') && isHeight(value.payload.height);
+}
+
+export function isSnapshotHeightMessage(value: unknown, dashboardId: string, visualId?: string): value is { height: number } {
+  return record(value) && exact(value, 'version', 'type', 'dashboardId', 'visualId', 'height') && value.version === 1
+    && value.type === 'opensight:height' && value.dashboardId === dashboardId && value.visualId === visualId && isHeight(value.height);
+}
+
 export type EmbedHostAction =
   | { type: 'setFilter'; filterId: string; values: (string | number)[] }
   | { type: 'navigate'; path: string }
@@ -95,4 +108,45 @@ export function isHostAction(value: unknown): value is EmbedHostAction {
 export function isActionMessage(value: unknown, sessionId: string, channelId: string): value is { payload: EmbedHostAction } {
   return record(value) && exact(value, 'version', 'type', 'sessionId', 'channelId', 'payload') && value.version === 2
     && value.type === 'opensight:action' && value.sessionId === sessionId && value.channelId === channelId && isHostAction(value.payload);
+}
+
+/** Bookmarks carry only metadata across the frame boundary. Selections stay
+ * on the authenticated reader's /bookmarks and /content paths. */
+export interface EmbedBookmark { id: string; name: string; createdAt: string; updatedAt: string }
+export type BookmarkCommand = { action: 'list' } | { action: 'save'; name: string } | { action: 'apply' | 'delete'; id: string };
+export type BookmarkResult = { action: 'list'; bookmarks: EmbedBookmark[] } | { action: 'save'; bookmark: EmbedBookmark }
+  | { action: 'apply' | 'delete' } | { action: 'error'; code: string };
+
+export function isBookmarkName(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim() && [...value].length <= 40 && !/[<>\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u.test(value);
+}
+export function isBookmarkCommand(value: unknown): value is BookmarkCommand {
+  if (!record(value)) return false;
+  switch (value.action) {
+    case 'list': return exact(value, 'action');
+    case 'save': return exact(value, 'action', 'name') && isBookmarkName(value.name);
+    case 'apply': case 'delete': return exact(value, 'action', 'id') && id(value.id);
+    default: return false;
+  }
+}
+function bookmark(value: unknown): value is EmbedBookmark {
+  const timestamp = (v: unknown) => typeof v === 'string' && v.length === 24 && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
+  return record(value) && exact(value, 'id', 'name', 'createdAt', 'updatedAt') && id(value.id) && isBookmarkName(value.name)
+    && timestamp(value.createdAt) && timestamp(value.updatedAt);
+}
+export function isBookmarkResult(value: unknown): value is BookmarkResult {
+  if (!record(value)) return false;
+  switch (value.action) {
+    case 'list': return exact(value, 'action', 'bookmarks') && list(value.bookmarks, 25, bookmark);
+    case 'save': return exact(value, 'action', 'bookmark') && bookmark(value.bookmark);
+    case 'apply': case 'delete': return exact(value, 'action');
+    case 'error': return exact(value, 'action', 'code') && typeof value.code === 'string' && /^[A-Z][A-Z0-9_]{1,95}$/.test(value.code);
+    default: return false;
+  }
+}
+export function isBookmarkMessage(value: unknown, sessionId: string, channelId: string, type: 'opensight:bookmark' | 'opensight:bookmarkResult'):
+  value is { requestId: number; payload: unknown } {
+  return record(value) && exact(value, 'version', 'type', 'sessionId', 'channelId', 'requestId', 'payload') && value.version === 2
+    && value.type === type && value.sessionId === sessionId && value.channelId === channelId
+    && Number.isSafeInteger(value.requestId) && Number(value.requestId) > 0;
 }

@@ -2,9 +2,12 @@
 
 H5 adds durable tenant configuration and an offline appearance preview.
 [H6 (#26)](embed-sessions.md) now supplies hosted sessions under the recorded
-HQ-5/HQ-6/HQ-7/HQ-12 decisions. Phase 3c v1 remains separate and unchanged:
-registered dashboard/visual snapshots, 60–900 second TTL, default 300 seconds,
-existing signatures, SDK, authorization and exact-origin checks.
+HQ-5/HQ-6/HQ-7/HQ-12 decisions. Phase 3c v1 registered dashboard and visual
+snapshots use single-use signed URLs with the existing authorization,
+exact-origin checks and 60–900 second TTL (default 300 seconds). The v1 SDK
+requests a fresh URL on `refresh()`. Both SDK clients support
+[responsive iframe height](embed-sessions.md#responsive-iframe-height-489)
+as a host option without a tenant configuration change.
 
 For self-hosted workspace and embed charts, see [Tenant chart renderer](tenant-renderer.md) (#412).
 
@@ -258,9 +261,11 @@ fields. Both use the existing planner with the viewer's RLS/CLS. See the
 A disabled flag hides its controls and rejects even an empty submitted state map
 with 403 `EMBED_FEATURE_DISABLED`. Replacing config invalidates existing sessions,
 including when a flag is turned off. Appearance never changes this authority.
+[Named reader bookmarks](embed-sessions.md#durable-reader-bookmarks-505) use
+these same two control flags. Leave `persistentReaderState`, `export` and
+`download` false. Automatic persistence of the last view is unavailable.
 Unsupported true flags and unknown flag names return 422
-`EMBED_FEATURE_UNSUPPORTED`; export, download and persistent reader state must
-remain false. Phase 3c snapshots and the H5 offline preview have no live data
+`EMBED_FEATURE_UNSUPPORTED`. Phase 3c snapshots and the H5 offline preview have no live data
 session and do not display simulated filtering or parameter controls.
 
 ## Decided scope and remaining boundaries
@@ -268,8 +273,8 @@ session and do not display simulated filtering or parameter controls.
 HQ-5 permits narrow appearance/chrome changes; required OpenSight notices remain
 except inside the embeds of fully branded tenants, per the D-102 Q7 amendment
 in [Branding removal](#branding-removal-341-d-102-q7) above.
-HQ-6 enables anonymous embedding and registered authoring in H6. Export/download
-and persistent reader state remain rejected. HQ-7/HQ-12 session lifetimes, native
+HQ-6 enables anonymous embedding, registered authoring and reader bookmarks in
+H6. Export and download remain unavailable. HQ-7/HQ-12 session lifetimes, native
 issuance shapes, single-use bootstrap and versioned browser transport are
 implemented in [H6](embed-sessions.md). The historical H5-only refusal of session
 issuance no longer describes current behavior.
@@ -304,3 +309,39 @@ browser executable or output directory with `OPENSIGHT_SCREENSHOT_TOOLS`,
 `OPENSIGHT_CHROMIUM` or `OPENSIGHT_SCREENSHOT_OUTPUT`. No package/browser download
 is part of this command. Shared component and injection regression tests run in
 root `npm test`; browser assertions run separately using this local harness.
+
+## Interactive embed sandbox (#491)
+
+Use the sandbox to issue a real dashboard session and watch the SDK exchange
+events with the frame. It runs only on the local Vite development server.
+The shipped embed entries and the static demo exclude `embed-sandbox.html`.
+
+1. Run the dev API in hosted mode on `http://127.0.0.1:3000` with
+   [H6 session keys and embedding enabled](embed-sessions.md#configuration-and-keys).
+   Use that URL for `OPENSIGHT_PUBLIC_ORIGIN` and the canonical embed origin.
+   Allow the Vite origin (normally `http://127.0.0.1:5173`) in both the operator
+   policy and the tenant's `allowedParentOrigins`. The fixture API cannot issue sessions.
+2. In `packages/web`, run `npm run dev` and open `/embed-sandbox.html` on the
+   printed origin. Keep **API base URL** at the page origin. Set **Allowed
+   embed origin** to `http://127.0.0.1:3000`. The SDK requires the frame and
+   parent to have separate origins.
+3. Enter a development API token without the Bearer prefix and the dashboard ID.
+   For registered mode, enter the user ARN. For anonymous mode, enter a namespace
+   and the authorized dashboard ARNs, one per line. Include the initial dashboard.
+   See [issuance contracts](embed-sessions.md#issuance-contracts) for permissions
+   and ARN examples. Choose a lifetime within the tenant limit and optionally
+   enter a saved appearance preset. Select **Mount**.
+
+Vite acts as a local backend for the two issuance calls. It accepts same-origin
+loopback requests and sends the token to the dev API in the Authorization header.
+The page keeps the token in memory only. The log omits credentials, bootstrap
+URLs and data payloads. Keep production issuance and credentials on your backend.
+
+The log shows HTTP status, session ID, lifecycle events such as `ready`,
+`sessionExpired`, `authorizationRevoked`, `connectionRequired` and `saved`,
+plus data event names, height changes and errors. Events depend on the experience.
+For example, `saved` requires an editor. After `ready`, send `setFilter` with a
+filter ID and comma-separated values, `navigate` with a route, or `refresh`.
+An outbound entry confirms the send. A fixed dashboard accepts permitted filters
+and refreshes, while navigation requires a full-app frame. **Re-issue + refresh**
+requests a new session. **Destroy** removes the frame and unlocks setup.

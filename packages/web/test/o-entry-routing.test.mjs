@@ -77,6 +77,28 @@ test('hosted O uses queryO with dashboard scope, including after access mode cha
   assert.equal(datasetCalls[0][2].aborted, true); assert.deepEqual(ui.card().visual.rows, rows);
 });
 
+test('#484 sign-in rechecks the question without carrying over member choices or a comparison', async t => {
+  const pending = Promise.withResolvers();
+  const rows = [{ region: 'East', 'O sum revenue': 500 }, { region: 'West', 'O sum revenue': 400 }];
+  const client = { async queryDataset() { return { rows }; }, queryO() { return pending.promise; } };
+  const ui = await mount(t, { client, dashboardId: 'published-dashboard' });
+  const root = ui.renderer.root;
+  const gap = () => root.findAllByProps({ className: 'o-followup-gap' });
+  await ui.ask();
+  await act(() => root.findByProps({ children: 'How far ahead?' }).props.onClick());
+  assert.equal(gap().length, 1);
+  await ui.access(hosted);
+  assert.equal(ui.card().loading, true);
+  assert.equal(gap().length, 0);
+  assert.equal(root.findAllByProps({ 'aria-label': 'Follow up' }).length, 0);
+  await act(async () => pending.resolve({ rows: rows.slice(0, 1) }));
+  assert.deepEqual(ui.card().visual.rows, [rows[0]]);
+  assert.doesNotMatch(JSON.stringify(ui.renderer.toJSON()), /West|How far ahead/);
+  await ui.access({ ...hosted, session: { ...hosted.session, id: 'other' } });
+  assert.equal(root.findByProps({ id: 'o-question' }).props.value, '');
+  assert.equal(root.findAllByType(VisualCard).length, 0);
+});
+
 test('hosted O without queryO fails closed without falling back to queryDataset', async t => {
   const ui = await mount(t, { client: { queryDataset() { assert.fail('Hosted O must not bypass queryO'); } } }, hosted);
   await ui.ask();

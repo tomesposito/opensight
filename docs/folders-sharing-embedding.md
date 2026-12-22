@@ -3,7 +3,8 @@
 Phase 3c resources are OpenSight-local APIs. They require Phase 3b's configured
 credential verifier and registered namespace principal; local unauthenticated
 fixture behavior is unchanged. No AWS services or additional runtime dependencies
-are used. State uses the security store's single-process atomic persistence.
+are used. Folders and shares use the security store's single-process atomic
+persistence. Embed URLs use the transactional storage described below.
 
 ## Folders
 
@@ -55,7 +56,9 @@ User/group deletion is blocked while referenced by a share or folder grant.
 
 `POST /analyses/{id}/visuals/{visualId}/query` (also dashboards and `/api` prefixes)
 takes `{}` and runs the **stored** visual through the existing sales query binding
-with the authenticated viewer's security context. It returns columns and rows.
+with the authenticated viewer's security context. Alongside columns and rows,
+it returns execution time in milliseconds (`elapsedMs`) and `queueMs: 0`
+because this local route has no admission queue.
 It does not accept an alternate definition, principal or policy. RLS and CLS are
 applied by the engine before data execution. Neither admins nor co-owners bypass
 data policies. Direct dataset queries retain their Phase 3b data access checks;
@@ -81,10 +84,11 @@ for the caller's namespace/user, dashboard, optional visual, parent origin, issu
 and expiry times, and a random nonce. Claims are signed, not encrypted. Comparison
 is constant-time. Tokens never authorize ordinary API or dataset routes.
 
-`GET /embed/dashboards/{id}?token=...` verifies the signature, expiry and exact
-resource before resolving the current user, group membership, folder permissions,
-and asset grants. It executes only the selected stored visual (or all dashboard
-visuals) through the existing query binding and the viewer's RLS/CLS context. It
+`GET /embed/dashboards/{id}?token=...` verifies the signature, expiry, exact
+resource and current user. It atomically consumes the URL before checking current
+group membership, folder permissions and asset grants. It executes the selected
+stored visual or all dashboard visuals through the existing query binding
+and the viewer's RLS/CLS context. It
 fails closed if a source, policy or visual is unsupported. The iframe uses the
 existing OpenSight chart renderer with the actual authorized rows; no fixture data
 is bundled or substituted. Layout uses full-width visual cards in sheet order.
@@ -96,15 +100,35 @@ with the API deployment at the same relative package path. Missing renderer buil
 return `EMBED_RENDERER_NOT_BUILT`. The response has `no-store`, `no-referrer`, a
 nonce-based script CSP and an exact `frame-ancestors` restriction. Data is escaped
 before inline serialization. The frame removes its token from history after load,
-then displays an expiry notice at expiration. URLs are short-lived bearer
-credentials: anyone holding one can replay it as that viewer until expiration or
-access revocation, so hosts must not log or publish them. Revocation is checked on
-each load; previously delivered data cannot be recalled. There is no anonymous or
-cross-namespace sharing and no silent session renewal.
+then displays an expiry notice at expiration. Anyone holding an unused URL can
+redeem it as that viewer, so hosts must never log or publish it. The API checks
+revocation on each load. Previously delivered data cannot be recalled. There
+is no anonymous or cross-namespace sharing and no silent session renewal.
 
 Only URL issuance supports credentialed CORS, limited to the configured exact
 parent origins. The SDK can call it from those hosts; preflight permits only POST,
 Content-Type and Authorization. Ordinary API routes retain their prior behavior.
+
+### Single-use v1 URLs (#492)
+
+Request a fresh URL for every iframe load, including retries after a rendering
+error. The SDK's `refresh()` already does this. Only one request can redeem a
+URL, even if two arrive together. Replayed, expired and unknown tokens all return
+HTTP 401 with `INVALID_EMBED_TOKEN`. A separately issued URL for the same
+dashboard or visual works independently.
+
+The existing signed 128-bit nonce identifies each URL. Issuance stores only
+its SHA-256 hash and expiry in `h6_embed_urls` and removes expired entries.
+Redemption deletes the matching unexpired row in one SQL statement. URLs
+issued before this upgrade have no row and must be reissued.
+
+With `security.storePath`, the local API keeps pending URLs in a SQLite file
+beside the security store (`<storePath>.embed.sqlite`). Without a path, the
+local store is in memory and restart invalidates outstanding URLs. Compositions
+using `hostedUsage` share the operator database initialized by the embed session
+migration. All instances serving the same URLs must share the signing key and
+database. Never restore an old copy of pending URLs, since some may have been
+used since the backup. Serverless restore clears these rows.
 
 ## Browser SDK and SSO hooks
 

@@ -85,6 +85,26 @@ test('H6 iframe hides on backgrounding and requires fresh status on resume; save
   transport.saved(); assert.equal(states.at(-1), 'saved'); assert.equal(b.events.at(-1).data.event, 'saved'); await assert.rejects(transport.request('content')); transport.destroy();
 });
 
+for (const fullApp of [undefined, { landingRoute: '/dashboards' }]) {
+  test(`#489 ${fullApp ? 'full app' : 'dashboard'} sends only changed heights to the bound parent while live`, async t => {
+    const b = browser(), expiresAt = Date.now() + 900000, init = event(b);
+    const transport = startEmbedTransport({ sessionId: id, allowedDomains: [parentOrigin], fullApp }, bootstrap, () => {}, async t => t.ready(), b.view,
+      async url => Response.json(url.endsWith('/redeem') ? { credential, expiresAt } : { expiresAt }));
+    t.after(() => transport.destroy());
+    const report = transport.events.height;
+    report(420);
+    b.emit(init); await settle();
+    for (const height of [420, 420, NaN, Infinity, -1, '500', 580, 0]) report(height);
+    b.visibility('hidden'); report(250);
+    b.visibility('visible'); await settle();
+    report(0); report(250);
+    transport.saved(); report(300);
+    assert.deepEqual(b.events.filter(e => e.data.type === 'opensight:height'), [420, 580, 0, 250].map(height => ({
+      target: parentOrigin, data: { ...init.data, type: 'opensight:height', payload: { height } },
+    })));
+  });
+}
+
 test('#340 frame emits projected data on its live channel only', async t => {
   const b = browser(), expiresAt = Date.now() + 900000, init = event(b);
   const transport = startEmbedTransport({ sessionId: id, allowedDomains: [parentOrigin] }, bootstrap, () => {}, async t => t.ready(), b.view,
@@ -152,4 +172,62 @@ test('#340 malformed initialization cannot bind custom actions and later message
   for (const invalid of [{ ...payload, actionId: 'forged' }, { ...payload, values: { private: 1 } }, { ...payload, values: {} }]) transport.events.emit(invalid);
   transport.events.emit(payload);
   assert.deepEqual(b.events.filter(e => e.data.payload).map(e => e.data.payload), [payload]);
+});
+
+test('#505 bookmark validation is recoverable but revocation still clears the frame', async t => {
+  const b = browser(), calls = [], states = [], expiresAt = Date.now() + 900000;
+  const transport = startEmbedTransport({ sessionId: id, allowedDomains: [parentOrigin] }, bootstrap, s => states.push(s), async t => t.ready(), b.view,
+    async (url, options) => {
+      if (url.includes('/bookmarks')) {
+        calls.push({ url, options });
+        if (options.method === 'POST') return Response.json({ errorCode: 'EMBED_BOOKMARK_NAME_CONFLICT' }, { status: 409 });
+        if (options.method === 'DELETE') return Response.json({ deleted: true });
+        return Response.json({ errorCode: 'EMBED_SESSION_REVOKED' }, { status: 401 });
+      }
+      return Response.json(url.endsWith('/redeem') ? { credential, expiresAt } : { expiresAt });
+    });
+  t.after(() => transport.destroy());
+  b.emit(event(b)); await settle();
+  await assert.rejects(transport.request('bookmarks', { name: 'East', state: {} }), { code: 'EMBED_BOOKMARK_NAME_CONFLICT' });
+  assert.deepEqual(states, ['ready']);
+  await transport.request('bookmarks/id', undefined, 'DELETE');
+  assert.equal(calls[1].options.method, 'DELETE');
+  assert.ok(calls.every(c => c.options.headers.Authorization === 'Embed ' + credential && c.options.credentials === 'omit'));
+  await assert.rejects(transport.request('bookmarks'));
+  assert.equal(states.at(-1), 'revoked');
+});
+
+test('#505 the bookmark channel rejects forged, replayed and hidden-frame requests and sends metadata only', async t => {
+  const b = browser(), expiresAt = Date.now() + 900000, init = event(b), calls = [];
+  const surface = { menus: { navigation: 'hidden', account: 'hidden' }, actions: { filtering: 'visible', authoring: 'hidden', question: 'hidden', parameterControls: 'hidden' }, chrome: { header: 'visible' } };
+  const transport = startEmbedTransport({ sessionId: id, allowedDomains: [parentOrigin], surface }, bootstrap, () => {}, async t => t.ready(), b.view,
+    async url => Response.json(url.endsWith('/redeem') ? { credential, expiresAt } : { expiresAt }));
+  t.after(() => transport.destroy());
+  b.emit(init); await settle();
+  const remove = transport.events.onBookmark(async command => {
+    calls.push(command);
+    return command.action === 'list' ? { action: 'list', bookmarks: [] } : { action: 'apply', state: { private: true } };
+  });
+  const data = { ...init.data, type: 'opensight:bookmark', requestId: 1, payload: { action: 'list' } };
+  const valid = { ...init, data };
+  for (const change of [{ origin: 'https://other.example' }, { source: {} }]) b.emit({ ...valid, ...change });
+  for (const change of [{ sessionId: 'other' }, { channelId: 'other' }, { version: 1 }, { extra: true },
+    { payload: { action: 'save', name: 'Other', state: {} } }, { payload: { action: 'delete', id: '../content' } }]) {
+    b.emit({ ...init, data: { ...data, ...change } });
+  }
+  b.visibility('hidden'); b.emit(valid); assert.equal(calls.length, 0);
+  b.visibility('visible'); await settle();
+  b.emit(valid); b.emit(valid); await settle();
+  assert.deepEqual(calls, [{ action: 'list' }]);
+  assert.deepEqual(b.events.at(-1), { target: parentOrigin, data: { ...data, type: 'opensight:bookmarkResult', payload: { action: 'list', bookmarks: [] } } });
+  const count = b.events.length;
+  b.emit({ ...init, data: { ...data, requestId: 2, payload: { action: 'apply', id: 'item' } } }); await settle();
+  assert.equal(b.events.length, count, 'extra fields never reach the host');
+  surface.actions.filtering = 'disabled';
+  b.emit({ ...init, data: { ...data, requestId: 3, payload: { action: 'apply', id: 'item' } } });
+  assert.deepEqual(b.events.at(-1).data.payload, { action: 'error', code: 'EMBED_FEATURE_DISABLED' });
+  assert.equal(calls.length, 2);
+  remove();
+  b.emit({ ...init, data: { ...data, requestId: 4 } });
+  assert.deepEqual(b.events.at(-1).data.payload, { action: 'error', code: 'EMBED_SCOPE_DENIED' });
 });

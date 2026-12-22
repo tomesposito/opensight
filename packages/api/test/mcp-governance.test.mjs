@@ -196,6 +196,8 @@ test('J10 HTTP: AI spend cap stops the next provider call, even under read scope
   const provider = t.mock.method(Object.getPrototypeOf(providerAdapters().stub), 'complete');
   const f = await mcpFixture(t, { OPENSIGHT_AI_MANAGED: 'stub', NODE_ENV: 'test', OPENSIGHT_AI_TEST_STUB: '1', OPENSIGHT_ENTITLEMENTS: JSON.stringify({ defaults: { apiCalls: 10000, storageBytes: 10000000, computeAttempts: 100, aiCallsPerMonth: 10, aiSpendCapCents: 12, aiCostCentsPerMillionTokens: 1000000 }, tenants: {} }) });
   await dataset(f, 'sales', { ...upload(), base64: Buffer.from('region,revenue\neast,17\nwest,23\n').toString('base64') });
+  assert.equal((await f.http('/api/admin/ai', { method: 'POST', token: f.token(), body: { mode: 'managed' } })).status, 200);
+  await f.renew();
   const g = await f.grant(readScope), args = { body: { question: 'sum revenue by region', datasetId: 'sales' } };
   const first = await f.call(g.access_token, 'ask_question', args); assert.equal(first.isError, undefined, JSON.stringify(first)); assert.equal(provider.mock.callCount(), 1);
   error(await f.call(g.access_token, 'ask_question', args), 'AI_SPEND_CAP_EXCEEDED', 429); assert.equal(provider.mock.callCount(), 1);

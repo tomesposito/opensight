@@ -57,7 +57,10 @@ test('query computes MONTH and multiple dimensions after all requested equality 
   body.filters = [{ columnName: 'region', value: 'East' }, { columnName: 'category', value: 'Hardware' }];
   const response = await post(body);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { columns: [{ name: 'month', type: 'string' }, { name: 'category', type: 'string' }, { name: 'total', type: 'number' }], rows: [
+  const { elapsedMs, queueMs, ...result } = await response.json();
+  assert.ok(Number.isInteger(elapsedMs) && elapsedMs >= 0);
+  assert.equal(queueMs, 0);
+  assert.deepEqual(result, { columns: [{ name: 'month', type: 'string' }, { name: 'category', type: 'string' }, { name: 'total', type: 'number' }], rows: [
     { month: '2025-01', category: 'Hardware', total: 100 }, { month: '2025-03', category: 'Hardware', total: 0 }, { month: '2025-04', category: 'Hardware', total: 100 },
   ], provenance: { source: 'live' } });
 });

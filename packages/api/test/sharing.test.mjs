@@ -49,6 +49,8 @@ test('shared viewer queries enforce their own RLS and CLS, including group chang
   const visual = `${dashboard}/visuals/total-revenue/query`;
   let result = await api(visual, 'POST', {}, 'default-alice');
   assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.ok(Number.isInteger(result.body.elapsedMs) && result.body.elapsedMs >= 0);
+  assert.equal(result.body.queueMs, 0);
   assert.deepEqual(result.body.rows, [{ revenue: 500 }]);
   assert.equal((await api(visual, 'POST', {}, 'default-bob')).status, 404);
   assert.equal((await api(visual, 'POST', {})).body.errorCode, 'ROW_ACCESS_DENIED');

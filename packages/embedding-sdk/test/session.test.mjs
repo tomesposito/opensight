@@ -99,6 +99,43 @@ test('v2 refuses malformed declarations and URLs issued without the requested pr
   assert.deepEqual(d.frames, []); assert.equal(d.listeners.size, 0);
 });
 
+test('#490 mounts pass a stable preset name as the third issuance argument, outside frame messages', async t => {
+  const a = dom(), b = dom(), received = [];
+  const client = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async (signal, surface, appearancePreset) => {
+    assert.ok(signal instanceof AbortSignal);
+    received.push([surface, appearancePreset]);
+    return { ...issued(), Surface: surface, AppearancePreset: appearancePreset };
+  } });
+  const options = { appearancePreset: 'Partner' }, surface = { chrome: { header: 'hidden' } };
+  const first = await client.mount(a.container, options);
+  t.after(() => first.destroy());
+  options.appearancePreset = 'A'.repeat(40);
+  const second = await client.mount(b.container, { ...options, surface });
+  t.after(() => second.destroy());
+  await first.refresh(); a.loaded();
+  assert.deepEqual(received, [[undefined, 'Partner'], [surface, options.appearancePreset], [undefined, 'Partner']]);
+  assert.deepEqual(Object.keys(a.messages[0].data).sort(), ['channelId', 'sessionId', 'type', 'version']);
+});
+
+test('#490 invalid preset names fail before issuance and unacknowledged presets never set the iframe URL', async () => {
+  const d = dom();
+  let calls = 0;
+  const client = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => { calls++; return issued(); } });
+  for (const appearancePreset of ['', '   ', 'a'.repeat(41), null, 1, ['Partner'], { name: 'Partner' }]) {
+    await assert.rejects(client.mount(d.container, { appearancePreset }), { code: 'EMBED_APPEARANCE_PRESET_INVALID' });
+  }
+  assert.equal(calls, 0);
+  const wrong = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => ({ ...issued(), AppearancePreset: 'partner' }) });
+  const { createElement } = d.container.ownerDocument;
+  for (const issuer of [client, wrong]) {
+    const iframe = createElement();
+    d.container.ownerDocument.createElement = () => iframe;
+    await assert.rejects(issuer.mount(d.container, { appearancePreset: 'Partner' }), { code: 'EMBED_APPEARANCE_PRESET_MISMATCH' });
+    assert.equal(iframe.src, undefined);
+    assert.deepEqual(d.frames, []); assert.equal(d.listeners.size, 0);
+  }
+});
+
 test('#340 callbacks receive strict data events only on the ready, bound channel', async t => {
   const d = dom(), received = [];
   const handle = await createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => issued() })
@@ -145,6 +182,60 @@ test('#340 SDK addresses actions to the ready generation and rejects malformed c
   await handle.refresh(); handle.sendAction(payload); assert.equal(d.messages.length, 2);
 });
 
+test('#489 session onHeight and autoResize are independent per mount', async t => {
+  const client = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => issued() });
+  for (const options of [{}, { autoResize: false }, { autoResize: true }]) {
+    const d = dom(), heights = [];
+    const handle = await client.mount(d.container, { ...options, onHeight: h => heights.push(h), onDataEvent: () => assert.fail('unexpected data event') });
+    t.after(handle.destroy);
+    d.loaded();
+    const init = d.messages[0].data, frame = { origin, source: handle.iframe.contentWindow };
+    d.emit({ ...frame, data: { ...init, type: 'opensight:session', event: 'ready' } });
+    assert.equal(handle.iframe.style.height, '100%');
+    for (const height of [640, 900, 0]) {
+      d.emit({ ...frame, data: { ...init, type: 'opensight:height', payload: { height } } });
+      assert.equal(handle.iframe.style.height, options.autoResize ? `${height}px` : '100%');
+    }
+    assert.deepEqual(heights, [640, 900, 0]);
+    assert.equal(handle.iframe.style.width, '100%');
+  }
+});
+
+test('#489 session height requires the ready frame, exact origin, current binding and numeric payload only', async t => {
+  const d = dom(), heights = [], other = 'https://other.example';
+  const handle = await createSessionEmbeddingClient({ allowedEmbedOrigins: [origin, other], getEmbedUrl: async () => issued() })
+    .mount(d.container, { autoResize: true, onHeight: h => heights.push(h) });
+  t.after(handle.destroy);
+  d.loaded();
+  const data = { ...d.messages[0].data, type: 'opensight:height', payload: { height: 480 } };
+  const event = { origin, source: handle.iframe.contentWindow, data };
+  const status = name => d.emit({ ...event, data: { ...d.messages.at(-1).data, type: 'opensight:session', event: name } });
+  d.emit(event);
+  status('ready');
+  d.emit({ ...event, origin: other });
+  d.emit({ ...event, source: {} });
+  for (const change of [{ version: 1 }, { channelId: 'wrong' }, { sessionId: 'wrong' }, { extra: true },
+    ...[null, 480, {}, { height: '480' }, { height: -1 }, { height: NaN }, { height: Infinity },
+      { height: 480, values: {} }].map(payload => ({ payload }))]) {
+    d.emit({ ...event, data: { ...data, ...change } });
+  }
+  status('connectionRequired');
+  d.emit(event);
+  assert.deepEqual(heights, []);
+  assert.equal(handle.iframe.style.height, '100%');
+  status('ready');
+  d.emit(event);
+  const late = { ...event, data: { ...data, payload: { height: 800 } } };
+  status('authorizationRevoked');
+  d.emit(late);
+  await handle.refresh();
+  d.loaded();
+  status('ready');
+  d.emit(late);
+  assert.deepEqual(heights, [480]);
+  assert.equal(handle.iframe.style.height, '480px');
+});
+
 test('#340 registration is snapshotted per mount and unknown, partial or enlarged custom payloads are dropped', async t => {
   const d = dom(), received = [], action = { id: 'open', label: 'Open record', columns: ['region', 'account'] };
   const client = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => issued() });
@@ -165,4 +256,68 @@ test('#340 registration is snapshotted per mount and unknown, partial or enlarge
   assert.deepEqual(received, []);
   d.emit({ ...frame, data: { ...init, type: 'opensight:data', payload } });
   assert.deepEqual(received, [payload]);
+});
+
+test('#505 mounted SDK validates bookmark requests and binds replies to the exact ready frame and request', async t => {
+  const d = dom(), client = createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => issued() });
+  const handle = await client.mount(d.container); t.after(handle.destroy);
+  d.loaded();
+  const init = d.messages[0].data, source = handle.iframe.contentWindow;
+  const status = event => d.emit({ origin, source, data: { ...init, type: 'opensight:session', event } });
+  const reply = payload => ({ ...d.messages.at(-1).data, type: 'opensight:bookmarkResult', payload });
+  const now = new Date().toISOString(), bookmark = { id: 'item', name: 'East', createdAt: now, updatedAt: now };
+  await assert.rejects(handle.listBookmarks(), { code: 'EMBED_UNAVAILABLE' });
+  status('ready');
+  for (const name of ['', '<x>', 'a'.repeat(41)]) await assert.rejects(handle.saveBookmark(name), { code: 'EMBED_BOOKMARK_INVALID' });
+  await assert.rejects(handle.applyBookmark('../content'), { code: 'EMBED_BOOKMARK_INVALID' });
+  assert.equal(d.messages.length, 1);
+  const save = handle.saveBookmark('East');
+  assert.deepEqual(d.messages[1], { target: origin, data: { ...init, type: 'opensight:bookmark', requestId: 1, payload: { action: 'save', name: 'East' } } });
+  await assert.rejects(handle.listBookmarks(), { code: 'EMBED_BUSY' });
+  const data = reply({ action: 'save', bookmark }), wrong = { ...data, payload: { action: 'save', bookmark: { ...bookmark, name: 'Wrong' } } };
+  d.emit({ origin: 'https://other.example', source, data: wrong });
+  d.emit({ origin, source: {}, data: wrong });
+  for (const change of [{ version: 1 }, { channelId: 'old' }, { sessionId: 'other' }, { requestId: 2 }, { extra: true },
+    { payload: { action: 'apply' } }, { payload: { action: 'save', bookmark: { ...bookmark, state: {} } } }]) {
+    d.emit({ origin, source, data: { ...wrong, ...change } });
+  }
+  d.emit({ origin, source, data });
+  assert.deepEqual(await save, bookmark);
+  const list = handle.listBookmarks();
+  d.emit({ origin, source, data: reply({ action: 'list', bookmarks: Array(26).fill(bookmark) }) });
+  d.emit({ origin, source, data: reply({ action: 'list', bookmarks: [bookmark] }) });
+  assert.deepEqual(await list, [bookmark]);
+  const apply = handle.applyBookmark(bookmark.id);
+  assert.deepEqual(d.messages.at(-1).data.payload, { action: 'apply', id: bookmark.id });
+  d.emit({ origin, source, data: reply({ action: 'apply' }) });
+  assert.equal(await apply, undefined);
+  const remove = handle.deleteBookmark(bookmark.id);
+  assert.deepEqual(d.messages.at(-1).data.payload, { action: 'delete', id: bookmark.id });
+  d.emit({ origin, source, data: reply({ action: 'error', code: 'RESOURCE_NOT_FOUND' }) });
+  await assert.rejects(remove, { code: 'RESOURCE_NOT_FOUND' });
+  const stale = handle.listBookmarks(); status('connectionRequired');
+  await assert.rejects(stale, { code: 'EMBED_UNAVAILABLE' });
+  status('ready');
+  const revoked = handle.listBookmarks(); status('authorizationRevoked');
+  await assert.rejects(revoked, { code: 'EMBED_SESSION_REVOKED' });
+  await assert.rejects(handle.listBookmarks(), { code: 'EMBED_UNAVAILABLE' });
+});
+
+test('#505 pending requests cannot outlive a refresh, timeout or destroyed mount', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const d = dom(), handle = await createSessionEmbeddingClient({ allowedEmbedOrigins: [origin], getEmbedUrl: async () => issued() }).mount(d.container);
+  t.after(handle.destroy);
+  const ready = () => {
+    d.loaded();
+    d.emit({ origin, source: handle.iframe.contentWindow, data: { ...d.messages.at(-1).data, type: 'opensight:session', event: 'ready' } });
+  };
+  ready();
+  const pending = handle.listBookmarks();
+  await Promise.all([assert.rejects(pending, { code: 'EMBED_UNAVAILABLE' }), handle.refresh()]);
+  ready();
+  const timed = handle.applyBookmark('a'); t.mock.timers.tick(30000);
+  await assert.rejects(timed, { code: 'EMBED_BOOKMARK_TIMEOUT' });
+  const remove = handle.deleteBookmark('a'); handle.destroy();
+  await assert.rejects(remove, { code: 'EMBED_DESTROYED' });
+  await assert.rejects(handle.saveBookmark('East'), { code: 'EMBED_DESTROYED' });
 });

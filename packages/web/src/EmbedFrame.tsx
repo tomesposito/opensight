@@ -1,6 +1,7 @@
 import type { SurfaceState } from '@opensight/embedding-sdk/surface';
 import type { EmbedDesignTokens } from '@opensight/embedding-sdk/appearance';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { observeEmbedHeight } from './embed-height.js';
 
 export type EmbedState = 'loading' | 'empty' | 'error' | 'expired' | 'ready';
 export interface EmbedBrand {
@@ -37,7 +38,8 @@ export function embedAsset(id: string | null, assets: Readonly<Record<string, st
   // in the requested asset id, is accepted — no external URL ever passes.
   return /^\/embed\/sessions\/[A-Za-z0-9_-]{32}\/assets\/[A-Za-z0-9_-]{1,512}$/.test(value) && value.endsWith(`/assets/${id}`) ? value : undefined;
 }
-export function EmbedFrame({ state, appearance = defaultEmbedBrand, assets = {}, title, detail, children, statusTitle, statusAction, header = 'visible', viewLabel = 'Dashboard view', description = 'Dashboard snapshot · rendered with your data access permissions' }: {
+export function EmbedFrame({ state, appearance = defaultEmbedBrand, assets = {}, title, detail, children, statusTitle, statusAction, header = 'visible', viewLabel = 'Dashboard view', description = 'Dashboard snapshot · rendered with your data access permissions', onHeight }: {
+  onHeight?: (height: number) => void;
   header?: SurfaceState; state: EmbedState; appearance?: EmbedBrand; assets?: Readonly<Record<string, string>>; title?: string; detail?: string; children?: ReactNode; viewLabel?: string; description?: string; statusTitle?: string; statusAction?: ReactNode;
 }) {
   // Classes always come from the fixed table, never from caller-supplied CSS.
@@ -46,7 +48,11 @@ export function EmbedFrame({ state, appearance = defaultEmbedBrand, assets = {},
   const layout = appearance.layout === 'compact' ? 'embed-compact' : 'embed-comfortable';
   const logo = embedAsset(appearance.logoAssetId, assets), message = state === 'ready' ? undefined : embedStates[state];
   const brandingRemoved = embedBrandingRemoved(appearance);
-  return <main className={`embed-frame ${palette} ${font} ${layout}`} aria-label={embedTitle(appearance)}>
+  const frame = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (onHeight && frame.current) return observeEmbedHeight(frame.current, onHeight);
+  }, [onHeight, state, header, brandingRemoved]);
+  return <main ref={frame} className={`embed-frame ${palette} ${font} ${layout}`} aria-label={embedTitle(appearance)}>
     {header !== 'hidden' && <header className="embed-brand" aria-disabled={header === 'disabled' || undefined}>{logo && <img src={logo} alt="" width="32" height="32" />}<span>{appearance.productName}</span><span className="embed-view-label">{viewLabel}</span></header>}
     {message ? <section className={`embed-state embed-state-${state}`} role={state === 'error' ? 'alert' : 'status'} aria-live="polite">
       <span className="embed-state-symbol" aria-hidden="true">{message.symbol}</span><h1>{statusTitle ?? message.title}</h1><p>{detail ?? message.detail}</p>

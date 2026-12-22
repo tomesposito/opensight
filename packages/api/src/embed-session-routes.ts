@@ -1,3 +1,4 @@
+import { isBookmarkName } from '@opensight/embedding-sdk/events';
 import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { gzip } from 'node:zlib';
@@ -7,6 +8,8 @@ import { method, send } from './automation-routes.js';
 import { readBody } from './query.js';
 import { object, identifier } from './metadata-resources.js';
 import { EmbedSessions, embedFailure, type EmbedSession } from './embed-sessions.js';
+import { embedShellTemplateKind } from './embed-shell.js';
+import { ReaderBookmarks } from './embed-bookmarks.js';
 import { EmbedContent } from './embed-content.js';
 import { fullAppAsset, fullAppTemplate } from './embed-app-renderer.js';
 import type { TenantContext } from './metadata.js';
@@ -42,16 +45,17 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
     // header below; the serialized payload carries the compact filter.
     const { allowedDomains, ...shellPayload } = await sessions.shell(shell[1]!);
     const payload = { ...shellPayload, ...(resultMaxBytes === undefined ? {} : { resultMaxBytes }), ...(idleReconnect ? { idleReconnect: true } : {}) };
+    const kind = embedShellTemplateKind(payload.shellVersion, payload.fullApp);
     let template: string;
-    try { template = payload.fullApp
+    try { template = kind === 'full-app'
       ? await fullAppTemplate(`${path}/assets/${sessions.rendererAssetScope(shell[1]!)}/`)
       : await readFile(new URL('../../web/dist/opensight-embed-session.html', import.meta.url), 'utf8'); }
     catch { return embedFailure('EMBED_RENDERER_NOT_BUILT', 503); }
     const data = JSON.stringify(payload).replaceAll('<', '\\u003c').replaceAll('&', '\\u0026').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
     const nonce = randomBytes(24).toString('base64');
-    if (!payload.fullApp) template = template.replaceAll('<script', `<script nonce="${nonce}"`);
+    if (kind === 'fixed') template = template.replaceAll('<script', `<script nonce="${nonce}"`);
     const html = template.replace('<!--OPENSIGHT_EMBED_DATA-->', () => `<script nonce="${nonce}" type="application/json" id="opensight-embed-data">${data}</script>`);
-    const sources = payload.fullApp ? `script-src 'self' 'nonce-${nonce}'; style-src 'self'` : `script-src 'nonce-${nonce}'; style-src 'unsafe-inline'`;
+    const sources = kind === 'full-app' ? `script-src 'self' 'nonce-${nonce}'; style-src 'self'` : `script-src 'nonce-${nonce}'; style-src 'unsafe-inline'`;
     await sendRenderer(request, response, html, 'text/html; charset=utf-8',
       `default-src 'none'; connect-src 'self'; ${sources}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors ${allowedDomains.join(' ')}`);
     return true;
@@ -72,10 +76,11 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
       'Content-Security-Policy': `default-src 'none'; sandbox`, 'Content-Length': bytes.length });
     response.end(bytes); return true;
   }
-  const match = /^\/api\/embed\/sessions\/([A-Za-z0-9_-]{32})\/(redeem|status|content|question|analysis|save)$/.exec(path);
-  if (!match) return false;
-  const id = match[1]!, action = match[2]!;
-  method(request, response, action === 'content' ? ['GET', 'POST'] : action === 'status' ? ['GET'] : ['POST']);
+  const match = /^\/api\/embed\/sessions\/([A-Za-z0-9_-]{32})\/(redeem|status|content|question|analysis|save|bookmarks)(?:\/([A-Za-z0-9_-]{1,512}))?$/.exec(path);
+  if (!match || match[3] && match[2] !== 'bookmarks') return false;
+  const id = match[1]!, action = match[2]!, bookmarkId = match[3];
+  method(request, response, action === 'bookmarks' ? bookmarkId ? ['GET', 'DELETE'] : ['GET', 'POST']
+    : action === 'content' ? ['GET', 'POST'] : action === 'status' ? ['GET'] : ['POST']);
   if (action === 'redeem') {
     if (request.headers.authorization !== undefined) embedFailure('INVALID_EMBED_TOKEN', 401);
     send(response, 200, await sessions.redeem(id, await readBody(request))); return true;
@@ -89,7 +94,26 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
   const recheck = async () => { await sessions.verify(id, credential); await content.metadata.assertRevisions(context, revisions); };
   content.data.begin(context, controller.signal, recheck);
   let result: unknown;
-  if (action === 'status') result = { sessionId: id, expiresAt: session.expiresAt };
+  if (action === 'bookmarks') {
+    if (session.experience.kind !== 'dashboard' && session.experience.kind !== 'visual') embedFailure('EMBED_SCOPE_DENIED', 403);
+    if (request.method === 'POST') {
+      const input = object(await readBody(request), ['name', 'state']);
+      if (!isBookmarkName(input.name)) embedFailure('EMBED_BOOKMARK_NAME_INVALID', 422);
+      const name = input.name.trim(), state = await content.bookmarkState(context, session, input.state);
+      await recheck(); await content.data.publication(context, revisions);
+      send(response, 200, await sessions.writeBookmarks(id, credential, store => store.save(name, state, sessions.clock())));
+      return true;
+    }
+    if (bookmarkId && request.method === 'DELETE') {
+      await recheck();
+      send(response, 200, await sessions.writeBookmarks(id, credential, store => store.delete(bookmarkId)));
+      return true;
+    }
+    if (bookmarkId) {
+      const saved = await sessions.database.transaction(c => new ReaderBookmarks(c, session).get(bookmarkId));
+      result = { ...saved, state: await content.bookmarkState(context, session, saved.state) };
+    } else result = { bookmarks: await sessions.database.transaction(c => new ReaderBookmarks(c, session).list()) };
+  } else if (action === 'status') result = { sessionId: id, expiresAt: session.expiresAt };
   else if (action === 'content') result = await content.content(context, session, request.method === 'POST' ? await readBody(request) : undefined);
   else if (action === 'question') result = await content.question(context, session, await readBody(request));
   else if (action === 'analysis') {

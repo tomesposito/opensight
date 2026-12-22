@@ -8,17 +8,25 @@ const invalid: FullAppLandingRoute = '/admin/users';
 const anonymous: GenerateEmbedUrlForAnonymousUser = { Namespace: 'n', AuthorizedResourceArns: [], ExperienceConfiguration: { FullApp: { InitialPath: '/data' } } };
 void invalid; void anonymous;
 
-import { createSessionEmbeddingClient, type SurfaceDeclaration } from '../dist/index.js';
+import { createSessionEmbeddingClient, type SessionEmbedUrl, type SurfaceDeclaration } from '../dist/index.js';
 
 const surface: SurfaceDeclaration = { actions: { authoring: 'hidden' }, menus: { navigation: 'disabled' } };
-const issueThroughBackend = async (_request: GenerateEmbedUrlForRegisteredUser, _signal: AbortSignal) => ({
-  sessionId: '', EmbedUrl: '', bootstrapExpiresAt: '', SessionLifetimeInMinutes: 30, configRevision: 1, Surface: surface,
+const issueThroughBackend = async (request: GenerateEmbedUrlForRegisteredUser, _signal: AbortSignal): Promise<SessionEmbedUrl> => ({
+  sessionId: '', EmbedUrl: '', bootstrapExpiresAt: '', SessionLifetimeInMinutes: 30, configRevision: 1,
+  Surface: request.Surface, AppearancePreset: request.AppearancePreset,
 });
+const guest: GenerateEmbedUrlForAnonymousUser = { Namespace: 'n', AuthorizedResourceArns: ['urn:opensight:n:dashboard/d'],
+  ExperienceConfiguration: { Dashboard: { InitialDashboardId: 'd' } }, AppearancePreset: 'Partner' };
 const client = createSessionEmbeddingClient({
   allowedEmbedOrigins: ['https://embed.example'],
-  getEmbedUrl: (signal, requested) => issueThroughBackend({ ...registered, Surface: requested }, signal),
+  getEmbedUrl: (signal, requested, appearancePreset) => issueThroughBackend({ ...registered, Surface: requested, AppearancePreset: appearancePreset }, signal),
 });
-void client.mount(document.createElement('div'), { surface, onReady() {} });
+void client.mount(document.createElement('div'), { appearancePreset: guest.AppearancePreset });
+// @ts-expect-error Only a saved name can be requested at mount.
+void client.mount(document.createElement('div'), { appearancePreset: { palette: 'plum' } });
+void client.mount(document.createElement('div'), { surface, onReady() {}, autoResize: true, onHeight(height) { height.toFixed(); } });
+// @ts-expect-error Resizing is a boolean mount option.
+void client.mount(document.createElement('div'), { autoResize: 'true' });
 // @ts-expect-error Session tags belong to backend issuance.
 void client.mount(document.createElement('div'), { SessionTags: registered.SessionTags });
 // @ts-expect-error A boolean does not express one of the three surface states.

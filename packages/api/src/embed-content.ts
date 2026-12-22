@@ -37,34 +37,50 @@ export function grantAllows(grants: unknown, userId: string, groupIds: string[],
     return (!write || g.role === 'co-owner') && (p.type === 'user' ? p.id === userId : p.type === 'group' && groupIds.includes(String(p.id)));
   });
 }
+interface TagRule { TagKey: string; ColumnName: string; TagMultiValueDelimiter?: string; MatchAllValue?: string }
+export interface TagConfiguration { Status: 'ENABLED'; TagRules: TagRule[]; TagRuleConfigurations?: string[][] }
+
+/** Validate the dataset definition independently of the tags supplied by any one viewer. */
+export function tagConfiguration(raw: unknown): TagConfiguration {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  const config = object(raw, ['Status', 'TagRules', 'TagRuleConfigurations']);
+  if (config.Status !== 'ENABLED' || !Array.isArray(config.TagRules) || !config.TagRules.length || config.TagRules.length > 50) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  const declared = new Set<string>();
+  for (const value of config.TagRules) {
+    const r = object(value, ['TagKey', 'ColumnName', 'TagMultiValueDelimiter', 'MatchAllValue']);
+    if (typeof r.TagKey !== 'string' || !r.TagKey || r.TagKey.length > 128 || /[\x00-\x1f]/.test(r.TagKey) || declared.has(r.TagKey) || typeof r.ColumnName !== 'string' || !r.ColumnName) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+    declared.add(r.TagKey);
+    if (r.MatchAllValue !== undefined && typeof r.MatchAllValue !== 'string' || r.TagMultiValueDelimiter !== undefined && (typeof r.TagMultiValueDelimiter !== 'string' || !r.TagMultiValueDelimiter || r.TagMultiValueDelimiter.length > 10)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  }
+  const combinations = config.TagRuleConfigurations ?? [[...declared]];
+  if (!Array.isArray(combinations) || !combinations.length || combinations.length > 50) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  for (const group of combinations) {
+    if (!Array.isArray(group) || !group.length || group.length > 50 || group.some(k => typeof k !== 'string' || !declared.has(k))) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  }
+  return raw as TagConfiguration;
+}
+
 /** Resolve immutable issuance tags using the dataset's configured OR-of-AND rule groups. */
 export function tagSecurity(base: SecurityContext, dataset: JsonObject, tags: Record<string, string>, viewerPolicies?: ReturnType<typeof resolveSecurity>[]): SecurityContext {
   const definition = object(dataset.DataSet ?? dataset), raw = definition.RowLevelPermissionTagConfiguration;
   const required = base.policy.rowLevel || Object.keys(tags).length > 0 || raw !== undefined;
   let predicate: RowPredicate | undefined;
   if (required) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-    const config = object(raw, ['Status', 'TagRules', 'TagRuleConfigurations']);
-    if (config.Status !== 'ENABLED' || !Array.isArray(config.TagRules) || !config.TagRules.length || config.TagRules.length > 50) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-    const rules = new Map<string, RowPredicate>(), declared = new Set<string>();
-    for (const value of config.TagRules) {
-      const r = object(value, ['TagKey', 'ColumnName', 'TagMultiValueDelimiter', 'MatchAllValue']);
-      if (typeof r.TagKey !== 'string' || !r.TagKey || r.TagKey.length > 128 || /[\x00-\x1f]/.test(r.TagKey) || declared.has(r.TagKey) || typeof r.ColumnName !== 'string' || !r.ColumnName) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-      const name = r.TagKey, tag = Object.hasOwn(tags, name) ? tags[name] : undefined; declared.add(name);
-      if (r.MatchAllValue !== undefined && typeof r.MatchAllValue !== 'string' || r.TagMultiValueDelimiter !== undefined && (typeof r.TagMultiValueDelimiter !== 'string' || !r.TagMultiValueDelimiter || r.TagMultiValueDelimiter.length > 10)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+    const config = tagConfiguration(raw);
+    const rules = new Map<string, RowPredicate>();
+    for (const r of config.TagRules) {
+      const name = r.TagKey, tag = Object.hasOwn(tags, name) ? tags[name] : undefined;
       if (tag === undefined) continue;
       const column = r.ColumnName;
       rules.set(name, tag === r.MatchAllValue ? { any: [{ column, operator: 'is-null' }, { column, operator: 'is-not-null' }] }
         : r.TagMultiValueDelimiter ? { column, operator: 'in', values: tag.split(String(r.TagMultiValueDelimiter)) } : { column, operator: 'eq', value: tag });
     }
     if (Object.keys(tags).some(name => !rules.has(name))) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-    const combinations = config.TagRuleConfigurations ?? [config.TagRules.map(v => String(object(v).TagKey))];
-    if (!Array.isArray(combinations) || !combinations.length || combinations.length > 50) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+    const combinations = config.TagRuleConfigurations ?? [config.TagRules.map(r => r.TagKey)];
     const matches: RowPredicate[] = [], matchedKeys = new Set<string>();
     for (const group of combinations) {
-      if (!Array.isArray(group) || !group.length || group.length > 50 || group.some(k => typeof k !== 'string' || !declared.has(k))) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
-      if (group.every(k => rules.has(String(k)))) {
-        matches.push({ all: group.map(k => rules.get(String(k))!) });
+      if (group.every(k => rules.has(k))) {
+        matches.push({ all: group.map(k => rules.get(k)!) });
         for (const key of group) matchedKeys.add(key);
       }
     }
@@ -155,13 +171,13 @@ export class EmbedContent {
   async visuals(context: TenantContext, g: Pick<SessionGrant, 'anonymous' | 'tags' | 'experience'>, asset: MetadataResource) {
     return (await this.renderVisuals(context, g, asset)).visuals;
   }
-  private async renderVisuals(context: TenantContext, g: Pick<SessionGrant, 'anonymous' | 'tags' | 'experience' | 'interactionFeatures'>, asset: MetadataResource, state: EmbedInteractionState = {}, includeContext = false) {
+  private async prepareVisuals(context: TenantContext, g: Pick<SessionGrant, 'anonymous' | 'tags' | 'experience' | 'interactionFeatures'>, asset: MetadataResource, state: EmbedInteractionState) {
     const stored = object(asset.body.definition), definition = object(structuredClone(stored.Definition)), e = g.experience;
     const analysis = { ResourceType: 'Analysis', AnalysisId: asset.id, Name: String(stored.Name ?? asset.id), Definition: definition };
     const visuals = embedVisuals(definition).filter(v => e.kind !== 'visual' || v.id === e.visualId && v.sheetId === e.sheetId);
     if (!visuals.length) {
       if (Object.values(state).some(values => Object.keys(values).length)) embedFailure('EMBED_STATE_INVALID', 422);
-      return { visuals: [], controls: { filters: [], parameters: [] } as EmbedControls };
+      return undefined;
     }
     if (!Array.isArray(definition.DataSetIdentifierDeclarations) || definition.DataSetIdentifierDeclarations.length !== 1 || !Array.isArray(asset.body.datasets) || asset.body.datasets.length !== 1) embedFailure('EMBED_DATASET_UNSUPPORTED', 422);
     const binding = object(asset.body.datasets[0]);
@@ -179,6 +195,29 @@ export class EmbedContent {
     const initialPlans = plan();
     const controls = applyEmbedInteractions(definition, initialPlans, g.interactionFeatures, state, e.kind === 'visual' ? e.sheetId : undefined);
     const plans = Object.keys(state).length ? plan() : initialPlans;
+    return { a, analysis, visuals, dataSetArn, plans, controls };
+  }
+  /** Validate against the same authorized bindings and re-plan as /content.
+   * Saving or fetching selections alone never executes the visual queries. */
+  async bookmarkState(context: TenantContext, g: SessionGrant, raw: unknown): Promise<EmbedInteractionState> {
+    const e = g.experience;
+    if (e.kind !== 'dashboard' && e.kind !== 'visual') embedFailure('EMBED_SCOPE_DENIED', 403);
+    const state = embedInteractionState(raw, g.interactionFeatures);
+    const actions = g.surface?.actions;
+    if (actions?.filtering !== 'visible' && actions?.parameterControls !== 'visible'
+      || state.filters && actions?.filtering !== 'visible' || state.parameters && actions?.parameterControls !== 'visible')
+      embedFailure('EMBED_FEATURE_DISABLED', 403);
+    if (raw === undefined) embedFailure('EMBED_STATE_INVALID', 422);
+    let bytes: number;
+    try { bytes = Buffer.byteLength(JSON.stringify(state)); } catch { return embedFailure('EMBED_STATE_INVALID', 422); }
+    if (bytes > 64 * 1024) embedFailure('EMBED_BOOKMARK_STATE_TOO_LARGE', 413);
+    await this.prepareVisuals(context, g, await this.asset(context, 'dashboard', e.dashboardId), state);
+    return state;
+  }
+  private async renderVisuals(context: TenantContext, g: Pick<SessionGrant, 'anonymous' | 'tags' | 'experience' | 'interactionFeatures'>, asset: MetadataResource, state: EmbedInteractionState = {}, includeContext = false) {
+    const prepared = await this.prepareVisuals(context, g, asset, state);
+    if (!prepared) return { visuals: [], controls: { filters: [], parameters: [] } as EmbedControls };
+    const { a, analysis, visuals, dataSetArn, plans, controls } = prepared;
     const rendered = await this.data.work(context, false, [a], async () => {
       const table = await this.data.table(context, a, this.data.read(a).columns);
       const wire = await wireTable(this.data.scope(context), table, { ...a.physical, columns: table.columns });

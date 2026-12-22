@@ -12,8 +12,9 @@ authorized data; calculation suggestions also require build capability.
 Deployment-managed Bedrock is enabled by `OPENSIGHT_AI_MANAGED=bedrock`,
 `OPENSIGHT_AI_BEDROCK_MODEL` and `AWS_REGION`. It uses the deployment's standard
 AWS credential chain and a bounded, SigV4-signed Converse request. No credentials
-are stored in tenant settings. Managed is the default when enabled; admins can
-select BYO or off. Bedrock cannot be selected as a tenant BYO provider.
+are stored in tenant settings. Managed mode is preselected when enabled and
+requires [workspace admin consent](roles-ai-settings.md#hosted-ai-consent) before
+use (#512). Admins can select BYO or off. Bedrock cannot be selected as a tenant BYO provider.
 
 BYO settings reuse the existing `ai-config/provider` and `secret/ai-provider`
 metadata resources and tenant/namespace-bound AAD v2 encryption. The API exposes

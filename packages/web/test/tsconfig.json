@@ -19,6 +19,7 @@
     "../src/compiler.ts",
     "../src/highcharts.ts",
     "../src/external-renderer.ts",
+    "../src/native-renderer.tsx",
     "../src/measure-combination.ts",
     "../src/insight-narrative.ts",
     "../src/model.ts",
@@ -26,6 +27,7 @@
     "../src/api-client.ts",
     "../src/api-preview.ts",
     "../src/definition-converter.ts",
+    "../src/analysis-validation.ts",
     "../src/authoring.ts",
     "../src/local-drafts.ts",
     "../src/visual-export.ts",
@@ -37,6 +39,7 @@
     "../src/VisualSkeleton.tsx",
     "../src/ControlInput.tsx",
     "../src/fixture-query.ts",
+    "../src/tour-orders.ts",
     "../src/AutomationNotice.tsx",
     "../src/SecurityNotice.tsx",
     "../src/OrganizationNotice.tsx",
@@ -51,6 +54,7 @@
     "../src/EmbeddedAuthor.tsx",
     "../src/EmbeddedDashboard.tsx",
     "../src/embed-preview-fixtures.ts",
+    "../src/embed-sandbox.ts",
     "../src/prep-contracts.ts",
     "../src/EmbeddedApp.tsx"
   ]

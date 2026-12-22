@@ -113,7 +113,16 @@ test('tour chapters correspond to a written walkthrough that distinguishes the A
   assert.match(hero, /aria-describedby="tour-description"/);
   assert.equal(transcript.split('<li>').length - 1, cues.length);
   assert.match(transcript, /synthetic orders and simulated AI responses/);
-  assert.match(transcript, /demo uses a different sample dataset and runs without generative AI/);
+  assert.match(transcript, /“revenue by region” on the same synthetic orders/);
+  assert.match(transcript, /built-in interpreter runs in your browser without AI/);
+  assert.match(transcript, /publishing them require a hosted workspace/);
   assert.match(transcript, /East earned \$44,000/);
   assert.match(transcript, /December had the most revenue at \$14,230/);
+});
+
+test('the fixed Orders link is available outside the player and transcript alongside the general demo', () => {
+  const besidePlayer = hero.slice(hero.indexOf('</video>'), hero.indexOf('<details class="tour-notes">'));
+  assert.match(besidePlayer, /<\/div>\s*<\/div>\s*<div class="tour-question">\s*<a [^>]*href="demo\/#\/sample\/tour-orders">Try this question<\/a>/);
+  assert.match(hero, /href="demo\/">Try the live demo<\/a>/);
+  assert.doesNotMatch(hero, /different sample dataset/);
 });

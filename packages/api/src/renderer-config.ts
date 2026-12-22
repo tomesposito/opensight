@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -17,8 +16,10 @@ function choice(raw: unknown): RendererId {
     if (input.acknowledgedNotice !== RENDERER_LICENSE_NOTICE) throw new MetadataError('RENDERER_ATTESTATION_REQUIRED', 422);
     return 'external';
   }
-  if (input.renderer !== 'echarts' || Object.hasOwn(input, 'acknowledgedNotice')) throw new MetadataError('RENDERER_CONFIG_INVALID', 422);
-  return 'echarts';
+  if ((input.renderer !== 'echarts' && input.renderer !== 'native') || Object.hasOwn(input, 'acknowledgedNotice')) {
+    throw new MetadataError('RENDERER_CONFIG_INVALID', 422);
+  }
+  return input.renderer;
 }
 
 function expectedRevision(raw: string | undefined): number {
@@ -35,10 +36,12 @@ export class TenantRenderers {
     if (storePath) await mkdir(dirname(storePath), { recursive: true, mode: 0o700 });
     const db = new SqliteMetadataDatabase(storePath ? storePath + '.renderer.sqlite' : ':memory:');
     try {
+      // IF NOT EXISTS preserves older CHECK constraints. Operators must update
+      // both constraints on existing databases before saving a native choice.
       await db.transaction(c => c.query(`CREATE TABLE IF NOT EXISTS renderer_config (
         tenant_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (revision > 0),
-        renderer TEXT NOT NULL CHECK (renderer IN ('echarts', 'external')), attested_by TEXT, attested_at TEXT, notice TEXT,
-        CHECK ((renderer = 'echarts' AND attested_by IS NULL AND attested_at IS NULL AND notice IS NULL)
+        renderer TEXT NOT NULL CHECK (renderer IN ('echarts', 'native', 'external')), attested_by TEXT, attested_at TEXT, notice TEXT,
+        CHECK ((renderer IN ('echarts', 'native') AND attested_by IS NULL AND attested_at IS NULL AND notice IS NULL)
           OR (renderer = 'external' AND attested_by IS NOT NULL AND attested_at IS NOT NULL AND notice IS NOT NULL)))`));
       await db.transaction(initializeAudit);
       return new TenantRenderers(db, security);
@@ -47,7 +50,7 @@ export class TenantRenderers {
 
   // A recreated namespace gets a fresh tenant key even when its display ID is reused.
   scope(namespaceId: string): string | undefined {
-    return this.security.store.project(s => s.rendererScopes?.find(s => s.namespaceId === namespaceId)?.tenantId);
+    return this.security.settingsScope(namespaceId);
   }
 
   /**
@@ -68,6 +71,7 @@ export class TenantRenderers {
     if (!scope) return 'echarts';
     return this.db.transaction(async c => {
       const [row] = await c.query('SELECT * FROM renderer_config WHERE tenant_id = ?', [scope]);
+      if (row?.renderer === 'native') return 'native';
       return row?.renderer === 'external' && this.attestation(row) ? 'external' : 'echarts';
     });
   }
@@ -75,7 +79,7 @@ export class TenantRenderers {
   private async current(c: SqlConnection, scope?: string): Promise<RendererSettings> {
     const row = scope && (await c.query('SELECT * FROM renderer_config WHERE tenant_id = ?', [scope]))[0];
     if (!row) return { config: { renderer: 'echarts', attestation: null }, revision: 0 };
-    let config: TenantRendererConfig = { renderer: 'echarts', attestation: null };
+    let config: TenantRendererConfig = { renderer: row.renderer === 'native' ? 'native' : 'echarts', attestation: null };
     if (row.renderer === 'external') {
       const attestation = this.attestation(row);
       if (!attestation) throw new MetadataError('RENDERER_CONFIG_INVALID', 500);
@@ -100,15 +104,7 @@ export class TenantRenderers {
     let scope = this.scope(identity.namespaceId);
     if (!scope) {
       if (expected !== 0) throw new MetadataError('RENDERER_CONFIG_REVISION_CONFLICT', 412);
-      scope = await this.security.store.change(state => {
-        this.security.admin(identity, state);
-        const scopes = state.rendererScopes ??= [];
-        const existing = scopes.find(s => s.namespaceId === identity.namespaceId);
-        if (existing) return existing.tenantId;
-        const tenantId = randomUUID();
-        scopes.push({ namespaceId: identity.namespaceId, tenantId });
-        return tenantId;
-      });
+      scope = await this.security.createSettingsScope(identity);
     }
     const tenantId = scope;
     return this.db.transaction(async c => {
