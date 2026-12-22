@@ -80,3 +80,39 @@ test('#517 revocation identifies the acting administrator separately from the or
   assert.deepEqual(revoked.detail, { namespaceId: admin.namespaceId, issuerId: reader.identity.userId,
     userId: reader.identity.userId, anonymous: false, experienceKind: 'dashboard', dashboardId: 'dashboard' });
 });
+
+test('#517 only redeemed sessions expire in history, once across credential and asset checks', async t => {
+  const f = await sessionFixture(t), pending = await f.issue();
+  const issued = await f.issue(request({ SessionLifetimeInMinutes: 15 })), active = await f.redeem(issued);
+  f.advance(900001);
+  await assert.rejects(f.redeem(pending), { code: 'EMBED_BOOTSTRAP_EXPIRED' });
+  await assert.rejects(f.sessions.asset(pending.sessionId, 'logo'), { code: 'EMBED_BOOTSTRAP_EXPIRED' });
+  await assert.rejects(f.sessions.verify(issued.sessionId, 'wrong'), { code: 'INVALID_EMBED_TOKEN' });
+  const expired = async () => (await history(f)).filter(e => e.action === 'embed.session.expired');
+  assert.deepEqual(await expired(), []);
+  const verify = () => assert.rejects(f.sessions.verify(issued.sessionId, active.credential), { code: 'EMBED_SESSION_EXPIRED', status: 401 });
+  await Promise.all([verify(), verify()]);
+  assert.equal((await expired()).length, 1);
+  await verify();
+  await assert.rejects(f.sessions.asset(issued.sessionId, 'logo'), { code: 'EMBED_SESSION_EXPIRED' });
+  const entries = await expired();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].subject, issued.sessionId);
+  assert.equal(entries[0].createdAt, new Date(f.clock()).toISOString());
+  assert.deepEqual(entries[0].detail, { namespaceId: f.identity.namespaceId, issuerId: f.identity.userId,
+    userId: f.identity.userId, anonymous: false, experienceKind: 'dashboard', dashboardId: 'dashboard' });
+});
+
+test('#517 first expiry observation can be an asset check or a rolled-back bookmark write', async t => {
+  const f = await sessionFixture(t);
+  const first = await f.issue(), second = await f.issue(), third = await f.issue({ ExperienceConfiguration: { FullApp: { InitialPath: '/data' } } });
+  const active = await f.redeem(first);
+  await f.redeem(second);
+  await f.redeem(third);
+  const expired = { code: 'EMBED_SESSION_EXPIRED', status: 401 };
+  await assert.rejects(f.sessions.writeBookmarks(first.sessionId, active.credential, async () => { f.advance(36000000); }), expired);
+  await assert.rejects(f.sessions.asset(second.sessionId, 'logo'), expired);
+  await assert.rejects(f.sessions.authorizeRendererAsset(third.sessionId, f.sessions.rendererAssetScope(third.sessionId)), expired);
+  const events = (await history(f)).filter(e => e.action === 'embed.session.expired');
+  assert.deepEqual(events.map(e => e.subject).sort(), [first.sessionId, second.sessionId, third.sessionId].sort());
+});

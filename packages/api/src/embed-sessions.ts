@@ -13,6 +13,7 @@ import { MetadataError, type Database, type SqlConnection, type SqlRow } from '.
 import { identifier, object } from './metadata-resources.js';
 import { type TenantContext, TenantMetadata, type Revisions } from './metadata.js';
 import { appendOperatorAudit, initializeAudit } from './operator-audit.js';
+import { tryAppendWorkspaceAudit } from './workspace-audit.js';
 import { fullAppLocation, appFeature, appRole, type AppFeatures } from './embed-app-profile.js';
 
 export function embedFailure(code = 'EMBED_REQUEST_INVALID', status = 400): never { throw new MetadataError(code, status); }
@@ -380,14 +381,14 @@ export class EmbedSessions {
     return createHmac('sha256', this.configured().secret).update(`OpenSight:embed:renderer:${id}`).digest('base64url');
   }
   async authorizeRendererAsset(id: string, scope: string): Promise<void> {
-    await this.database.transaction(async c => {
+    await this.withExpiryAudit(id, async c => {
       const grant = await this.assetGrant(c, id);
       if (grant.experience.kind !== 'full-app' || !equal(scope, this.rendererAssetScope(id))) embedFailure('EMBED_ASSET_NOT_FOUND', 404);
     });
   }
   /** Only the appearance-selected branding of the session's tenant is served. */
   async asset(id: string, assetId: string): Promise<Buffer> {
-    return this.database.transaction(async c => {
+    return this.withExpiryAudit(id, async c => {
       const grant = await this.assetGrant(c, id);
       const appearance = await this.sessionAppearance(c, grant);
       const selected = [appearance.logoAssetId, appearance.faviconAssetId].filter(selectedId => selectedId !== null);
@@ -421,6 +422,27 @@ export class EmbedSessions {
       return { credential, expiresAt, sessionId: id, experience: g.experience };
     });
   }
+  /** Wait for validation (including guarded writes) to roll back before opening
+   * a separate audit transaction. SQLite serializes it with BEGIN IMMEDIATE. */
+  private async withExpiryAudit<T>(id: string, work: (c: SqlConnection) => Promise<T>): Promise<T> {
+    try { return await this.database.transaction(work); }
+    catch (error) {
+      if (error instanceof MetadataError && error.code === 'EMBED_SESSION_EXPIRED') {
+        await tryAppendWorkspaceAudit(this.database, async c => {
+          // Lock before the history lookup so concurrent Postgres observers
+          // see the first committed entry even across service instances.
+          const now = this.clock(), lock = this.database.dialect === 'postgres' ? ' FOR UPDATE' : '';
+          const [row] = await c.query(`SELECT * FROM h6_sessions WHERE session_id = ? AND redeemed = 1 AND expires_at <= ?${lock}`, [id, now]);
+          if (!row) return;
+          const tenantId = String(row.tenant_id), action = 'embed.session.expired';
+          const prior = await c.query('SELECT event_id FROM h8_audit WHERE tenant_id = ? AND action = ? AND subject = ? LIMIT 1', [tenantId, action, id]);
+          if (!prior.length) await appendOperatorAudit(c, { action, tenantId, subject: id,
+            detail: sessionAuditDetail(this.readGrant(row)) }, now);
+        });
+      }
+      throw error;
+    }
+  }
   private async activeSession(c: SqlConnection, id: string, credential: string): Promise<EmbedSession> {
     const row = await this.load(c, id), g = await this.check(c, row);
     if (!/^[A-Za-z0-9_-]{43}$/.test(credential) || !row.credential_hash || !equal(credentialHash(credential, g, row), String(row.credential_hash))) embedFailure('INVALID_EMBED_TOKEN', 401);
@@ -428,7 +450,7 @@ export class EmbedSessions {
     return { ...g, id, expiresAt: Number(row.expires_at), parentOrigin: String(row.parent_origin), channelId: String(row.channel_id) };
   }
   async verify(id: string, credential: string): Promise<{ session: EmbedSession; context: TenantContext }> {
-    const session = await this.database.transaction(c => this.activeSession(c, id, credential));
+    const session = await this.withExpiryAudit(id, c => this.activeSession(c, id, credential));
     const context = await this.context(session);
     if (session.experience.kind === 'full-app' && Object.keys(session.tags).length) {
       claimedApps.set(context, { id, tags: Object.freeze({ ...session.tags }), anonymous: false });
@@ -443,7 +465,7 @@ export class EmbedSessions {
   /** After asset authorization, serialize the mutation with key retirement,
    * revocation and tenant revisions. An expiry during the write rolls it back. */
   async writeBookmarks<T>(id: string, credential: string, write: (store: ReaderBookmarks) => Promise<T>): Promise<T> {
-    return this.database.transaction(async c => {
+    return this.withExpiryAudit(id, async c => {
       await this.lockSession(c, id);
       const session = await this.activeSession(c, id, credential);
       const result = await write(new ReaderBookmarks(c, session));
@@ -460,7 +482,7 @@ export class EmbedSessions {
    * and a full re-validation would falsely reject writes that legitimately
    * advance the tenant revisions the admission check compares against. */
   protectAppWrites(context: TenantContext, id: string, credential: string): void {
-    this.metadata.guardWrites(context, write => this.database.transaction(async c => {
+    this.metadata.guardWrites(context, write => this.withExpiryAudit(id, async c => {
       // Hold the operator-owned key/session rows until the tenant write commits.
       // The real metadata mutation still uses the restricted tenant pool on PG.
       await this.lockSession(c, id);

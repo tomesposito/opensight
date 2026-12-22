@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { PostgresMetadataDatabase } from '../dist/metadata-db.js';
 import { EmbedSessions, activateEmbedKey } from '../dist/embed-sessions.js';
+import { readWorkspaceAudit } from '../dist/operator-audit.js';
 import { realEmbedFixture } from './embed-real-fixture.mjs';
 import { request, parentOrigin } from './embed-session-helpers.mjs';
 
@@ -22,6 +23,13 @@ test('H6 live Postgres: multi-pool single redemption, renewal race, revocation a
   const credential = race.find(r => r.status === 'fulfilled').value.credential;
   const verified = await second.verify(issued.sessionId, credential); f.content.data.begin(verified.context);
   assert.deepEqual((await f.content.content(verified.context, verified.session)).visuals[0].rows, [{ amount: 40 }]);
+  // Independent pools observing the same expired session must serialize the
+  // audit lookup and append. The issuer can still renew the expired session.
+  await db.transaction(c => c.query('UPDATE h6_sessions SET expires_at = ? WHERE session_id = ?', [Date.now() - 1, issued.sessionId]));
+  await Promise.all([f.sessions, second].map(sessions =>
+    assert.rejects(sessions.verify(issued.sessionId, credential), { code: 'EMBED_SESSION_EXPIRED' })));
+  const { items } = await readWorkspaceAudit(db, f.tenant.tenantId);
+  assert.deepEqual(items.filter(e => e.action === 'embed.session.expired').map(e => e.subject), [issued.sessionId]);
   const renewed = await Promise.allSettled([f.sessions.renew(context, issued.sessionId), second.renew(context, issued.sessionId)]);
   assert.equal(renewed.filter(r => r.status === 'fulfilled').length, 1);
   await assert.rejects(second.verify(issued.sessionId, credential), { code: 'EMBED_SESSION_REVOKED' });
