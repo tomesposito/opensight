@@ -167,3 +167,31 @@ test('#515 local asset and folder shares flow upward only and respect a revoked 
   assert.equal((await read('alice')).status, 404);
   assert.equal((await read('bob')).status, 200);
 });
+
+test('#515 hosted co-ownership and metric column access follow current nested membership', async t => {
+  const { repo, login } = await hosted(t);
+  const principal = { type: 'group', id: 'product' }, grants = [{ principal, role: 'co-owner' }];
+  const analysis = { definition: { AnalysisId: 'sales', Definition: { DataSetIdentifierDeclarations: [] } }, datasets: [] };
+  const create = (kind, id, body) => ({ key: { kind, id }, expectedVersion: 0, body });
+  const columns = ['units', 'cost'].map(Name => ({ Name, Type: 'INTEGER' }));
+  await repo.batch(await login(), [
+    create('user', 'alice', { name: 'Alice', role: 'author' }),
+    create('group', 'product', group('Product', [], ['team'])),
+    create('group', 'team', group('Team', ['alice'])),
+    create('folder', 'reports', { name: 'Reports', grants }),
+    create('analysis', 'sales', { ...analysis, folderId: 'reports', grants }),
+    create('dataset', 'inventory', { definition: { DataSet: { Name: 'Inventory', OutputColumns: columns } }, sources: [] }),
+    create('policy', 'cost', { datasetId: 'inventory', dataSetArn: 'urn:inventory', rowLevel: false, rowRules: [],
+      protectedColumns: ['cost'], columnGrants: [{ id: 'cost', column: 'cost', effect: 'allow', principals: [principal] }] })
+  ]);
+  const visible = async context => (await repo.metricDiscovery(context, () => ({ offset: 0, limit: 1 }))).items[0].columns.map(c => c.name);
+  const write = async (context, version) => repo.mutateAnalysis(context, 'sales', analysis, version, await repo.revisions(context));
+  const alice = await login('alice');
+  assert.deepEqual(await visible(alice), ['units', 'cost']);
+  await write(alice, 1);
+  await repo.put(await login(), key('team'), group('Team'), 1);
+  await assert.rejects(repo.groupMemberships(alice), { code: 'AUTHORIZATION_REVISED' });
+  const current = await login('alice');
+  assert.deepEqual(await visible(current), ['units']);
+  await assert.rejects(write(current, 2), { code: 'METADATA_WRITE_FORBIDDEN' });
+});
