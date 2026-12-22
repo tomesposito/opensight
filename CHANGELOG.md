@@ -29,6 +29,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Workspace action history now shows when embedded sessions are created, renewed or revoked, and when OpenSight first detects that a session has expired. Each entry identifies the session and the content it opens, when applicable (#517).
 - Operators can create a hosted workspace from a template in one request. The new team gets its own folders, datasets, access rules, analyses and dashboards. Data, connections and sharing permissions stay in the original workspace. Retrying the request creates no duplicates (#516).
 - Administrators can add groups to other groups in the same namespace. Members inherit the parent groups’ sharing permissions and dataset rules, so you can give a whole team access without listing each person again (#515).
 - The [product limits and rate limits guide](docs/limits.md) lists hosted quotas, request rates, file sizes and query limits alongside the errors you may see and when to retry (#513).
