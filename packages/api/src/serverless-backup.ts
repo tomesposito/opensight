@@ -185,6 +185,9 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
           baseline = baseline.map(row => ({ notified_at: null, notify_claim_token: null, notify_claim_expires_at: null, ...row }));
         }
         if (table === 'analytics_events' && upgraded) baseline = baseline.map(row => ({ delivered_at: null, quarantine_reason: null, ...row }));
+        // #503 adds a nullable field. Only a pre-upgrade row lacks it, and an
+        // existing timestamp must still match the snapshot on every replay.
+        if (table === 'h2_memberships' && upgraded) baseline = baseline.map(row => ({ last_activity_at: null, ...row }));
         // Issue #371: the family_id column addition backfills legacy refresh
         // rows with their subject's earliest session id (see auth-schema);
         // normalize the snapshot baseline to that same value so a populated
