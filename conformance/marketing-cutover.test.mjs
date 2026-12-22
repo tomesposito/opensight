@@ -284,3 +284,28 @@ test('#501 www redirects safe public paths to the exact apex without forwarding 
   assert.equal(request(host + '.other.example', '/').statusCode, 404);
   assert.equal(request(host, '/', 'POST').statusCode, 404);
 });
+
+test('#488 the packaged pageview loader is reachable and strips input before the approved sink', () => {
+  const target = request('opensight.example', '/assets/analytics.js');
+  assert.equal(target.uri, '/marketing/assets/analytics.js');
+  assert.ok(marketingFiles.includes(target.uri.slice(1)));
+  const scripts = [];
+  const window = {};
+  const document = { createElement: () => ({}), head: { appendChild: script => scripts.push(script) } };
+  vm.runInNewContext(readFileSync('site/assets/analytics.js', 'utf8'), { window, document });
+  assert.deepEqual(scripts.map(s => s.src), ['https://us-assets.i.posthog.com/static/array.js']);
+  const [, options] = window.posthog._i[0];
+  assert.equal(options.api_host, 'https://us.i.posthog.com');
+  assert.equal(options.capture_pageview, true);
+  assert.equal(options.autocapture, false);
+  assert.equal(options.disable_session_recording, true);
+  assert.equal(options.before_send({ event: 'form submitted' }), null);
+  const event = options.before_send({ event: '$pageview', properties: {
+    token: 'synthetic', distinct_id: 'memory', $current_url: 'https://opensight.example/?q=hidden#hidden',
+    $referrer: 'https://source.example/private?query=hidden', question: 'hidden', email: 'hidden'
+  } });
+  assert.deepEqual(JSON.parse(JSON.stringify(event.properties)), {
+    token: 'synthetic', distinct_id: 'memory', $process_person_profile: false,
+    $current_url: 'https://opensight.example/', $referrer: 'https://source.example'
+  });
+});
