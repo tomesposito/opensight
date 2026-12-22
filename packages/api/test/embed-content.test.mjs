@@ -18,6 +18,21 @@ async function fixture(t) {
   };
   return { ...f, ...data, reader, sessions, open };
 }
+test('#515 embedded dashboards recheck nested folder and asset grants after revocation', async t => {
+  const f = await fixture(t), context = await f.context();
+  const key = { kind: 'dashboard', id: 'dashboard' }, dashboard = await f.metadata.get(context, key);
+  const grants = [{ principal: { type: 'group', id: 'product' }, role: 'viewer' }];
+  await f.metadata.batch(context, [
+    { key: { kind: 'group', id: 'team' }, body: { name: 'Team', userIds: [f.reader.identity.userId] }, expectedVersion: 0 },
+    { key: { kind: 'group', id: 'product' }, body: { name: 'Product', userIds: [], groupIds: ['team'] }, expectedVersion: 0 },
+    { key: { kind: 'folder', id: 'reports' }, body: { name: 'Reports', grants }, expectedVersion: 0 },
+    { key, body: { ...dashboard.body, grants, folderId: 'reports' }, expectedVersion: dashboard.version }
+  ]);
+  const read = async () => f.content.asset(await f.reader.context(), 'dashboard', 'dashboard');
+  assert.equal((await read()).id, 'dashboard');
+  await f.metadata.put(await f.context(), { kind: 'group', id: 'product' }, { name: 'Product', userIds: [] }, 1);
+  await assert.rejects(read(), { code: 'RESOURCE_NOT_FOUND' });
+});
 test('H6 registered dashboard and visual execute with viewer RLS/CLS, never issuer privileges', async t => {
   const f = await fixture(t), opened = await f.open(request({ UserArn: f.arn('user', f.reader.identity.userId) }));
   const result = await f.content.content(opened.context, opened.session);

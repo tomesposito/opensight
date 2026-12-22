@@ -24,6 +24,7 @@ export { ROLES, isRole, hasCapability } from './roles.js';
 export type { Role, Capability } from './roles.js';
 
 export { resolveSecurity } from './security.js';
+export { validateGroupGraph } from './group-membership.js';
 export { ExpressionBinder } from './expressions.js';
 
 export { connectors, connectorDefinition, validateConnectorConfig, connectorState, connectConnector, connectorDialect, ConnectorError } from './connectors.js';

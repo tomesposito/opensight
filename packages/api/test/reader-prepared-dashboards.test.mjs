@@ -194,6 +194,24 @@ async function promote(f, inputs, verb = 'PUT', actor = 'admin', principal = { t
     dashboardInputAccess(catalog, 'daily', 1, principal, f.clock(), verb, { inputs }));
 }
 
+test('#515 dashboard input grants check all nested recipients and recheck the reader on use', async t => {
+  const f = await fixture(t, { pipeline: simple('orders') });
+  const principal = { type: 'group', id: 'product' };
+  await f.metadata.batch(await f.login(), [
+    { key: { kind: 'group', id: 'product' }, body: { name: 'Product', userIds: [], groupIds: ['team'] }, expectedVersion: 0 },
+    { key: { kind: 'group', id: 'team' }, body: { name: 'Team', userIds: ['other'] }, expectedVersion: 0 }
+  ]);
+  const bind = async (expectedVersion, principals) => f.sources.bind(await f.login(), 'orders', { expectedVersion,
+    policy: { rowLevel: true, rowRules: [{ id: 'east', principals, predicate: orders.predicate }] } });
+  await bind(1, [{ type: 'user', id: 'admin' }]);
+  await assert.rejects(promote(f, [orders], 'PUT', 'admin', principal), { code: 'DASHBOARD_INPUT_NOT_GRANTABLE' });
+  await bind(2, [principal]);
+  await promote(f, [orders], 'PUT', 'admin', principal);
+  assert.deepEqual((await f.query()).rows, [{ value: 1000 }]);
+  await f.metadata.put(await f.login(), { kind: 'group', id: 'team' }, { name: 'Team', userIds: [] }, 1);
+  await assert.rejects(f.query(), denied);
+});
+
 test('Issue 459: all nested join inputs must be granted, both sides filter before aggregate, owner caches are never used', async t => {
   const f = await fixture(t, { missingRight: true });
   await f.routes.prep.configure(await f.login(), 'left', { expectedVersion: 1, mode: 'BLAZE', intervalMinutes: null });
