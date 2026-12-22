@@ -54,7 +54,9 @@
   <main id="content">
     <article>
 <h1 id="product-limits-and-rate-limits">Product limits and rate limits</h1>
-<p>Use the error name in your response to find the limit, who shares it and when you can try again. For HTTP 429, follow the <code>Retry-After</code> header when present. It gives the wait in seconds. A monthly quota needs a reset or a higher allowance. A file that is too large needs a smaller upload.</p>
+<p>Use the error name in your response to find the limit, who shares it and when you can try again. For HTTP 429, the <code>Retry-After</code> header, when present, gives the wait in seconds. If you reach a monthly quota, wait for the next month or request a higher allowance.</p>
+<p><a href="#hosted-plans">Plans</a> · <a href="#request-rates-and-sign-in">Request rates and sign-in</a> · <a href="#uploads-and-imports">Uploads</a> · <a href="#data-preparation">Data preparation</a> · <a href="#queries-and-results">Queries and results</a> · <a href="#connectors">Connectors</a> · <a href="#hosted-capacity-and-retries">Retries</a> · <a href="#api-payloads-and-exports">API and exports</a> · <a href="#notebooks">Notebooks</a> · <a href="#embedded-views-and-scheduled-email">Embedding and email</a></p>
+<p>On a small screen, scroll a table sideways to see the errors in the last column.</p>
 <h2 id="hosted-plans">Hosted plans</h2>
 <p>These are the <a href="/pricing/">published plan amounts</a> per workspace (tenant). Monthly allowances reset at the start of each UTC calendar month. Storage measures current use. Deleting data frees space even when you are over the limit.</p>
 <div class="table-scroll" role="region" aria-label="Table" tabindex="0">

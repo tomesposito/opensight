@@ -1,6 +1,10 @@
 # Product limits and rate limits
 
-Use the error name in your response to find the limit, who shares it and when you can try again. For HTTP 429, follow the `Retry-After` header when present. It gives the wait in seconds. A monthly quota needs a reset or a higher allowance. A file that is too large needs a smaller upload.
+Use the error name in your response to find the limit, who shares it and when you can try again. For HTTP 429, the `Retry-After` header, when present, gives the wait in seconds. If you reach a monthly quota, wait for the next month or request a higher allowance.
+
+[Plans](#hosted-plans) · [Request rates and sign-in](#request-rates-and-sign-in) · [Uploads](#uploads-and-imports) · [Data preparation](#data-preparation) · [Queries and results](#queries-and-results) · [Connectors](#connectors) · [Retries](#hosted-capacity-and-retries) · [API and exports](#api-payloads-and-exports) · [Notebooks](#notebooks) · [Embedding and email](#embedded-views-and-scheduled-email)
+
+On a small screen, scroll a table sideways to see the errors in the last column.
 
 ## Hosted plans
 

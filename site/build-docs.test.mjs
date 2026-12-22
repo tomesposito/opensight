@@ -164,6 +164,9 @@ test('docs current sources render complete HTML5 pages and an index with all tit
     assert.ok(index.includes(`<h2><a href="/docs/${entry.slug}/">${escapeHtml(doc.title)}</a></h2>`));
     assert.ok(page.includes(`<title>${escapeHtml(entry.metaTitle ?? doc.title)} — OpenSight docs</title>`));
     for (const other of manifest) assert.ok(page.includes(`href="/docs/${other.slug}/"`));
+    for (const [, id] of doc.html.matchAll(/href="#([^"]+)"/g)) {
+      assert.ok(doc.html.includes(`id="${id}"`), `${entry.source} links to missing section #${id}`);
+    }
   }
   assert.match(index, /href="docs.css"/);
   // Actual sources contain multiline inline-code spans as well as numbered setup steps.
