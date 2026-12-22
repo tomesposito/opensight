@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
-import { executeLocal, planVisual, refreshLocal } from '@opensight/query-engine';
+import { executeLocal, planVisual, refreshLocal, validateGroupGraph } from '@opensight/query-engine';
 import { evaluateSqlPlan } from '../dist/evaluate.js';
 import { evaluatePlan } from '@opensight/query-engine/browser';
 import { calculation, dimension, fixtureRoot, measure, read, request, wells } from './helpers.mjs';
@@ -14,6 +14,48 @@ export function secured() {
     policy: { namespaceId: 'default', dataSetArn: r.localData.dataSetArn, rowLevel: true, rowRules: [rule()] } };
   return r;
 }
+test('#515 a shared descendant is counted once, even in a deep group graph', () => {
+  const namespaceId = 'default', depth = 15_000;
+  const chain = Array.from({ length: depth }, (_, i) => ({
+    namespaceId, id: String(i), userIds: [], groupIds: [String(i + 1)]
+  }));
+  chain.push({ namespaceId, id: String(depth), userIds: ['alice'] });
+  chain.push({ namespaceId, id: 'second', userIds: ['bob'], groupIds: [String(depth)] });
+  chain.push({ namespaceId, id: 'all', userIds: ['alice'], groupIds: ['0', 'second'] });
+  const graph = validateGroupGraph(chain);
+  assert.equal(graph.groupsForUser({ namespaceId, userId: 'alice' }).size, chain.length);
+  assert.deepEqual(graph.groupsForUser({ namespaceId, userId: 'bob' }), new Set(['second', 'all']));
+  assert.deepEqual(graph.usersInGroup(namespaceId, 'all'), new Set(['alice', 'bob']));
+  assert.deepEqual(graph.usersInGroup(namespaceId, '0'), new Set(['alice']));
+  chain[depth].groupIds = ['all'];
+  assert.throws(() => validateGroupGraph(chain), { code: 'GROUP_MEMBERSHIP_CYCLE' });
+});
+
+test('#515 planners enforce nested groups within a namespace and reject malformed or cyclic contexts', () => {
+  const r = secured();
+  r.security.users.push({ id: 'alice', namespaceId: 'other' });
+  r.security.groups = [
+    { id: 'east-team', namespaceId: 'default', userIds: [], groupIds: ['child'] },
+    { id: 'child', namespaceId: 'default', userIds: ['bob'] },
+    { id: 'child', namespaceId: 'other', userIds: ['alice'] },
+    { id: 'foreign', namespaceId: 'other', userIds: ['alice'] }
+  ];
+  for (const dialect of ['duckdb', 'postgres', 'mysql']) {
+    const nested = structuredClone(r);
+    assert.throws(() => planVisual(nested, { dialect }), { code: 'ROW_ACCESS_DENIED' });
+    nested.security.userId = 'bob';
+    assert.match(planVisual(nested, { dialect }).sql, /__opensight_security/);
+    for (const [groupIds, code] of [
+      [['east-team'], 'GROUP_MEMBERSHIP_CYCLE'], [['child'], 'GROUP_MEMBERSHIP_CYCLE'],
+      [['foreign'], 'UNKNOWN_PRINCIPAL'], [['missing'], 'UNKNOWN_PRINCIPAL'],
+      [null, 'INVALID_SECURITY_POLICY'], [['child', 'child'], 'INVALID_SECURITY_POLICY'],
+      [Array.from({ length: 257 }, (_, i) => String(i)), 'INVALID_SECURITY_POLICY']
+    ]) {
+      nested.security.groups[1].groupIds = groupIds;
+      assert.throws(() => planVisual(nested, { dialect }), { code });
+    }
+  }
+});
 for (const dialect of ['duckdb', 'postgres', 'mysql']) test(`#180 ${dialect} denied and missing columns have identical planner diagnostics`, () => {
   for (const expression of [undefined, '{revenue}', 'sumOver({revenue}, [], PRE_FILTER)']) {
     const denied = secured();

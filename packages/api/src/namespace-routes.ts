@@ -2,8 +2,8 @@ import { isRole } from '@opensight/query-engine';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { method, routeId, send } from './automation-routes.js';
 import { readBody, RequestError } from './query.js';
-import { id, invalid, record } from './schedule.js';
-import { SecurityError, validateSecurityState, type Identity, type SecurityService, type SecurityState, type User } from './security.js';
+import { invalid, record } from './schedule.js';
+import { groupFields, SecurityError, validateSecurityState, type Identity, type SecurityService, type SecurityState, type User } from './security.js';
 
 function label(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > 512 || /[\x00-\x1f]/.test(raw)) invalid('$.name', 'expected a name');
@@ -24,7 +24,7 @@ export async function namespaceRoute(request: IncomingMessage, response: ServerR
     const items = list(service.store.read()), result = resourceId ? items.find(r => r.id === resourceId) : items;
     if (!result) missing(); send(response, 200, result); return true;
   }
-  const body = verb === 'PUT' ? record(await readBody(request), kind === 'users' ? ['name', 'role'] : kind === 'groups' ? ['name', 'userIds'] : ['name']) : undefined;
+  const body = verb === 'PUT' ? record(await readBody(request), kind === 'users' ? ['name', 'role'] : kind === 'groups' ? ['name', 'userIds', 'groupIds'] : ['name']) : undefined;
   const result = await service.store.change(state => {
     service.admin(identity, state);
     const existing = list(state).find(r => r.id === resourceId);
@@ -62,12 +62,14 @@ export async function namespaceRoute(request: IncomingMessage, response: ServerR
     } else {
       const namespaceId = identity.namespaceId;
       if (verb === 'DELETE') {
+        if (state.groups.some(g => g.namespaceId === namespaceId && g.groupIds?.includes(resourceId!))) throw new RequestError(409, 'Group is referenced by another group');
         if (referenced(state, namespaceId, 'group', resourceId!)) throw new RequestError(409, 'Group is referenced by a policy');
         state.groups = state.groups.filter(g => !(g.namespaceId === namespaceId && g.id === resourceId));
       } else {
-        if (!Array.isArray(body!.userIds) || body!.userIds.length > 256) invalid('$.userIds', 'expected user IDs');
-        const resource = { id: resourceId!, namespaceId, name: label(body!.name), userIds: body!.userIds.map(v => id(v, '$.userIds')) };
-        if (existing) Object.assign(existing, resource); else state.groups.push(resource);
+        const resource = { id: resourceId!, namespaceId, ...groupFields(body!) };
+        // PUT replaces both membership lists, including an omitted groupIds.
+        const index = state.groups.findIndex(g => g.namespaceId === namespaceId && g.id === resourceId);
+        if (index < 0) state.groups.push(resource); else state.groups[index] = resource;
       }
     }
     validateSecurityState(state, service.columns);

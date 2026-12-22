@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { resourceLinks } from './metadata-resources.js';
-import { isRole, hasCapability, type Role, type Capability } from '@opensight/query-engine';
+import { isRole, hasCapability, validateGroupGraph, type Role, type Capability } from '@opensight/query-engine';
 import { validateOrganization, type Folder, type OrganizedAsset } from './organization.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { QueryEngineError, validatePolicy, validateRowRule, validateColumnGrant, type BoundColumn, type DatasetPolicy, type SecurityContext, type SecurityGroup, type SecurityUser } from '@opensight/query-engine';
@@ -42,6 +42,13 @@ function rows(raw: unknown): Record<string, unknown>[] {
   if (!Array.isArray(raw) || raw.length > 256) invalid('$', 'expected at most 256 resources');
   return raw as Record<string, unknown>[];
 }
+export function groupFields(r: Record<string, unknown>): Pick<Group, 'name' | 'userIds' | 'groupIds'> {
+  if (!Array.isArray(r.userIds) || r.userIds.length > 256) invalid('$.userIds', 'expected user IDs');
+  const fields = { name: name(r.name), userIds: r.userIds.map(v => id(v, '$.userIds')) };
+  if (r.groupIds === undefined) return fields;
+  if (!Array.isArray(r.groupIds) || r.groupIds.length > 256) invalid('$.groupIds', 'expected group IDs');
+  return { ...fields, groupIds: r.groupIds.map(v => id(v, '$.groupIds')) };
+}
 export function validateSecurityState(raw: unknown, columns: readonly BoundColumn[]): SecurityState {
   const s = record(raw, ['version', 'namespaces', 'users', 'groups', 'datasets', 'folders', 'assets', 'invitations', 'metrics', 'templates', 'rendererScopes']);
   if (s.version !== 1) invalid('$.version', 'expected 1');
@@ -63,9 +70,8 @@ export function validateSecurityState(raw: unknown, columns: readonly BoundColum
   }
   if (new Set(invitations.map(i => `${i.namespaceId}/${i.id}`)).size !== invitations.length || new Set(invitations.map(i => i.tokenHash)).size !== invitations.length) invalid('$.invitations', 'duplicate invitation');
   const groups = rows(s.groups).map(r => {
-    record(r, ['id', 'namespaceId', 'name', 'userIds']);
-    if (!Array.isArray(r.userIds) || r.userIds.length > 256) invalid('$.userIds', 'expected user IDs');
-    return { id: id(r.id, '$.id'), namespaceId: id(r.namespaceId, '$.namespaceId'), name: name(r.name), userIds: r.userIds.map(v => id(v, '$.userIds')) };
+    record(r, ['id', 'namespaceId', 'name', 'userIds', 'groupIds']);
+    return { id: id(r.id, '$.id'), namespaceId: id(r.namespaceId, '$.namespaceId'), ...groupFields(r) };
   });
   const datasets = rows(s.datasets).map(r => {
     const { datasetId, ...policy } = r;
@@ -77,6 +83,11 @@ export function validateSecurityState(raw: unknown, columns: readonly BoundColum
   }
   for (const r of [...users, ...groups, ...datasets]) if (!namespaces.some(n => n.id === r.namespaceId)) invalid('$.namespaceId', 'unknown namespace');
   for (const g of groups) if (new Set(g.userIds).size !== g.userIds.length || g.userIds.some(id => !users.some(u => u.id === id && u.namespaceId === g.namespaceId))) invalid('$.userIds', 'unresolved or duplicate user');
+  try { validateGroupGraph(groups); }
+  catch (error) {
+    if (error instanceof QueryEngineError) throw new SecurityError(400, error.code, error.message);
+    throw error;
+  }
   for (const d of datasets) for (const rule of [...d.rowRules, ...(d.columnGrants ?? [])]) for (const p of rule.principals) {
     if (!(p.type === 'user' ? users : groups).some(v => v.id === p.id && v.namespaceId === d.namespaceId)) invalid('$.principals', 'unresolved principal');
   }
@@ -166,7 +177,7 @@ export class SecurityService {
     const state = this.store.read(), namespaceId = identity?.namespaceId ?? 'default';
     const stored = state.datasets.find(d => d.namespaceId === namespaceId && d.datasetId === 'sales');
     const policy = stored ? (({ datasetId, ...policy }) => policy)(stored) : { namespaceId, dataSetArn: this.dataSetArn, rowLevel: false, rowRules: [] };
-    return { namespaceId, userId: identity?.userId, users: state.users.map(({ id, namespaceId }) => ({ id, namespaceId })), groups: state.groups.map(({ id, namespaceId, userIds }) => ({ id, namespaceId, userIds })),
+    return { namespaceId, userId: identity?.userId, users: state.users.map(({ id, namespaceId }) => ({ id, namespaceId })), groups: state.groups.map(({ name, ...group }) => group),
       policy };
   }
   async route(request: IncomingMessage, response: ServerResponse, path: string, query: string, identity: Identity): Promise<boolean> {

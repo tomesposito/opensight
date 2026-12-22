@@ -1,5 +1,6 @@
 import type { DashboardPins } from './dashboard-revisions.js';
 import { inputGrants, type DashboardUse } from './dashboard-inputs.js';
+import { grantAllows } from './embed-content.js';
 import { migrationRecord, type MigrationWrite } from './migration-model.js';
 import { projectDefinition } from '@opensight/bundle-parser';
 import { retainGeneration, RetainedGenerations } from './retained-generations.js';
@@ -8,9 +9,9 @@ import { AssetCatalog, assetKey, type MetricDiscoveryItem, type MetricDiscoveryP
 import { MetricCatalog, guardMetricView, metricDataset, metricDiscoveryError, metricRecord, metricView } from './metric-model.js';
 import { changeDashboard, changeDashboardGrants, checkPublishSource, describeDashboard, dashboardVersion, type DashboardRecord, type DashboardChange } from './dashboard-model.js';
 import type { AssetGrant } from './organization.js';
-import { hasCapability, isRole, type MetricDataset, type MetricResolution, type PublishedMetric, type SecurityContext } from '@opensight/query-engine';
+import { hasCapability, isRole, type MetricDataset, type MetricResolution, type PublishedMetric } from '@opensight/query-engine';
 import { MetadataError, missing, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
-import { identifier, insertLinks, insertResource, object, resourceKey, resourceKinds, resourceLinks, type MetadataKind, type MetadataResource, type ResourceKey, type Scope } from './metadata-resources.js';
+import { identifier, insertLinks, insertResource, metadataGroups, object, resourceKey, resourceKinds, resourceLinks, type MetadataKind, type MetadataResource, type ResourceKey, type Scope } from './metadata-resources.js';
 import type { JsonObject } from './mapping.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
 import { resourceBytes, type HostedUsage } from './hosted-usage.js';
@@ -30,6 +31,11 @@ const scopeValues = (context: Scope) => [context.tenantId, context.namespaceId];
 const keyValues = (context: Scope, key: ResourceKey) => [...scopeValues(context), key.kind, key.ownerId ?? '', key.id];
 function resource(row: SqlRow): MetadataResource {
   return { kind: row.kind as MetadataKind, id: String(row.resource_id), ...(row.owner_id ? { ownerId: String(row.owner_id) } : {}), body: JSON.parse(String(row.body)) as JsonObject, version: Number(row.version) };
+}
+async function loadGroups(c: SqlConnection, scope: Scope) {
+  const rows = await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'group' ORDER BY resource_id", scopeValues(scope));
+  const resources = rows.map(resource);
+  return { resources, ...metadataGroups(scope, resources) };
 }
 
 /** H1 data access boundary. Pass only server-verified identities to the verifier seam.
@@ -127,7 +133,9 @@ export class TenantMetadata {
   }
   async get(context: TenantContext, key: ResourceKey): Promise<MetadataResource> {
     return this.checked(context, async c => {
-      const rows = await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, this.key(context, key)));
+      const normalized = this.key(context, key);
+      if (normalized.kind === 'group') return (await loadGroups(c, context)).resources.find(r => r.id === normalized.id) ?? missing();
+      const rows = await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, normalized));
       return rows[0] ? resource(rows[0]) : missing();
     });
   }
@@ -225,7 +233,7 @@ export class TenantMetadata {
       // No administrator bypass for the upload, even when asset access is implicit.
       if (!grants?.length) missing();
       const matches = grants.filter(g => g.principal.type === 'user' ? g.principal.id === context.userId
-        : groups.some(group => group.id === g.principal.id && Array.isArray(group.body.userIds) && group.body.userIds.includes(context.userId)));
+        : catalog.memberships.has(g.principal.id));
       if (!matches.length || matches.some(g => !g.inputs.some(i => i.sourceId === id))) missing();
       const source = await read({ kind: 'source', ownerId: version.bindingOwnerId, id });
       const body = sourceBody(source.body);
@@ -257,11 +265,15 @@ export class TenantMetadata {
   async list(context: TenantContext, kind: MetadataKind): Promise<MetadataResource[]> {
     return this.checked(context, async c => {
       if (!resourceKinds.includes(kind)) throw new MetadataError('METADATA_INVALID', 400);
+      if (kind === 'group') return (await loadGroups(c, context)).resources;
       const rows = await c.query("SELECT * FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = ? AND owner_id IN ('',?) ORDER BY resource_id, owner_id", [...scopeValues(context), kind, context.userId]);
       return rows.map(resource);
     });
   }
   async revisions(context: TenantContext): Promise<Revisions> { return this.checked(context, async (_c, revisions) => revisions); }
+  async groupMemberships(context: TenantContext): Promise<ReadonlySet<string>> {
+    return this.checked(context, async c => (await loadGroups(c, context)).groupsForUser(context));
+  }
   async sourceCapability(context: TenantContext, capability: SourceCapability): Promise<Revisions> {
     return this.checked(context, async (_c, revisions, user) => {
       requireSourceCapability(user, capability);
@@ -273,14 +285,10 @@ export class TenantMetadata {
   async sourcePrincipals(context: TenantContext, capability: SourceCapability) {
     return this.checked(context, async (c, revisions, user) => {
       requireSourceCapability(user, capability);
-      const rows = await c.query(`SELECT kind, resource_id, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?
+      const rows = await c.query(`SELECT kind, resource_id, body, version FROM h1_resources WHERE tenant_id = ? AND namespace_id = ?
         AND kind IN ('user','group') AND owner_id IN ('',?) ORDER BY resource_id, owner_id`, [...scopeValues(context), context.userId]);
-      const users: SecurityContext['users'] = [], groups: SecurityContext['groups'] = [];
-      for (const row of rows) {
-        const principal = { id: String(row.resource_id), namespaceId: context.namespaceId };
-        if (row.kind === 'user') users.push(principal);
-        else groups.push({ ...principal, userIds: (JSON.parse(String(row.body)) as JsonObject).userIds as string[] });
-      }
+      const users = rows.filter(r => r.kind === 'user').map(r => ({ id: String(r.resource_id), namespaceId: context.namespaceId }));
+      const { groups } = metadataGroups(context, rows.filter(r => r.kind === 'group').map(resource));
       return { users, groups, revisions };
     });
   }
@@ -318,12 +326,8 @@ export class TenantMetadata {
     }, true);
   }
   private async analysisWriteAccess(c: SqlConnection, context: TenantContext, user: JsonObject, old: JsonObject): Promise<void> {
-      const groups = await c.query("SELECT resource_id, body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND kind = 'group'", scopeValues(context));
-      const memberships = groups.filter(g => (JSON.parse(String(g.body)) as { userIds: string[] }).userIds.includes(context.userId)).map(g => String(g.resource_id));
-      const allows = (grants: unknown): boolean => user.role === 'administrator' || grants === undefined || Array.isArray(grants) && grants.some((value: unknown) => {
-        const g = value as { role: string; principal: { type: string; id: string } };
-        return g.role === 'co-owner' && (g.principal.type === 'user' ? g.principal.id === context.userId : memberships.includes(g.principal.id));
-      });
+      const memberships = (await loadGroups(c, context)).groupsForUser(context);
+      const allows = (grants: unknown) => grantAllows(grants, context.userId, memberships, user.role === 'administrator', true);
       if (!allows(old.grants)) throw new MetadataError('METADATA_WRITE_FORBIDDEN', 403);
       if (old.folderId) {
         const folder = (await c.query(`SELECT body FROM h1_resources WHERE ${predicates}`, keyValues(context, { kind: 'folder', id: String(old.folderId) })))[0];
@@ -798,6 +802,8 @@ export class TenantMetadata {
         }
       }
       if (changes.length) {
+        // Check the final graph, including forward references in this batch, before commit.
+        if (changes.some(e => e.key.kind === 'group')) await loadGroups(c, context);
         const authorization = changes.some(e => ['user', 'group', 'folder', 'analysis', 'dashboard', 'policy', 'invitation'].includes(e.key.kind)) ? 1 : 0;
         const policy = changes.some(e => e.key.kind === 'policy' || e.key.kind === 'source') ? 1 : 0;
         const configuration = changes.some(e => ['dataset', 'prepared-dataset', 'source', 'secret', 'ai-config'].includes(e.key.kind)) ? 1 : 0;

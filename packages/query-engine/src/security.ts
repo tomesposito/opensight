@@ -4,10 +4,11 @@ import { mysqlDateCast } from './mysql-sql.js';
 import type { BoundColumn } from './types.js';
 import type { ParameterValue } from './parameters.js';
 import { validDateTime } from './parameters.js';
+import { validateGroupGraph } from './group-membership.js';
 import { fail, quoteIdentifier as q } from './validation.js';
 
 export interface SecurityUser { id: string; namespaceId: string }
-export interface SecurityGroup { id: string; namespaceId: string; userIds: string[] }
+export interface SecurityGroup { id: string; namespaceId: string; userIds: string[]; groupIds?: string[] }
 export interface RulePrincipal { type: 'user' | 'group'; id: string }
 export type RowPredicate = { all: RowPredicate[] } | { any: RowPredicate[] }
   | { column: string; operator: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte'; value: ParameterValue }
@@ -111,18 +112,19 @@ export function resolveSecurity(raw: unknown, columns: readonly BoundColumn[], d
   if (new Set(users.map(u => `${u.namespaceId}/${u.id}`)).size !== users.length) invalid('$.security.users', 'duplicate user');
   if (!users.some(u => u.id === userId && u.namespaceId === namespaceId)) fail('UNKNOWN_PRINCIPAL', '$.security.userId', 'principal does not resolve in this namespace');
   const groups = list(s.groups, '$.security.groups').map(raw => {
-    const g = securityObject(raw, ['id', 'namespaceId', 'userIds'], '$.security.groups');
-    const group = { id: securityId(g.id, '$.security.groups.id'), namespaceId: securityId(g.namespaceId, '$.security.groups.namespaceId'), userIds: list(g.userIds, '$.security.groups.userIds').map(v => securityId(v, '$.security.groups.userIds')) };
+    const g = securityObject(raw, ['id', 'namespaceId', 'userIds', 'groupIds'], '$.security.groups');
+    const group: SecurityGroup = { id: securityId(g.id, '$.security.groups.id'), namespaceId: securityId(g.namespaceId, '$.security.groups.namespaceId'), userIds: list(g.userIds, '$.security.groups.userIds').map(v => securityId(v, '$.security.groups.userIds')) };
+    if (g.groupIds !== undefined) group.groupIds = list(g.groupIds, '$.security.groups.groupIds').map(v => securityId(v, '$.security.groups.groupIds'));
     if (new Set(group.userIds).size !== group.userIds.length || group.userIds.some(id => !users.some(u => u.id === id && u.namespaceId === group.namespaceId))) fail('UNKNOWN_PRINCIPAL', '$.security.groups', 'group membership does not resolve');
     return group;
   });
-  if (new Set(groups.map(g => `${g.namespaceId}/${g.id}`)).size !== groups.length) invalid('$.security.groups', 'duplicate group');
+  const memberships = validateGroupGraph(groups).groupsForUser({ namespaceId, userId });
   const policy = validatePolicy(s.policy, columns);
   if (policy.namespaceId !== namespaceId || policy.dataSetArn !== dataSetArn) fail('NAMESPACE_ACCESS_DENIED', '$.security.policy', 'policy does not resolve in this namespace and dataset');
   for (const rule of [...policy.rowRules, ...(policy.columnGrants ?? [])]) for (const p of rule.principals) {
     if (!(p.type === 'user' ? users : groups).some(v => v.id === p.id && v.namespaceId === namespaceId)) fail('UNKNOWN_PRINCIPAL', '$.security.policy', 'rule principal does not resolve');
   }
-  const matchesPrincipal = (principals: RulePrincipal[]) => principals.some(p => p.type === 'user' ? p.id === userId : groups.some(g => g.namespaceId === namespaceId && g.id === p.id && g.userIds.includes(userId)));
+  const matchesPrincipal = (principals: RulePrincipal[]) => principals.some(p => p.type === 'user' ? p.id === userId : memberships.has(p.id));
   const deniedColumns = (policy.protectedColumns ?? []).filter(column => {
     const grants = (policy.columnGrants ?? []).filter(g => g.column === column && matchesPrincipal(g.principals));
     return grants.some(g => g.effect === 'deny') || !grants.some(g => g.effect === 'allow');

@@ -475,6 +475,27 @@ function securityOptions(directory) {
   return { storePath: join(directory, 'security.json'), authenticate: req => ['author', 'peer', 'admin', 'reader'].includes(req.headers.authorization?.slice(7)) ? { namespaceId: 'default', userId: req.headers.authorization.slice(7) } : undefined,
     initialState: { version: 1, namespaces: [{ id: 'default', name: 'Default' }], users: ['author', 'peer', 'admin', 'reader'].map(id => ({ id, namespaceId: 'default', name: id, role: id === 'admin' ? 'administrator' : id === 'reader' ? 'reader' : 'author' })), groups: [{ namespaceId: 'default', id: 'readers', name: 'Readers', userIds: ['reader'] }], datasets: [] } };
 }
+test('#515 local nested co-owners can update an analysis and manage a dashboard after restart', async t => {
+  const f = await local(t, directory => ({ security: securityOptions(directory) }));
+  const request = (path, opts = {}, user = 'author') => f.request(path, { ...opts, headers: { ...opts.headers, Authorization: `Bearer ${user}` } });
+  const put = (path, body) => request(path, { method: 'PUT', body }, 'admin');
+  good(await put('/api/groups/team', { name: 'Team', userIds: ['peer'] }));
+  good(await put('/api/groups/product', { name: 'Product', userIds: [], groupIds: ['team'] }));
+  good(await request(analyses, { method: 'POST', body: input() }), 201);
+  const id = good(await publish({ request }), 201).body.DashboardId;
+  const analysis = `${analyses}/analysis`, dashboard = `${dashboards}/${id}`;
+  for (const path of [analysis, dashboard]) {
+    good(await request(`${path}/shares/group/product`, { method: 'PUT', body: { role: 'co-owner' }, headers: at(1) }));
+  }
+  await f.restart();
+  const { analysisId, ...draft } = input();
+  const headers = { 'If-Match': good(await request(analysis, {}, 'peer')).headers.etag };
+  good(await request(analysis, { method: 'PUT', body: { ...draft, name: 'Peer edit' }, headers }, 'peer'));
+  good(await request(`${dashboard}/shares/group/product`, {}, 'peer'));
+  good(await put('/api/groups/team', { name: 'Team', userIds: [] }));
+  for (const path of [analysis, dashboard]) assert.equal((await request(path, {}, 'peer')).status, 404);
+});
+
 test('v1 dashboards local authenticated: grants and frozen versions survive restart, pinned embed uses published version', async t => {
   const { randomBytes } = await import('node:crypto');
   const old = process.env.OPENSIGHT_EMBED_SECRET; process.env.OPENSIGHT_EMBED_SECRET = randomBytes(48).toString('base64');

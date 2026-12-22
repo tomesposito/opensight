@@ -6,11 +6,10 @@ import type { AnalysisBackend } from './analysis-model.js';
 import type { DefinitionStore } from './store.js';
 import { startQueryTimer, type SalesQuery } from './query.js';
 import type { PrepRoutes } from './prep-routes.js';
-import { validateOrganization, validateGrants, type OrganizationService, type OrganizedAsset } from './organization.js';
+import { validateOrganization, validateGrants, type AssetGrant, type OrganizationService, type OrganizedAsset } from './organization.js';
 import type { Identity, SecurityState } from './security.js';
 import type { JsonObject } from './mapping.js';
 import { legacyWrite } from './metadata-maintenance.js';
-import { grantAllows } from './embed-content.js';
 
 export class LocalDashboards implements DashboardBackend {
   constructor(readonly analyses: AnalysisBackend, private readonly store: DefinitionStore | undefined, private readonly sales: SalesQuery | undefined,
@@ -28,8 +27,7 @@ export class LocalDashboards implements DashboardBackend {
       this.organization.requireRead(this.identity, 'dashboard', id, state);
       if (mode === 'write') {
         const asset = this.organization.asset(state, this.identity.namespaceId, 'dashboard', id);
-        const groups = state.groups.filter(g => g.namespaceId === this.identity.namespaceId && g.userIds.includes(this.identity.userId)).map(g => g.id);
-        const allows = (grants: unknown) => grantAllows(grants, this.identity.userId, groups, security.user(this.identity, state).role === 'administrator', true);
+        const allows = (grants?: AssetGrant[]) => this.organization!.grantsAllow(grants, this.identity, state, true);
         const folder = asset?.folderId ? state.folders?.find(f => f.namespaceId === this.identity.namespaceId && f.id === asset.folderId) : undefined;
         if (!allows(asset?.grants) || !allows(folder?.grants)) throw new MetadataError('METADATA_WRITE_FORBIDDEN', 403);
       }
