@@ -201,9 +201,19 @@ administrator in the same tenant. <code>POST /api/embedding/sessions/{id}/renew<
 fresh authentication of the original issuer and reauthorizes the current subject,
 config and asset. It returns a new bootstrap and revokes the old session. Expired
 sessions with a signed verifier may be renewed this way. Explicit revocation
-blocks renewal. Concurrent renewals have one winner and losing new grants are
-revoked. A frame credential can perform neither operation and cannot
-authenticate the general API.</p>
+blocks renewal. Only one concurrent renewal can succeed. The old session and
+its replacement change together in a single transaction. A frame credential
+can perform neither operation and cannot authenticate the general API.</p>
+<h3 id="workspace-action-history">Workspace action history</h3>
+<p>Your workspace’s action history shows when someone creates, renews or
+revokes an embedded session. Each entry identifies the session and the
+dashboard, visual, dataset or analysis it opens, if any. A renewal links
+the original session to its replacement.</p>
+<p>OpenSight records an expired session the first time it checks that session
+after the time limit. Repeated attempts produce only one entry. If the link
+expires before the session starts, there’s no expiry entry.
+The history never includes embed links, session credentials or private
+session tags.</p>
 <h2 id="shell-version-pinning-and-change-policy">Shell version pinning and change policy</h2>
 <p>To pin the UI that loads in the frame, include <code>&quot;ShellVersion&quot;: &quot;1&quot;</code> when
 issuing a registered or anonymous session. Version <code>&quot;1&quot;</code> is the current shell.

@@ -202,6 +202,14 @@ function parseBlocks(lines) {
     listItem(lines[i]) || /^ {0,3}>/.test(lines[i]) || tableAt(i);
   for (let i = 0; i < lines.length;) {
     if (!lines[i].trim()) { i++; continue; }
+    // Keep developer reference details in the repository's Markdown while
+    // publishing the plain-language explanation in the help center.
+    if (lines[i] === '<!-- repo-only -->') {
+      const end = lines.indexOf('<!-- /repo-only -->', i + 1);
+      if (end < 0) throw new Error('Unclosed repo-only block');
+      i = end + 1;
+      continue;
+    }
     const h = heading(lines[i]), f = fence(lines[i]);
     if (f) {
       const content = [];
