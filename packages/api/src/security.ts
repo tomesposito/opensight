@@ -42,6 +42,13 @@ function rows(raw: unknown): Record<string, unknown>[] {
   if (!Array.isArray(raw) || raw.length > 256) invalid('$', 'expected at most 256 resources');
   return raw as Record<string, unknown>[];
 }
+export function groupFields(r: Record<string, unknown>): Pick<Group, 'name' | 'userIds' | 'groupIds'> {
+  if (!Array.isArray(r.userIds) || r.userIds.length > 256) invalid('$.userIds', 'expected user IDs');
+  const fields = { name: name(r.name), userIds: r.userIds.map(v => id(v, '$.userIds')) };
+  if (r.groupIds === undefined) return fields;
+  if (!Array.isArray(r.groupIds) || r.groupIds.length > 256) invalid('$.groupIds', 'expected group IDs');
+  return { ...fields, groupIds: r.groupIds.map(v => id(v, '$.groupIds')) };
+}
 export function validateSecurityState(raw: unknown, columns: readonly BoundColumn[]): SecurityState {
   const s = record(raw, ['version', 'namespaces', 'users', 'groups', 'datasets', 'folders', 'assets', 'invitations', 'metrics', 'templates', 'rendererScopes']);
   if (s.version !== 1) invalid('$.version', 'expected 1');
@@ -63,9 +70,8 @@ export function validateSecurityState(raw: unknown, columns: readonly BoundColum
   }
   if (new Set(invitations.map(i => `${i.namespaceId}/${i.id}`)).size !== invitations.length || new Set(invitations.map(i => i.tokenHash)).size !== invitations.length) invalid('$.invitations', 'duplicate invitation');
   const groups = rows(s.groups).map(r => {
-    record(r, ['id', 'namespaceId', 'name', 'userIds']);
-    if (!Array.isArray(r.userIds) || r.userIds.length > 256) invalid('$.userIds', 'expected user IDs');
-    return { id: id(r.id, '$.id'), namespaceId: id(r.namespaceId, '$.namespaceId'), name: name(r.name), userIds: r.userIds.map(v => id(v, '$.userIds')) };
+    record(r, ['id', 'namespaceId', 'name', 'userIds', 'groupIds']);
+    return { id: id(r.id, '$.id'), namespaceId: id(r.namespaceId, '$.namespaceId'), ...groupFields(r) };
   });
   const datasets = rows(s.datasets).map(r => {
     const { datasetId, ...policy } = r;
@@ -77,6 +83,7 @@ export function validateSecurityState(raw: unknown, columns: readonly BoundColum
   }
   for (const r of [...users, ...groups, ...datasets]) if (!namespaces.some(n => n.id === r.namespaceId)) invalid('$.namespaceId', 'unknown namespace');
   for (const g of groups) if (new Set(g.userIds).size !== g.userIds.length || g.userIds.some(id => !users.some(u => u.id === id && u.namespaceId === g.namespaceId))) invalid('$.userIds', 'unresolved or duplicate user');
+  for (const g of groups) if (g.groupIds && (new Set(g.groupIds).size !== g.groupIds.length || g.groupIds.some(id => !groups.some(child => child.id === id && child.namespaceId === g.namespaceId)))) invalid('$.groupIds', 'unresolved or duplicate group');
   for (const d of datasets) for (const rule of [...d.rowRules, ...(d.columnGrants ?? [])]) for (const p of rule.principals) {
     if (!(p.type === 'user' ? users : groups).some(v => v.id === p.id && v.namespaceId === d.namespaceId)) invalid('$.principals', 'unresolved principal');
   }

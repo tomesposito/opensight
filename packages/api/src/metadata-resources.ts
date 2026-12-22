@@ -94,9 +94,14 @@ export function resourceLinks(key: ResourceKey, raw: JsonObject): ResourceKey[] 
     }
     case 'user': object(body, ['name', 'role']); label(body.name); if (!isRole(body.role)) invalidMetadata(); break;
     case 'group': {
-      object(body, ['name', 'userIds']); label(body.name);
+      object(body, ['name', 'userIds', 'groupIds']); label(body.name);
       const users = list(body.userIds); if (new Set(users).size !== users.length) invalidMetadata();
       for (const id of users) add('user', id);
+      if (body.groupIds !== undefined) {
+        const groups = list(body.groupIds);
+        if (groups.length > 256 || new Set(groups).size !== groups.length) invalidMetadata();
+        for (const id of groups) add('group', id);
+      }
       break;
     }
     case 'folder': object(body, ['name', 'grants', 'updatedAt']); label(body.name); grants(body.grants); break;

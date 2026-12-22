@@ -7,7 +7,7 @@ import { validDateTime } from './parameters.js';
 import { fail, quoteIdentifier as q } from './validation.js';
 
 export interface SecurityUser { id: string; namespaceId: string }
-export interface SecurityGroup { id: string; namespaceId: string; userIds: string[] }
+export interface SecurityGroup { id: string; namespaceId: string; userIds: string[]; groupIds?: string[] }
 export interface RulePrincipal { type: 'user' | 'group'; id: string }
 export type RowPredicate = { all: RowPredicate[] } | { any: RowPredicate[] }
   | { column: string; operator: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte'; value: ParameterValue }
