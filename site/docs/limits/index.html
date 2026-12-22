@@ -71,12 +71,12 @@
 </tbody>
 </table>
 </div>
-<p>The operator sets the actual API, query, byte and managed AI allowances for each plan or workspace. OpenSight counts them separately in each workspace namespace. Storage and egress settings use bytes. Without a plan or operator quota, calls, queries and storage are effectively unrestricted. Egress has no cap unless configured. Managed AI requires an allowance.</p>
+<p>The operator sets the actual API, query, byte and managed AI allowances for each plan or workspace. OpenSight counts them separately in each workspace namespace. Storage and egress settings use bytes. Without a plan or operator quota, calls, queries and storage are effectively unrestricted. Egress has no cap unless configured. If a required plan allowance is missing, contact the operator about <code>ENTITLEMENT_UNRESOLVED</code>. Managed AI requires its own allowance (<code>AI_MANAGED_UNAVAILABLE</code> if missing).</p>
 <ul>
 <li><strong>API calls</strong> count once OpenSight accepts an authenticated request, even if it fails later. A request can use both a call and a query.</li>
 <li><strong>Queries</strong> count when work starts, including previews, outputs and refreshes. A scheduled report can use one query for the job and one per recipient render. Retrying the same operation with the same ID keeps its original decision and count.</li>
-<li><strong>Egress</strong> counts actual response body bytes. Each request can temporarily reserve up to 64 KiB of the remaining allowance for up to 15 minutes. <strong>Storage</strong> includes saved data, encoding overhead and any reserved space for files.</li>
-<li><strong>Ask O</strong> uses one credit per successful managed answer. Using your own provider consumes no OpenSight credits. The operator can also set a daily spend cap in cents per workspace. At the cap, new calls return <code>AI_SPEND_CAP_EXCEEDED</code> until the next UTC day or a cap increase. There is no default spend cap.</li>
+<li><strong>Egress</strong> counts response body bytes for authenticated workspace API requests. Sign-in, operator, health, billing resolution and embedded session responses are excluded. Each request can temporarily reserve up to 64 KiB of the remaining allowance for up to 15 minutes. <strong>Storage</strong> includes saved data, encoding overhead and any reserved space for files.</li>
+<li><strong>Ask O</strong> uses one credit per successful managed answer. Using your own provider consumes no OpenSight credits. The operator can also set a daily spend cap in cents per workspace. There is no default cap. Enforcement requires a positive price per million tokens. The default price of zero disables spend tracking. At the cap, new calls return <code>AI_SPEND_CAP_EXCEEDED</code> until the next UTC day or a cap increase.</li>
 <li><strong>Email</strong> counts recipients across the workspace, including each person in a shared digest. Account and operator mail are excluded. The 14-day self-service trial uses Light allowances with a separate limit of 25 email recipients for the entire trial (<code>EMAIL_LIMIT_EXCEEDED</code>).</li>
 </ul>
 <h2 id="request-rates-and-sign-in">Request rates and sign-in</h2>
@@ -179,7 +179,7 @@
 </table>
 </div>
 <p>If a request cannot start, <code>WORK_ADMISSION_REQUIRED</code> means the server has no capacity reserved for that request. <code>EXECUTOR_PRESSURE_INVALID</code> means the server could not measure row usage. Contact the operator if either persists.</p>
-<h3 id="self-hosted-queries-and-connectors">Self-hosted queries and connectors</h3>
+<h3 id="self-hosted-queries">Self-hosted queries</h3>
 <div class="table-scroll" role="region" aria-label="Table" tabindex="0">
 <table>
 <thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error or outcome</th></tr></thead>
@@ -191,16 +191,31 @@
 <tr><td>Blaze size</td><td>16 MiB by default</td><td>Dataset</td><td><code>BLAZE_DATASET_TOO_LARGE</code></td></tr>
 <tr><td>Blaze cache</td><td>64 MiB by default</td><td>Local cache</td><td>Older snapshots can be evicted (<code>BLAZE_EVICTED</code>)</td></tr>
 <tr><td>Stored table file</td><td>Dataset size limit plus 1 MiB</td><td>Encoded file</td><td><code>STORED_ARTIFACT_TOO_LARGE</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Operators can change the defaults. The live query cache defaults to 100 entries and 32 MiB total. It skips results over 8 MiB and removes older entries to make space. The query still returns its result.</p>
+<h3 id="connectors">Connectors</h3>
+<p>Connector settings can lower the row and byte limits and the S3 and RDS timeouts.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error or outcome</th></tr></thead>
+<tbody>
 <tr><td>MySQL or Redshift rows</td><td>100,000</td><td>Query</td><td><code>EXECUTION_ERROR</code></td></tr>
 <tr><td>MySQL or Redshift data</td><td>64 MiB</td><td>Query, before conversion</td><td><code>EXECUTION_ERROR</code></td></tr>
 <tr><td>MySQL or Redshift cell</td><td>16 KiB</td><td>Value, before conversion</td><td><code>EXECUTION_ERROR</code></td></tr>
 <tr><td>MySQL or Redshift time</td><td>10 seconds</td><td>Query</td><td><code>EXECUTION_ERROR</code></td></tr>
 <tr><td>Athena results</td><td>100,000 rows and 1,000 pages</td><td>Query</td><td><code>EXECUTION_ERROR</code></td></tr>
+<tr><td>Athena result data</td><td>64 MiB</td><td>Query, measured as UTF-8 text before conversion</td><td><code>EXECUTION_ERROR</code></td></tr>
+<tr><td>Athena data scanned</td><td>Set by the operator in the Athena workgroup</td><td>Query</td><td><code>EXECUTION_ERROR</code> above the limit, <code>INVALID_CONNECTOR_CONFIG</code> if no limit is set</td></tr>
 <tr><td>Athena time</td><td>60 seconds by default</td><td>Query</td><td><code>EXECUTION_ERROR</code></td></tr>
+<tr><td>S3 listing</td><td>1,000 objects and 10 pages</td><td>One bucket or prefix</td><td><code>S3_LIST_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>S3 time</td><td>30 seconds</td><td>Listing or file download</td><td><code>S3_TIMEOUT</code></td></tr>
+<tr><td>RDS and Aurora discovery</td><td>1,000 instances and clusters combined, 20 pages per list</td><td>One search across both lists</td><td><code>RDS_LIMIT_EXCEEDED</code></td></tr>
+<tr><td>RDS and Aurora discovery time</td><td>30 seconds</td><td>Whole search</td><td><code>RDS_TIMEOUT</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>Operators can change the defaults. Connector settings can lower the row and byte limits. The live query cache defaults to 100 entries and 32 MiB total. It skips results over 8 MiB and removes older entries to make space. The query still returns its result.</p>
 <h3 id="hosted-capacity-and-retries">Hosted capacity and retries</h3>
 <div class="table-scroll" role="region" aria-label="Table" tabindex="0">
 <table>
@@ -208,6 +223,7 @@
 <tbody>
 <tr><td>Active direct uploads</td><td>2 per user, 8 per workspace</td><td>Reserved or accepted serverless uploads</td><td><code>UPLOAD_ADMISSION_REFUSED</code></td></tr>
 <tr><td>Pending operations</td><td>8 per user, 32 per workspace</td><td>Serverless requests waiting to be submitted</td><td><code>DISPATCH_ADMISSION_REFUSED</code></td></tr>
+<tr><td>Serverless execution attempts</td><td>5</td><td>Each background task</td><td><code>DISPATCH_RETRY_EXHAUSTED</code> on automatic recovery, <code>DISPATCH_REPLAY_DENIED</code> on manual replay</td></tr>
 <tr><td>Cached dataset description</td><td>Smaller of 1 MiB and one eighth of working memory</td><td>Serverless dataset</td><td><code>MANIFEST_LIMIT_EXCEEDED</code></td></tr>
 <tr><td>Result description</td><td>1 MiB</td><td>List of parts for one serverless result</td><td><code>RESULT_METADATA_TOO_LARGE</code></td></tr>
 <tr><td>Saved v1 retries per workspace</td><td>250 entries and 16 MiB by default</td><td>Workspace</td><td><code>IDEMPOTENCY_CAPACITY_EXCEEDED</code></td></tr>
@@ -244,10 +260,12 @@
 <thead><tr><th scope="col">Limit</th><th scope="col">Maximum</th><th scope="col">Applies to</th><th scope="col">Error or outcome</th></tr></thead>
 <tbody>
 <tr><td>Concurrent runs</td><td>1</td><td>Notebook server</td><td><code>NOTEBOOK_BUSY</code></td></tr>
+<tr><td>Saved notebooks</td><td>1,000</td><td>Notebook server</td><td><code>NOTEBOOK_STORE_CORRUPT</code> if saving another notebook would exceed the limit</td></tr>
 <tr><td>Cells</td><td>100</td><td>Notebook</td><td><code>NOTEBOOK_LIMIT_EXCEEDED</code></td></tr>
 <tr><td>Parameters</td><td>200</td><td>Notebook</td><td><code>NOTEBOOK_LIMIT_EXCEEDED</code></td></tr>
 <tr><td>Dataset references</td><td>100</td><td>SQL cell</td><td><code>NOTEBOOK_LIMIT_EXCEEDED</code></td></tr>
 <tr><td>SQL or Markdown text</td><td>10,000 characters</td><td>Cell</td><td><code>NOTEBOOK_INVALID_TEXT</code> on save, <code>NOTEBOOK_SQL_INVALID</code> for oversized SQL at execution</td></tr>
+<tr><td>SQL statements</td><td>1</td><td>SQL cell</td><td><code>NOTEBOOK_SQL_SINGLE_STATEMENT_REQUIRED</code> for multiple statements, <code>NOTEBOOK_SQL_READ_ONLY_REQUIRED</code> for writes</td></tr>
 <tr><td>SQL complexity</td><td>20,000 parsed elements</td><td>Statement</td><td><code>NOTEBOOK_SQL_COMPLEXITY_LIMIT</code></td></tr>
 <tr><td>SQL nesting depth</td><td>100</td><td>Statement</td><td><code>NOTEBOOK_SQL_COMPLEXITY_LIMIT</code></td></tr>
 <tr><td>SQL execution time</td><td>10 seconds</td><td>Cell</td><td><code>NOTEBOOK_SQL_TIMEOUT</code></td></tr>
@@ -272,7 +290,7 @@
 <tr><td>Embedded session length</td><td>15 to 600 minutes (default 600)</td><td>Session, also subject to the workspace maximum</td><td><code>EMBED_SESSION_LIMIT_EXCEEDED</code></td></tr>
 <tr><td>Bookmarks</td><td>25</td><td>Reader per dashboard or visual</td><td><code>EMBED_BOOKMARK_LIMIT_EXCEEDED</code></td></tr>
 <tr><td>Saved selections</td><td>64 KiB</td><td>Bookmark</td><td><code>EMBED_BOOKMARK_STATE_TOO_LARGE</code></td></tr>
-<tr><td>Automatic delivery attempts</td><td>10</td><td>Delivery before a manual restart</td><td>Delivery stops retrying automatically</td></tr>
+<tr><td>Automatic delivery attempts</td><td>10</td><td>Delivery before a manual restart</td><td>The scheduled run reports <code>JOB_DELIVERY_EXHAUSTED</code> when retries run out</td></tr>
 <tr><td>Manual restarts</td><td>2</td><td>Delivery</td><td><code>DELIVERY_RETRY_BUDGET_EXHAUSTED</code></td></tr>
 <tr><td>Total attempts including restarts</td><td>30</td><td>Delivery</td><td><code>DELIVERY_RETRY_BUDGET_EXHAUSTED</code> on further retries</td></tr>
 </tbody>

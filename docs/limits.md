@@ -16,12 +16,12 @@ These are the [published plan amounts](/pricing/) per workspace (tenant). Monthl
 | Email recipients per month | 100 | 500 | 5,000 | 25,000 | `EMAIL_LIMIT_EXCEEDED` |
 | Users | 3 | 5 | 20 | 75 | Published plan sizes only. No separate user quota error. |
 
-The operator sets the actual API, query, byte and managed AI allowances for each plan or workspace. OpenSight counts them separately in each workspace namespace. Storage and egress settings use bytes. Without a plan or operator quota, calls, queries and storage are effectively unrestricted. Egress has no cap unless configured. Managed AI requires an allowance.
+The operator sets the actual API, query, byte and managed AI allowances for each plan or workspace. OpenSight counts them separately in each workspace namespace. Storage and egress settings use bytes. Without a plan or operator quota, calls, queries and storage are effectively unrestricted. Egress has no cap unless configured. If a required plan allowance is missing, contact the operator about `ENTITLEMENT_UNRESOLVED`. Managed AI requires its own allowance (`AI_MANAGED_UNAVAILABLE` if missing).
 
 - **API calls** count once OpenSight accepts an authenticated request, even if it fails later. A request can use both a call and a query.
 - **Queries** count when work starts, including previews, outputs and refreshes. A scheduled report can use one query for the job and one per recipient render. Retrying the same operation with the same ID keeps its original decision and count.
-- **Egress** counts actual response body bytes. Each request can temporarily reserve up to 64 KiB of the remaining allowance for up to 15 minutes. **Storage** includes saved data, encoding overhead and any reserved space for files.
-- **Ask O** uses one credit per successful managed answer. Using your own provider consumes no OpenSight credits. The operator can also set a daily spend cap in cents per workspace. At the cap, new calls return `AI_SPEND_CAP_EXCEEDED` until the next UTC day or a cap increase. There is no default spend cap.
+- **Egress** counts response body bytes for authenticated workspace API requests. Sign-in, operator, health, billing resolution and embedded session responses are excluded. Each request can temporarily reserve up to 64 KiB of the remaining allowance for up to 15 minutes. **Storage** includes saved data, encoding overhead and any reserved space for files.
+- **Ask O** uses one credit per successful managed answer. Using your own provider consumes no OpenSight credits. The operator can also set a daily spend cap in cents per workspace. There is no default cap. Enforcement requires a positive price per million tokens. The default price of zero disables spend tracking. At the cap, new calls return `AI_SPEND_CAP_EXCEEDED` until the next UTC day or a cap increase.
 - **Email** counts recipients across the workspace, including each person in a shared digest. Account and operator mail are excluded. The 14-day self-service trial uses Light allowances with a separate limit of 25 email recipients for the entire trial (`EMAIL_LIMIT_EXCEEDED`).
 
 ## Request rates and sign-in
@@ -118,7 +118,7 @@ Hosted operators set the following limits. Ask your operator for your workspace 
 
 If a request cannot start, `WORK_ADMISSION_REQUIRED` means the server has no capacity reserved for that request. `EXECUTOR_PRESSURE_INVALID` means the server could not measure row usage. Contact the operator if either persists.
 
-### Self-hosted queries and connectors
+### Self-hosted queries
 
 | Limit | Maximum | Applies to | Error or outcome |
 | --- | --- | --- | --- |
@@ -129,14 +129,27 @@ If a request cannot start, `WORK_ADMISSION_REQUIRED` means the server has no cap
 | Blaze size | 16 MiB by default | Dataset | `BLAZE_DATASET_TOO_LARGE` |
 | Blaze cache | 64 MiB by default | Local cache | Older snapshots can be evicted (`BLAZE_EVICTED`) |
 | Stored table file | Dataset size limit plus 1 MiB | Encoded file | `STORED_ARTIFACT_TOO_LARGE` |
+
+Operators can change the defaults. The live query cache defaults to 100 entries and 32 MiB total. It skips results over 8 MiB and removes older entries to make space. The query still returns its result.
+
+### Connectors
+
+Connector settings can lower the row and byte limits and the S3 and RDS timeouts.
+
+| Limit | Maximum | Applies to | Error or outcome |
+| --- | --- | --- | --- |
 | MySQL or Redshift rows | 100,000 | Query | `EXECUTION_ERROR` |
 | MySQL or Redshift data | 64 MiB | Query, before conversion | `EXECUTION_ERROR` |
 | MySQL or Redshift cell | 16 KiB | Value, before conversion | `EXECUTION_ERROR` |
 | MySQL or Redshift time | 10 seconds | Query | `EXECUTION_ERROR` |
 | Athena results | 100,000 rows and 1,000 pages | Query | `EXECUTION_ERROR` |
+| Athena result data | 64 MiB | Query, measured as UTF-8 text before conversion | `EXECUTION_ERROR` |
+| Athena data scanned | Set by the operator in the Athena workgroup | Query | `EXECUTION_ERROR` above the limit, `INVALID_CONNECTOR_CONFIG` if no limit is set |
 | Athena time | 60 seconds by default | Query | `EXECUTION_ERROR` |
-
-Operators can change the defaults. Connector settings can lower the row and byte limits. The live query cache defaults to 100 entries and 32 MiB total. It skips results over 8 MiB and removes older entries to make space. The query still returns its result.
+| S3 listing | 1,000 objects and 10 pages | One bucket or prefix | `S3_LIST_LIMIT_EXCEEDED` |
+| S3 time | 30 seconds | Listing or file download | `S3_TIMEOUT` |
+| RDS and Aurora discovery | 1,000 instances and clusters combined, 20 pages per list | One search across both lists | `RDS_LIMIT_EXCEEDED` |
+| RDS and Aurora discovery time | 30 seconds | Whole search | `RDS_TIMEOUT` |
 
 ### Hosted capacity and retries
 
@@ -144,6 +157,7 @@ Operators can change the defaults. Connector settings can lower the row and byte
 | --- | --- | --- | --- |
 | Active direct uploads | 2 per user, 8 per workspace | Reserved or accepted serverless uploads | `UPLOAD_ADMISSION_REFUSED` |
 | Pending operations | 8 per user, 32 per workspace | Serverless requests waiting to be submitted | `DISPATCH_ADMISSION_REFUSED` |
+| Serverless execution attempts | 5 | Each background task | `DISPATCH_RETRY_EXHAUSTED` on automatic recovery, `DISPATCH_REPLAY_DENIED` on manual replay |
 | Cached dataset description | Smaller of 1 MiB and one eighth of working memory | Serverless dataset | `MANIFEST_LIMIT_EXCEEDED` |
 | Result description | 1 MiB | List of parts for one serverless result | `RESULT_METADATA_TOO_LARGE` |
 | Saved v1 retries per workspace | 250 entries and 16 MiB by default | Workspace | `IDEMPOTENCY_CAPACITY_EXCEEDED` |
@@ -177,10 +191,12 @@ Serverless downloads can split large query results into parts of up to 1 MiB eac
 | Limit | Maximum | Applies to | Error or outcome |
 | --- | --- | --- | --- |
 | Concurrent runs | 1 | Notebook server | `NOTEBOOK_BUSY` |
+| Saved notebooks | 1,000 | Notebook server | `NOTEBOOK_STORE_CORRUPT` if saving another notebook would exceed the limit |
 | Cells | 100 | Notebook | `NOTEBOOK_LIMIT_EXCEEDED` |
 | Parameters | 200 | Notebook | `NOTEBOOK_LIMIT_EXCEEDED` |
 | Dataset references | 100 | SQL cell | `NOTEBOOK_LIMIT_EXCEEDED` |
 | SQL or Markdown text | 10,000 characters | Cell | `NOTEBOOK_INVALID_TEXT` on save, `NOTEBOOK_SQL_INVALID` for oversized SQL at execution |
+| SQL statements | 1 | SQL cell | `NOTEBOOK_SQL_SINGLE_STATEMENT_REQUIRED` for multiple statements, `NOTEBOOK_SQL_READ_ONLY_REQUIRED` for writes |
 | SQL complexity | 20,000 parsed elements | Statement | `NOTEBOOK_SQL_COMPLEXITY_LIMIT` |
 | SQL nesting depth | 100 | Statement | `NOTEBOOK_SQL_COMPLEXITY_LIMIT` |
 | SQL execution time | 10 seconds | Cell | `NOTEBOOK_SQL_TIMEOUT` |
@@ -203,6 +219,6 @@ The operator can change the three saved-data size limits. New runs can displace 
 | Embedded session length | 15 to 600 minutes (default 600) | Session, also subject to the workspace maximum | `EMBED_SESSION_LIMIT_EXCEEDED` |
 | Bookmarks | 25 | Reader per dashboard or visual | `EMBED_BOOKMARK_LIMIT_EXCEEDED` |
 | Saved selections | 64 KiB | Bookmark | `EMBED_BOOKMARK_STATE_TOO_LARGE` |
-| Automatic delivery attempts | 10 | Delivery before a manual restart | Delivery stops retrying automatically |
+| Automatic delivery attempts | 10 | Delivery before a manual restart | The scheduled run reports `JOB_DELIVERY_EXHAUSTED` when retries run out |
 | Manual restarts | 2 | Delivery | `DELIVERY_RETRY_BUDGET_EXHAUSTED` |
 | Total attempts including restarts | 30 | Delivery | `DELIVERY_RETRY_BUDGET_EXHAUSTED` on further retries |
