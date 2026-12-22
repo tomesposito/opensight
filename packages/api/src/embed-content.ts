@@ -29,12 +29,12 @@ export function embedVisuals(raw: unknown) {
   }
   return visuals;
 }
-export function grantAllows(grants: unknown, userId: string, groupIds: string[], administrator: boolean, write = false): boolean {
+export function grantAllows(grants: unknown, userId: string, groupIds: ReadonlySet<string>, administrator: boolean, write = false): boolean {
   if (administrator || grants === undefined) return true;
   if (!Array.isArray(grants)) return false;
   return grants.some(value => {
     const g = object(value), p = object(g.principal);
-    return (!write || g.role === 'co-owner') && (p.type === 'user' ? p.id === userId : p.type === 'group' && groupIds.includes(String(p.id)));
+    return (!write || g.role === 'co-owner') && (p.type === 'user' ? p.id === userId : p.type === 'group' && typeof p.id === 'string' && groupIds.has(p.id));
   });
 }
 interface TagRule { TagKey: string; ColumnName: string; TagMultiValueDelimiter?: string; MatchAllValue?: string }
@@ -119,7 +119,7 @@ export class EmbedContent {
   async access(context: TenantContext, resource: MetadataResource, write = false): Promise<void> {
     const user = await this.metadata.get(context, { kind: 'user', id: context.userId });
     if (resource.kind === 'analysis' && !hasCapability(user.body.role as Role, 'build')) embedFailure('EMBED_AUTHOR_REQUIRED', 403);
-    const groups = (await this.metadata.list(context, 'group')).filter(g => Array.isArray(g.body.userIds) && g.body.userIds.includes(context.userId)).map(g => g.id);
+    const groups = await this.metadata.groupMemberships(context);
     const allowed = (grants: unknown) => grantAllows(grants, context.userId, groups, user.body.role === 'administrator', write);
     if (!allowed(resource.body.grants)) embedFailure('RESOURCE_NOT_FOUND', 404);
     if (resource.body.folderId !== null && resource.body.folderId !== undefined) {

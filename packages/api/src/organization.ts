@@ -1,5 +1,5 @@
 import { copyDashboard, describeDashboard, validateDashboardRecord } from './dashboard-model.js';
-import { hasCapability } from '@opensight/query-engine';
+import { hasCapability, validateGroupGraph } from '@opensight/query-engine';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { AutomationStore } from './automation-store.js';
 import { method, routeId, send } from './automation-routes.js';
@@ -106,11 +106,13 @@ export class OrganizationService {
     if (this.asset(state, namespaceId, kind, assetId)?.deleted) return undefined;
     return this.asset(state, namespaceId, kind, assetId)?.definition ?? this.sources.get(namespaceId)?.get(kind, assetId);
   }
-  grantsAllow(grants: AssetGrant[] | undefined, identity: Identity, state: SecurityState): boolean {
-    if (!state.users.some(u => u.namespaceId === identity.namespaceId && u.id === identity.userId)) return false;
-    if (state.users.some(u => u.namespaceId === identity.namespaceId && u.id === identity.userId && u.role === 'administrator')) return true;
-    return grants === undefined || grants.some(g => g.principal.type === 'user' ? g.principal.id === identity.userId
-      : state.groups.some(group => group.namespaceId === identity.namespaceId && group.id === g.principal.id && group.userIds.includes(identity.userId)));
+  grantsAllow(grants: AssetGrant[] | undefined, identity: Identity, state: SecurityState, write = false): boolean {
+    const user = state.users.find(u => u.namespaceId === identity.namespaceId && u.id === identity.userId);
+    if (!user) return false;
+    if (user.role === 'administrator' || grants === undefined) return true;
+    const memberships = validateGroupGraph(state.groups).groupsForUser(identity);
+    return grants.some(g => (!write || g.role === 'co-owner')
+      && (g.principal.type === 'user' ? g.principal.id === identity.userId : memberships.has(g.principal.id)));
   }
   folder(state: SecurityState, identity: Identity, folderId: string): Folder {
     const folder = state.folders?.find(f => f.namespaceId === identity.namespaceId && f.id === folderId);

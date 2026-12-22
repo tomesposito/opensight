@@ -13,6 +13,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- The MySQL and MariaDB connectors now use mysql2 3.25.0 to address GHSA-f763-mv98-7rv9.
 - Signed v1 dashboard and visual embed URLs now work only once, even when two requests arrive together. Request a fresh URL for each load. The SDK already does this on `refresh()` (#492).
 - cross-spawn is bumped from 7.1.0 to 7.1.2 in the lockfile, clearing GHSA-w3gc-668g-rf8f (command injection on Windows via batch-file argument handling), which the 7.1.0 bump in #445 did not clear because 7.1.0 is still inside that advisory's vulnerable range — this is what kept the CI audit job failing on every master merge (#453).
 
@@ -28,6 +29,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Administrators can add groups to other groups in the same namespace. Members inherit the parent groups’ sharing permissions and dataset rules, so you can give a whole team access without listing each person again (#515).
 - The [product limits and rate limits guide](docs/limits.md) lists hosted quotas, request rates, file sizes and query limits alongside the errors you may see and when to retry (#513).
 - Workspace admins can review the assets, grants and groups held for removed members, reinstate them with the same user ID, and transfer owned assets to an active member. Grants and group memberships stay with the original user (#511).
 - Embed hosts can pin the UI version for registered and anonymous sessions with `ShellVersion`. Each version stays available for at least 180 days after it stops being current, with at least 90 days’ notice before retirement (#510).
@@ -63,6 +65,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Visitors using www reach the same public path on getopensight.org. Missing marketing pages return a branded 404 with helpful links. The hosted pageview policy permits the approved pageview without collecting question text or form values (#501, #500, #488).
 - Full-app embeds with session tags can now read prepared datasets, including BLAZE and STORED data. Rows, queries and dashboard totals respect each session’s tag rules (#502).
 - In small multiples with forecasts, detailed tooltips now use the correct panel’s history and leave future periods without a result row blank. Hovering a forecast can no longer show an unrelated actual from another panel (#497).
 - Ask O’s default sales overview now publishes without execution diagnostics. Readers see the total, regional breakdown, monthly trend and category breakdown for the rows they can access (#483).

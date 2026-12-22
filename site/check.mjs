@@ -737,11 +737,11 @@ for (const [name, source] of [
   check(!analyticsScript.test(source) && !inlineAnalytics.test(source), `${name}: analytics forbidden`);
 }
 
-// Issue #476: the branded 404 page. It is the CloudFront custom error
-// response body (wired at deploy time, Tom's step); in the repo it must
-// exist, carry the #237 noindex treatment, stay out of the sitemap, and
+// #476, #500: the marketing viewer serves this reviewed HTML on missing pages.
+// It must exist, carry the #237 noindex treatment, stay out of the sitemap, and
 // link only to pages that exist. Its asset and link paths are
 // root-absolute because an error page is served at any URL depth.
+check(!/<script\b/i.test(notFound), '404: the edge response must remain script-free');
 check(notFound.includes('<meta name="robots" content="noindex, follow">'),
   '404: page must carry the noindex, follow robots meta (#237 precedent)');
 check(notFound.includes("<h1>This page doesn't exist.</h1>"),

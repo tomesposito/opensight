@@ -8,13 +8,14 @@
 >   and serverless readiness) in progress. The phase sections below are the
 >   historical plan as written; current decisions live in `docs/idd/` and
 >   `docs/itd/`, and the hosted contract in `docs/hosted-architecture.md`.
-> - **Last updated:** 2026-12-15
+> - **Last updated:** 2026-12-22
 > - **Name:** OpenSight *(decided 2026-09-26 — see OQ-1)*
 
 ## Changelog
 
 | Date       | Change |
 |------------|--------|
+| 2026-12-22 | [ITD D-107](docs/itd/D-107-marketing-edge.md) specifies the canonical www redirect, branded marketing errors and pageview rollout (#501, #500, #488). |
 | 2026-12-15 | [ITD D-105](docs/itd/D-105-release-latency.md) specifies parallel verification, exact-tree reuse, independent marketing releases and automatic follow-through after operator approval. |
 | 2026-12-14 | Issue #474: decision-register cleanup — header no longer heads this document "Draft — Phase 0"; ITD D-21 marked decided (approved 2026-12-08, #444); decision IDs are cited scoped by kind (IDD D-95 vs ITD D-95) per `docs/decisions/README.md`. |
 | 2026-10-11 | Freeze SR4b1 initial pilot activation: promote protected resources, privately create isolated testers and open initial admission only after schema/receipt checks; actual application acceptance gates DNS. |
@@ -1371,6 +1372,19 @@ AWS watchdog is scheduled fifteen minutes after preparation to stop an unfinishe
 deployment if the twelve-minute CI job disappears; AWS delivery can be delayed.
 It never reopens admission. CI access recovery retains an explicit token-issue-time
 cutoff so it cannot revive pre-recovery AWS sessions.
+
+**SR4c public edge (2026-12-22).** [ITD D-107](docs/itd/D-107-marketing-edge.md)
+extends the D-77 host boundary. An explicitly enabled www alias on the
+marketing distribution uses a certificate covering all three hosts. Safe
+public GET and HEAD paths redirect once to the fixed HTTPS apex, retaining
+the path. Keep private routes, unsafe requests and the application isolated.
+Serve the exact packaged, script-free marketing 404 with status 404 for
+unknown public pages, suppressing the body on HEAD. Bind that HTML into the
+static viewer function at deployment. Require a full signed build for any
+change to the error page, routing or file inventory. Deploy the #477
+first-party initializer and the two narrowly allowed PostHog hosts together.
+Test one eligible pageview with a sink and test the public experience with
+analytics unavailable. Keep billing and mail in sandbox.
 
 **SR4c release latency (2026-12-15).** [ITD D-105](docs/itd/D-105-release-latency.md)
 amends ITD D-34, ITD D-77 and ITD D-78 for recurring releases. The full

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { marketingFiles } from './frontend-policy.mjs';
 
 const sha = /^[a-f0-9]{40}$/;
-const delivered = new Set(marketingFiles.filter(n => !n.startsWith('marketing/demo/')).map(n => 'site/' + n.slice(10)));
+const delivered = new Set(marketingFiles.filter(n => !n.startsWith('marketing/demo/') && n !== 'marketing/404.html').map(n => 'site/' + n.slice(10)));
 const support = /^(?:CHANGELOG\.md|SOLUTION_DESIGN\.md|docs\/[\w./-]+\.md|site\/(?:build-docs|site-hygiene)\.test\.mjs|packages\/web\/scripts\/marketing-tour\/(?:capture|check|render|scene)\.mjs|packages\/web\/scripts\/marketing-tour\/encode\.sh)$/;
 const policy = /^(?:\.github\/|ops\/serverless\/|(?:packages\/[^/]+\/)?package(?:-lock)?\.json$|\.dockerignore$)/;
 const groups = ['api-1','api-2','api-3','api-4','other'];

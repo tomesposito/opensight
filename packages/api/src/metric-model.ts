@@ -153,7 +153,7 @@ export class MetricCatalog {
   private deniedColumns(policy: Record<string, unknown>, columns: readonly BoundColumn[], dataSetArn: string) {
     const { namespaceId, userId } = this.assets.scope;
     const users = this.assets.resources.filter(r => r.kind === 'user').map(r => ({ id: r.id, namespaceId }));
-    const groups = this.assets.resources.filter(r => r.kind === 'group').map(r => ({ id: r.id, namespaceId, userIds: r.body.userIds }));
+    const { groups } = this.assets.groupGraph;
     return resolveSecurity({ namespaceId, userId, users, groups, policy: { ...policy, namespaceId } }, columns, dataSetArn).deniedColumns;
   }
   private preparedSchema(ref: MetricDataset, forDiscovery: boolean) {

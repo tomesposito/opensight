@@ -1,7 +1,7 @@
 # MySQL and MariaDB connectors
 
 MySQL and MariaDB are implemented query connectors in the hosted product API
-(issue #270). Both use mysql2 3.24.4 (MIT), the MySQL wire protocol and the
+(issue #270). Both use mysql2 3.25.0 (MIT), the MySQL wire protocol and the
 `mysql` source-read dialect. A hosted operator provisions the endpoint and a
 user-owned source; the app discovers its declared table/schema, prepares a
 dataset and runs visual queries. The gallery only exposes the preparation

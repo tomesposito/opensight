@@ -124,8 +124,8 @@ namespace. The default namespace cannot be deleted.
 
 Namespace administrators manage `GET /api/users` and `/api/groups`, and
 `GET|PUT|DELETE /api/users/{id}` and `/api/groups/{id}`. User PUT bodies contain
-`name` and `role` (`administrator`, `author`, `author_ai`, `reader`, or `reader_ai`);
-group bodies contain `name` and `userIds`. Trusted legacy `admin` state migrates
+`name` and `role` (`administrator`, `author`, `author_ai`, `reader`, or `reader_ai`).
+Group bodies contain `name`, `userIds` and optional `groupIds`. Trusted legacy `admin` state migrates
 to `administrator`. See [roles, invitations and AI settings](roles-ai-settings.md).
 IDs may repeat across namespaces. Unknown/duplicate group members, foreign
 namespace fields, unresolved policy principals, referenced user/group deletion,
@@ -133,6 +133,29 @@ and deletion/demotion of the last administrator are rejected atomically.
 
 Legacy automation resources belong to default and require its administrator in
 secured mode; other namespaces cannot inspect their configuration or history.
+
+## Nested groups (#515)
+
+To include the existing `east` and `west` teams in a product group, send
+`PUT /api/groups/product` to the namespace registry with this body.
+
+```json
+{ "name": "Product", "userIds": [], "groupIds": ["east", "west"] }
+```
+
+`userIds` lists direct users. `groupIds` lists up to 256 distinct child groups
+in the same namespace. PUT replaces both lists. Omitting `groupIds` removes
+all child links. Existing flat records load unchanged. Remove a child from
+its parents before deleting it. Direct and indirect cycles fail with
+`GROUP_MEMBERSHIP_CYCLE`, including when loading stored groups.
+
+Members of either team inherit the product group's shares and dataset rules
+through every level of nesting. Joining the product group alone gives no
+access to either team's private shares. A matching column deny still takes
+precedence. Access checks use current membership, so removing one link
+revokes inherited access unless another membership path or grant supplies it.
+Hosted metadata uses the same group fields and checks the complete batch
+before committing. No configuration change is required.
 
 ## Fail-closed diagnostics and verification
 

@@ -27,8 +27,8 @@ export class LocalAnalyses implements AnalysisBackend {
     security.require(this.identity, 'build', state);
     if (id === undefined) return;
     this.organization.requireRead(this.identity, 'analysis', id, state);
-    if (!write || security.user(this.identity, state).role === 'administrator') return;
-    const allows = (grants?: AssetGrant[]) => grants === undefined || grants.some(g => g.role === 'co-owner' && (g.principal.type === 'user' ? g.principal.id === this.identity.userId : state.groups.some(group => group.namespaceId === this.identity.namespaceId && group.id === g.principal.id && group.userIds.includes(this.identity.userId))));
+    if (!write) return;
+    const allows = (grants?: AssetGrant[]) => this.organization!.grantsAllow(grants, this.identity, state, true);
     const asset = this.organization.asset(state, this.identity.namespaceId, 'analysis', id);
     const folder = asset?.folderId ? state.folders?.find(f => f.namespaceId === this.identity.namespaceId && f.id === asset.folderId) : undefined;
     if (!allows(asset?.grants) || !allows(folder?.grants)) throw new MetadataError('METADATA_WRITE_FORBIDDEN', 403);

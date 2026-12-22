@@ -1,7 +1,7 @@
 import { wireHasVisuals } from './analysis-model.js';
 import { hasCapability, type Role } from '@opensight/query-engine';
 import { MetadataError } from './metadata-db.js';
-import { object, identifier, type MetadataResource, type ResourceKey } from './metadata-resources.js';
+import { object, identifier, metadataGroups, type MetadataResource, type ResourceKey } from './metadata-resources.js';
 import { grantAllows } from './embed-content.js';
 import { copyDashboard, describeDashboard, type DashboardRecord } from './dashboard-model.js';
 import type { AssetGrant } from './organization.js';
@@ -49,13 +49,17 @@ export function summary(r: MetadataResource) {
 }
 /** Shared, definition-only authorization and transformations for both durable planes. */
 export class AssetCatalog {
-  constructor(readonly scope: AssetScope, readonly resources: MetadataResource[]) {}
+  readonly groupGraph;
+  readonly memberships;
+  constructor(readonly scope: AssetScope, readonly resources: MetadataResource[]) {
+    this.groupGraph = metadataGroups(scope, resources);
+    this.memberships = this.groupGraph.groupsForUser(scope);
+  }
   find(kind: ResourceKey['kind'], id: string, ownerId?: string) { return this.resources.find(r => r.kind === kind && r.id === id && r.ownerId === ownerId); }
   user() { return this.find('user', this.scope.userId) ?? assetFail('UNKNOWN_PRINCIPAL', 403); }
   build() { if (!hasCapability(this.user().body.role as Role, 'build')) assetFail('METADATA_WRITE_FORBIDDEN', 403); }
   allows(grants: unknown, write = false) {
-    const groups = this.resources.filter(r => r.kind === 'group' && Array.isArray(r.body.userIds) && r.body.userIds.includes(this.scope.userId)).map(r => r.id);
-    return grantAllows(grants, this.scope.userId, groups, this.user().body.role === 'administrator', write);
+    return grantAllows(grants, this.scope.userId, this.memberships, this.user().body.role === 'administrator', write);
   }
   allowed(r: MetadataResource, write = false): boolean {
     if ((write || r.kind === 'analysis' || r.kind === 'prepared-dataset') && !hasCapability(this.user().body.role as Role, 'build')) return false;

@@ -159,3 +159,18 @@ run "static_csp_leaves_dynamic_embed_policy_untouched" {
     error_message = "Static CSP must not overwrite API/embed session headers."
   }
 }
+
+run "canonical_www" {
+  command = plan
+  variables {
+    public_origin            = "https://app.opensight.example"
+    marketing_origin         = "https://opensight.example"
+    frontend_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/11111111-1111-4111-8111-111111111111"
+    enable_www_redirect      = true
+    publish_site             = true
+  }
+  assert {
+    condition     = aws_cloudfront_distribution.application.aliases == toset(["opensight.example", "app.opensight.example", "www.opensight.example"]) && length(aws_route53_record.www) == 1 && aws_route53_record.www[0].type == "CNAME" && strcontains(aws_cloudfront_function.static[0].code, "This page doesn't exist.")
+    error_message = "The reviewed three-name distribution must include the public redirect and error body."
+  }
+}

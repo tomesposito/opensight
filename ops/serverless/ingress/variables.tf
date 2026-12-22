@@ -116,7 +116,7 @@ variable "frontend_certificate_arn" {
   type        = string
   default     = null
   sensitive   = true
-  description = "Issued us-east-1 certificate covering both frontend aliases; preserve the API origin certificate."
+  description = "Issued us-east-1 certificate covering every enabled frontend alias; preserve the API origin certificate."
   validation {
     condition = var.frontend_certificate_arn == null ? true : can(regex(
       "^arn:aws:acm:us-east-1:${var.account_id}:certificate/[a-f0-9-]{36}$", var.frontend_certificate_arn
@@ -132,5 +132,15 @@ variable "static_content_security_policy" {
   validation {
     condition     = var.static_content_security_policy == null ? true : length(var.static_content_security_policy) > 0 && length(var.static_content_security_policy) <= 1783 && !can(regex("[\\r\\n]", var.static_content_security_policy))
     error_message = "Provide a nonempty single-line CSP within CloudFront's 1783-character limit."
+  }
+}
+
+variable "enable_www_redirect" {
+  type        = bool
+  default     = false
+  description = "Add the www redirect only after reviewing a shared certificate covering www, apex and app."
+  validation {
+    condition     = !var.enable_www_redirect || (var.marketing_origin != null && var.frontend_certificate_arn != null)
+    error_message = "The www redirect requires the marketing origin and shared frontend certificate."
   }
 }
