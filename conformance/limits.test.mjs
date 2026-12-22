@@ -243,6 +243,19 @@ test('preparation and input table limits match validation and execution', () => 
   check('Imports', PREP_MAX_IMPORT_INPUTS, 'PREP_LIMIT_EXCEEDED');
   check('Steps that directly use one step', PREP_MAX_CONSUMERS, 'PREP_LIMIT_EXCEEDED');
   check('Generated calendar rows', PREP_MAX_SPINE_ROWS, 'PREP_LIMIT_EXCEEDED');
+  const [steps] = values(read('packages/bundle-parser/src/prep.ts'), /steps\.length > (\d+)\) invalid/);
+  check('Transformation steps', steps, 'INVALID_PREP_PIPELINE');
+  const prep = read('packages/query-engine/src/prep.ts');
+  const [depth, expanded] = values(api('hosted-prep'), /depth > (\d+) \|\| \(steps \+= p\.steps\.length\) > (\d+)\)/);
+  assert.deepEqual(values(prep, /depth >= (\d+)\) prepFail/), [depth]);
+  assert.deepEqual(values(prep, /totalSteps > (\d+)\) prepFail/), [expanded]);
+  check('Nested prepared datasets', depth, 'PREP_LIMIT_EXCEEDED');
+  check('Steps including nested inputs', expanded, 'PREP_LIMIT_EXCEEDED');
+  const [preview, max] = values(prep, /limit = options\.limit \?\? (\d+);[\s\S]*?limit > (\d+)\) prepFail/);
+  assert.deepEqual(values(api('hosted-prep'), /limit = raw\.limit \?\? (\d+);[\s\S]*?Number\(limit\) > (\d+)\) sourceError/), [preview, max]);
+  check('Preview rows', `${number(max)} (default ${number(preview)})`, 'PREP_LIMIT_EXCEEDED for a larger request');
+  const [total, owner] = values(api('prep-routes'), /draft\.datasets\.length >= (\d+) \|\| draft\.datasets\.filter\(.*?\)\.length >= (\d+)\)/);
+  check('Saved prepared datasets', `${number(owner)} per owner, ${number(total)} total`, 'PREP_LIMIT_EXCEEDED');
   check('Join check sample', `${number(PREP_JOIN_SAMPLE_LIMIT)} rows`);
   check('Join check time', seconds(PREP_JOIN_EXECUTION_MS), 'PREP_EXECUTION_FAILED');
   check('Input table rows', MAX_INPUT_ROWS, 'INPUT_TABLE_ROW_LIMIT_EXCEEDED');
@@ -295,6 +308,11 @@ test('self-hosted query and Blaze limits match the defaults and count text acros
   check('Blaze size', `${mib(blaze.datasetBytes)} by default`, 'BLAZE_DATASET_TOO_LARGE');
   check('Blaze cache', `${mib(blaze.maxBytes)} by default`);
   check('Stored table file', `Dataset size limit plus ${mib(storedCapacity(blaze) - blaze.datasetBytes)}`, 'STORED_ARTIFACT_TOO_LARGE');
+  const live = read('packages/query-engine/src/live-performance.ts');
+  const [entries] = values(live, /opts\.maxEntries === undefined \? ([^:]+) :/);
+  const [total] = values(live, /opts\.maxBytes === undefined \? ([^:]+) :/);
+  const [entry] = values(live, /opts\.maxEntryBytes === undefined \? ([^:]+) :/);
+  assert.ok(html.includes(`live query cache defaults to ${number(entries)} entries and ${mib(total)} total. It skips results over ${mib(entry)}`));
 });
 
 test('MySQL and Redshift limits match the result budget and both query timeouts', () => {
@@ -312,22 +330,27 @@ test('MySQL and Redshift limits match the result budget and both query timeouts'
 
 test('serverless and retry limits match the configured defaults and hard caps', () => {
   const retry = retryLimits({});
+  const [cap, divisor] = values(api('manifests'), /Math\.min\(([\d_]+), Math\.floor\(d\.limits\.workingBytes \/ (\d+)\)\)/);
+  assert.equal(divisor, 8, 'Recheck the one-eighth working memory limit');
+  assert.deepEqual(values(api('artifact-writes'), /Buffer\.byteLength\(document\) > ([^)]+)\) throw new MetadataError\('MANIFEST_LIMIT_EXCEEDED'/), [cap]);
+  check('Cached dataset description', `Smaller of ${mib(cap)} and one eighth of working memory`, 'MANIFEST_LIMIT_EXCEEDED');
   check('Result description', mib(resultChunkBytes), 'RESULT_METADATA_TOO_LARGE');
   const [attempts] = values(api('durable-execution'), /Number\(row\?\.attempts \?\? 0\) >= (\d+)/);
   check('Serverless execution attempts', attempts, 'DISPATCH_RETRY_EXHAUSTED on automatic recovery, DISPATCH_REPLAY_DENIED on manual replay');
   check('Serverless request', `${mib(controlBodyBytes)} body, ${mib(applicationEnvelopeBytes)} including headers and encoding`, 'CONTROL_PAYLOAD_TOO_LARGE');
   check('Serverless response', `${mib(Math.floor(applicationEnvelopeBytes * 3 / 4))} including headers, ${mib(applicationEnvelopeBytes)} after encoding`, 'RESPONSE_TOO_LARGE');
   check('MCP tool result', mib(mcpResultBytes), 'MCP_RESULT_TOO_LARGE');
-  check('Saved v1 retries per workspace', `${number(retry.tenantEntries)} entries and ${mib(retry.tenantBytes)} by default`);
-  check('Saved v1 retries overall', `${number(retry.entries)} entries and ${mib(retry.bytes)} by default`);
+  check('Saved v1 retries per workspace', `${number(retry.tenantEntries)} entries and ${mib(retry.tenantBytes)} by default`, 'IDEMPOTENCY_CAPACITY_EXCEEDED');
+  check('Saved v1 retries overall', `${number(retry.entries)} entries and ${mib(retry.bytes)} by default`, 'IDEMPOTENCY_CAPACITY_EXCEEDED');
   const [aiCount, aiBytes] = values(api('hosted-ai-receipts'), /PER_TENANT_MAX_ENTRIES', (\d+)\);\s*this.maxBytes = positive\(env, 'OPENSIGHT_AI_RECEIPT_PER_TENANT_MAX_BYTES', ([^)]+)\)/);
   check('Saved AI answers for retries', `${number(aiCount)} entries and ${mib(aiBytes)} by default`, 'IDEMPOTENCY_CAPACITY_EXCEEDED');
-  assert.ok(html.includes(`retry records for ${RETRY_TTL_MS / 60000} minutes`));
+  assert.deepEqual(values(api('hosted-ai-receipts'), /const ttl = ([^,]+), lease/), [3600000]);
+  assert.ok(html.includes(`retry records for ${RETRY_TTL_MS / 60000} minutes and AI answers for one hour`));
   const [retryAfter] = values(api('v1-routes'), /'IDEMPOTENCY_CAPACITY_EXCEEDED'\) response.setHeader\('Retry-After', '(\d+)'\)/);
   assert.ok(html.includes(`wait ${retryAfter} seconds before retrying`));
 });
 
-test('notebook, export and delivery limits match the configured defaults and hard caps', () => {
+test('notebook settings match the SQL engine, run and storage limits', () => {
   const sql = read('packages/query-engine/src/notebook-sql.ts');
   const [notebooks] = values(api('notebooks'), /array\(s\.notebooks, ([\d_]+)\)/);
   check('Saved notebooks', notebooks, 'NOTEBOOK_STORE_CORRUPT if saving another notebook would exceed the limit');
@@ -340,12 +363,18 @@ test('notebook, export and delivery limits match the configured defaults and har
   check('SQL result text', `${number(cellChars)} characters`, 'NOTEBOOK_SQL_RESULT_TOO_LARGE');
   const [nodes, depth] = values(sql, /\+\+nodes > ([\d_]+) \|\| depth > ([\d_]+)\)/);
   const [first, exclusive] = values(sql, /maxRows < (\d+) \|\| maxRows >= ([\d_]+)\)/);
+  assert.deepEqual(values(api('notebook-routes'), /Math\.min\(([\d_]+), blazeLimits\(\)\.maxRows\)/), [exclusive - 1]);
+  assert.deepEqual(values(sql, /sql\.length > ([\d_]+)/), [NOTEBOOK_TEXT_LIMIT]);
   check('SQL complexity', `${number(nodes)} parsed elements`, 'NOTEBOOK_SQL_COMPLEXITY_LIMIT');
   check('SQL nesting depth', depth, 'NOTEBOOK_SQL_COMPLEXITY_LIMIT');
   check('SQL row limit', `${first} to ${number(exclusive - 1)}`);
   check('SQL execution time', seconds(NOTEBOOK_EXECUTION_MS), 'NOTEBOOK_SQL_TIMEOUT');
   check('SQL result size', mib(NOTEBOOK_RESULT_BYTES), 'NOTEBOOK_SQL_RESULT_TOO_LARGE');
   check('Cells', NOTEBOOK_MAX_CELLS, 'NOTEBOOK_LIMIT_EXCEEDED');
+  const [parameters] = values(api('notebooks'), /: o\.parameters, (\d+)\)/);
+  const [refs] = values(api('notebooks'), /array\(raw, (\d+)\)\.map\(id\)/);
+  check('Parameters', parameters, 'NOTEBOOK_LIMIT_EXCEEDED');
+  check('Dataset references', refs, 'NOTEBOOK_LIMIT_EXCEEDED');
   check('SQL or Markdown text', `${number(NOTEBOOK_TEXT_LIMIT)} characters`);
   check('Run history', `${NOTEBOOK_RUN_RETENTION} runs`);
   check('Saved snapshots', NOTEBOOK_SNAPSHOT_LIMIT, 'NOTEBOOK_SNAPSHOT_LIMIT_EXCEEDED');
@@ -353,7 +382,34 @@ test('notebook, export and delivery limits match the configured defaults and har
   check('Saved result data', `${mib(saved.runBytes)} by default`);
   check('Runs and snapshots', `${mib(saved.notebookBytes)} by default`);
   check('All runs and snapshots', `${mib(saved.storeBytes)} by default`);
+});
+
+test('API pagination, request bodies and dashboard export sizes match the route limits', () => {
+  const [page, maxPage] = values(api('v1-routes'), /DEFAULT_LIMIT = ([\d_]+), MAX_LIMIT = ([\d_]+);/);
+  const [audit, maxAudit] = values(api('operator-audit'), /options\.limit \?\? (\d+);\s*if .*?limit > (\d+)\) throw new MetadataError\('INVALID_PAGINATION'/);
+  check('v1 list page', `${number(maxPage)} items (default ${page})`, 'INVALID_PAGINATION');
+  check('Audit history page', `${number(maxAudit)} items (default ${audit})`, 'INVALID_PAGINATION');
+  const [body] = values(api('query'), /const BODY_BYTES = ([^;]+);/);
+  const [accessBody] = values(api('hosted-server'), /limitAccessRequests\(.*?\);\s*const raw = await readBody\(request, ([^)]+)\)/);
+  check('Hosted JSON body', `${mib(body)} by default`, 'HOSTED_REQUEST_INVALID');
+  check('Access request body', `${accessBody / 1024} KiB`, 'ACCESS_REQUEST_TOO_LARGE');
+  const dashboard = api('dashboard-export');
+  const [bytes] = values(dashboard, /const MAX_EXPORT_BYTES = ([^;]+);/);
+  const [columns] = values(dashboard, /row\.length > ([\d_]+)\)/);
+  const [chars] = values(dashboard, /text\.length > ([\d_]+)\)/);
+  check('Dashboard export', mib(bytes), 'DASHBOARD_EXPORT_TOO_LARGE');
   check('Excel export rows', `${number(DASHBOARD_XLSX_MAX_DATA_ROWS)} data rows`, 'DASHBOARD_EXPORT_ROW_LIMIT');
+  check('Excel export columns', columns, 'DASHBOARD_EXPORT_TOO_LARGE');
+  check('Excel export text', `${number(chars)} characters`, 'DASHBOARD_EXPORT_TOO_LARGE');
+});
+
+test('embedded sessions, bookmarks and delivery retries match the service limits', () => {
+  const [minutes, min, max] = values(api('embed-sessions'), /SessionLifetimeInMinutes === undefined \? (\d+) : .*?;\s*if .*?Number\(minutes\) < (\d+) \|\| Number\(minutes\) > (\d+)\)/);
+  const [bookmarks] = values(api('embed-bookmarks'), /existing\.length >= (\d+)\)/);
+  const [bytes] = values(api('embed-content'), /bytes > ([^)]+)\) embedFailure\('EMBED_BOOKMARK_STATE_TOO_LARGE'/);
+  check('Embedded session length', `${min} to ${max} minutes (default ${minutes})`, 'EMBED_SESSION_LIMIT_EXCEEDED');
+  check('Bookmarks', bookmarks, 'EMBED_BOOKMARK_LIMIT_EXCEEDED');
+  check('Saved selections', `${bytes / 1024} KiB`, 'EMBED_BOOKMARK_STATE_TOO_LARGE');
   check('Automatic delivery attempts', MAX_DELIVERY_ATTEMPTS, 'The scheduled run reports JOB_DELIVERY_EXHAUSTED when retries run out');
   check('Manual restarts', MAX_DELIVERY_RETRY_SEQUENCES);
   check('Total attempts including restarts', MAX_DELIVERY_TOTAL_ATTEMPTS);
