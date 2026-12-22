@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { assertNoCredentials, convertDefinition } from '@opensight/bundle-parser';
-import { definitionMetricColumns, type RulePrincipal, type UploadColumn } from '@opensight/query-engine';
+import { definitionMetricColumns, prepColumns, type RulePrincipal, type UploadColumn } from '@opensight/query-engine';
 import { checkAnalysisInput } from '@opensight/web/analysis';
 import { assetKey, copyAssetDefinition, type AssetScope } from './asset-model.js';
 import { dashboardVersion, describeDashboard, type DashboardRecord } from './dashboard-model.js';
@@ -108,8 +108,8 @@ function definitions(resources: MetadataResource[], members: Set<string>, target
     if (!row.ownerId || !original.has(assetKey({ kind: 'user', id: row.ownerId }))) unresolved();
     const source = sourceBody(row.body);
     const columns = source.binding.columns;
-    // Standard encrypted file format, including its bounded sample. No rows
-    // ever expire here and there is no endpoint, object key or credential.
+    // The file format requires an expiry. This empty schema has no retention
+    // deadline and carries no endpoint, object key or credential.
     const file = fileUploadResources(target, encryptionKey, { columns, rows: [] }, '9999-12-31T23:59:59.999Z', policy(source.policy));
     copies.push(...file.edits);
     const input = { id: file.source.id, columns };
@@ -130,11 +130,11 @@ function definitions(resources: MetadataResource[], members: Set<string>, target
       const wire = object(r.body.definition), d = object(wire.DataSet ?? wire);
       const p = policies.get(r.id);
       if (p) {
-        const { datasetId, dataSetArn, ...rules } = p.body;
+        const { datasetId: _dataset, dataSetArn, ...rules } = p.body;
         if ((d.Arn ?? d.arn ?? dataSetArn) !== dataSetArn) unresolved();
-        const columns = input?.columns ?? (Array.isArray(d.OutputColumns) ? d.OutputColumns.map(c => ({
-          name: identifier(object(c).Name), type: object(c).Type as UploadColumn['type'],
-        })) : []);
+        const columns = input?.columns ?? (Array.isArray(d.OutputColumns) ? prepColumns(d.OutputColumns.map(c => ({
+          name: object(c).Name as string, type: object(c).Type as UploadColumn['type'],
+        })), '$.OutputColumns') : []);
         const rebound = policy(sourcePolicy(rules, columns));
         if (d.RowLevelPermissionDataSet && !rebound.rowLevel || d.ColumnLevelPermissionRules && !rebound.protectedColumns?.length) throw new MetadataError('SOURCE_POLICY_REQUIRED', 403);
         copies.push({ key: { kind: 'policy', id: mapped('policy', p.id) }, body: { datasetId: id, dataSetArn: datasetArn(id), ...rebound } });
@@ -180,12 +180,13 @@ function rebindDataset(wire: JsonObject, d: JsonObject, oldId: string, id: strin
 
 function rebindAsset(body: JsonObject, mapped: (kind: ResourceKey['kind'], id: unknown) => string, owner: string) {
   const wire = object(body.definition), definition = object(wire.Definition);
+  for (const key of ['Permissions', 'permissions', 'Rows', 'rows', 'SampleRows', 'sampleRows']) delete wire[key];
   assertNoCredentials(wire);
   checkAnalysisInput(wire);
   if (definitionMetricColumns(definition).size) unresolved();
   const published = body.published as DashboardRecord | undefined;
   const version = published && dashboardVersion(published);
-  const names = new Set<string>();
+  const names = new Set<string>(), arns = new Map<string, string>();
   const bindings = body.datasets as ResourceKey[];
   const declarations = definition.DataSetIdentifierDeclarations as JsonObject[];
   if (declarations.length !== bindings.length) unresolved();
@@ -199,9 +200,26 @@ function rebindAsset(body: JsonObject, mapped: (kind: ResourceKey['kind'], id: u
       if (binding?.id !== ref.id || binding.kind !== ref.kind) unresolved();
       binding.id = id;
     }
+    const oldArn = String(decl.DataSetArn);
+    if (arns.has(oldArn) && arns.get(oldArn) !== datasetArn(id)) unresolved();
+    arns.set(oldArn, datasetArn(id));
     decl.DataSetArn = datasetArn(id);
     return { kind: 'dataset', id };
   });
+  const options = object(definition.Options ?? {});
+  if (options.ExcludedDataSetArns !== undefined) {
+    if (!Array.isArray(options.ExcludedDataSetArns)) unresolved();
+    options.ExcludedDataSetArns = options.ExcludedDataSetArns.map(arn => arns.get(arn) ?? unresolved());
+  }
+  const verify = (value: unknown): void => {
+    if (!value || typeof value !== 'object') return;
+    for (const [field, child] of Object.entries(value)) {
+      if (/^dataSetIdentifier$/i.test(field) && !names.has(String(child))) unresolved();
+      if (/^(linkEntities|sourceEntity|opensightRoundTrip|permissions|sampleRows|dataSourceArn|secretId|objectId)$/i.test(field)) unresolved();
+      verify(child);
+    }
+  };
+  verify(wire);
   if (published && version) {
     published.sourceAnalysisId = version.sourceAnalysisId = mapped('analysis', published.sourceAnalysisId);
     version.bindingOwnerId = version.publishedBy = owner;
