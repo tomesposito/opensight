@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readWorkspaceAudit } from '../dist/operator-audit.js';
+import { digest } from '../dist/auth-crypto.js';
 import { sessionFixture, request } from './embed-session-helpers.mjs';
 import { readerMember } from './embed-content-helpers.mjs';
+import { httpStack } from './embed-http-helpers.mjs';
 
 async function history(f, tenantId = f.tenant.tenantId) {
   const { items } = await readWorkspaceAudit(f.db, tenantId);
@@ -115,4 +117,64 @@ test('#517 first expiry observation can be an asset check or a rolled-back bookm
   await assert.rejects(f.sessions.authorizeRendererAsset(third.sessionId, f.sessions.rendererAssetScope(third.sessionId)), expired);
   const events = (await history(f)).filter(e => e.action === 'embed.session.expired');
   assert.deepEqual(events.map(e => e.subject).sort(), [first.sessionId, second.sessionId, third.sessionId].sort());
+});
+
+test('#517 workspace history isolates the full lifecycle and never stores session secrets', async t => {
+  const f = await sessionFixture(t), { call } = await httpStack(t, f);
+  const other = await f.provisioning.provision('second-workspace', { name: 'Other', displayName: 'Other',
+    administrator: { email: 'other@example.test', name: 'Other administrator' } });
+  const context = await f.context();
+  const secrets = [f.key.secret.toString('base64'), digest(f.key.secret), 'private-claim'];
+  async function redeem(issued) {
+    const active = await f.redeem(issued), bootstrap = new URL(issued.EmbedUrl).hash.slice('#bootstrap='.length);
+    const [row] = await f.db.transaction(c => c.query('SELECT bootstrap_hash, credential_hash FROM h6_sessions WHERE session_id = ?', [issued.sessionId]));
+    secrets.push(active.credential, digest(active.credential), row.credential_hash, bootstrap, digest(bootstrap),
+      row.bootstrap_hash, ...bootstrap.split('.').slice(2));
+    return active;
+  }
+  const original = await f.issue(request({ SessionLifetimeInMinutes: 15, SessionTags: [{ Key: 'region', Value: 'private-claim' }] }));
+  const active = await redeem(original);
+  f.advance(900001);
+  await assert.rejects(f.sessions.verify(original.sessionId, active.credential), { code: 'EMBED_SESSION_EXPIRED' });
+  const replacement = await f.sessions.renew(context, original.sessionId);
+  await redeem(replacement);
+  await f.sessions.revoke(context, replacement.sessionId);
+
+  const response = await call('/api/v1/workspace/action-history', 'GET', undefined, 'Bearer ' + (await f.login()).token);
+  assert.equal(response.status, 200);
+  const entries = response.body.items.filter(e => e.action.startsWith('embed.session.'));
+  assert.deepEqual(entries.map(e => e.action).sort(), ['embed.session.expired', 'embed.session.issued',
+    'embed.session.issued', 'embed.session.renewed', 'embed.session.revoked']);
+  assert.ok(entries.every(e => e.tenantId === context.tenantId && e.detail.dashboardId === 'dashboard'));
+  assert.deepEqual(await history(f, other.tenantId), []);
+  const stored = await f.db.transaction(c => c.query("SELECT * FROM h8_audit WHERE action LIKE 'embed.session.%'"));
+  assert.equal(stored.length, entries.length);
+  const dump = JSON.stringify(stored);
+  for (const row of stored) assert.doesNotMatch(row.detail, /"\w*(bootstrap|credential|fingerprint|secret|token|hash|SessionTags)\w*"\s*:|\[redacted\]/i);
+  for (const secret of secrets) assert.ok(!dump.includes(secret), 'secret material reached the audit log');
+});
+
+test('#517 audit failures roll back mutations but expiry stays a sanitized, retryable 401', async t => {
+  const f = await sessionFixture(t), context = await f.context(), issued = await f.issue(), active = await f.redeem(issued);
+  const execute = sql => f.db.transaction(c => c.query(sql));
+  await execute(`CREATE TRIGGER fail_audit BEFORE INSERT ON h8_audit
+    WHEN NEW.action IN ('embed.session.renewed', 'embed.session.revoked', 'embed.session.expired')
+    BEGIN SELECT RAISE(ABORT, 'private storage error'); END`);
+  await assert.rejects(f.sessions.renew(context, issued.sessionId), /private storage error/);
+  await assert.rejects(f.sessions.revoke(context, issued.sessionId), /private storage error/);
+  await execute(`CREATE TRIGGER fail_issue BEFORE INSERT ON h8_audit
+    WHEN NEW.action = 'embed.session.issued' BEGIN SELECT RAISE(ABORT, 'private storage error'); END`);
+  await assert.rejects(f.issue(), /private storage error/);
+  assert.deepEqual((await execute('SELECT session_id FROM h6_sessions')).map(row => row.session_id), [issued.sessionId]);
+  const verify = () => f.sessions.verify(issued.sessionId, active.credential);
+  await verify();
+  const logs = [];
+  t.mock.method(console, 'error', (...args) => logs.push(args));
+  f.advance(36000000);
+  await assert.rejects(verify(), { code: 'EMBED_SESSION_EXPIRED', status: 401 });
+  assert.deepEqual(logs, [['WORKSPACE_AUDIT_APPEND_FAILED', 'AUDIT_APPEND_FAILED']]);
+  assert.deepEqual((await history(f)).map(e => e.action), ['embed.session.issued']);
+  await execute('DROP TRIGGER fail_audit');
+  await assert.rejects(verify(), { code: 'EMBED_SESSION_EXPIRED', status: 401 });
+  assert.deepEqual((await history(f)).map(e => e.action), ['embed.session.expired', 'embed.session.issued']);
 });
