@@ -72,9 +72,9 @@ export function inputPolicy(grant: InputGrant, sourceId: string, source: SourceB
 function inspect(catalog: AssetCatalog, v: DashboardVersion, datasetId: string, now: number, grant?: InputGrant) {
   const { namespaceId } = catalog.scope;
   const users = catalog.resources.filter(r => r.kind === 'user').map(r => ({ id: r.id, namespaceId }));
-  const groups = catalog.resources.filter(r => r.kind === 'group').map(r => ({ id: r.id, namespaceId, userIds: r.body.userIds as string[] }));
+  const { groups, usersInGroup } = catalog.groupGraph;
   const recipients = !grant ? [] : grant.principal.type === 'user' ? [grant.principal.id]
-    : groups.find(g => g.id === grant.principal.id)?.userIds ?? unavailable();
+    : usersInGroup(namespaceId, grant.principal.id) ?? unavailable();
   const recipes = new Map<string, number>(), leaves = new Map<string, number>(), datasets: PrepDataset[] = [], sources: PrepSource[] = [];
   function currentRecipe(id: string) {
     const recipe = catalog.find('prepared-dataset', id, v.bindingOwnerId) ?? unavailable();

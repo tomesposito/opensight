@@ -177,7 +177,7 @@ export class SecurityService {
     const state = this.store.read(), namespaceId = identity?.namespaceId ?? 'default';
     const stored = state.datasets.find(d => d.namespaceId === namespaceId && d.datasetId === 'sales');
     const policy = stored ? (({ datasetId, ...policy }) => policy)(stored) : { namespaceId, dataSetArn: this.dataSetArn, rowLevel: false, rowRules: [] };
-    return { namespaceId, userId: identity?.userId, users: state.users.map(({ id, namespaceId }) => ({ id, namespaceId })), groups: state.groups.map(({ id, namespaceId, userIds }) => ({ id, namespaceId, userIds })),
+    return { namespaceId, userId: identity?.userId, users: state.users.map(({ id, namespaceId }) => ({ id, namespaceId })), groups: state.groups.map(({ name, ...group }) => group),
       policy };
   }
   async route(request: IncomingMessage, response: ServerResponse, path: string, query: string, identity: Identity): Promise<boolean> {

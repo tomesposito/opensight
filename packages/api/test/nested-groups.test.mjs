@@ -8,7 +8,7 @@ import { SqliteMetadataDatabase } from '../dist/metadata-db.js';
 import { initializeMetadata } from '../dist/metadata-schema.js';
 import { TenantMetadata } from '../dist/metadata.js';
 import { seed } from './metadata.test.mjs';
-import { secureApi } from './security.test.mjs';
+import { query, rowRule, secureApi } from './security.test.mjs';
 
 const group = (name, userIds = [], groupIds) => ({ name, userIds, ...(groupIds === undefined ? {} : { groupIds }) });
 const key = id => ({ kind: 'group', id });
@@ -118,4 +118,52 @@ test('#515 hosted cycles roll back the entire batch and corrupt stored groups fa
   await db.transaction(c => c.query("UPDATE h1_resources SET body = ? WHERE kind = 'group' AND resource_id = 'child'", [JSON.stringify(corrupt)]));
   await assert.rejects(repo.list(current, 'group'), cycle);
   await assert.rejects(repo.get(current, key('parent')), cycle);
+  await assert.rejects(repo.sourcePrincipals(current, 'view'), cycle);
+  await assert.rejects(repo.assetTransaction(current, false, catalog => catalog.list()), cycle);
+  await assert.rejects(repo.groupMemberships(current), cycle);
+});
+
+test('#515 deep membership applies to row and column grants, including denies and live revocation', async t => {
+  const api = await secureApi(t), path = '/api/datasets/sales';
+  let child = 'east';
+  for (let i = 1; i <= 12; i++) {
+    const id = `level-${i}`;
+    assert.equal((await api(`/api/groups/${id}`, 'PUT', group(id, [], [child]))).status, 200);
+    child = id;
+  }
+  const principals = [{ type: 'group', id: child }];
+  const run = user => api(`${path}/query`, 'POST', query, user);
+  assert.equal((await api(`${path}/row-rules/top`, 'PUT', { ...rowRule, principals })).status, 200);
+  const column = `${path}/column-grants`;
+  assert.equal((await api(`${column}/top`, 'PUT', { column: 'revenue', effect: 'allow', principals })).status, 200);
+  assert.deepEqual((await run('alice')).body.rows, [{ region: 'East', total: 500 }]);
+  assert.equal((await run('bob')).body.errorCode, 'ROW_ACCESS_DENIED');
+  assert.equal((await api(`${column}/deny`, 'PUT', { column: 'revenue', effect: 'deny', principals })).status, 200);
+  assert.equal((await run('alice')).body.errorCode, 'UNRESOLVED_BINDING');
+  assert.equal((await api(`${column}/deny`, 'DELETE')).status, 200);
+  assert.equal((await api('/api/groups/level-5', 'PUT', group('Detached'))).status, 200);
+  assert.equal((await run('alice')).body.errorCode, 'ROW_ACCESS_DENIED');
+  assert.equal((await api(`${path}/query`, 'POST', { ...query, groupIds: [child] }, 'alice')).body.errorCode, 'FORGED_PRINCIPAL');
+  assert.equal((await api(`${path}/row-rules/top`, 'PUT', rowRule)).status, 200);
+  assert.equal((await run('alice')).body.errorCode, 'UNRESOLVED_BINDING');
+});
+
+test('#515 local asset and folder shares flow upward only and respect a revoked child link', async t => {
+  const api = await secureApi(t), asset = '/analyses/renderable-sales';
+  const team = group('Team', ['bob'], ['east']);
+  assert.equal((await api('/api/groups/team', 'PUT', team)).status, 200);
+  assert.equal((await api('/api/folders/shared', 'PUT', { name: 'Shared' })).status, 200);
+  const grants = [{ principal: { type: 'group', id: 'team' }, role: 'viewer' }];
+  assert.equal((await api('/api/folders/shared/permissions', 'PUT', { grants })).status, 200);
+  assert.equal((await api('/api/assets/analysis/renderable-sales/move', 'POST', { folderId: 'shared' })).status, 200);
+  assert.equal((await api(`${asset}/shares/group/east`, 'PUT', { role: 'viewer' })).status, 200);
+  const read = user => api(`${asset}/definition`, 'GET', undefined, user);
+  assert.equal((await read('bob')).status, 404);
+  assert.equal((await read('alice')).status, 200);
+  assert.equal((await api(`${asset}/shares/group/team`, 'PUT', { role: 'viewer' })).status, 200);
+  assert.equal((await api(`${asset}/shares/group/east`, 'DELETE')).status, 200);
+  assert.equal((await read('alice')).status, 200);
+  assert.equal((await api('/api/groups/team', 'PUT', group('Team', ['bob']))).status, 200);
+  assert.equal((await read('alice')).status, 404);
+  assert.equal((await read('bob')).status, 200);
 });

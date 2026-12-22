@@ -7,7 +7,7 @@ import { validateMetricRecord } from './metric-model.js';
 import { validateDashboardRecord } from './dashboard-model.js';
 import { sourceBody, sourcePolicyLinks } from './source-schema.js';
 import { parseBundleResource } from '@opensight/bundle-parser';
-import { isRole, QueryEngineError, validateGroupGraph, type SecurityGroup } from '@opensight/query-engine';
+import { isRole, QueryEngineError, validateGroupGraph } from '@opensight/query-engine';
 import { executionSettings } from './blaze.js';
 import { isObject, type JsonObject } from './mapping.js';
 import { MetadataError, type SqlConnection } from './metadata-db.js';
@@ -53,11 +53,11 @@ function groupMembers(body: JsonObject) {
 }
 
 /** Resources must come from a single tenant and namespace under the tenant lock. */
-export function metadataGroups(scope: Scope, resources: readonly MetadataResource[]): SecurityGroup[] {
+export function metadataGroups(scope: Scope, resources: readonly MetadataResource[]) {
   const groups = resources.filter(r => r.kind === 'group').map(r => ({
     id: identifier(r.id), namespaceId: scope.namespaceId, ...groupMembers(r.body)
   }));
-  try { return validateGroupGraph(groups); }
+  try { return { groups, ...validateGroupGraph(groups) }; }
   catch (error) {
     if (!(error instanceof QueryEngineError)) throw error;
     if (error.code === 'UNKNOWN_PRINCIPAL') throw new MetadataError('METADATA_REFERENCE_INVALID');
