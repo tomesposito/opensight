@@ -9,7 +9,7 @@ import { PREP_JOIN_EXECUTION_MS, PREP_JOIN_SAMPLE_LIMIT } from '../packages/quer
 import { NOTEBOOK_EXECUTION_MS, NOTEBOOK_RESULT_BYTES } from '../packages/query-engine/dist/notebook-sql.js';
 import { resolveResultLimits } from '../packages/query-engine/dist/result-budget.js';
 import { budgetError } from '../packages/api/dist/budgets.js';
-import { BILLING_TIERS } from '../packages/api/dist/hosted-billing.js';
+import { BILLING_TIERS, DAY_MS, waitlistBillingConfig } from '../packages/api/dist/hosted-billing.js';
 import { MONTHLY_EMAILS } from '../packages/api/dist/hosted-mail.js';
 import { EGRESS_RESERVATION_BYTES, EGRESS_RESERVATION_TTL_MS } from '../packages/api/dist/hosted-usage.js';
 import { signupConfig } from '../packages/api/dist/hosted-signup.js';
@@ -119,6 +119,7 @@ test('limits contract lists every named HTTP 429 in packages/api/src (#513)', t 
 // in the pricing table, checked independently by site/check.mjs. Mail also
 // has hard-coded allowances, which must agree with both published tables.
 test('hosted quotas match the plan columns, pricing amounts and enforced email limits', () => {
+  assert.deepEqual(waitlistBillingConfig({}).tierEntitlements, {}, 'Recheck operator-configured plan allowances');
   const [header, ...pricing] = rowsOf(read('site/pricing/index.html').match(/<table\b.*?<\/table>/s)[0]);
   const tiers = BILLING_TIERS.map(t => t[0].toUpperCase() + t.slice(1));
   assert.deepEqual(header.slice(1).map(h => h.split(' ')[0]), tiers);
@@ -138,6 +139,11 @@ test('hosted quotas match the plan columns, pricing amounts and enforced email l
   }
   const [trial] = values(api('hosted-mail'), /const limit = trial \? (\d+) :/);
   assert.ok(html.includes(`limit of ${trial} email recipients for the entire trial`));
+  const [days] = values(api('hosted-billing'), /provisionedAt \+ (\d+) \* DAY_MS/);
+  assert.ok(html.includes(`${days}-day self-service trial`));
+  for (const code of ['ENTITLEMENT_UNRESOLVED', 'AI_MANAGED_UNAVAILABLE']) {
+    assert.ok(published.has(code) && api('hosted-usage').includes(`new MetadataError('${code}', 503)`), code);
+  }
   assert.ok(html.includes(`reserve up to ${EGRESS_RESERVATION_BYTES / 1024} KiB of the remaining allowance for up to ${EGRESS_RESERVATION_TTL_MS / 60000} minutes`));
 });
 
@@ -177,8 +183,9 @@ test('request counts, windows and concurrent admissions match the API', () => {
   rate('Verification email resends', ip, hour, 'SIGNUP_RATE_LIMITED');
   rate('Resends to one address', email, hour, 'SIGNUP_RATE_LIMITED');
   const [trials] = values(api('hosted-signup-operator'), /Number\(counts.per_ip \?\? 0\) < (\d+);/);
-  check('Trial starts from one address', `${trials} per 24 hours`);
-  check('Trial starts overall', `${signupConfig({}, '', Buffer.alloc(0)).volumeCap} per 24 hours (default)`);
+  const hours = DAY_MS / 3600000;
+  check('Trial starts from one address', `${trials} per ${hours} hours`);
+  check('Trial starts overall', `${signupConfig({}, '', Buffer.alloc(0)).volumeCap} per ${hours} hours (default)`);
 
   const auth = api('hosted-auth');
   const [window] = values(auth, /window = ([^;]+);/);
@@ -214,6 +221,11 @@ test('file, workbook and bundle limits match their respective readers', () => {
   const [maxRows, columns] = values(upload, /MAX_ROWS = ([^,]+), MAX_COLUMNS = ([^,]+),/);
   const [member, total, count] = values(upload, /XLSX_MEMBER_BYTES = ([^,]+), XLSX_TOTAL_BYTES = ([^,]+), XLSX_MEMBERS = ([^;]+);/);
   check('Uploaded file', mib(MAX_UPLOAD_BYTES), 'UPLOAD_LIMIT_EXCEEDED');
+  assert.deepEqual(values(api('upload-request'), /Number\(r\.byteLength\) > ([^)]+)\)/), [MAX_UPLOAD_BYTES]);
+  const [staged] = values(upload, /this\.uploads\.size >= (\d+)/);
+  const [sessions] = values(api('connector-routes'), /this\.sessions\.size >= (\d+)/);
+  check('Staged files', staged, 'UPLOAD_LIMIT_EXCEEDED');
+  check('Upload sessions', sessions, 'UPLOAD_LIMIT_EXCEEDED');
   check('Data rows', maxRows, 'UPLOAD_LIMIT_EXCEEDED');
   check('Columns', columns, 'INVALID_UPLOAD for text or JSON, UPLOAD_LIMIT_EXCEEDED for Excel');
   check('XLSX entries', count, 'UPLOAD_LIMIT_EXCEEDED');
@@ -236,6 +248,34 @@ test('preparation and input table limits match validation and execution', () => 
   check('Input table text', `${number(MAX_INPUT_TEXT_CHARS)} characters`, 'INPUT_TABLE_TEXT_TOO_LONG');
 });
 
+test('Athena, S3 and RDS limits match connector result, discovery and time bounds', () => {
+  const athena = read('packages/query-engine/src/athena-executor.ts');
+  const [rows, maxRows] = values(athena, /limit\(options\.maxRows \?\? ([\d_]+), ([\d_]+),/);
+  const [pages, maxPages] = values(athena, /limit\(options\.maxPages \?\? ([\d_]+), ([\d_]+),/);
+  assert.deepEqual([rows, pages], [maxRows, maxPages]);
+  const [bytes] = values(athena, /bytes > ([^)]+)\) throw executionError\('Athena result byte limit/);
+  const [timeout] = values(athena, /limit\(options\.timeoutMs \?\? ([\d_]+),/);
+  check('Athena results', `${number(rows)} rows and ${number(pages)} pages`, 'EXECUTION_ERROR');
+  check('Athena result data', mib(bytes), 'EXECUTION_ERROR');
+  check('Athena time', `${seconds(timeout)} by default`, 'EXECUTION_ERROR');
+  check('Athena data scanned', 'Set by the operator in the Athena workgroup',
+    'EXECUTION_ERROR above the limit, INVALID_CONNECTOR_CONFIG if no limit is set');
+
+  function discovery(file) {
+    const source = read(`packages/query-engine/src/${file}.ts`);
+    const [pages] = values(source, /for \(let page = 0; page < (\d+);/);
+    const [count] = values(source, /(?:result|out)\.length >= ([\d_]+)\) fail\('/);
+    const [timeout] = values(source, /const timeout = options\.timeoutMs \?\? ([\d_]+);/);
+    assert.deepEqual(values(source, /timeout > ([\d_]+)\)/), [timeout]);
+    return { pages, count, timeout };
+  }
+  const s3 = discovery('source-s3'), rds = discovery('rds-discovery');
+  check('S3 listing', `${number(s3.count)} objects and ${s3.pages} pages`, 'S3_LIST_LIMIT_EXCEEDED');
+  check('S3 time', seconds(s3.timeout), 'S3_TIMEOUT');
+  check('RDS and Aurora discovery', `${number(rds.count)} instances and clusters combined, ${rds.pages} pages per list`, 'RDS_LIMIT_EXCEEDED');
+  check('RDS and Aurora discovery time', seconds(rds.timeout), 'RDS_TIMEOUT');
+});
+
 test('query, retry, notebook and export limits match the configured defaults and hard caps', () => {
   const results = resolveResultLimits({}), blaze = blazeLimits({}), retry = retryLimits({});
   check('MySQL or Redshift rows', results.maxRows, 'EXECUTION_ERROR');
@@ -246,6 +286,8 @@ test('query, retry, notebook and export limits match the configured defaults and
   check('Blaze size', `${mib(blaze.datasetBytes)} by default`);
   check('Blaze cache', `${mib(blaze.maxBytes)} by default`);
   check('Result description', mib(resultChunkBytes), 'RESULT_METADATA_TOO_LARGE');
+  const [attempts] = values(api('durable-execution'), /Number\(row\?\.attempts \?\? 0\) >= (\d+)/);
+  check('Serverless execution attempts', attempts, 'DISPATCH_RETRY_EXHAUSTED on automatic recovery, DISPATCH_REPLAY_DENIED on manual replay');
   check('Serverless request', `${mib(controlBodyBytes)} body, ${mib(applicationEnvelopeBytes)} including headers and encoding`, 'CONTROL_PAYLOAD_TOO_LARGE');
   check('Serverless response', `${mib(Math.floor(applicationEnvelopeBytes * 3 / 4))} including headers, ${mib(applicationEnvelopeBytes)} after encoding`, 'RESPONSE_TOO_LARGE');
   check('MCP tool result', mib(mcpResultBytes), 'MCP_RESULT_TOO_LARGE');
@@ -258,6 +300,15 @@ test('query, retry, notebook and export limits match the configured defaults and
   assert.ok(html.includes(`wait ${retryAfter} seconds before retrying`));
 
   const sql = read('packages/query-engine/src/notebook-sql.ts');
+  const [notebooks] = values(api('notebooks'), /array\(s\.notebooks, ([\d_]+)\)/);
+  check('Saved notebooks', notebooks, 'NOTEBOOK_STORE_CORRUPT if saving another notebook would exceed the limit');
+  const [statements] = values(sql, /ast\.statements\.length !== (\d+)\) fail\('NOTEBOOK_SQL_SINGLE_STATEMENT_REQUIRED'/);
+  check('SQL statements', statements, 'NOTEBOOK_SQL_SINGLE_STATEMENT_REQUIRED for multiple statements, NOTEBOOK_SQL_READ_ONLY_REQUIRED for writes');
+  const [columns, nameLength] = values(sql, /names\.length > (\d+).*?n\.length > (\d+)/);
+  check('SQL result columns', columns, 'NOTEBOOK_SQL_RESULT_COLUMNS_INVALID');
+  assert.equal(row('SQL result columns')[2], `Result, with unique names up to ${nameLength} characters`);
+  const [cellChars] = values(sql, /v\.length > ([\d_]+) \|\| v\.includes/);
+  check('SQL result text', `${number(cellChars)} characters`, 'NOTEBOOK_SQL_RESULT_TOO_LARGE');
   const [nodes, depth] = values(sql, /\+\+nodes > ([\d_]+) \|\| depth > ([\d_]+)\)/);
   const [first, exclusive] = values(sql, /maxRows < (\d+) \|\| maxRows >= ([\d_]+)\)/);
   check('SQL complexity', `${number(nodes)} parsed elements`, 'NOTEBOOK_SQL_COMPLEXITY_LIMIT');
@@ -274,7 +325,7 @@ test('query, retry, notebook and export limits match the configured defaults and
   check('Runs and snapshots', `${mib(saved.notebookBytes)} by default`);
   check('All runs and snapshots', `${mib(saved.storeBytes)} by default`);
   check('Excel export rows', `${number(DASHBOARD_XLSX_MAX_DATA_ROWS)} data rows`, 'DASHBOARD_EXPORT_ROW_LIMIT');
-  check('Automatic delivery attempts', MAX_DELIVERY_ATTEMPTS);
+  check('Automatic delivery attempts', MAX_DELIVERY_ATTEMPTS, 'The scheduled run reports JOB_DELIVERY_EXHAUSTED when retries run out');
   check('Manual restarts', MAX_DELIVERY_RETRY_SEQUENCES);
   check('Total attempts including restarts', MAX_DELIVERY_TOTAL_ATTEMPTS);
 });
