@@ -32,6 +32,7 @@ test('marketing publishes only content deltas, then HTML, against the deployed m
     assert.throws(() => checkMarketingApproval({ ...approval, ...patch },m,selected,config,current,1000), /APPROVAL/);
   }
   assert.throws(() => marketingChanges(m,{ ...current, marketing:{ ...current.marketing, source } }), /PREDECESSOR/);
+  assert.throws(() => marketingChanges({ ...m, files: { ...m.files, 'marketing/404.html': digest('changed') } }, current), /EDGE_ROLLOUT/);
   delete current.files['marketing/demo/app.js'];
   assert.throws(() => marketingChanges(m, current), /PREDECESSOR/);
 });

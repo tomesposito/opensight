@@ -47,12 +47,21 @@ resource "aws_cloudfront_function" "viewer" {
   publish = true
   code    = replace(replace(file("${path.module}/../edge-viewer.js"), "__OPENSIGHT_ORIGIN__", jsonencode(var.public_origin)), "__OPENSIGHT_HOST__", jsonencode(local.app_host))
 }
+# Keep the signed marketing error page inline to cover viewer-generated 404s.
+# Undo JSON's optional HTML escapes to stay within the function byte limit.
+locals {
+  missing_page = replace(replace(replace(jsonencode(file("${path.module}/../../../site/404.html")), "\\u003c", "<"), "\\u003e", ">"), "\\u0026", "&")
+}
+
 resource "aws_cloudfront_function" "static" {
   count   = var.marketing_origin == null ? 0 : 1
   name    = "${var.deployment}-static"
   runtime = "cloudfront-js-2.0"
   publish = true
-  code    = replace(replace(file("${path.module}/../edge-static.js"), "__OPENSIGHT_APP_HOST__", jsonencode(local.app_host)), "__OPENSIGHT_MARKETING_HOST__", jsonencode(local.site_host))
+  code = replace(
+    replace(replace(file("${path.module}/../edge-static.js"), "__OPENSIGHT_APP_HOST__", jsonencode(local.app_host)), "__OPENSIGHT_MARKETING_HOST__", jsonencode(local.site_host)),
+    "__OPENSIGHT_NOT_FOUND__", local.missing_page
+  )
 }
 resource "aws_wafv2_web_acl" "application" {
   name  = "${var.deployment}-application"

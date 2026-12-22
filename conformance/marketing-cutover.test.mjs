@@ -34,7 +34,9 @@ test('marketing release packages every local icon declared by the actual page', 
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+const missing = readFileSync(new URL('../site/404.html', import.meta.url), 'utf8');
 const code = readFileSync(new URL('../ops/serverless/edge-static.js', import.meta.url), 'utf8')
+  .replace('__OPENSIGHT_NOT_FOUND__', () => JSON.stringify(missing))
   .replace('__OPENSIGHT_APP_HOST__', '"app.opensight.example"').replace('__OPENSIGHT_MARKETING_HOST__', '"opensight.example"');
 const context = vm.createContext({}); vm.runInContext(code, context);
 const request = (host, uri, method = 'GET') => context.handler({ request: { headers: { host: { value: host } }, uri, method } });
@@ -98,7 +100,11 @@ test('marketing archive contains every public page, local reference and social p
       assert.deepEqual(bytes, readFileSync(join(site, name.slice(10))));
       if (!name.endsWith('.html')) continue;
       const url = new URL('/' + name.slice(10), origin), html = bytes.toString();
-      checkUrl(url);
+      if (name === 'marketing/404.html') {
+        const response = request('opensight.example', url.pathname);
+        assert.equal(response.statusCode, 404);
+        assert.equal(response.body.data, html);
+      } else checkUrl(url);
       for (const [, href] of html.matchAll(/\b(?:href|src|poster)="([^"]+)"/g)) checkUrl(new URL(href, url));
       for (const [, href] of html.matchAll(/<meta\b[^>]*(?:property="og:image"|name="twitter:image")[^>]*content="([^"]+)"/g)) {
         assert.equal(checkUrl(new URL(href, url)), 'marketing/assets/og-image.jpg');
@@ -241,5 +247,25 @@ test('D-77 initial cutover plan rejects destructive, unrelated and non-origin ru
   for (const mutate of [c => { c[0].change.actions = ['delete', 'create']; }, c => { c.push({ ...c[0], address: 'aws_iam_role.admin' }); },
     c => { c[3].change.after.memory_size = 1024; }, c => { c[3].change.after.environment[0].variables.OTHER = 'changed'; }, c => { c[3].change.after_unknown.environment = true; }]) {
     const c = structuredClone(changes); mutate(c); assert.throws(() => checkCutoverPlan({ resource_changes: c }), /CUTOVER_PLAN_/);
+  }
+});
+
+test('#500 marketing page errors serve the signed script-free body without changing host isolation', () => {
+  assert.ok(Buffer.byteLength(code) <= 10240);
+  assert.ok(marketingFiles.includes('marketing/404.html'));
+  const host = 'opensight.example';
+  for (const path of ['/404.html', '/no-such-page', '/docs/unknown/page/']) {
+    const response = request(host, path);
+    assert.equal(response.statusCode, 404);
+    assert.equal(response.body.data, missing);
+    assert.equal(response.body.encoding, 'text');
+    assert.match(response.headers['content-type'].value, /^text\/html/);
+    assert.match(response.headers['content-security-policy'].value, /default-src 'none'/);
+    assert.equal(response.headers['cache-control'].value, 'no-store');
+    assert.equal(request(host, path, 'HEAD').body, undefined);
+    assert.equal(request('app.' + host, path).body, undefined);
+  }
+  for (const path of ['/api/session','/marketing/a','/embed/sessions/x','/manifest.json','/opensight-embed.html','/../a']) {
+    assert.equal(request(host, path).body, undefined);
   }
 });

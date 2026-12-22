@@ -7,7 +7,7 @@ test('only published marketing files with optional check, tour or doc changes us
   assert.ok(marketingOnly(['site/index.html', 'site/assets/hero.mp4', 'docs/site.md',
     'packages/web/scripts/marketing-tour/check.mjs', 'site/site-hygiene.test.mjs']));
   assert.ok(!marketingOnly(['docs/site.md']));
-  for (const file of ['packages/web/src/Author.tsx', 'ops/serverless/edge-static.js', 'site/demo/index.html',
+  for (const file of ['packages/web/src/Author.tsx', 'ops/serverless/edge-static.js', 'site/demo/index.html', 'site/404.html',
     'site/check.mjs', 'docs/../ops/hidden.md', 'site/new.png', 'package-lock.json', '.github/workflows/ci.yml']) {
     assert.ok(!marketingOnly(['site/index.html', file]), file);
   }

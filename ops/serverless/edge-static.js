@@ -20,7 +20,14 @@ function handler(event) {
     else if (page) r.uri = '/marketing/' + page[1] + '/index.html';
     else if (uri === '/docs/docs.css' || uri === '/signup/signup.js' || uri === '/demo/app.js' || uri === '/assets/analytics.js') r.uri = '/marketing' + uri;
     else if (/^\/(?:styles\.css|app\.js|assets\/[A-Za-z0-9_-]+\.(?:png|jpg|svg|mp4|webm|gif))$/.test(uri)) r.uri = '/marketing' + uri;
-    else return denied;
+    else {
+      if (/^\/(?:marketing|api|embed|assets|\.well-known)(?:\/|$)|^\/(?:manifest\.json|opensight-embed[^/]*)$/i.test(uri)) return denied;
+      denied.headers['content-type'] = { value: 'text/html; charset=utf-8' };
+      denied.headers['x-content-type-options'] = { value: 'nosniff' };
+      denied.headers['content-security-policy'] = { value: "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" };
+      if (r.method === 'GET') denied.body = { encoding: 'text', data: __OPENSIGHT_NOT_FOUND__ };
+      return denied;
+    }
   } else {
     if (uri === '/') r.uri = '/index.html';
     else if (!/^\/(?:index\.html|opensight-embed(?:-preview|-session)?\.html|assets\/[A-Za-z0-9_.-]+)$/.test(uri)) return denied;

@@ -38,6 +38,7 @@ export function marketingChanges(m, current) {
     throw Error('MARKETING_PREDECESSOR_REQUIRED');
   }
   const changes = siteFiles.filter(n => m.files[n] !== current.files[n]);
+  if (changes.includes('marketing/404.html')) throw Error('MARKETING_EDGE_ROLLOUT_REQUIRED');
   if (!changes.length) throw Error('MARKETING_UNCHANGED');
   return changes.sort((a,b) => Number(a.endsWith('.html')) - Number(b.endsWith('.html')));
 }
