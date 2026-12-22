@@ -254,6 +254,9 @@ export class EmbedSessions {
     return row ?? embedFailure('INVALID_EMBED_TOKEN', 401);
   }
   async issue(context: TenantContext, raw: unknown, anonymous = false) {
+    return this.issueSession(context, raw, anonymous);
+  }
+  private async issueSession(context: TenantContext, raw: unknown, anonymous: boolean, replacing?: { id: string; grant: SessionGrant }) {
     this.metadata.assertContext(context); this.configured();
     const input = object(structuredClone(raw), anonymous
       ? ['Namespace', 'AuthorizedResourceArns', 'ExperienceConfiguration', 'SessionLifetimeInMinutes', 'SessionTags', 'AllowedDomains', 'Surface', 'AppearancePreset', 'ShellVersion']
@@ -309,12 +312,21 @@ export class EmbedSessions {
     // newly issued grant body, including those issued without claims.
     const verifier = `${nonce}:${digest(bootstrap)}`, bootstrapExpiresAt = this.clock() + 300000;
     await this.database.transaction(async c => {
+      // Claim the old session before taking the tenant lock, as guarded writes
+      // do. Only the winner commits a replacement and the two audit entries.
+      if (replacing) {
+        const won = await c.query('UPDATE h6_sessions SET revoked = 1, credential_hash = NULL WHERE session_id = ? AND revoked = 0 RETURNING session_id', [replacing.id]);
+        if (!won.length) embedFailure('EMBED_SESSION_REVOKED', 401);
+      }
       const row = { session_id: id, key_id: key.id, revoked: 0, grant_body: grantBody, bootstrap_hash: verifier };
       await this.check(c, row);
       await c.query('INSERT INTO h6_sessions (session_id, tenant_id, namespace_id, issuer_id, key_id, grant_body, bootstrap_hash, bootstrap_expires_at) VALUES (?,?,?,?,?,?,?,?)',
         [id, snapshot.tenantId, snapshot.namespaceId, snapshot.issuerId, key.id, grantBody, verifier, bootstrapExpiresAt]);
       await appendOperatorAudit(c, { action: 'embed.session.issued', actor: context.userId,
         tenantId: context.tenantId, subject: id, detail: sessionAuditDetail(snapshot) }, this.clock());
+      if (replacing) await appendOperatorAudit(c, { action: 'embed.session.renewed', actor: context.userId,
+        tenantId: context.tenantId, subject: replacing.id,
+        detail: { ...sessionAuditDetail(replacing.grant), replacementSessionId: id } }, this.clock());
     });
     return { sessionId: id, EmbedUrl: `${snapshot.origin}/embed/sessions/${id}#bootstrap=${bootstrap}`, bootstrapExpiresAt: new Date(bootstrapExpiresAt).toISOString(),
       SessionLifetimeInMinutes: snapshot.durationMinutes, configRevision: snapshot.configRevision, ShellVersion: shellVersion,
@@ -487,13 +499,6 @@ export class EmbedSessions {
     // claims. The backend must issue a fresh session from a trusted request.
     if (/^[a-f0-9]{64}$/.test(String(row.bootstrap_hash))) embedFailure('INVALID_EMBED_TOKEN', 401);
     const grant = this.readGrant(row);
-    const result = await this.issue(context, grant.request, grant.anonymous);
-    try {
-      await this.database.transaction(async c => {
-        const won = await c.query('UPDATE h6_sessions SET revoked = 1, credential_hash = NULL WHERE session_id = ? AND revoked = 0 RETURNING session_id', [id]);
-        if (!won.length) embedFailure('EMBED_SESSION_REVOKED', 401);
-      });
-    } catch (e) { await this.revoke(context, result.sessionId); throw e; }
-    return result;
+    return this.issueSession(context, grant.request, grant.anonymous, { id, grant });
   }
 }

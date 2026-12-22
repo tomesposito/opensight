@@ -49,3 +49,20 @@ test('#517 standalone schema setup supports audit and projects only the relevant
       userId: f.identity.userId, anonymous, ...target });
   }
 });
+
+test('#517 racing renewals leave only the winning replacement and link it to the old session', async t => {
+  const f = await sessionFixture(t), context = await f.context(), original = await f.issue();
+  const renew = () => f.sessions.renew(context, original.sessionId);
+  const attempts = await Promise.allSettled([renew(), renew()]);
+  const winners = attempts.filter(result => result.status === 'fulfilled');
+  assert.equal(winners.length, 1);
+  assert.equal(attempts.find(result => result.status === 'rejected').reason.code, 'EMBED_SESSION_REVOKED');
+  const replacement = winners[0].value, entries = await history(f);
+  assert.equal(entries.length, 3);
+  const issued = entries.filter(e => e.action === 'embed.session.issued');
+  assert.deepEqual(issued.map(e => e.subject).sort(), [original.sessionId, replacement.sessionId].sort());
+  const renewed = entries.find(e => e.action === 'embed.session.renewed');
+  assert.equal(renewed.subject, original.sessionId);
+  assert.equal(renewed.actor, context.userId);
+  assert.deepEqual(renewed.detail, { ...issued[0].detail, replacementSessionId: replacement.sessionId });
+});
