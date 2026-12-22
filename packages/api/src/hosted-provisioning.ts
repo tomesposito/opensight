@@ -45,6 +45,7 @@ export const operatorOperationId = (key: string): string => checksum(['deploymen
 
 export class HostedProvisioning {
   readonly operator: MetadataOperator;
+  private readonly completing = new Map<string, Promise<TenantOperation>>();
   constructor(private readonly database: Database, private readonly config: HostedConfig, private readonly mail: MailTransport, private readonly clock = Date.now, private readonly jobs?: JobOwnership, private readonly analytics = disabledAnalytics, private readonly invitationDispatch?: InvitationDispatch, private readonly usage?: HostedUsage) {
     this.operator = new MetadataOperator(database);
   }
@@ -122,7 +123,13 @@ export class HostedProvisioning {
       await appendOperatorAudit(c, { action: 'tenant.provisioned', tenantId, subject: input.administrator.email, detail: { operationId, name: input.name, slug: input.slug, ...(template ?? (lifecycle ? { via: lifecycle.via } : {})) } });
       await appendOperatorAudit(c, { action: 'membership.invited', tenantId, subject: input.administrator.email, detail: { operationId, userId, role: 'administrator', ...(lifecycle ? { via: lifecycle.via } : {}) } });
     });
-    return this.completeProvision(operationId, input);
+    // Only coalesce after checking the persisted request hash. A concurrent
+    // retry on this server must not start a second invitation delivery.
+    const pending = this.completing.get(operationId);
+    if (pending) return pending;
+    const completion = this.completeProvision(operationId, input).finally(() => this.completing.delete(operationId));
+    this.completing.set(operationId, completion);
+    return completion;
   }
   private async deliver(invitationId: string, tenantMail = false): Promise<void> {
     const row = (await this.database.transaction(c => c.query(`SELECT v.*, i.email, t.state, t.display_name FROM h2_invitations v
@@ -135,7 +142,7 @@ export class HostedProvisioning {
     const token = unseal(String(row.token_secret), this.config.encryptionKey, `invitation:${invitationId}`);
     // Delivery belongs to the identity flow, never to operator metadata responses.
     await this.mail.send({ ...invitationMessage(this.config.origin, String(row.tenant_id), row.display_name, String(row.email), token),
-      ...(tenantMail ? { tenantId: String(row.tenant_id), dedupeKey: invitationId } : {}) });
+      dedupeKey: invitationId, ...(tenantMail ? { tenantId: String(row.tenant_id) } : {}) });
     await this.database.transaction(c => c.query('UPDATE h2_invitations SET delivered = 1 WHERE invitation_id = ?', [invitationId]));
   }
   private async completeProvision(operationId: string, input: Pick<OnboardingInput, 'administrator'>): Promise<TenantOperation> {
