@@ -7,6 +7,7 @@ export const marketingFiles = Object.freeze([
   'docs/index.html', 'docs/docs.css', 'docs/connectors/index.html', 'docs/embedding/index.html',
   'docs/embedding-sessions/index.html', 'docs/getting-started/index.html', 'docs/limits/index.html',
   'docs/migrating-from-quicksight/index.html', 'docs/open-economics/index.html', 'docs/permissions/index.html',
+  'docs/query-watch/index.html',
   'signup/index.html', 'signup/signup.js',
   'assets/analytics.js', 'assets/blaze.png', 'assets/data-prep.png', 'assets/data-sources.png',
   'assets/embed-preview.png', 'assets/favicon.svg', 'assets/apple-touch-icon.png', 'assets/hero-poster.jpg',

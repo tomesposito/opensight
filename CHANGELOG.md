@@ -68,6 +68,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- The query watch help page is now part of the public site the way the sitemap already promised: the marketing edge routes /docs/query-watch/ and the release package includes the page (#557).
 - Hosted workspaces can upgrade from backups made before membership activity tracking. Existing timestamps are preserved, and earlier memberships start with no recorded activity (#503).
 - Visitors using www reach the same public path on getopensight.org. Missing marketing pages return a branded 404 with helpful links. The hosted pageview policy permits the approved pageview without collecting question text or form values (#501, #500, #488).
 - Full-app embeds with session tags can now read prepared datasets, including BLAZE and STORED data. Rows, queries and dashboard totals respect each session’s tag rules (#502).
