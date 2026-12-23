@@ -193,6 +193,36 @@ test('faceted bar100 normalizes to percent per facet', () => {
   assert.deepEqual(c.option.series[3].data.map(n => Math.round(n)), [17, 25]);
 });
 
+for (const orientation of ['VERTICAL', 'HORIZONTAL']) {
+  test(`${orientation.toLowerCase()} faceted bar100 starts a separate 0–100% stack in each ECharts panel`, () => {
+    const input = extraInput('bar100', [
+      { group: 'January', region: 'West', a: 10, b: 30 },
+      { group: 'January', region: 'East', a: 4000, b: 1000 },
+    ]);
+    input.definition.barChartVisual.chartConfiguration.orientation = orientation;
+    const { option } = compileVisual(input);
+    const valueAxes = orientation === 'HORIZONTAL' ? option.xAxis : option.yAxis;
+    assert.deepEqual(valueAxes.map(axis => [axis.gridIndex, axis.min, axis.max]), [[0, 0, 100], [1, 0, 100]]);
+    assert.deepEqual(option.series.map(s => [s.xAxisIndex, s.yAxisIndex]), [[0, 0], [0, 0], [1, 1], [1, 1]]);
+
+    // The raw shares can be correct even when ECharts stacks East on top of West (#539).
+    const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 900, height: 500 });
+    try {
+      chart.setOption(option);
+      const ends = chart.getModel().getSeries().map(series => {
+        const data = series.getData();
+        return data.get(data.getCalculationInfo('stackResultDimension'), 0);
+      });
+      assert.deepEqual(ends, [25, 100, 80, 100]);
+    } finally { chart.dispose(); }
+
+    const [westA, westB, eastA, eastB] = option.series;
+    assert.equal(westA.stack, westB.stack);
+    assert.equal(eastA.stack, eastB.stack);
+    assert.notEqual(westA.stack, eastA.stack);
+  });
+}
+
 test('horizontal faceted bar100 keeps percent xAxes and category yAxes', () => {
   const input = extraInput('bar100', extraRows);
   input.definition.barChartVisual.chartConfiguration.orientation = 'HORIZONTAL';
