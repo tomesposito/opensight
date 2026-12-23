@@ -9,12 +9,14 @@ import { HostedPrep } from './hosted-prep.js';
 import type { TenantContext } from './metadata.js';
 import { sourceError } from './source-schema.js';
 import type { JobStore } from './job-store.js';
+import type { QueryWatch } from './query-watch.js';
 
 export class HostedDataRoutes {
   private readonly scopedOutput = new WeakMap<IncomingMessage, (context: TenantContext, status: number, body: unknown, recheck: () => Promise<void>) => Promise<{ status: number; body: unknown }>>();
   readonly prep: HostedPrep;
   constructor(readonly data: HostedData, jobs?: JobStore,
-    private readonly result?: (request: IncomingMessage, context: TenantContext, status: number, body: unknown, recheck: () => Promise<void>) => Promise<{ status: number; body: unknown }>) { this.prep = new HostedPrep(data, jobs); }
+    private readonly result?: (request: IncomingMessage, context: TenantContext, status: number, body: unknown, recheck: () => Promise<void>) => Promise<{ status: number; body: unknown }>,
+    readonly queryWatch?: QueryWatch) { this.prep = new HostedPrep(data, jobs, queryWatch); }
   beginRequest(context: TenantContext, request: IncomingMessage, response: ServerResponse, invocation?: AbortSignal): void {
     const disconnect = new AbortController();
     request.once('aborted', () => disconnect.abort());

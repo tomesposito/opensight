@@ -6,6 +6,7 @@ import { analyticsSettingsRoute } from './analytics-settings.js';
 import { localAnalytics } from './analytics-local.js';
 import type { Analytics } from './analytics.js';
 import { TenantQueryTimeouts } from './query-timeout-config.js';
+import { QueryWatch } from './query-watch.js';
 import { budgetEnvironment } from './budget-store.js';
 import { TenantBudgets } from './budgets.js';
 import { blazeLimits } from './blaze.js';
@@ -52,6 +53,20 @@ import { refreshRoute, reportRoute, alertRoute, method } from './automation-rout
 export { createHostedApiServer, createBuiltinHostedServer } from './hosted-server.js';
 export type { HostedServerOptions } from './hosted-server.js';
 
+function queryWatchParameters(query: string) {
+  const params = new URLSearchParams(query);
+  const invalid = () => new MetadataError('QUERY_WATCH_INVALID_PARAMETERS', 400);
+  for (const name of params.keys()) if (name !== 'windowHours' && name !== 'limit') throw invalid();
+  const integer = (name: string, fallback: number, max: number) => {
+    const values = params.getAll(name);
+    if (!values.length) return fallback;
+    const value = values[0]!;
+    if (values.length !== 1 || !/^[1-9]\d*$/.test(value) || Number(value) > max) throw invalid();
+    return Number(value);
+  };
+  return { windowHours: integer('windowHours', 24, 168), limit: integer('limit', 20, 100) };
+}
+
 export interface ApiOptions {
   /** Explicit single-user local file workspace; never a hosted auth fallback. */
   localData?: boolean;
@@ -67,6 +82,7 @@ export interface ApiOptions {
   prepPostgresBindings?: readonly PrepPostgresBinding[];
   ai?: AIOptions;
   analytics?: Analytics;
+  queryWatch?: QueryWatch;
   analyticsStorePath?: string;
   /** Trusted durable tenant accounting for AI-enabled compositions; omitted for plain self-hosted. */
   hostedUsage?: HostedUsage;
@@ -133,6 +149,8 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
   const scheduler = new Scheduler(async () => { await connectorRoutes.expire(); await refresh.tick(); await reports.tick(); await prepRoutes.tick(identity => { if (localIdentity && identity.namespaceId === localIdentity.namespaceId && identity.userId === localIdentity.userId) return; if (!security) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Authentication required'); security.require(identity, 'build'); }); });
   const connectorRoutes = new ConnectorRoutes(!!localIdentity, analytics);
   const prepRoutes = await PrepRoutes.create(connectorRoutes, options.prepStorePath, options.prepPostgresBindings);
+  const queryWatch = security ? options.queryWatch ?? new QueryWatch() : undefined;
+  prepRoutes.queryWatch = queryWatch;
   prepRoutes.analytics = analytics;
   prepRoutes.downloadUsage = options.hostedUsage;
   prepRoutes.downloadsEnabled = options.downloadsEnabled ?? workspaceDownloads();
@@ -190,7 +208,10 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
     (id, defaultMs) => queryTimeouts.effectiveMs(id, defaultMs),
   ) : undefined;
   prepRoutes.queryBudgets = queryBudgets;
-  for (const query of namespaceQueries.values()) if (query) query.queryBudgets = queryBudgets;
+  for (const query of namespaceQueries.values()) if (query) {
+    query.queryBudgets = queryBudgets;
+    query.queryWatch = queryWatch;
+  }
   const renderers = settings ? await TenantRenderers.open(settings, options.security?.storePath) : undefined;
   const localUrls = options.embedding && !options.hostedUsage ? await localEmbedUrls(options.security?.storePath) : undefined;
   const embedding = organization ? new EmbeddingService(options.embedding, organization, options.hostedUsage?.db ?? localUrls, dashboardBackend, analytics, renderers) : undefined;
@@ -295,6 +316,14 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
         if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Hosted administrator access required');
         if (await analyticsSettingsRoute(request, response, path, query, analytics, { tenantId: identity.namespaceId, namespaceId: identity.namespaceId }, async () => { security.admin(identity); })) return;
       }
+      if (path === '/api/admin/query-watch') {
+        if (!security || !identity || !queryWatch) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Authenticated administrator required');
+        security.admin(identity);
+        method(request, response, ['GET']);
+        const { windowHours, limit } = queryWatchParameters(query), generatedAt = Date.now();
+        const views = queryWatch.watch(identity.namespaceId, { windowMs: windowHours * 3_600_000, limit, now: generatedAt });
+        send(response, 200, { windowHours, generatedAt, ...views }); return;
+      }
       if (path.startsWith('/api/admin/ai')) {
         if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Hosted authentication required');
         if (await ai.route(request, response, path, query, identity, security)) return;
@@ -310,7 +339,10 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
       }
       if (/^\/api\/(namespaces|groups|users)(?:\/[^/]+)?$/.test(path)) {
         if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Needs a hosted API with authentication configured');
-        if (await namespaceRoute(request, response, path, query, identity, security)) return;
+        if (await namespaceRoute(request, response, path, query, identity, security)) {
+          if (request.method === 'DELETE' && path.startsWith('/api/namespaces/')) queryWatch?.clear(identity.namespaceId);
+          return;
+        }
       }
       if (/^\/api\/(folders|assets\/)/.test(path)) {
         if (!security || !identity || !organization) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Needs a hosted API with authentication configured');
