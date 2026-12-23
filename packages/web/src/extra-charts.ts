@@ -37,7 +37,7 @@ export function compileExtra(model: VisualModel, rows: Row[], cell: CellReader, 
   };
   if (['area', 'combo', 'bar100'].includes(model.kind)) {
     const percent = model.kind === 'bar100';
-    const panelParts = (panelRows: Row[]) => {
+    const panelParts = (panelRows: Row[], panelIndex?: number) => {
       const dim = model.dimensions[0];
       const names = panelRows.map(r => dim ? label(cell(r, dim)) : '');
       const values = (i = 0) => panelRows.map(r => number(r, model.measures[i]!));
@@ -46,9 +46,11 @@ export function compileExtra(model: VisualModel, rows: Row[], cell: CellReader, 
       const valueAxis = { type: 'value' as const, ...(percent ? { min: 0, max: 100, axisLabel: { formatter: '{value}%' } } : {}) };
       const xAxis = model.horizontal ? valueAxis : { type: 'category' as const, data: names };
       const yAxis = model.horizontal ? { type: 'category' as const, data: names, inverse: true } : valueAxis;
+      // ECharts accumulates a named stack across grids, even on separate axes.
+      const stack = panelIndex === undefined ? 'percent' : `percent-${panelIndex}`;
       const series = model.measures.map((f, i): SeriesOption => {
         const data = values(i).map((n, j) => percent ? totals[j] ? (n! / totals[j]!) * 100 : 0 : n);
-        return percent || model.kind === 'combo' && i === 0 ? { type: 'bar', name: fieldName(f, model.formatting), data, ...(percent ? { stack: 'percent' } : {}), label: { show: model.labels }, barMaxWidth: 72 }
+        return percent || model.kind === 'combo' && i === 0 ? { type: 'bar', name: fieldName(f, model.formatting), data, ...(percent ? { stack } : {}), label: { show: model.labels }, barMaxWidth: 72 }
           : { type: 'line', name: fieldName(f, model.formatting), data, connectNulls: false, ...(model.kind === 'area' ? { areaStyle: { opacity: 0.3 } } : {}), label: { show: model.labels } };
       });
       return { xAxis, yAxis, series };
@@ -75,7 +77,7 @@ export function compileExtra(model: VisualModel, rows: Row[], cell: CellReader, 
           } : {}),
         };
       });
-      const panels = shown.map(group => panelParts(group.rows));
+      const panels = shown.map((group, i) => panelParts(group.rows, i));
       option.xAxis = panels.map((panel, i) => ({ ...panel.xAxis, gridIndex: i }));
       option.yAxis = panels.map((panel, i) => ({ ...panel.yAxis, gridIndex: i }));
       option.series = panels.flatMap((panel, i) => panel.series.map(s => ({ ...s, xAxisIndex: i, yAxisIndex: i })));
