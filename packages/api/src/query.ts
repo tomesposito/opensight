@@ -1,4 +1,5 @@
 import type { TenantBudgets, WorkScope } from './budgets.js';
+import { recordQuery, type QueryWatch } from './query-watch.js';
 import type { DashboardPins } from './dashboard-revisions.js';
 import { BlazeTable, blazeLimits } from './blaze.js';
 import { streamLocalSource, resolveSecurity, type PrepSource, type PrepMemoryTable } from '@opensight/query-engine';
@@ -130,6 +131,7 @@ export async function readBody(request: IncomingMessage, maxBytes = BODY_BYTES):
 export class SalesQuery {
   security?: SecurityService;
   queryBudgets?: TenantBudgets;
+  queryWatch?: QueryWatch;
   metricLookup?: (identity?: Identity) => MetricLookup;
   metricDefinition() { return this.metadata.dataSet; }
   securitySchema() { return bindMetadata(this.metadata.dataSet, this.metadata.dataSource, this.metadata.localData, true); }
@@ -180,11 +182,13 @@ export class SalesQuery {
     const timing = startQueryTimer();
     const { plan, rows, provenance } = await localQuery(this.queryBudgets, identity, scope =>
       executeLocal(this.secured(interactiveRequest(body, this.metadata), identity), { dataRoot: this.dataRoot, signal: scope?.signal }));
-    return {
+    const result = {
       columns: [...plan.dimensions.map(field => ({ name: field.outputName, type: 'string' as const })),
         ...plan.measures.map(field => ({ name: field.outputName, type: 'number' as const }))],
       rows, provenance, ...(metrics ? { metrics } : {}), ...timing(),
     };
+    if (identity) recordQuery(this.queryWatch, identity, { surface: 'visual', assetId: 'sales', datasetId: 'sales' }, result);
+    return result;
   }
 
   private visualRequest(definition: unknown, visualId: string, window?: { columnName: string; start: string; end: string }): PlanRequest {

@@ -7,6 +7,15 @@ interface QueryKey {
   visualId?: string;
   datasetId?: string;
 }
+
+/** Best-effort only. Take scope from the authenticated context, and never
+ * copy the query body, result rows or principal into the watch. */
+export function recordQuery(watch: QueryWatch | undefined, identity: { namespaceId: string }, key: QueryKey, timing: QueryTiming): void {
+  try {
+    watch?.record(identity.namespaceId, { ...key, elapsedMs: timing.elapsedMs, queueMs: timing.queueMs });
+  } catch { /* A failed observation must not change the query result. */ }
+}
+
 interface Observation extends QueryKey, QueryTiming {
   scope: string;
   recordedAt: number;

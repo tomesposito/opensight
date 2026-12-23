@@ -5,11 +5,16 @@ import { changeDashboard, changeDashboardGrants, checkPublishSource, describeDas
 import type { AnalysisBackend } from './analysis-model.js';
 import type { DefinitionStore } from './store.js';
 import { startQueryTimer, type SalesQuery } from './query.js';
+import { recordQuery } from './query-watch.js';
 import type { PrepRoutes } from './prep-routes.js';
 import { validateOrganization, validateGrants, type AssetGrant, type OrganizationService, type OrganizedAsset } from './organization.js';
 import type { Identity, SecurityState } from './security.js';
 import type { JsonObject } from './mapping.js';
 import { legacyWrite } from './metadata-maintenance.js';
+
+// Local embed reads can use different backend instances to fetch and run
+// the same version. Keep the dashboard ID off the persisted definition.
+const dashboardIds = new WeakMap<DashboardVersion, string>();
 
 export class LocalDashboards implements DashboardBackend {
   constructor(readonly analyses: AnalysisBackend, private readonly store: DefinitionStore | undefined, private readonly sales: SalesQuery | undefined,
@@ -50,6 +55,7 @@ export class LocalDashboards implements DashboardBackend {
     await this.authorize(id);
     const found = (await this.list()).find(d => d.id === id);
     if (!found) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
+    if (this.prep.queryWatch) for (const version of found.versions) dashboardIds.set(version, id);
     return found;
   }
   async accessSnapshot(id: string) { return this.organization?.asset(this.organization.security.store.read(), this.identity.namespaceId, 'dashboard', id) ?? null; }
@@ -102,14 +108,19 @@ export class LocalDashboards implements DashboardBackend {
     if (bindings.length !== 1) throw new MetadataError('DASHBOARD_DATASET_UNSUPPORTED', 422);
     const binding = bindings[0]!, pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
     const timing = startQueryTimer();
+    const measure = () => {
+      const measured = timing(), assetId = dashboardIds.get(v);
+      if (assetId) recordQuery(this.prep.queryWatch, this.identity, { surface: 'dashboard', assetId, visualId, datasetId: binding.id }, measured);
+      return measured;
+    };
     if (binding.kind === 'prepared-dataset') {
       if (v.bindingOwnerId !== this.identity.userId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
       const result = await this.prep.dashboardVisual(this.identity, binding.id, definition, visualId, v.definition.dataSetIdentifierDeclarations[0]!.dataSetArn, pins);
-      return { ...result, ...timing() };
+      return { ...result, ...measure() };
     }
     if (binding.id !== 'sales' || !this.sales) throw new MetadataError('UNRESOLVED_BINDING', 422);
     const { plan, rows, metrics } = await this.sales.executeVisual(definition, visualId, undefined, this.organization ? this.identity : undefined, pins);
     return { columns: [...plan.dimensions.map(f => ({ name: f.outputName, type: 'string' as const })), ...plan.measures.map(f => ({ name: f.outputName, type: 'number' as const }))], rows, ...(metrics ? { metrics } : {}),
-      bindings: Object.fromEntries([...plan.dimensions, ...plan.measures].map(f => [f.fieldId, f.outputName])), ...timing() };
+      bindings: Object.fromEntries([...plan.dimensions, ...plan.measures].map(f => [f.fieldId, f.outputName])), ...measure() };
   }
 }

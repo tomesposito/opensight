@@ -6,6 +6,7 @@ import { analyticsSettingsRoute } from './analytics-settings.js';
 import { localAnalytics } from './analytics-local.js';
 import type { Analytics } from './analytics.js';
 import { TenantQueryTimeouts } from './query-timeout-config.js';
+import { QueryWatch } from './query-watch.js';
 import { budgetEnvironment } from './budget-store.js';
 import { TenantBudgets } from './budgets.js';
 import { blazeLimits } from './blaze.js';
@@ -67,6 +68,7 @@ export interface ApiOptions {
   prepPostgresBindings?: readonly PrepPostgresBinding[];
   ai?: AIOptions;
   analytics?: Analytics;
+  queryWatch?: QueryWatch;
   analyticsStorePath?: string;
   /** Trusted durable tenant accounting for AI-enabled compositions; omitted for plain self-hosted. */
   hostedUsage?: HostedUsage;
@@ -133,6 +135,8 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
   const scheduler = new Scheduler(async () => { await connectorRoutes.expire(); await refresh.tick(); await reports.tick(); await prepRoutes.tick(identity => { if (localIdentity && identity.namespaceId === localIdentity.namespaceId && identity.userId === localIdentity.userId) return; if (!security) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Authentication required'); security.require(identity, 'build'); }); });
   const connectorRoutes = new ConnectorRoutes(!!localIdentity, analytics);
   const prepRoutes = await PrepRoutes.create(connectorRoutes, options.prepStorePath, options.prepPostgresBindings);
+  const queryWatch = security ? options.queryWatch ?? new QueryWatch() : undefined;
+  prepRoutes.queryWatch = queryWatch;
   prepRoutes.analytics = analytics;
   prepRoutes.downloadUsage = options.hostedUsage;
   prepRoutes.downloadsEnabled = options.downloadsEnabled ?? workspaceDownloads();
@@ -190,7 +194,10 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
     (id, defaultMs) => queryTimeouts.effectiveMs(id, defaultMs),
   ) : undefined;
   prepRoutes.queryBudgets = queryBudgets;
-  for (const query of namespaceQueries.values()) if (query) query.queryBudgets = queryBudgets;
+  for (const query of namespaceQueries.values()) if (query) {
+    query.queryBudgets = queryBudgets;
+    query.queryWatch = queryWatch;
+  }
   const renderers = settings ? await TenantRenderers.open(settings, options.security?.storePath) : undefined;
   const localUrls = options.embedding && !options.hostedUsage ? await localEmbedUrls(options.security?.storePath) : undefined;
   const embedding = organization ? new EmbeddingService(options.embedding, organization, options.hostedUsage?.db ?? localUrls, dashboardBackend, analytics, renderers) : undefined;

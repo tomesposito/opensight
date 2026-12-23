@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { method, routeId, send } from './automation-routes.js';
 import { validateGrants, validateOrganization, touchOrganizedAsset, type OrganizationService, type OrganizedAsset } from './organization.js';
 import { readBody, RequestError, startQueryTimer, type SalesQuery } from './query.js';
+import { recordQuery } from './query-watch.js';
 import { record } from './schedule.js';
 import type { Identity } from './security.js';
 
@@ -28,7 +29,9 @@ export async function sharingRoute(request: IncomingMessage, response: ServerRes
     if (!sales) throw new RequestError(404, 'Dataset has no resolved sales binding');
     const timing = startQueryTimer();
     const { plan, rows } = await sales.executeVisual(definition.Definition, visualId, undefined, identity);
-    send(response, 200, { columns: [...plan.dimensions.map(f => ({ name: f.outputName, type: 'string' })), ...plan.measures.map(f => ({ name: f.outputName, type: 'number' }))], rows, ...timing() });
+    const measured = timing();
+    recordQuery(sales.queryWatch, identity, { surface: kind === 'dashboard' ? 'dashboard' : 'visual', assetId, visualId, datasetId: 'sales' }, measured);
+    send(response, 200, { columns: [...plan.dimensions.map(f => ({ name: f.outputName, type: 'string' })), ...plan.measures.map(f => ({ name: f.outputName, type: 'number' }))], rows, ...measured });
     return true;
   }
   const service = organization.security;

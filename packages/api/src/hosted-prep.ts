@@ -24,6 +24,7 @@ import { sourceError } from './source-schema.js';
 import { BlazeTable, executionSettings, directSettings, type ExecutionSettings } from './blaze.js';
 import { materializationReason } from './blaze-policy.js';
 import { startQueryTimer, validateQuery, type QueryTiming } from './query.js';
+import { recordQuery, type QueryWatch } from './query-watch.js';
 import type { JobStore } from './job-store.js';
 
 interface GraphOptions {
@@ -37,7 +38,7 @@ interface Graph { tags?: PreparedTags; pipeline: PrepPipeline; datasets: PrepDat
  * The complete graph is checked even when reading an owner's cached output. */
 export class HostedPrep {
   downloadsEnabled = true;
-  constructor(readonly data: HostedData, private readonly jobs?: JobStore) {}
+  constructor(readonly data: HostedData, private readonly jobs?: JobStore, private readonly queryWatch?: QueryWatch) {}
   private key(context: TenantContext, id: string) { return { kind: 'prepared-dataset' as const, id: identifier(id), ownerId: context.userId }; }
   private cacheKey(context: TenantContext, id: string) { return storedFileKey(context, context.userId, id); }
   private async stored(context: TenantContext, id: string, recipeOwner?: string) {
@@ -395,8 +396,8 @@ export class HostedPrep {
     else await this.data.sources.metadata.batch(context, [{ key: this.key(context, id), body: { resource: stored.resource, execution: settings }, expectedVersion: raw.expectedVersion as number }], graph.revisions);
     await this.data.cache?.invalidate(this.cacheKey(context, id)); return settings;
   }
-  async dashboardVisual(context: TenantContext, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false) {
-    return await this.execute(context, id, 'rows', {}, { analysis, visualId, dataSetArn, includeContext }) as QueryResult & QueryTiming & ReturnType<typeof visualBindings>;
+  async dashboardVisual(context: TenantContext, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, dashboardId?: string) {
+    return await this.execute(context, id, 'rows', {}, { analysis, visualId, dataSetArn, includeContext }, dashboardId) as QueryResult & QueryTiming & ReturnType<typeof visualBindings>;
   }
   /** Recompute all prepared stages in request-local memory, even across
    * BLAZE/STORED boundaries. Verify the complete grant before any payload I/O. */
@@ -418,7 +419,7 @@ export class HostedPrep {
     try { return this.plan(await this.dashboardGraph(context, recipeOwner, id, use, pins), id).columns; }
     catch (error) { if (recipeOwner === context.userId) throw error; return this.readerError(error); }
   }
-  async readerDashboardVisual(context: TenantContext, recipeOwner: string, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, use?: DashboardUse, pins?: DashboardPins) {
+  async readerDashboardVisual(context: TenantContext, recipeOwner: string, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, use?: DashboardUse, pins?: DashboardPins, dashboardId = use?.dashboardId) {
     try {
       const graph = await this.dashboardGraph(context, recipeOwner, id, use, pins);
       const plan = planPreparedVisual(this.plan(graph, id).columns, analysis, visualId, dataSetArn, graph.tags?.security);
@@ -432,6 +433,7 @@ export class HostedPrep {
           omitEmptyFilteredGroup: graph.leaves.some(a => a.promoted) }, this.data.limits(context));
         const measured = timing();
         await this.data.finish(context, graph.leaves, graph.revisions);
+        if (dashboardId) recordQuery(this.queryWatch, context, { surface: 'dashboard', assetId: dashboardId, visualId, datasetId: id }, measured);
         return { ...result, ...measured, ...visualBindings(plan, includeContext) };
       }, graph.revisions);
     } catch (error) { if (recipeOwner === context.userId) throw error; return this.readerError(error); }
@@ -472,7 +474,7 @@ export class HostedPrep {
       security: tags.security, columns: table.columns.map(c => c.name),
     });
   }
-  async execute(context: TenantContext, id: string, path: 'rows' | 'query' | 'refresh' | 'publish', input: unknown = {}, visual?: { analysis: unknown; visualId: string; dataSetArn: string; includeContext: boolean }) {
+  async execute(context: TenantContext, id: string, path: 'rows' | 'query' | 'refresh' | 'publish', input: unknown = {}, visual?: { analysis: unknown; visualId: string; dataSetArn: string; includeContext: boolean }, dashboardId?: string) {
     const stored = await this.stored(context, id), key = this.cacheKey(context, id);
     const graph = await this.graph(context, id, stored.resource.opensightPrep!, {
       output: path === 'rows' || path === 'query' ? stored.resource : undefined,
@@ -560,6 +562,9 @@ export class HostedPrep {
       const result = visual ? await containedWork<QueryResult>(scope, { kind: 'visual', table: await wireTable(scope, table, { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'unrestricted' }), ...visual }, this.data.limits(context)) : query ? await this.data.computeQuery(context, table, query) : { columns: table.columns, rows: table.rows(100), rowCount: table.rowCount, truncated: table.rowCount > 100 };
       const measured = timing?.();
       await this.data.finish(context, graph.leaves, graph.revisions);
+      if (measured) recordQuery(this.queryWatch, context, {
+        surface: dashboardId ? 'dashboard' : 'visual', assetId: dashboardId ?? id, visualId: visual?.visualId, datasetId: id,
+      }, measured);
       return { ...result, ...measured, ...bindings, ...(metrics ? { metrics } : {}) };
     }, graph.revisions, path === 'refresh' ? {
       claim: { kind: 'prepared-dataset', id, version: stored.version },

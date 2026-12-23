@@ -18,6 +18,7 @@ import { compilePrep, prepSource, previewPrepPostgres, QueryEngineError, validat
 import { AutomationStore } from './automation-store.js';
 import type { ConnectorRoutes } from './connector-routes.js';
 import type { TenantBudgets, WorkScope } from './budgets.js';
+import { recordQuery, type QueryWatch } from './query-watch.js';
 import { localQuery, readBody, readQuery, RequestError, SecurityError, startQueryTimer } from './query.js';
 import { method } from './automation-routes.js';
 import type { Identity } from './security.js';
@@ -54,6 +55,7 @@ export class PrepRoutes {
   analytics = disabledAnalytics;
   downloadsEnabled = true;
   queryBudgets?: TenantBudgets;
+  queryWatch?: QueryWatch;
   downloadUsage?: HostedUsage;
   /** Same entitlement snapshot supplied to the local composition; absent means unlimited. */
   storageLimit: (identity: Identity) => number = () => Number.MAX_SAFE_INTEGER;
@@ -271,6 +273,9 @@ export class PrepRoutes {
       this.requireDirect(identity, id);
       return this.blaze.transient(table => this.materialize(identity, existing.resource.dataSetId, table, undefined, scope), table => use(table, null));
     });
+    if (result.elapsedMs !== undefined && result.queueMs !== undefined) {
+      recordQuery(this.queryWatch, identity, { surface: 'visual', assetId: id, datasetId: id }, { elapsedMs: result.elapsedMs, queueMs: result.queueMs });
+    }
     send(response, 200, result);
   }
 

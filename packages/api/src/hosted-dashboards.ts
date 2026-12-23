@@ -14,6 +14,7 @@ import type { JsonObject } from './mapping.js';
 import { containedWork, wireTable, type QueryResult } from './contained-work.js';
 import type { RetryCommit } from './retry-store.js';
 import { startQueryTimer } from './query.js';
+import { recordQuery } from './query-watch.js';
 
 export class HostedDashboards implements DashboardBackend {
   readonly analyses: HostedAnalyses;
@@ -106,17 +107,17 @@ export class HostedDashboards implements DashboardBackend {
     definition = await metricDefinition(definition, { [Object.keys(v.datasetBindings)[0]!]: ref },
       dataset => this.metadata.metricExecution(context, dataset, pins), value => { metrics = value; });
     const analysis = { ResourceType: 'Analysis', AnalysisId: 'published', Name: v.name, Definition: definition };
+    const dashboardId = this.publishedVersions.get(v);
     if (binding.kind === 'prepared-dataset') {
       if (v.bindingOwnerId !== context.userId || pins) {
         // Accept only a version read from an authorized durable dashboard in this
         // backend/context; a foreign or fabricated version cannot grant recipe access.
-        const dashboardId = this.publishedVersions.get(v);
         if (!dashboardId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
         await this.authorize(dashboardId);
         const use = v.bindingOwnerId === context.userId ? undefined : { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id };
-        return { ...await this.routes.prep.readerDashboardVisual(context, v.bindingOwnerId, binding.id, analysis, visualId, dataSetArn, includeContext, use, pins), ...(metrics ? { metrics } : {}) };
+        return { ...await this.routes.prep.readerDashboardVisual(context, v.bindingOwnerId, binding.id, analysis, visualId, dataSetArn, includeContext, use, pins, dashboardId), ...(metrics ? { metrics } : {}) };
       }
-      return { ...await this.routes.prep.dashboardVisual(context, binding.id, analysis, visualId, dataSetArn, includeContext), ...(metrics ? { metrics } : {}) };
+      return { ...await this.routes.prep.dashboardVisual(context, binding.id, analysis, visualId, dataSetArn, includeContext, dashboardId), ...(metrics ? { metrics } : {}) };
     }
     // Follow the frozen binding, and admit as the reader. Never use EmbedSources' delegation.
     const dataset = await this.metadata.get(context, { kind: 'dataset', id: binding.id });
@@ -132,7 +133,11 @@ export class HostedDashboards implements DashboardBackend {
       const scope = data.scope(context), timing = startQueryTimer(scope.queueMs);
       const table = await data.table(context, a, data.read(a).columns);
       const result = await containedWork<QueryResult>(scope, { kind: 'visual', table: await wireTable(scope, table, { ...a.physical, columns: table.columns }), analysis, visualId, dataSetArn }, data.limits(context));
-      return { ...result, ...timing(), ...(metrics ? { metrics } : {}), ...visualBindings(plan, includeContext) };
+      const measured = timing();
+      recordQuery(this.routes.queryWatch, context, {
+        surface: dashboardId ? 'dashboard' : 'visual', assetId: dashboardId ?? (v.sourceAnalysisId || binding.id), visualId, datasetId: binding.id,
+      }, measured);
+      return { ...result, ...measured, ...(metrics ? { metrics } : {}), ...visualBindings(plan, includeContext) };
     });
   }
 }

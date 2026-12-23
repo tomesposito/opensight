@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { interactiveRequest } from '@opensight/query-engine';
+import { convertDefinition } from '@opensight/web/analysis';
+import { changeDashboard, dashboardVersion, describeDashboard } from '../dist/dashboard-model.js';
+import { HostedDashboards } from '../dist/hosted-dashboards.js';
+import { HostedData } from '../dist/hosted-data.js';
+import { HostedDataRoutes } from '../dist/hosted-data-routes.js';
 import { QueryWatch } from '../dist/query-watch.js';
+import { sourceFixture, upload } from './source-helpers.mjs';
 
 const key = { surface: 'visual', assetId: 'orders', visualId: 'trend', datasetId: 'sales' };
 const sample = { ...key, elapsedMs: 10, queueMs: 2 };
@@ -97,4 +104,61 @@ test('#518 invalid timings, identifiers and surfaces are rejected before inserti
   ]) assert.throws(() => watch.record('a', { ...sample, ...change }), invalid);
   assert.deepEqual(watch.watch('a', { windowMs: 100 }).slowest, []);
   assert.throws(() => watch.watch('a', { windowMs: 0 }), { code: 'QUERY_WATCH_INVALID_PARAMETERS' });
+});
+
+const query = { dimensions: [], measures: [{ fieldId: 'total', columnName: 'amount', aggregation: 'SUM' }], filters: [] };
+
+test('#518 hosted dataset, dashboard and reader timings are recorded once with authenticated scope', async t => {
+  const f = await sourceFixture(t), watch = new QueryWatch(f.clock);
+  const data = new HostedData(f.sources, undefined, f.budgets);
+  const routes = new HostedDataRoutes(data, undefined, undefined, watch);
+  const owner = await f.login(), file = await f.sources.upload(owner, upload());
+  const reader = await f.login('one', 'other');
+  const other = await f.sources.upload(reader, upload());
+  const otherFile = await f.metadata.get(await f.login('one', 'other'), f.sources.key(reader, 'source', other.id));
+  await f.metadata.put(await f.login('one', 'other'), f.sources.key(reader, 'source', file.id), otherFile.body);
+  await routes.prep.save(await f.login(), 'prepared', { name: 'Orders', expectedVersion: 0, pipeline: { version: 1, input: file.id, steps: [] } });
+  await f.metadata.put(await f.login(), { kind: 'dataset', id: 'raw' }, {
+    definition: { DataSet: { DataSetId: 'raw' } }, sources: [{ kind: 'source', id: file.id, ownerId: owner.userId }],
+  });
+  const wire = interactiveRequest(query, { dataSet: { DataSet: { Arn: 'urn:synthetic:sales' } }, dataSource: {}, localData: {} }).analysis.Definition;
+  for (const [dashboardId, binding] of [['daily', { kind: 'prepared-dataset', id: 'prepared' }], ['weekly', { kind: 'dataset', id: 'raw' }]]) {
+    const published = changeDashboard(undefined, { kind: 'publish', create: true, dashboardId, expectedSourceVersion: 1,
+      publishedAt: new Date(f.clock()).toISOString(), errors: [], source: { id: 'draft', name: 'Orders', version: 1,
+        definition: convertDefinition(wire), datasetBindings: { sales_data: binding } } }, owner.userId);
+    await f.metadata.put(await f.login(), { kind: 'dashboard', id: dashboardId }, { definition: describeDashboard(published), published,
+      datasets: [binding.kind === 'dataset' ? binding : { ...binding, ownerId: owner.userId }], folderId: null,
+      grants: [{ principal: { type: 'user', id: reader.userId }, role: 'viewer' }] });
+  }
+  const run = async (id, user) => {
+    const context = await f.login('one', user);
+    const backend = new HostedDashboards(routes, context, async () => {});
+    const version = dashboardVersion(await backend.get(id));
+    return backend.query(version, version.wireDefinition, 'query');
+  };
+  const a = await run('daily', 'admin'), b = await run('daily', 'other'), c = await run('weekly', 'admin');
+  const d = await routes.prep.execute(await f.login(), 'prepared', 'query', query);
+  await routes.prep.execute(await f.login(), 'prepared', 'rows');
+  const rows = watch.watch('one', { windowMs: 100 }).mostFrequent;
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows[0], { surface: 'dashboard', assetId: 'daily', datasetId: 'prepared', visualId: 'query', count: 2,
+    avgElapsedMs: (a.elapsedMs + b.elapsedMs) / 2, maxElapsedMs: Math.max(a.elapsedMs, b.elapsedMs),
+    avgQueueMs: (a.queueMs + b.queueMs) / 2, maxQueueMs: Math.max(a.queueMs, b.queueMs), lastSeenAt: f.clock(), trend: null });
+  for (const [assetId, datasetId, result] of [['weekly', 'raw', c], ['prepared', 'prepared', d]]) {
+    const group = rows.find(g => g.assetId === assetId);
+    assert.equal(group.surface, assetId === 'weekly' ? 'dashboard' : 'visual');
+    assert.equal(group.datasetId, datasetId);
+    assert.equal(group.count, 1);
+    assert.equal(group.avgElapsedMs, result.elapsedMs);
+    assert.equal(group.avgQueueMs, result.queueMs);
+  }
+  assert.deepEqual(watch.watch('two', { windowMs: 100 }).slowest, []);
+  const broken = t.mock.method(watch, 'record', () => { throw new Error('unavailable'); });
+  assert.deepEqual((await run('weekly', 'admin')).rows, c.rows);
+  assert.deepEqual((await run('daily', 'other')).rows, b.rows);
+  assert.deepEqual((await routes.prep.execute(await f.login(), 'prepared', 'query', query)).rows, d.rows);
+  assert.equal(broken.mock.callCount(), 3);
+  const unwatched = new HostedDataRoutes(data);
+  assert.deepEqual((await unwatched.prep.execute(await f.login(), 'prepared', 'query', query)).rows, d.rows);
+  assert.equal(broken.mock.callCount(), 3);
 });
