@@ -11,3 +11,14 @@ export function withoutBindingAggregation(compiled) {
     ...(compiled.model.targetMeasure ? { targetMeasure: field(compiled.model.targetMeasure) } : {}),
   } };
 }
+
+/** Check #539's per-panel stacks before comparing with the original sort fixtures. */
+export function legacySortOutput(compiled) {
+  const result = withoutBindingAggregation(compiled);
+  if (result.state !== 'ready' || result.model.kind !== 'bar100' || !result.model.facet) return result;
+  const series = result.option.series.map(s => {
+    assert.equal(s.stack, `percent-${s.xAxisIndex}`);
+    return { ...s, stack: 'percent' };
+  });
+  return { ...result, option: { ...result.option, series } };
+}
