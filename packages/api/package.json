@@ -60,7 +60,7 @@
     "@opensight/mcp-server": "1.0.0"
   },
   "devDependencies": {
-    "@cfworker/json-schema": "4.1.7",
+    "@cfworker/json-schema": "4.1.8",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^26.6.3",
     "@types/pg": "^8.23.1",
