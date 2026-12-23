@@ -182,6 +182,17 @@ test('#517 embedded session history keeps developer event names out of the help 
   assert.throws(() => renderMarkdown('<!-- repo-only -->\nUnfinished'), /Unclosed repo-only block/);
 });
 
+test('#518 the query watch help article explains access, trends and limited history', () => {
+  const pages = renderDocs(), page = pages.get('site/docs/query-watch/index.html');
+  assert.match(pages.get('site/docs/index.html'), /href="\/docs\/query-watch\/"/);
+  assert.match(page, /GET \/api\/admin\/query-watch\?windowHours=168&amp;limit=5/);
+  assert.match(page, /workspace administrator/);
+  assert.match(page, /average run time between the first and second halves/);
+  assert.match(page, /in memory for up to 2,000/);
+  assert.match(page, /Restarting the process clears its history/);
+  assert.doesNotMatch(page, /\bH4\b|D-106|#518/);
+});
+
 test('docs generation is byte-identical on repeat runs and reacts to source edits', t => {
   const root = mkdtempSync(join(tmpdir(), 'opensight-docs-build-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
