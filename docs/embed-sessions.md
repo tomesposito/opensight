@@ -169,9 +169,36 @@ administrator in the same tenant. `POST /api/embedding/sessions/{id}/renew` requ
 fresh authentication of the original issuer and reauthorizes the current subject,
 config and asset. It returns a new bootstrap and revokes the old session. Expired
 sessions with a signed verifier may be renewed this way. Explicit revocation
-blocks renewal. Concurrent renewals have one winner and losing new grants are
-revoked. A frame credential can perform neither operation and cannot
-authenticate the general API.
+blocks renewal. Only one concurrent renewal can succeed. The old session and
+its replacement change together in a single transaction. A frame credential
+can perform neither operation and cannot authenticate the general API.
+
+### Workspace action history
+
+Your workspace’s action history shows when someone creates, renews or
+revokes an embedded session. Each entry identifies the session and the
+dashboard, visual, dataset or analysis it opens, if any. A renewal links
+the original session to its replacement.
+
+OpenSight records an expired session the first time it checks that session
+after the time limit. Repeated attempts produce only one entry. If the link
+expires before the session starts, there’s no expiry entry.
+The history never includes embed links, session credentials or private
+session tags.
+
+<!-- repo-only -->
+
+The durable audit log exposes `embed.session.issued`, `embed.session.renewed`,
+`embed.session.revoked` and `embed.session.expired` through
+`GET /api/v1/workspace/action-history`. The subject is the session ID.
+Renewal records the old ID with `replacementSessionId` and a separate
+issuance for the new ID. Each mutation commits with its audit entries.
+Expiry is observed only after redemption. If the separate audit write fails,
+the session stays expired and a later check can retry the write.
+Entries exclude bootstrap tokens, credentials, their hashes, key fingerprints,
+secrets, session tags and request bodies.
+
+<!-- /repo-only -->
 
 ## Shell version pinning and change policy
 

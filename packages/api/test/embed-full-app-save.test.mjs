@@ -4,6 +4,7 @@ import { fixture, request, prepared, input } from './embed-full-app-helpers.mjs'
 import { upload } from './source-helpers.mjs';
 import { TenantMetadata } from '../dist/metadata.js';
 import { EmbedSessions } from '../dist/embed-sessions.js';
+import { readWorkspaceAudit } from '../dist/operator-audit.js';
 test('full-app real editor API saves repeatedly in the same session, preserves CAS and can reopen', async t => {
   const f = await fixture(t); await prepared(f);
   const active = await f.open('/analyses/author');
@@ -93,6 +94,8 @@ test('full-app guarded write rechecks session expiry before commit and rolls bac
   assert.equal(stored.analyses.length, 0);
   assert.equal(stored.receipts.length, 0);
   assert.equal(await savedEvents(), before);
+  const { items } = await readWorkspaceAudit(f.db, f.tenant.tenantId);
+  assert.deepEqual(items.filter(e => e.action === 'embed.session.expired').map(e => e.subject), [active.issued.sessionId]);
 });
 
 test('full-app guarded upload that advances tenant revisions still commits while the session is unexpired', async t => {

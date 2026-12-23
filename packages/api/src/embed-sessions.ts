@@ -12,6 +12,8 @@ import { defaultEmbedConfig, validateEmbedConfig, type EmbedPolicy, type Resolve
 import { MetadataError, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
 import { identifier, object } from './metadata-resources.js';
 import { type TenantContext, TenantMetadata, type Revisions } from './metadata.js';
+import { appendOperatorAudit, initializeAudit } from './operator-audit.js';
+import { tryAppendWorkspaceAudit } from './workspace-audit.js';
 import { fullAppLocation, appFeature, appRole, type AppFeatures } from './embed-app-profile.js';
 
 export function embedFailure(code = 'EMBED_REQUEST_INVALID', status = 400): never { throw new MetadataError(code, status); }
@@ -31,6 +33,25 @@ export interface SessionGrant {
   revisions: Revisions; durationMinutes: number; request: Record<string, unknown>;
 }
 export interface EmbedSession extends SessionGrant { id: string; expiresAt: number; parentOrigin: string; channelId: string }
+
+/** Project only identities and the target asset. Grants also contain claims and the original request. */
+function sessionAuditDetail({ namespaceId, issuerId, userId, anonymous, experience }: SessionGrant) {
+  const detail = { namespaceId: identifier(namespaceId), issuerId: identifier(issuerId), userId: identifier(userId),
+    anonymous: anonymous === true, experienceKind: experience.kind };
+  switch (experience.kind) {
+    case 'dashboard': return { ...detail, dashboardId: identifier(experience.dashboardId) };
+    case 'visual': return { ...detail, dashboardId: identifier(experience.dashboardId), visualId: identifier(experience.visualId) };
+    case 'q': return { ...detail, datasetId: identifier(experience.datasetId) };
+    case 'console': return experience.analysisId === undefined ? detail : { ...detail, analysisId: identifier(experience.analysisId) };
+    case 'full-app': {
+      const { area, id } = fullAppLocation(experience.landingRoute, true);
+      if (area === 'dashboard' && id) return { ...detail, dashboardId: id };
+      if (area === 'author' && id) return { ...detail, analysisId: id };
+      return detail;
+    }
+  }
+}
+
 // Hosted handlers receive a fresh authenticated context on every frame request.
 // Standalone requests for the same user have a different context.
 type Viewer = Pick<TenantContext, 'tenantId' | 'namespaceId' | 'userId'>;
@@ -47,6 +68,9 @@ export function embedSessionKey(env: NodeJS.ProcessEnv): EmbedKey | undefined {
 }
 export async function initializeEmbedSessions(database: Database): Promise<void> {
   await database.transaction(async c => {
+    // Standalone setup needs audit storage too. Migrated serverless runtimes
+    // skip this whole initializer. Session mutations never run DDL.
+    await initializeAudit(c);
     await initializeEmbedUrls(c);
     await initializeReaderBookmarks(c);
     await c.query('CREATE TABLE IF NOT EXISTS h6_keys (key_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, active INTEGER NOT NULL)');
@@ -231,7 +255,14 @@ export class EmbedSessions {
     const row = (await c.query('SELECT * FROM h6_sessions WHERE session_id = ?', [identifier(id)]))[0];
     return row ?? embedFailure('INVALID_EMBED_TOKEN', 401);
   }
+  private async retireSession(c: SqlConnection, id: string): Promise<boolean> {
+    const rows = await c.query('UPDATE h6_sessions SET revoked = 1, credential_hash = NULL WHERE session_id = ? AND revoked = 0 RETURNING session_id', [id]);
+    return rows.length > 0;
+  }
   async issue(context: TenantContext, raw: unknown, anonymous = false) {
+    return this.issueSession(context, raw, anonymous);
+  }
+  private async issueSession(context: TenantContext, raw: unknown, anonymous: boolean, replacing?: { id: string; grant: SessionGrant }) {
     this.metadata.assertContext(context); this.configured();
     const input = object(structuredClone(raw), anonymous
       ? ['Namespace', 'AuthorizedResourceArns', 'ExperienceConfiguration', 'SessionLifetimeInMinutes', 'SessionTags', 'AllowedDomains', 'Surface', 'AppearancePreset', 'ShellVersion']
@@ -287,10 +318,18 @@ export class EmbedSessions {
     // newly issued grant body, including those issued without claims.
     const verifier = `${nonce}:${digest(bootstrap)}`, bootstrapExpiresAt = this.clock() + 300000;
     await this.database.transaction(async c => {
+      // Claim the old session before taking the tenant lock, as guarded writes
+      // do. Only the winner commits a replacement and the two audit entries.
+      if (replacing && !await this.retireSession(c, replacing.id)) embedFailure('EMBED_SESSION_REVOKED', 401);
       const row = { session_id: id, key_id: key.id, revoked: 0, grant_body: grantBody, bootstrap_hash: verifier };
       await this.check(c, row);
       await c.query('INSERT INTO h6_sessions (session_id, tenant_id, namespace_id, issuer_id, key_id, grant_body, bootstrap_hash, bootstrap_expires_at) VALUES (?,?,?,?,?,?,?,?)',
         [id, snapshot.tenantId, snapshot.namespaceId, snapshot.issuerId, key.id, grantBody, verifier, bootstrapExpiresAt]);
+      await appendOperatorAudit(c, { action: 'embed.session.issued', actor: context.userId,
+        tenantId: context.tenantId, subject: id, detail: sessionAuditDetail(snapshot) }, this.clock());
+      if (replacing) await appendOperatorAudit(c, { action: 'embed.session.renewed', actor: context.userId,
+        tenantId: context.tenantId, subject: replacing.id,
+        detail: { ...sessionAuditDetail(replacing.grant), replacementSessionId: id } }, this.clock());
     });
     return { sessionId: id, EmbedUrl: `${snapshot.origin}/embed/sessions/${id}#bootstrap=${bootstrap}`, bootstrapExpiresAt: new Date(bootstrapExpiresAt).toISOString(),
       SessionLifetimeInMinutes: snapshot.durationMinutes, configRevision: snapshot.configRevision, ShellVersion: shellVersion,
@@ -342,14 +381,14 @@ export class EmbedSessions {
     return createHmac('sha256', this.configured().secret).update(`OpenSight:embed:renderer:${id}`).digest('base64url');
   }
   async authorizeRendererAsset(id: string, scope: string): Promise<void> {
-    await this.database.transaction(async c => {
+    await this.withExpiryAudit(id, async c => {
       const grant = await this.assetGrant(c, id);
       if (grant.experience.kind !== 'full-app' || !equal(scope, this.rendererAssetScope(id))) embedFailure('EMBED_ASSET_NOT_FOUND', 404);
     });
   }
   /** Only the appearance-selected branding of the session's tenant is served. */
   async asset(id: string, assetId: string): Promise<Buffer> {
-    return this.database.transaction(async c => {
+    return this.withExpiryAudit(id, async c => {
       const grant = await this.assetGrant(c, id);
       const appearance = await this.sessionAppearance(c, grant);
       const selected = [appearance.logoAssetId, appearance.faviconAssetId].filter(selectedId => selectedId !== null);
@@ -383,6 +422,27 @@ export class EmbedSessions {
       return { credential, expiresAt, sessionId: id, experience: g.experience };
     });
   }
+  /** Wait for validation (including guarded writes) to roll back before opening
+   * a separate audit transaction. SQLite serializes it with BEGIN IMMEDIATE. */
+  private async withExpiryAudit<T>(id: string, work: (c: SqlConnection) => Promise<T>): Promise<T> {
+    try { return await this.database.transaction(work); }
+    catch (error) {
+      if (error instanceof MetadataError && error.code === 'EMBED_SESSION_EXPIRED') {
+        await tryAppendWorkspaceAudit(this.database, async c => {
+          // Lock before the history lookup so concurrent Postgres observers
+          // see the first committed entry even across service instances.
+          const now = this.clock(), lock = this.database.dialect === 'postgres' ? ' FOR UPDATE' : '';
+          const [row] = await c.query(`SELECT * FROM h6_sessions WHERE session_id = ? AND redeemed = 1 AND expires_at <= ?${lock}`, [id, now]);
+          if (!row) return;
+          const tenantId = String(row.tenant_id), action = 'embed.session.expired';
+          const prior = await c.query('SELECT event_id FROM h8_audit WHERE tenant_id = ? AND action = ? AND subject = ? LIMIT 1', [tenantId, action, id]);
+          if (!prior.length) await appendOperatorAudit(c, { action, tenantId, subject: id,
+            detail: sessionAuditDetail(this.readGrant(row)) }, now);
+        });
+      }
+      throw error;
+    }
+  }
   private async activeSession(c: SqlConnection, id: string, credential: string): Promise<EmbedSession> {
     const row = await this.load(c, id), g = await this.check(c, row);
     if (!/^[A-Za-z0-9_-]{43}$/.test(credential) || !row.credential_hash || !equal(credentialHash(credential, g, row), String(row.credential_hash))) embedFailure('INVALID_EMBED_TOKEN', 401);
@@ -390,7 +450,7 @@ export class EmbedSessions {
     return { ...g, id, expiresAt: Number(row.expires_at), parentOrigin: String(row.parent_origin), channelId: String(row.channel_id) };
   }
   async verify(id: string, credential: string): Promise<{ session: EmbedSession; context: TenantContext }> {
-    const session = await this.database.transaction(c => this.activeSession(c, id, credential));
+    const session = await this.withExpiryAudit(id, c => this.activeSession(c, id, credential));
     const context = await this.context(session);
     if (session.experience.kind === 'full-app' && Object.keys(session.tags).length) {
       claimedApps.set(context, { id, tags: Object.freeze({ ...session.tags }), anonymous: false });
@@ -405,7 +465,7 @@ export class EmbedSessions {
   /** After asset authorization, serialize the mutation with key retirement,
    * revocation and tenant revisions. An expiry during the write rolls it back. */
   async writeBookmarks<T>(id: string, credential: string, write: (store: ReaderBookmarks) => Promise<T>): Promise<T> {
-    return this.database.transaction(async c => {
+    return this.withExpiryAudit(id, async c => {
       await this.lockSession(c, id);
       const session = await this.activeSession(c, id, credential);
       const result = await write(new ReaderBookmarks(c, session));
@@ -422,7 +482,7 @@ export class EmbedSessions {
    * and a full re-validation would falsely reject writes that legitimately
    * advance the tenant revisions the admission check compares against. */
   protectAppWrites(context: TenantContext, id: string, credential: string): void {
-    this.metadata.guardWrites(context, write => this.database.transaction(async c => {
+    this.metadata.guardWrites(context, write => this.withExpiryAudit(id, async c => {
       // Hold the operator-owned key/session rows until the tenant write commits.
       // The real metadata mutation still uses the restricted tenant pool on PG.
       await this.lockSession(c, id);
@@ -451,7 +511,12 @@ export class EmbedSessions {
       if (row.tenant_id !== context.tenantId || row.namespace_id !== context.namespaceId) embedFailure('RESOURCE_NOT_FOUND', 404);
       const issuer = await this.membership(c, context.tenantId, context.namespaceId, context.userId);
       if (row.issuer_id !== context.userId && !hasCapability(issuer.role as Parameters<typeof hasCapability>[0], 'admin')) embedFailure('EMBED_SCOPE_DENIED', 403);
-      await c.query('UPDATE h6_sessions SET revoked = 1, credential_hash = NULL WHERE session_id = ?', [id]);
+      if (!await this.retireSession(c, id)) return;
+      // Revocation must still work after key rotation. Only the row and current
+      // membership authorize it. Project identifiers from the grant for audit only.
+      const grant = JSON.parse(String(row.grant_body)) as SessionGrant;
+      await appendOperatorAudit(c, { action: 'embed.session.revoked', actor: context.userId,
+        tenantId: context.tenantId, subject: id, detail: sessionAuditDetail(grant) }, this.clock());
     });
   }
   async renew(context: TenantContext, id: string) {
@@ -463,13 +528,6 @@ export class EmbedSessions {
     // claims. The backend must issue a fresh session from a trusted request.
     if (/^[a-f0-9]{64}$/.test(String(row.bootstrap_hash))) embedFailure('INVALID_EMBED_TOKEN', 401);
     const grant = this.readGrant(row);
-    const result = await this.issue(context, grant.request, grant.anonymous);
-    try {
-      await this.database.transaction(async c => {
-        const won = await c.query('UPDATE h6_sessions SET revoked = 1, credential_hash = NULL WHERE session_id = ? AND revoked = 0 RETURNING session_id', [id]);
-        if (!won.length) embedFailure('EMBED_SESSION_REVOKED', 401);
-      });
-    } catch (e) { await this.revoke(context, result.sessionId); throw e; }
-    return result;
+    return this.issueSession(context, grant.request, grant.anonymous, { id, grant });
   }
 }

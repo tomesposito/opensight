@@ -1,4 +1,4 @@
-import type { Database } from './metadata-db.js';
+import type { Database, SqlConnection } from './metadata-db.js';
 import { MetadataError } from './metadata-db.js';
 import type { TenantContext } from './metadata.js';
 import { appendOperatorAudit } from './operator-audit.js';
@@ -40,13 +40,18 @@ export function workspaceAuditAction(method: string, path: string): { action: st
 /** A separate transaction also retains denied/rolled-back attempts. Never change the action response. */
 export async function recordWorkspaceAction(db: Database, context: TenantContext,
   action: NonNullable<ReturnType<typeof workspaceAuditAction>>, method: string, status: number): Promise<void> {
+  await tryAppendWorkspaceAudit(db, c => appendOperatorAudit(c, { actor: context.userId, tenantId: context.tenantId,
+    action: action.action, subject: action.subject,
+    detail: { ...(action.operationId ? { operationId: action.operationId } : {}),
+      method: /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER',
+      outcome: status < 400 ? 'success' : status < 500 ? 'denied' : 'failed', status },
+  }));
+}
+
+/** Observations survive a rejected request. Audit failures cannot change its outcome. */
+export async function tryAppendWorkspaceAudit(db: Database, append: (c: SqlConnection) => Promise<void>): Promise<void> {
   try {
-    await db.transaction(c => appendOperatorAudit(c, { actor: context.userId, tenantId: context.tenantId,
-      action: action.action, subject: action.subject,
-      detail: { ...(action.operationId ? { operationId: action.operationId } : {}),
-        method: /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER',
-        outcome: status < 400 ? 'success' : status < 500 ? 'denied' : 'failed', status },
-    }));
+    await db.transaction(append);
   } catch (error) {
     // Startup verifies the migration. Later storage failures stay observable,
     // with no database error text, SQL, credentials or request contents logged.

@@ -174,6 +174,14 @@ test('docs current sources render complete HTML5 pages and an index with all tit
   assert.match(pages.get('site/docs/embedding-sessions/index.html'), /<table>/);
 });
 
+test('#517 embedded session history keeps developer event names out of the help article', () => {
+  const page = renderDocs().get('site/docs/embedding-sessions/index.html');
+  assert.match(page, /workspace’s action history/);
+  assert.match(page, /records an expired session/);
+  assert.doesNotMatch(page, /embed\.session\.|repo-only/);
+  assert.throws(() => renderMarkdown('<!-- repo-only -->\nUnfinished'), /Unclosed repo-only block/);
+});
+
 test('docs generation is byte-identical on repeat runs and reacts to source edits', t => {
   const root = mkdtempSync(join(tmpdir(), 'opensight-docs-build-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
