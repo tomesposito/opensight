@@ -65,7 +65,7 @@
     "@types/node": "^26.6.3",
     "@types/pg": "^8.23.1",
     "fflate": "0.8.4",
-    "js-yaml": "5.5.0",
+    "js-yaml": "5.6.0",
     "qrcode-terminal": "^0.12.0",
     "typescript": "^5.6.0"
   }
