@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { interactiveRequest } from '@opensight/query-engine';
 import { convertDefinition } from '@opensight/web/analysis';
 import { changeDashboard, dashboardVersion, describeDashboard } from '../dist/dashboard-model.js';
@@ -7,7 +10,11 @@ import { HostedDashboards } from '../dist/hosted-dashboards.js';
 import { HostedData } from '../dist/hosted-data.js';
 import { HostedDataRoutes } from '../dist/hosted-data-routes.js';
 import { QueryWatch } from '../dist/query-watch.js';
+import { startApi } from './automation-helpers.mjs';
+import { authFixture } from './hosted-helpers.mjs';
+import { organizationApi } from './organization-helpers.mjs';
 import { sourceFixture, upload } from './source-helpers.mjs';
+import { serving } from './v1-helpers.mjs';
 
 const key = { surface: 'visual', assetId: 'orders', visualId: 'trend', datasetId: 'sales' };
 const sample = { ...key, elapsedMs: 10, queueMs: 2 };
@@ -161,4 +168,121 @@ test('#518 hosted dataset, dashboard and reader timings are recorded once with a
   const unwatched = new HostedDataRoutes(data);
   assert.deepEqual((await unwatched.prep.execute(await f.login(), 'prepared', 'query', query)).rows, d.rows);
   assert.equal(broken.mock.callCount(), 3);
+});
+
+const path = '/api/admin/query-watch';
+test('#518 administrators see only their own workspace, including real visual and dataset queries', async t => {
+  const { api } = await organizationApi(t);
+  const denied = await api(path, 'GET', undefined, 'default-alice');
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.errorCode, 'SECURITY_ADMIN_REQUIRED');
+  assert.equal((await api(path, 'GET', undefined, '')).status, 401);
+  assert.equal((await api(path, 'POST', {})).status, 405);
+  assert.equal((await api('/api/namespaces/default/admin/query-watch', 'GET', undefined, 'tenant-admin')).status, 404);
+  assert.equal((await api(path, 'GET', undefined, 'tenant-admin', { 'x-namespace-id': 'default' })).status, 403);
+  const visual = '/visuals/total-revenue/query';
+  const analysis = await api('/analyses/renderable-sales' + visual, 'POST', {}, 'default-alice');
+  const dashboard = await api('/dashboards/sales-dashboard' + visual, 'POST', {}, 'default-bob');
+  const sales = await api('/api/datasets/sales/query', 'POST', {
+    ...query, measures: [{ ...query.measures[0], columnName: 'revenue' }],
+  });
+  for (const result of [analysis, dashboard, sales]) assert.equal(result.status, 200, JSON.stringify(result.body));
+  const response = await api(path);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Object.keys(response.body).sort(), ['generatedAt', 'mostFrequent', 'slowest', 'windowHours']);
+  const { windowHours, generatedAt, slowest, mostFrequent } = response.body;
+  assert.equal(windowHours, 24);
+  assert.ok(Number.isSafeInteger(generatedAt));
+  assert.equal(slowest.length, 3);
+  assert.deepEqual(mostFrequent, slowest);
+  for (const [assetId, surface, result] of [['renderable-sales', 'visual', analysis], ['sales-dashboard', 'dashboard', dashboard], ['sales', 'visual', sales]]) {
+    const group = slowest.find(row => row.assetId === assetId);
+    assert.ok(group.lastSeenAt <= generatedAt);
+    assert.deepEqual(group, { assetId, surface, datasetId: 'sales', ...(result !== sales && { visualId: 'total-revenue' }),
+      count: 1, maxElapsedMs: result.body.elapsedMs, avgElapsedMs: result.body.elapsedMs, maxQueueMs: 0, avgQueueMs: 0,
+      lastSeenAt: group.lastSeenAt, trend: null });
+  }
+  const other = await api(path, 'GET', undefined, 'tenant-admin');
+  assert.equal(other.status, 200);
+  assert.deepEqual(other.body.slowest, []);
+  assert.deepEqual(other.body.mostFrequent, []);
+  assert.equal((await api(path + '?limit=1')).body.slowest.length, 1);
+});
+
+test('#518 prepared dataset queries and published visuals keep distinct IDs and exclude row previews', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'opensight-watch-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { api } = await organizationApi(t, { security: { storePath: join(dir, 'security.json') }, prepStorePath: join(dir, 'prep.json') });
+  const file = await api('/api/uploads', 'POST', { config: { format: 'csv' }, base64: upload().base64 });
+  const dataset = '/api/datasets/orders';
+  assert.equal((await api(dataset + '/prep', 'PUT', { name: 'Orders', pipeline: { version: 1, input: file.body.id, steps: [] } })).status, 201);
+  assert.equal((await api(dataset + '/rows')).status, 200);
+  assert.equal((await api(dataset + '/query', 'POST', { ...query, namespaceId: 'tenant' })).status, 403);
+  assert.deepEqual((await api(path)).body.slowest, []);
+  assert.equal((await api(dataset + '/query', 'POST', query)).status, 200);
+  const wire = interactiveRequest(query, { dataSet: { DataSet: { Arn: 'urn:synthetic:sales' } }, dataSource: {}, localData: {} }).analysis.Definition;
+  const draft = { analysisId: 'draft', name: 'Orders', definition: convertDefinition(wire), datasetBindings: { sales_data: { kind: 'prepared-dataset', id: 'orders' } } };
+  const created = await api('/api/v1/analyses', 'POST', draft);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const published = await api('/api/v1/analyses/draft/publish', 'POST', {}, undefined, { 'If-Match': '"1"' });
+  assert.equal(published.status, 201, JSON.stringify(published.body));
+  const id = published.body.DashboardId;
+  const visual = await api('/api/v1/dashboards/' + id + '/versions/1/visuals/query/query', 'POST', {});
+  assert.equal(visual.status, 200, JSON.stringify(visual.body));
+  const { slowest } = (await api(path)).body;
+  assert.equal(slowest.length, 2);
+  assert.ok(slowest.every(g => g.datasetId === 'orders' && g.count === 1));
+  assert.ok(slowest.some(g => g.surface === 'dashboard' && g.assetId === id && g.visualId === 'query'));
+  assert.ok(slowest.some(g => g.surface === 'visual' && g.assetId === 'orders' && !('visualId' in g)));
+});
+
+test('#518 accepts only bounded whole hours and limits, without tenant selectors', async t => {
+  const hour = 3_600_000, now = Date.now();
+  const queryWatch = new QueryWatch(() => now - 2 * hour);
+  queryWatch.record('default', sample);
+  const { api } = await organizationApi(t, { queryWatch });
+  for (const params of ['windowHours=0', 'windowHours=169', 'windowHours=-1', 'windowHours=1.5', 'windowHours=',
+    'limit=0', 'limit=101', 'limit=-2', 'limit=2.5', 'limit=', 'limit=1e1', 'limit=bad', 'limit=1&limit=2',
+    'windowHours=2&windowHours=3', 'namespaceId=default', 'tenantId=default', 'scope=default', 'now=1']) {
+    const result = await api(path + '?' + params, 'GET', undefined, 'tenant-admin');
+    assert.equal(result.status, 400, params);
+    assert.equal(result.body.errorCode, 'QUERY_WATCH_INVALID_PARAMETERS');
+  }
+  const short = await api(path + '?windowHours=1&limit=1');
+  assert.equal(short.body.windowHours, 1);
+  assert.deepEqual(short.body.slowest, []);
+  const long = await api(path + '?windowHours=168&limit=100');
+  assert.equal(long.body.windowHours, 168);
+  assert.equal(long.body.mostFrequent.length, 1);
+});
+
+test('#518 a reused namespace ID starts with an empty watch', async t => {
+  const queryWatch = new QueryWatch();
+  queryWatch.record('default', sample);
+  queryWatch.record('tenant', sample);
+  const { api } = await organizationApi(t, { queryWatch });
+  for (const resource of ['groups/team', 'users/alice', 'users/bob', 'namespaces/tenant']) {
+    assert.equal((await api('/api/' + resource, 'DELETE', undefined, 'tenant-admin')).status, 200);
+  }
+  assert.equal((await api('/api/namespaces/tenant', 'PUT', { name: 'Replacement' })).status, 200);
+  assert.deepEqual((await api(path, 'GET', undefined, 'tenant-admin')).body.slowest, []);
+  assert.equal((await api(path)).body.slowest.length, 1);
+});
+
+test('#518 no public fallback, and hosted and serverless requests reach the named unavailable response', async t => {
+  const { request } = await startApi(t);
+  const local = await request(path);
+  assert.equal(local.status, 503);
+  assert.equal((await local.json()).errorCode, 'SECURITY_NOT_CONFIGURED');
+  const f = await authFixture(t), session = await f.login();
+  for (const options of [{}, { invocation: { signal: new AbortController().signal } }]) {
+    const call = await serving(t, f, {}, options);
+    assert.equal((await call(path)).status, 401);
+    for (const url of [path, path + '?windowHours=1&limit=10', '/api/namespaces/' + f.tenant.namespaceId + '/admin/query-watch']) {
+      const result = await call(url, { token: session.token });
+      assert.equal(result.status, 409, JSON.stringify(result.body));
+      assert.equal(result.body.errorCode, 'QUERY_WATCH_UNAVAILABLE');
+    }
+  }
 });
