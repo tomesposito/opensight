@@ -75,6 +75,12 @@ export class QueryWatch {
     if (!tenant.size) this.tenants.delete(sample.scope);
   }
 
+  /** A later workspace can reuse a deleted namespace ID. */
+  clear(scope: string): void {
+    for (const sample of this.tenants.get(scope) ?? []) this.all.delete(sample);
+    this.tenants.delete(scope);
+  }
+
   watch(scope: string, { windowMs, limit = 20, now = this.clock() }: { windowMs: number; limit?: number; now?: number }) {
     if (!Number.isFinite(windowMs) || windowMs <= 0 || !Number.isFinite(now) || !Number.isSafeInteger(limit) || limit < 1) {
       throw new MetadataError('QUERY_WATCH_INVALID_PARAMETERS', 400);

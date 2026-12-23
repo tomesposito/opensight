@@ -142,7 +142,7 @@ function sendBrowserSession(response: ServerResponse, session: BrowserSession, o
   send(response, 200, { token: session.token, expiresAt: session.expiresAt, tenantId: session.tenantId });
 }
 function idempotency(request: IncomingMessage): string { return identifier(request.headers['idempotency-key']); }
-function boundary(request: IncomingMessage, origin: string): void {
+function boundary(request: IncomingMessage, origin: string): string {
   for (const header of ['host', 'authorization', 'cookie', 'origin', 'idempotency-key', 'if-match', 'idea-status', 'idea-tenant', 'content-type', 'mcp-protocol-version', 'mcp-session-id']) {
     let count = 0;
     for (let i = 0; i < request.rawHeaders.length; i += 2) if (request.rawHeaders[i]!.toLowerCase() === header) count++;
@@ -153,7 +153,11 @@ function boundary(request: IncomingMessage, origin: string): void {
       /^\/api\/(?:namespaces\/[^/]+\/)?embedding(?:\/|$)/.test(request.url ?? '') ? 'EMBED_ORIGIN_DENIED' : 'UNTRUSTED_ORIGIN', 403);
   if (forgedHeaders.some(h => request.headers[h] !== undefined)) throw new MetadataError('FORGED_PRINCIPAL', 403);
   if (['GET', 'HEAD'].includes(request.method ?? '') && (request.headers['transfer-encoding'] || request.headers['content-length'] && request.headers['content-length'] !== '0')) throw new MetadataError('HOSTED_REQUEST_INVALID', 400);
-  if (!request.url?.startsWith('/') || request.url.startsWith('//') || request.url.includes('?') && !request.url.startsWith('/api/signup/slug?') || request.url.includes('#')) throw new MetadataError('HOSTED_REQUEST_INVALID', 400);
+  if (!request.url?.startsWith('/') || request.url.startsWith('//') || request.url.includes('#')) throw new MetadataError('HOSTED_REQUEST_INVALID', 400);
+  // A watch with a window or limit must reach the same authenticated 409 as a bare GET.
+  if (request.method === 'GET' && /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?admin\/query-watch\?/.test(request.url)) return request.url.slice(0, request.url.indexOf('?'));
+  if (request.url.includes('?') && !request.url.startsWith('/api/signup/slug?')) throw new MetadataError('HOSTED_REQUEST_INVALID', 400);
+  return request.url;
 }
 
 /** Hosted tenant plane never exposes legacy fixture stores or ownerless schedulers. */
@@ -348,8 +352,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
     };
     let audit: { context: TenantContext; action: NonNullable<ReturnType<typeof workspaceAuditAction>> } | undefined;
     const work = (async () => {
-      boundary(request, config.origin);
-      let path = request.url!;
+      let path = boundary(request, config.origin);
       if ((path === '/api/access-requests' || path.startsWith('/api/signup')) && request.headers.origin === 'https://getopensight.org') {
         response.setHeader('Access-Control-Allow-Origin', 'https://getopensight.org');
         response.setHeader('Vary', 'Origin');
@@ -626,7 +629,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       const invitationPath = /^\/api\/(?:namespaces\/[^/]+\/)?invitations(?:\/[A-Za-z0-9_-]+)?$/;
       const memberAction = /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?users\/([A-Za-z0-9_-]+)\/(reinstate|transfer-assets)$/.exec(path);
       if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/namespaces', '/api/users', '/api/groups'].includes(path)
-        && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config|users\/removed)$/.test(path)
+        && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config|admin\/query-watch|users\/removed)$/.test(path)
         && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
       if (await unsubscribeRoute(request, response, path, digests)) return;
       if (await invocation?.embedOperation?.(request, response, path, sessions)) return;
@@ -798,6 +801,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       }
       if (/^\/api\/(namespaces|users|invitations)(?:\/|$)/.test(path)) throw new MetadataError('OPERATOR_REQUIRED', 403);
       if (path === '/api/query-timeout/config') throw new MetadataError('QUERY_TIMEOUT_UNAVAILABLE', 409);
+      if (path === '/api/admin/query-watch') throw new MetadataError('QUERY_WATCH_UNAVAILABLE', 409);
       if (path === '/api/renderer/config') throw new MetadataError('RENDERER_SELF_HOSTED_ONLY', 409);
       if (path === '/api/embedding/config') {
         method(request, response, ['GET', 'PUT']);
