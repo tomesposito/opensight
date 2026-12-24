@@ -70,7 +70,7 @@ export class EmbedApp {
     }
     const area = fullAppOperation(target, request.method ?? '');
     if (!area) embedFailure('EMBED_SCOPE_DENIED', 403);
-    // Status reports unconfigured AI honestly; actual Ask O operations require it.
+    // Status reports unconfigured AI honestly; actual AI Assistant operations require it.
     if (target === '/api/o/status') appRole((await this.content.metadata.get(context, { kind: 'user', id: context.userId })).body.role, 'ask');
     else await this.authorize(context, session, { path: target, area });
     if (await this.ai.route(request, response, target, context, recheck)) return true;

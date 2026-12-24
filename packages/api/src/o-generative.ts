@@ -32,7 +32,7 @@ async function schema(body: Record<string, unknown>, source: GenerativeSchemaSou
   const declarations = raw.map(value => {
     const c = record(value, ['name', 'expression', 'role']);
     if (typeof c.name !== 'string' || typeof c.expression !== 'string' || !['dimension', 'measure'].includes(String(c.role))) invalid('$.calculatedFields', 'invalid calculation');
-    // The provider prompt carries field names as data, but the O interpreter
+    // The provider prompt carries field names as data, but the AI Assistant interpreter
     // rejects unsafe schema names outright — fail here with a clear 400
     // instead of spending a provider call on a request that cannot succeed.
     if (!c.name.trim() || /[{}\0]/.test(c.name)) invalid('$.calculatedFields', 'calculated field names must be nonempty and cannot contain braces');
@@ -53,7 +53,7 @@ async function schema(body: Record<string, unknown>, source: GenerativeSchemaSou
 }
 function providerObject(text: string, keys: string[]): Record<string, unknown> {
   try { return record(JSON.parse(text) as unknown, keys); }
-  catch { throw new AIError(502, 'O_INVALID_PROVIDER_RESPONSE', 'Provider did not return a supported O response'); }
+  catch { throw new AIError(502, 'O_INVALID_PROVIDER_RESPONSE', 'Provider did not return a supported AI Assistant response'); }
 }
 export async function generativeRoute(request: IncomingMessage, response: ServerResponse, path: string, query: string, identity: Identity, security: SecurityService, organization: OrganizationService, ai: AISettings, sales?: SalesQuery, analytics = disabledAnalytics): Promise<boolean> {
   if (!['/api/o/status', '/api/o/generate', '/api/o/calculation', '/api/o/plan', '/api/o/revise'].includes(path)) return false;
@@ -131,7 +131,7 @@ export async function generateAnswer(body: Record<string, unknown>, calculation:
     return answer;
   } else {
     const value = providerObject(completion.text, ['question']);
-    if (typeof value.question !== 'string' || !value.question.trim() || value.question.length > 2000) throw new AIError(422, 'O_UNSUPPORTED_QUESTION', 'Provider could not express this question in the supported O grammar');
+    if (typeof value.question !== 'string' || !value.question.trim() || value.question.length > 2000) throw new AIError(422, 'O_UNSUPPORTED_QUESTION', 'Provider could not express this question in the AI Assistant grammar');
     const result = interpretQuestion(value.question, current.fields);
     if (!result.interpretations.length || result.errors.some(e => e.code !== 'AMBIGUOUS_QUESTION')) throw new AIError(422, 'O_UNSUPPORTED_QUESTION', 'Provider returned an unsupported interpretation');
     const answer = { ...result, question: value.question };
@@ -150,7 +150,7 @@ function prompt(value: unknown, path: string): asserts value is string {
   if (typeof value !== 'string' || !value.trim() || value.length > 2000) invalid(path, 'expected 1–2000 characters');
 }
 function diagnostic(result: InterpretationResult) {
-  return result.errors.find(e => e.code !== 'AMBIGUOUS_QUESTION') ?? (!result.interpretations.length ? { code: 'O_UNSUPPORTED_QUESTION', message: 'This question cannot be expressed in the supported O grammar.' } : undefined);
+  return result.errors.find(e => e.code !== 'AMBIGUOUS_QUESTION') ?? (!result.interpretations.length ? { code: 'O_UNSUPPORTED_QUESTION', message: 'This question cannot be expressed in the AI Assistant grammar.' } : undefined);
 }
 async function guardedSchema(body: Record<string, unknown>, source: GenerativeSchemaSource) {
   const value = await schema(body, source);
@@ -164,8 +164,8 @@ export async function planAnswer(body: Record<string, unknown>, source: Generati
   await recheck(); checkCancelled();
   const current = await schema(body, source);
   const value = providerObject(completion.text, ['sheetTitle', 'questions']);
-  if (!Array.isArray(value.questions) || !value.questions.every(q => typeof q === 'string')) throw new AIError(502, 'O_INVALID_PROVIDER_RESPONSE', 'Provider did not return a supported O response');
-  const sheetTitle = typeof value.sheetTitle === 'string' && value.sheetTitle.trim() && value.sheetTitle.length <= 80 && !/[{}\p{Cc}]/u.test(value.sheetTitle) ? value.sheetTitle.trim() : 'Ask O dashboard';
+  if (!Array.isArray(value.questions) || !value.questions.every(q => typeof q === 'string')) throw new AIError(502, 'O_INVALID_PROVIDER_RESPONSE', 'Provider did not return a supported AI Assistant response');
+  const sheetTitle = typeof value.sheetTitle === 'string' && value.sheetTitle.trim() && value.sheetTitle.length <= 80 && !/[{}\p{Cc}]/u.test(value.sheetTitle) ? value.sheetTitle.trim() : 'AI Assistant dashboard';
   const remaining = completion.remaining ? await completion.remaining() : Infinity;
   let delivered = 0;
   const tiles: PlanTile[] = [...new Set<string>(value.questions)].slice(0, 8).map(question => {
@@ -197,7 +197,7 @@ export async function reviseAnswer(body: Record<string, unknown>, source: Genera
   const current = await schema(body, source);
   validate(body.currentQuestion, current.fields);
   const value = providerObject(completion.text, ['question']);
-  if (typeof value.question !== 'string' || !value.question.trim() || value.question.length > 2000) throw new AIError(422, 'O_UNSUPPORTED_QUESTION', 'Provider could not express this question in the supported O grammar');
+  if (typeof value.question !== 'string' || !value.question.trim() || value.question.length > 2000) throw new AIError(422, 'O_UNSUPPORTED_QUESTION', 'Provider could not express this question in the AI Assistant grammar');
   const result = validate(value.question, current.fields);
   const answer = { ...result, question: value.question };
   await receipt?.pending(answer, 1, completion);

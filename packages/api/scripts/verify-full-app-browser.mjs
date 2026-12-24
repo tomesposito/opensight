@@ -89,16 +89,16 @@ try {
     frame = await mount(path);
     if (path === '/analyses/author') await frame.getByLabel('Analysis title', { exact: true }).waitFor();
     else await frame.getByRole('heading', { name: path === '/dashboards' ? 'Dashboards' : path.startsWith('/dashboards/') ? 'Original'
-      : path === '/data' ? 'Data' : path === '/data/preparation' ? 'Transformation pipeline' : 'Ask O', exact: true }).waitFor();
+      : path === '/data' ? 'Data' : path === '/data/preparation' ? 'Transformation pipeline' : 'AI Assistant', exact: true }).waitFor();
     const body = await frame.locator('body').innerText(); assert.ok(!body.includes('EMBED_SCOPE_DENIED'), body);
     await page.screenshot({ path: `${output}/${path.replaceAll('/', '-').slice(1)}.png` });
     checks.push(`Allowed landing ${path}`);
   }
-  // #393: inside the SDK sandbox (no allow-forms) Ask O must still submit via its
+  // #393: inside the SDK sandbox (no allow-forms) AI Assistant must still submit via its
   // explicit handlers. Select the published dashboard, ask by Enter, then by the
   // Ask button, and require the dashboard-scoped answer to render both times.
   frame = await mount('/ask-o');
-  await frame.getByRole('heading', { name: 'Ask O', exact: true }).waitFor();
+  await frame.getByRole('heading', { name: 'AI Assistant', exact: true }).waitFor();
   await frame.getByLabel('Dashboard', { exact: true }).selectOption({ label: 'Original' });
   const question = frame.getByLabel('Ask a question', { exact: true });
   await question.waitFor();
@@ -106,7 +106,7 @@ try {
   await question.press('Enter');
   await frame.getByText('Interpreted question', { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/ask-o-enter.png` });
-  checks.push('Sandboxed full-app Ask O answers a dashboard-scoped question submitted with Enter');
+  checks.push('Sandboxed full-app AI Assistant answers a dashboard-scoped question submitted with Enter');
   const beforeClick = requests.length;
   await question.fill('total amount');
   await frame.getByRole('button', { name: 'Ask', exact: true }).click();
@@ -114,7 +114,7 @@ try {
   for (let i = 0; i < 50 && requests.length <= beforeClick; i++) await new Promise(resolve => setTimeout(resolve, 100));
   assert.ok(requests.length > beforeClick, 'Ask button click must issue a fresh dashboard-scoped request');
   await page.screenshot({ path: `${output}/ask-o-click.png` });
-  checks.push('Sandboxed full-app Ask O answers a dashboard-scoped question submitted with the Ask button');
+  checks.push('Sandboxed full-app AI Assistant answers a dashboard-scoped question submitted with the Ask button');
   for (const authoring of ['hidden', 'disabled', 'visible']) {
     frame = await mount('/dashboards', { actions: { authoring }, menus: { account: 'hidden' } });
     await frame.getByText('Original', { exact: true }).waitFor();

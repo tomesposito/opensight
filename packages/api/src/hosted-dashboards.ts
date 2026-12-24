@@ -64,7 +64,7 @@ export class HostedDashboards implements DashboardBackend {
     const pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
     const metrics = await this.metadata.metricVocabulary(this.context, { ...ref, ...(ref.kind === 'prepared-dataset' ? { ownerId: v.bindingOwnerId } : {}) }, pins);
     if (!metrics.length || ref.kind !== 'prepared-dataset' || v.bindingOwnerId === this.context.userId) return metrics;
-    // Published metric expressions are also sent to Ask O and dashboard readers.
+    // Published metric expressions are also sent to the AI Assistant and dashboard readers.
     // Scope discovery to the same schema as execution, even before promotion.
     const dashboardId = this.publishedVersions.get(v);
     if (!dashboardId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
