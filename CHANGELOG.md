@@ -70,6 +70,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Downloading a dashboard as CSV no longer drops a chart’s values when several charts share a column such as region but show different measures. Every chart’s values now land under their own column (#540).
 - In 100% stacked bar charts with small multiples, ECharts now shows each panel’s shares from 0% to 100%. Panels after the first no longer appear empty (#539).
 - The query watch help page is now part of the public site the way the sitemap already promised: the marketing edge routes /docs/query-watch/ and the release package includes the page (#557).
 - Hosted workspaces can upgrade from backups made before membership activity tracking. Existing timestamps are preserved, and earlier memberships start with no recorded activity (#503).

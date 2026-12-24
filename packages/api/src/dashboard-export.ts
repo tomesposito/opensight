@@ -38,14 +38,15 @@ export interface DashboardExportOptions {
  * order, and empty cells where a visual has no such column. No values are
  * invented; an absent column is not a zero.
  */
-function rectangularCsv(tables: VisualTable[]): string {
+export function rectangularCsv(tables: VisualTable[]): string {
   if (tables.length === 1) return tableToCsv(tables[0]!.table);
   const columns: string[] = [];
   for (const { table } of tables) for (const column of table.columns) if (!columns.includes(column)) columns.push(column);
   const rows: ExportTable['rows'] = [];
   for (const { sheetId, visualId, table } of tables) {
-    const index = table.columns.map(column => columns.indexOf(column));
-    for (const cells of table.rows) rows.push([sheetId, visualId, ...columns.map((_, i) => cells[index[i]!] ?? null)]);
+    // Map each union column to its position in this visual's table (-1 = absent).
+    const index = columns.map(column => table.columns.indexOf(column));
+    for (const cells of table.rows) rows.push([sheetId, visualId, ...index.map(i => (i < 0 ? null : cells[i] ?? null))]);
   }
   return tableToCsv({ columns: ['sheetId', 'visualId', ...columns], rows });
 }
