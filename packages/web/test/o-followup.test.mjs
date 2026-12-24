@@ -32,6 +32,26 @@ test('#484 Orders sums and signed monthly differences reconcile in calendar orde
   assert.equal(result.reconciles, true);
 });
 
+test('#542 decimal monthlies that differ only by float rounding reconcile; a real cent-level change does not', () => {
+  // Codex repro from the issue: grouped A is computed as 0.1 + 0.2 and B as
+  // 0.05 + 0.05, while the monthly rows carry the same amounts separately.
+  const groupedRows = [
+    { region: 'East', value: 0.1 + 0.2 }, { region: 'West', value: 0.05 + 0.05 },
+  ];
+  const decimalPair = compareMembers(extractMembers(groupedRows, 'region', 'value'), 'East', 'West');
+  const decimalMonthly = [
+    { region: 'East', month: '2026-01', value: 0.10 }, { region: 'West', month: '2026-01', value: 0.05 },
+    { region: 'East', month: '2026-02', value: 0.20 }, { region: 'West', month: '2026-02', value: 0.05 },
+  ];
+  const result = monthlyDifferences(decimalMonthly, 'region', 'month', decimalPair.a, decimalPair.b);
+  assert.equal(result.reconciles, true);
+  // One monthly value a cent higher is a real mismatch, not rounding noise.
+  const changed = monthlyDifferences(decimalMonthly.map(row =>
+    row.region === 'East' && row.month === '2026-02' ? { ...row, value: 0.21 } : row),
+    'region', 'month', decimalPair.a, decimalPair.b);
+  assert.equal(changed.reconciles, false);
+});
+
 test('#484 missing members, invalid sums and incomplete periods cannot yield a partial comparison', () => {
   assert.deepEqual(compareMembers(members, 'West', 'Unknown'), { problem: 'FOLLOWUP_MEMBER_MISSING' });
   for (const value of [null, undefined, '44000', Infinity, NaN]) {
