@@ -53,5 +53,11 @@ export function monthlyDifferences(rows: readonly Row[], dimension: string, peri
     bTotal += pair.b.value;
   }
   if (!Number.isFinite(total)) return incomplete;
-  return { periods, total, reconciles: total === a.value - b.value && aTotal === a.value && bTotal === b.value };
+  // Monthly sums and grouped totals come from separate query rows, so the same
+  // decimal amounts accumulate different float rounding (0.10 + 0.20 !== 0.3).
+  // Reconcile within rounding noise scaled to the magnitudes involved; a real
+  // change (a cent or more on currency-shaped data) is far outside it.
+  const close = (x: number, y: number) =>
+    Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x), Math.abs(y));
+  return { periods, total, reconciles: close(total, a.value - b.value) && close(aTotal, a.value) && close(bTotal, b.value) };
 }

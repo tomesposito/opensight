@@ -70,6 +70,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- The AI Assistant's monthly follow-up check no longer claims the monthly totals do not reconcile when they match the grouped result and differ only by decimal rounding. Totals that really changed still report the mismatch (#542).
 - On hosted workspaces with a monthly download limit, several large downloads running at the same time can no longer slip past the limit together: each download now claims its full known size up front, so a download that would push the month over the limit is refused before it starts (#541).
 - Downloading a dashboard as CSV no longer drops a chart’s values when several charts share a column such as region but show different measures. Every chart’s values now land under their own column (#540).
 - In 100% stacked bar charts with small multiples, ECharts now shows each panel’s shares from 0% to 100%. Panels after the first no longer appear empty (#539).
