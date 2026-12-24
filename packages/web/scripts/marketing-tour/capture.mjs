@@ -9,7 +9,7 @@ const output = resolve(process.env.OPENSIGHT_TOUR ?? '.opensight/tour', 'shots')
 const question = 'Which region led in revenue?';
 const prompt = 'Build a sales overview';
 
-await runJourney('marketing-tour', 'Ask O and dashboard authoring', async journey => {
+await runJourney('marketing-tour', 'AI Assistant and dashboard authoring', async journey => {
   await mkdir(output, { recursive: true });
   const stack = await startHostedStack({ aiStub: true });
   journey.cleanup(stack.stop);
@@ -96,7 +96,7 @@ await runJourney('marketing-tour', 'Ask O and dashboard authoring', async journe
   await detail('breakdown', cards.last().locator('.visual-card'));
   await button(page, 'Add as new sheet').click();
   await loaded('.author-card');
-  await button(page, 'Close Ask O').click();
+  await button(page, 'Close AI Assistant').click();
   await park();
   await loaded('.author-card');
   await capture('editor', { x: 0, y: 0, width: 1740, height: 1390 });

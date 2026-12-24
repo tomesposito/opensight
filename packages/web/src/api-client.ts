@@ -465,7 +465,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const getAIStatus = () => resource<AIStatus>('/api/o/status');
   const oExtension = async <T>(path: string, request: ORequest & { currentQuestion?: string }): Promise<T> => {
     try { return await resource<T>(path, 'POST', request); }
-    catch (e) { if (e instanceof ApiError && e.status === 404) throw new ApiError('Ask O dashboard generation and revision are not configured on this server.', 404, 'AI_NOT_CONFIGURED'); throw e; }
+    catch (e) { if (e instanceof ApiError && e.status === 404) throw new ApiError('AI Assistant dashboard generation and revision are not configured on this server.', 404, 'AI_NOT_CONFIGURED'); throw e; }
   };
   const planO = (request: ORequest) => oExtension<OPlan>('/api/o/plan', request);
   const reviseO = (request: ORequest & { currentQuestion: string }) => oExtension<InterpretationResult & { question: string }>('/api/o/revise', request);

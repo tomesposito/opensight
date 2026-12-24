@@ -199,7 +199,7 @@ export async function install({ files, question, prompt, portrait }) {
   }
 
   function ask(t) {
-    headline('SALES LEAD   /   ASK O', ['Which region', 'led in revenue?'], t + .8, [], 83, 'Ask in your own words.');
+    headline('SALES LEAD   /   AI ASSISTANT', ['Which region', 'led in revenue?'], t + .8, [], 83, 'Ask in your own words.');
     const u = during(t, .12, 2.92);
     const lift = Math.sin(t * 1.25);
     card('month', 1460 - u * 31, 427 - lift * 24, 670, null, { angle: .095, opacity: .93 });
@@ -213,7 +213,7 @@ export async function install({ files, question, prompt, portrait }) {
 
   function answer(t) {
     const check = during(t, 5.92, 6.39);
-    layer(1 - check, -35 * check, 0, 1, 0, () => headline('REGIONAL SALES', ['East leads', 'at $44,000.'], t - 3.26, [], 104, 'Ask O totals revenue by region.'));
+    layer(1 - check, -35 * check, 0, 1, 0, () => headline('REGIONAL SALES', ['East leads', 'at $44,000.'], t - 3.26, [], 104, 'The AI Assistant totals revenue by region.'));
     layer(check, 24 * (1 - check), 0, 1, 0, () => headline('SALES LEAD', ['Check the', 'numbers.'], t - 5.99,
       ['East beat West', 'by $10,330.']));
     const click = 6.73;
@@ -249,7 +249,7 @@ export async function install({ files, question, prompt, portrait }) {
   }
 
   function build(t) {
-    headline('ANALYST   /   ASK O', ['Build a sales', 'overview.'], t - 10.8, [], 92, 'Start a dashboard with one prompt.');
+    headline('ANALYST   /   AI ASSISTANT', ['Build a sales', 'overview.'], t - 10.8, [], 92, 'Start a dashboard with one prompt.');
     const click = 11.7, open = out((t - click) / .62);
     const move = during(t, 11, click - .08);
     card(t < click ? 'answer' : 'build', 1277, 508 - 137 * open, 1056, [0, 0, 398, 90], {

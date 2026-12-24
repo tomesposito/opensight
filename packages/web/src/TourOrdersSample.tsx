@@ -5,10 +5,10 @@ import { emptyDraft } from './authoring.js';
 import { routeHash } from './app-navigation.js';
 import { tourOrders } from './tour-orders.js';
 
-/** A disposable Ask O session with no editor, storage or hosted client. */
+/** A disposable AI Assistant session with no editor, storage or hosted client. */
 export function TourOrdersSample() {
   const [session, setSession] = useState(0);
-  useEffect(() => { if (typeof document !== 'undefined') document.title = 'Ask O · Orders tour sample · OpenSight'; }, []);
+  useEffect(() => { if (typeof document !== 'undefined') document.title = 'AI Assistant · Orders tour sample · OpenSight'; }, []);
   return <div className="tour-sample">
     <header className="product-header">
       <span className="brand"><BrandMark size={22} /><span className="brand-wordmark">opensight</span></span>
@@ -16,7 +16,7 @@ export function TourOrdersSample() {
     </header>
     <main>
       <div className="tour-sample-actions">
-        <strong>Ask O · Orders tour sample</strong>
+        <strong>AI Assistant · Orders tour sample</strong>
         <button type="button" onClick={() => setSession(n => n + 1)}>Reset sample</button>
       </div>
       <h1>Which region led in revenue?</h1>

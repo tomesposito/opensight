@@ -1,7 +1,7 @@
 import { allowed, type Access } from './access.js';
 
 export const pages = {
-  'ask-o': { path: '/ask-o', section: 'Ask O', title: 'Ask O' },
+  'ask-o': { path: '/ask-o', section: 'AI Assistant', title: 'AI Assistant' },
   'mcp-connections': { path: '/account/connections', section: 'Account', title: 'MCP connections' },
   billing: { path: '/admin/billing', section: 'Admin', title: 'Billing' },
   notebooks: { path: '/notebooks', section: 'Notebooks', title: 'Notebooks' },

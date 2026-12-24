@@ -86,7 +86,7 @@ await runJourney('j13-ask-o-reopen', 'Author', async j => {
         await last.locator('.chart-kind').filter({ hasText: /^pie$/i }).waitFor();
       }
       await button(editor, 'Add as new sheet').click();
-      await button(editor, 'Close Ask O').click();
+      await button(editor, 'Close AI Assistant').click();
       return checkOverview(editor, category);
     });
 

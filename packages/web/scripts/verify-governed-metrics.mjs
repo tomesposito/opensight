@@ -139,7 +139,7 @@ try {
   await capture('governed-metrics-mobile', true);
   await offline.close();
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log(JSON.stringify({ checks: 'real upload, draft, publication, history, Author and Ask O currency results, offline and mobile states', queries: queries.length, errors, external }));
+  console.log(JSON.stringify({ checks: 'real upload, draft, publication, history, Author and AI Assistant currency results, offline and mobile states', queries: queries.length, errors, external }));
 } catch (error) {
   if (page && !page.isClosed()) await page.screenshot({ path: `${output}/failure.png`, fullPage: true });
   throw error;

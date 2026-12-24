@@ -75,7 +75,7 @@ await runJourney('j4-reader-daily', 'Reader AI', async j => {
     await author.getByRole('switch', { name: 'Generative mode', exact: true }).waitFor();
     await author.waitForFunction(() => !document.querySelector('[role="switch"]').disabled);
     assert.match(await author.locator('.o-mode-notice').innerText(), /Managed AI/);
-    return 'The explicit test-only managed stub enables hosted Ask O with ten monthly credits and no live provider call.';
+    return 'The explicit test-only managed stub enables the hosted AI Assistant with ten monthly credits and no live provider call.';
   });
   await j.step('author-dashboard-plan', author, async () => {
     const panel = author.locator('.q-side-panel');
@@ -168,18 +168,18 @@ await runJourney('j4-reader-daily', 'Reader AI', async j => {
   const trigger = page.getByRole('button', { name: /^Ask a question about / });
   const panelAvailable = await trigger.count() > 0;
   if (!panelAvailable) {
-    j.gap('reader-ask-o-docking', 'Reader AI opens Ask O; the dashboard narrows with no panel overlap (#140).', 'The real hosted reader home does not render an Ask O trigger. Docking cannot be measured on this unavailable surface.');
+    j.gap('reader-ask-o-docking', 'Reader AI opens the AI Assistant and the dashboard narrows with no panel overlap (#140).', 'The real hosted reader home does not render an AI Assistant trigger. Docking cannot be measured on this unavailable surface.');
   } else await j.step('reader-ask-o-docking', page, async () => {
     const before = await page.locator('.dashboard-grid').boundingBox(); await trigger.click();
     const panel = page.locator('.q-side-panel'); await panel.waitFor();
     const after = await page.locator('.dashboard-grid').boundingBox(), box = await panel.boundingBox();
-    assert.ok(after.width < before.width, 'Dashboard must narrow'); assert.ok(after.x + after.width <= box.x + 1, 'Dashboard must not overlap Ask O');
+    assert.ok(after.width < before.width, 'Dashboard must narrow'); assert.ok(after.x + after.width <= box.x + 1, 'Dashboard must not overlap the AI Assistant');
     await page.waitForFunction(() => !document.querySelector('[role="switch"]').disabled);
     assert.match(await panel.locator('.o-mode-notice').innerText(), /Managed AI/);
     return { before, after, panel: box };
   });
   await j.step('ai-answer-environment', page, async () => {
-    assert.equal(panelAvailable, true, 'Hosted reader Ask O must be available');
+    assert.equal(panelAvailable, true, 'Hosted reader AI Assistant must be available');
     const panel = page.locator('.q-side-panel');
     await panel.getByRole('switch', { name: 'Generative mode', exact: true }).check();
     await panel.getByRole('searchbox', { name: 'Ask a question', exact: true }).fill('Which region drove revenue?');
@@ -200,7 +200,7 @@ await runJourney('j4-reader-daily', 'Reader AI', async j => {
     const first = await cards.nth(0).boundingBox(), second = await cards.nth(1).boundingBox();
     const actual = { first, second, stacked: second.y >= first.y + first.height - 1, panelOpen: panelAvailable };
     if (panelAvailable && actual.stacked) assert.ok(second.y >= first.y + first.height - 1);
-    else j.gap('narrow-reader-with-panel', 'At 900px with Ask O open, the second card starts below the first.', actual);
+    else j.gap('narrow-reader-with-panel', 'At 900px with the AI Assistant open, the second card starts below the first.', actual);
     return actual;
   });
   await j.step('author-credit-limited-plan', author, async () => {
@@ -236,9 +236,9 @@ await runJourney('j4-reader-daily', 'Reader AI', async j => {
   });
   await j.step('managed-credit-limit', page, async () => {
     await page.setViewportSize({ width: 1440, height: 1100 });
-    await page.getByRole('button', { name: 'Close Ask O', exact: true }).click(); await trigger.click();
+    await page.getByRole('button', { name: 'Close AI Assistant', exact: true }).click(); await trigger.click();
     const panel = page.locator('.q-side-panel');
-    await panel.getByText('Monthly Ask O credits are used up', { exact: true }).waitFor();
+    await panel.getByText('Monthly AI Assistant credits are used up', { exact: true }).waitFor();
     assert.equal(await panel.getByRole('switch', { name: 'Generative mode', exact: true }).isChecked(), false);
     assert.equal(await panel.getByRole('switch', { name: 'Generative mode', exact: true }).isDisabled(), true);
     assert.match(await panel.locator('.o-credits').innerText(), /0 of 10 credits left/);

@@ -40,7 +40,7 @@ export function GovernedMetrics({ client, datasetId }: { client?: MetricClient; 
   };
   if (!available) return <section className="data-card"><h2>Governed metrics</h2><p>Needs a local or hosted API. Metric definitions are workspace assets; this static demo has no metric store.</p></section>;
   return <section className="governed-metrics" aria-label="Governed metrics">
-    <div className="data-toolbar"><div><h2>Governed metrics</h2><p>Shared definitions for this dataset. Analyses, dashboards and Ask O follow the latest published version.</p></div>
+    <div className="data-toolbar"><div><h2>Governed metrics</h2><p>Shared definitions for this dataset. Analyses, dashboards and the AI Assistant follow the latest published version.</p></div>
       <button className="data-primary" disabled={!dataset || !!dataset.errorCode || !list?.canCreate || busy} onClick={() => setEditing({})}>Create metric</button></div>
     <label>Dataset<select aria-label="Metric dataset" value={selected} onChange={e => setSelected(e.target.value)} disabled={busy || !datasets?.length}><option value="" disabled>Choose a dataset</option>{datasets?.map(d => <option key={datasetKey(d)} value={datasetKey(d)}>{d.name}{d.owned ? ' · Owned by you' : ' · Workspace dataset'}</option>)}</select></label>
     {error && <p role="alert">{error}</p>}

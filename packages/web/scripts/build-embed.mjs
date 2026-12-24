@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = new URL('../dist/', import.meta.url);
 const assetDirectory = 'embed-app-assets';
 const maxAssetBytes = 1024 * 1024;
-// Neither fixed embed mounts the editor, Ask O, data prep, operator console or
+// Neither fixed embed mounts the editor, AI Assistant, data prep, operator console or
 // onboarding. Include their standalone child selectors as well as the roots
 // so new app styles don't consume the gateway budget for the chart renderer.
 const appCss = await readFile(new URL('../src/style.css', import.meta.url), 'utf8');

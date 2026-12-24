@@ -83,10 +83,10 @@ try {
   assert.equal(await page.locator('.o-source').innerText(), 'Local sales API query.');
   await capture('o-sales');
   await page.getByRole('button', { name: 'ADD TO ANALYSIS', exact: true }).click();
-  await page.getByRole('button', { name: 'Close Ask O', exact: true }).click();
+  await page.getByRole('button', { name: 'Close AI Assistant', exact: true }).click();
   await chart('.author-card', [['East', '500'], ['West', '400']]);
   assert.deepEqual(queries.at(-1).body.rows, sales);
-  console.log('PASS: local sales O chart and ADD TO ANALYSIS: East 500, West 400, real HTTP 200 dataset queries');
+  console.log('PASS: local sales AI Assistant chart and ADD TO ANALYSIS: East 500, West 400, real HTTP 200 dataset queries');
   await page.context().close();
 
   const uploadedStart = queries.length;
@@ -115,7 +115,7 @@ try {
   assert.equal(await page.locator('.o-source').innerText(), 'Team totals API query.');
   await capture('o-uploaded', false);
   await page.getByRole('button', { name: 'ADD TO ANALYSIS', exact: true }).click();
-  await page.getByRole('button', { name: 'Close Ask O', exact: true }).click();
+  await page.getByRole('button', { name: 'Close AI Assistant', exact: true }).click();
   await chart('.author-card', [['North', '6'], ['South', '3']]);
   assert.equal(queries.at(-1).path, preparedPath); assert.deepEqual(queries.at(-1).body.rows, teams);
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
@@ -127,7 +127,7 @@ try {
   await ask('sum amount by day monthly');
   await chart('.o-result', [['2026-01', '9']]);
   assert.deepEqual(queries.at(-1).request.dimensions, [{ fieldId: 'day', columnName: 'day', granularity: 'MONTH' }]);
-  console.log('PASS: uploaded CSV O chart, ADD TO ANALYSIS and dates: North 6, South 3; January 9');
+  console.log('PASS: uploaded CSV AI Assistant chart, ADD TO ANALYSIS and dates: North 6, South 3; January 9');
 
   // Restart loses staged upload rows while keeping actual prepared metadata.
   await stop(); await start();
@@ -141,7 +141,7 @@ try {
   await page.reload();
   await page.getByRole('complementary', { name: 'Draft source data' }).getByText(/Source data expired or is unavailable — re-upload the file/).waitFor();
   await capture('expired-draft');
-  console.log('PASS: real API restart surfaces source recovery in the O answer and reopened draft');
+  console.log('PASS: real API restart surfaces source recovery in the AI Assistant answer and reopened draft');
   await page.context().close();
 
   const demoContext = await browser.newContext({ viewport: { width: 1440, height: 1100 }, reducedMotion: 'reduce' });
@@ -157,7 +157,7 @@ try {
   await ask('revenue by region');
   await page.locator('.o-result .chart svg').waitFor();
   await page.getByRole('button', { name: 'ADD TO ANALYSIS', exact: true }).click();
-  await page.getByRole('button', { name: 'Close Ask O', exact: true }).click();
+  await page.getByRole('button', { name: 'Close AI Assistant', exact: true }).click();
   await chart('.author-card', [['East', '500'], ['West', '400']]);
   await page.getByRole('button', { name: 'Save draft', exact: true }).click();
   await page.getByText('Draft saved on this device.', { exact: true }).waitFor();
