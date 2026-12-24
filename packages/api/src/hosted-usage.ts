@@ -424,15 +424,17 @@ export class HostedUsage {
       // committedEgress counts only live claims from the current month, so a
       // claim that expired or was created last month is invisible to it.
       // Renew a stale claim in this same transaction — current period, fresh
-      // creation time, extended handle expiry — before raising it below, so
-      // the asserted size is always backed by a claim the cap counts (#558).
+      // creation time — before raising it below, so the asserted size is
+      // always backed by a claim the cap counts (#558). The handle's own
+      // expiresAt stays the original, earlier bound: settlement checks the
+      // live row first, and a renewed row cannot be reclaimed before its
+      // fresh creation time ages out, so the earlier bound stays safe.
       const month = new Date(now).toISOString().slice(0, 7);
       const cutoff = new Date(now - EGRESS_RESERVATION_TTL_MS).toISOString();
       if (row.period !== month || String(row.created_at) < cutoff) {
         const createdAt = new Date(now).toISOString();
         await c.query('UPDATE h8_egress_reservations SET period = ?, created_at = ? WHERE id = ? AND tenant_id = ? AND namespace_id = ?',
           [month, createdAt, id, scope.tenantId, scope.namespaceId]);
-        handle.expiresAt = now + EGRESS_RESERVATION_TTL_MS;
       }
       // Promote the claim to the asserted exact size in the same transaction,
       // so parallel known-size downloads are checked against real claims, not
