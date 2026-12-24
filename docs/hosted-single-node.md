@@ -239,7 +239,7 @@ also apply to the stored serverless entitlements snapshot. See
 | Storage | Exact sum of UTF-8 bytes of serialized `h1_resources.body` within a tenant | Logical current occupancy, including encrypted source/upload payload envelopes and base64 overhead. Growing writes above the ceiling roll back metadata, links, secrets and revisions together. Shrinking/deleting data remains possible after a limit reduction. Every committed tenant resource write emits the resulting byte gauge. |
 | Compute | [One query is one admitted compute attempt](billing.md#query-metering-465), including ordinary queries, previews, outputs and refreshes | The limiter and operator overview sum admitted units per UTC calendar month. Exhaustion returns `USAGE_LIMIT_EXCEEDED` (429). Job occurrences and individual delivery renders have separate identities. Retries and nested work reuse their operation's receipt. |
 | Egress | Actual response body bytes of authenticated tenant API responses on the hosted path | Durable daily counters summed per UTC calendar month. With an `egressBytes` cap, each admission reserves up to 64 KiB for up to 15 minutes. Recorded bytes and live claims determine availability. Only actual transfers count toward usage. Operator, health, pre-auth, billing resolution and embed-session responses are excluded. |
-| AI | `aiCalls`: validated managed answers delivered to the caller; `aiTokens`: reported input + output tokens, or a marked deterministic estimate | Durable UTC daily totals. A configured positive rate and recorded spend at/above the cap deny the next call with `AI_SPEND_CAP_EXCEEDED` (429). At the threshold, the charge commits with a durable intent to deliver one `ai.spend.warning` per tenant/day. Audit delivery retries on later admission/recording and can never erase or block the charge; undelivered warnings stay pending until the audit store recovers. Hosted generative O/admin AI routes are available (#190). Managed generations additionally require `aiCallsPerMonth` and stop at `AI_CREDITS_EXHAUSTED` (429). BYO and admin connection tests do not consume credits; failed/invalid answers are not charged. |
+| AI | `aiCalls`: validated managed answers delivered to the caller; `aiTokens`: reported input + output tokens, or a marked deterministic estimate | Durable UTC daily totals. A configured positive rate and recorded spend at/above the cap deny the next call with `AI_SPEND_CAP_EXCEEDED` (429). At the threshold, the charge commits with a durable intent to deliver one `ai.spend.warning` per tenant/day. Audit delivery retries on later admission/recording and can never erase or block the charge; undelivered warnings stay pending until the audit store recovers. Hosted generative AI Assistant and admin AI routes are available (#190). Managed generations additionally require `aiCallsPerMonth` and stop at `AI_CREDITS_EXHAUSTED` (429). BYO and admin connection tests do not consume credits; failed/invalid answers are not charged. |
 
 API/compute use atomic per-tenant locked counters and `h8_usage_events`, with
 UUID, tenant/namespace, UTC timestamp, metric, `call`/`attempt` unit, amount `1`
@@ -462,7 +462,7 @@ wiring were exercised. No AWS calls, image pulls, deployment, push, merge, issue
 closure, static-demo rebuild or screenshot capture was performed.
 
 
-## Hosted generative Ask O (#190)
+## Hosted generative AI Assistant (#190)
 
 The operator enables managed AI using `OPENSIGHT_AI_MANAGED=bedrock`,
 `OPENSIGHT_AI_BEDROCK_MODEL` and `AWS_REGION`. Model changes need environment

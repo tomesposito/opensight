@@ -1,10 +1,10 @@
-# Grounded, inspectable Ask O — issue #158
+# How the AI Assistant interprets questions and shows its work (#158)
 
 ## Contract and scope
 
 This slice implements [issue #158](https://github.com/tomesposito/opensight/issues/158)
 as scoped by the issue-158 build brief: defined-field grounding, metadata
-synonyms, and visible, editable interpretation steps in Ask O. The brief's
+synonyms, and visible, editable interpretation steps in the AI Assistant. The brief's
 resolved decisions are the contract for this slice; `SOLUTION_DESIGN.md` is
 unchanged. The issue body was read along with the available October 29 comment
 (roadmap scheduling); the detailed scoping comment is supplied by the brief.
@@ -15,7 +15,7 @@ not NLQ. There is no NLQ IDD in the repository. This slice proceeds on the
 issue and the explicit scope/resolved decisions in the brief, without creating
 an IDD or claiming that D-56 authorizes NLQ decisions.
 
-Ask O continues to use its bounded deterministic grammar. Unsupported
+The AI Assistant continues to use its bounded deterministic grammar. Unsupported
 questions retain the existing named diagnostics and no interpretation; partial
 matches retain `UNRECOGNIZED_WORDS` and name the unmatched terms. Grounding
 never invents a field. Existing AI/local modes, alternatives, confidence and
@@ -160,7 +160,7 @@ committed. The staged sheet reuses the #196 preview, tile edits, discard and
 single-Undo commit; discarding leaves the original answer untouched. Readers
 never see the action.
 
-Select a stamped Ask O tile in Ask mode to **Revise this tile**. A follow-up
+Select a stamped AI Assistant tile in Ask mode to **Revise this tile**. A follow-up
 produces a live preview, editable steps and a Was/Now description. **Replace**
 changes the definition while preserving placement, subtitle, formatting,
 palette, reference lines, tooltip settings and actions. Auto titles follow the
@@ -170,7 +170,7 @@ A stale governed-metric seed fails visibly without changing the tile.
 New single-question additions, plan commits and replacements retain the final
 edited interpretation and a canonical question in `AuthorVisual.o`. The stamp
 survives save, bundle export/import and dataset remaps. Hand-built visuals and
-Ask O visuals created before stamps existed cannot be revised conversationally:
+AI Assistant visuals created before stamps existed cannot be revised conversationally:
 reverse-mapping their richer definitions would guess at aggregation and filter
 intent. The panel explains this and offers ordinary editing or a new question.
 

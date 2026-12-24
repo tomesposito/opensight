@@ -23,4 +23,4 @@ The output directory must be new, with an existing local parent. Outputs are
 `bundle.json` and `manifest.json`. Exit 2 means some assets failed closed; inspect
 the manifest before import. Read the [migration guide](../../docs/migration-extractor.md)
 for selections, IAM permissions, contracts, bounds, known limits and the hosted
-v1/MCP/Ask O migration flow. Tests use mocks only; no live QuickSight verification is claimed.
+v1/MCP/AI Assistant migration flow. Tests use mocks only; no live QuickSight verification is claimed.

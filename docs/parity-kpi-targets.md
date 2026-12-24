@@ -85,7 +85,8 @@ or the Data panel after selecting the well. Draft `targetField` stores its
 source column. Ordinary target aggregation is SUM; an imported non-SUM governed
 target also stores its explicit `targetAggregation`. Invalid edits preserve the
 last valid visual. Removing/replacing the target, leaving KPI, remapping a
-missing column and O-generated replacement clear stale target state. Surviving
+missing column and replacing a visual with an AI Assistant suggestion clear stale
+target state. Surviving
 remaps rebind dataset identifiers and retain native target field IDs.
 
 Authored targets emit only `targetValues`; target-less definitions retain their

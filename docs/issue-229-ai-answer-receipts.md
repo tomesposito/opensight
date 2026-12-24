@@ -1,4 +1,4 @@
-# Hosted Ask O cancellation and answer receipts (#229)
+# Hosted AI Assistant cancellation and answer receipts (#229)
 
 Hosted `POST /api/o/generate`, `/api/o/calculation`, `/api/o/plan` and
 `/api/o/revise` accept an optional `Idempotency-Key` header: 1–512 ASCII

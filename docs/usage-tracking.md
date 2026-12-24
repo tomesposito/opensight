@@ -51,7 +51,7 @@ log rows and already delivered PostHog events are retained.
 | `dashboard_viewed` | none | Authorized v1 dashboard/version description or legacy definition read; listing and visual queries are excluded. |
 | `dashboard_shared` | none | Successful dashboard share grant write; revocations and idempotency replays are excluded. |
 | `embed_viewed` | none | Authorized embedded content response or legacy signed embed rendering; issuance and status polling are excluded. |
-| `ask_o_asked` | `count: 1` | Validated generative O question admission or embedded question. AI connection tests and calculation generation are excluded. |
+| `ask_o_asked` | `count: 1` | Validated generative AI Assistant question admission or embedded question. AI connection tests and calculation generation are excluded. |
 | `sample_data_opted_in` | none | Local v1 analysis save first selecting the configured synthetic `sales` dataset, or switching back to it from another dataset. |
 
 `sourceType` uses the existing source kinds: `file` or `postgresql`. The upload
@@ -180,10 +180,10 @@ contact a server. Their clicks cannot be captured by this server-only pipeline.
 The documented v1 draft-save signal is the available honest server point; it is
 not a measurement of every browser opt-in. The static demo makes no analytics
 calls and cannot save administrator settings. Hosted compositions which do not
-support O generative routes still reject them; this issue adds no new AI backend.
+support generative AI Assistant routes still reject them; this issue adds no new AI backend.
 The structured `/api/o/query` execution endpoint does not count questions: one
 generative question can trigger multiple query previews. Browser-only deterministic
-O interpretation therefore has no separate question-admission signal.
+AI Assistant interpretation therefore has no separate question-admission signal.
 Generative question admission counts a validated attempt even when the AI
 provider subsequently fails. Events describe server actions, not unique humans
 or confirmed on-screen views. No analytics dashboards, retention job or event

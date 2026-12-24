@@ -49,7 +49,7 @@ closed before transport, including uncapped tenants.
 
 ## Composition and accounting
 
-Spend callers include `/api/admin/ai/test`, the generative O routes
+Spend callers include `/api/admin/ai/test`, the generative AI Assistant routes
 (`/api/o/generate`, `/api/o/calculation`, `/api/o/plan`, `/api/o/revise`) and
 `POST /api/v1/ai/ask` (#329). In `createApiServer`, supply its trusted
 `hostedUsage` option to attach `HostedUsage.aiMeter()` to `AISettings.load`;
@@ -104,7 +104,7 @@ reported usage and `estimated-token` for the fallback; both contribute to
 answers or provider keys. Hosted idempotent requests retain validated answers in
 the existing expiring receipt store (#229). Provider-key redaction remains intact.
 
-Successful provider completions are recorded before O grammar validation or its
+Successful provider completions are recorded before AI Assistant grammar validation or its
 post-I/O authorization checks. Those later failures still consume usage. Provider
 transport/invalid-response failures without usable completion text are unmetered.
 Failures to commit the charge withhold the answer; audit-delivery failures do not.

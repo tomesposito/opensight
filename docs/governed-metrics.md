@@ -13,7 +13,7 @@ its real field names using `{field}` syntax, and **Save draft**. The expression
 editor uses the existing calculated-field parser and function catalog. Unknown
 fields, parameters, invalid expressions, invalid formats, and conflicting metric
 names fail closed. Names are unique within a dataset, ignoring case, and cannot
-shadow physical field names. Synonyms participate in Ask O's existing ambiguity
+shadow physical field names. Synonyms participate in the AI Assistant's existing ambiguity
 handling; they do not silently win over conflicting vocabulary.
 
 Dataset owners and workspace administrators can create, edit and publish.
@@ -36,9 +36,9 @@ require edit permission; readers see only published definitions.
 
 Published metrics appear in Author's **Governed metrics** field group. Assign one
 to a measure well like an ordinary field. The visual uses its default aggregation
-and format. Ask O accepts the metric name or synonyms on that dataset and reports
+and format. The AI Assistant accepts the metric name or synonyms on that dataset and reports
 the selected metric and version in grounding. A governed aggregation cannot be
-changed by an Ask O step.
+changed by an AI Assistant step.
 
 Saved analyses follow the latest published metric by default.
 [Dashboard publications](headless-v1-dashboards.md#recipe-and-metric-revisions-460)
@@ -111,7 +111,7 @@ does not return a stale cached result. Dataset deletion is blocked by
 | `GET /api/v1/metrics/:id/versions` | Complete version history, paged |
 | `GET /api/v1/metrics/:id/export` | Export history, audit and dataset binding |
 | `GET /api/v1/datasets/:id/metrics` | Dataset-specific published/authorized draft catalog |
-| `POST /api/v1/dashboards/:id/question` | Ask O query admitted through the dashboard's durable dataset binding |
+| `POST /api/v1/dashboards/:id/question` | AI Assistant query admitted through the dashboard's durable dataset binding |
 
 Updates and publication require the existing `If-Match` version header. Writes
 support `Idempotency-Key`; lists use the standard `Limit` and `Cursor` headers.
@@ -171,7 +171,7 @@ metric name; `METRIC_NAME_CONFLICT` never overwrites or silently renames it.
 
 Saving creates a draft through the same metric model. The source calculation and
 recipe stay unchanged. Dataset owners and workspace administrators approve by
-publishing; unpublished promotions cannot execute in analyses, dashboards or Ask O.
+publishing; unpublished promotions cannot execute in analyses, dashboards or the AI Assistant.
 The metric carries immutable provenance (source calculation ID, name, expression,
 dataset version, and its existing exact dataset binding). Its first audit action
 is `promote`; later edit/publish versions use the ordinary metric history. The

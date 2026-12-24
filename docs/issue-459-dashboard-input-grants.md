@@ -59,8 +59,8 @@ recipe step. A denied reference or missing input fails the entire request with
 nested BLAZE and STORED recipes in request memory. An empty filtered result
 produces no synthetic total. A real group with null measures remains visible.
 
-Dashboard queries, dashboard-scoped Ask O questions and visual exports use the
-same checks. Ask O also requires AI capability. Query and export retries repeat
+Dashboard queries, dashboard-scoped AI Assistant questions and visual exports use the
+same checks. The AI Assistant also requires AI capability. Query and export retries repeat
 admission and execution. A changed revision prevents reuse of the earlier
 response, including when the new grant still allows a narrower result.
 

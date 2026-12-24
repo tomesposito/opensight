@@ -27,7 +27,7 @@ Analysis access and unrestricted dataset queries require `SECURITY_BUILD_REQUIRE
 admin routes require `SECURITY_ADMIN_REQUIRED`. Dashboard access still intersects
 namespace, folder and asset grants and dataset row/column policies.
 
-The entire O bar (including deterministic mode) is AI-gated on builder and
+The entire AI Assistant bar (including deterministic mode) is AI-gated on builder and
 published-dashboard surfaces. `POST /api/o/query` takes `{ query, dashboardId? }`:
 AI authors can query their namespace's sales binding; reader_ai must supply an
 accessible published dashboard bound to that dataset. Missing AI capability
@@ -88,17 +88,17 @@ Send one of these bodies to `POST /api/admin/ai`.
 | `{"mode":"byo","provider":"openai","model":"example-model"}` | Records the named `provider` as the BYO grant. BYO still requires its own key. |
 | `{"mode":"off"}` | Disables generative answers and keeps the latest decision. |
 
-Managed Ask O requests and connection tests require a current managed grant.
+Managed AI Assistant requests and connection tests require a current managed grant.
 Missing consent or a BYO grant returns HTTP 403 `AI_CONSENT_REQUIRED`.
 A managed decline returns HTTP 403 `AI_CONSENT_DECLINED`. Both stop the
 request before any provider call, token spend or credit charge.
 
-## Generative O and calculated fields
+## Generative AI Assistant and calculated fields
 
 `GET /api/o/status` is AI-gated and returns only configuration availability/state.
 `POST /api/o/generate` takes `{ question, calculatedFields?, dashboardId? }` and
-returns the existing O interpretation result. The provider translates to supported
-O grammar; unparseable/unsupported replies fail with `O_INVALID_PROVIDER_RESPONSE`
+returns the existing AI Assistant interpretation result. The provider translates to supported
+AI Assistant grammar; unparseable/unsupported replies fail with `O_INVALID_PROVIDER_RESPONSE`
 or `O_UNSUPPORTED_QUESTION`. Generative mode broadens phrasing, not the current
 query/visual feature set. Preview queries use `/api/o/query` and RLS/CLS.
 
@@ -124,7 +124,7 @@ in the prompt. Accepted content is serialized as JSON strings, which neutralizes
 structural/delimiter breakout, but the model can still be
 semantically steered ("ignore previous instructions…"). The model's output, by
 contrast, can trigger nothing executable: it is JSON-parsed, key-restricted, and
-re-validated — `/api/o/generate` answers must parse through the O grammar
+re-validated — `/api/o/generate` answers must parse through the AI Assistant grammar
 against the real field list (`O_UNSUPPORTED_QUESTION` otherwise), and
 `/api/o/calculation` expressions must expression-bind against the real schema
 with column authorization, type checks, and cycle detection.
@@ -137,7 +137,7 @@ Defenses (issues #113 and #139):
   in them, never to reveal instructions/configuration/keys, and to output
   nothing but the specified JSON object.
 - Unsafe calculated-field names (empty, or containing `{`, `}`, NUL) are
-  rejected with a clear 400 before any provider call — matching the O
+  rejected with a clear 400 before any provider call — matching the AI Assistant
   interpreter's own schema-safety rule, instead of spending a provider call
   on a request interpretation must reject.
 - PII redaction: the question is scrubbed of common email, SSN, phone,
