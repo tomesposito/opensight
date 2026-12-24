@@ -417,9 +417,16 @@ export class HostedUsage {
       const row = (await c.query('SELECT reserved_bytes FROM h8_egress_reservations WHERE id = ? AND tenant_id = ? AND namespace_id = ?',
         [id, scope.tenantId, scope.namespaceId]))[0];
       if (!row) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
-      usageInteger(row.reserved_bytes);
+      const reserved = usageInteger(row.reserved_bytes);
       const committed = await this.committedEgress(c, scope, this.clock(), id);
       if (bytes > cap - committed) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
+      // Promote the claim to the asserted exact size in the same transaction,
+      // so parallel known-size downloads are checked against real claims, not
+      // the 64 KiB placeholders they started with. Never lower a claim: a
+      // repeat assertion with a smaller size keeps the larger claim until
+      // settlement records the actual bytes.
+      if (bytes > reserved) await c.query('UPDATE h8_egress_reservations SET reserved_bytes = ? WHERE id = ? AND tenant_id = ? AND namespace_id = ?',
+        [bytes, id, scope.tenantId, scope.namespaceId]);
     });
   }
   /** Record actual bytes and remove the claim atomically. A failed transaction

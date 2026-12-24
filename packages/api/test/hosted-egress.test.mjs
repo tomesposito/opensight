@@ -232,6 +232,19 @@ test('a known-size download may exceed its 64 KiB claim but cannot cross the mon
   await f.usage.releaseEgress(handle);
 });
 
+test('parallel known-size downloads cannot collectively exceed the cap: an assertion raises its claim', async t => {
+  const f = await setup(t, { ...base, egressBytes: 262_144 });
+  const first = await f.usage.reserveEgress(one);
+  const second = await f.usage.reserveEgress(one);
+  await f.usage.assertEgressSize(first, 196_608);
+  assert.equal((await reservations(f)).find(row => row.id === first.id).reserved_bytes, 196_608);
+  await assert.rejects(f.usage.assertEgressSize(second, 196_608), exceeded);
+  await f.usage.assertEgressSize(second, 65_536);
+  await f.usage.settleEgress(first, 196_608);
+  await f.usage.settleEgress(second, 65_536);
+  assert.equal((await f.usage.rollupMonthlyUsage(one, '2026-10')).egressBytes, 262_144);
+});
+
 test('download admission counts recorded bytes and other live claims, ignoring expired claims', async t => {
   const f = await setup(t, { ...base, egressBytes: 150_000 });
   await f.usage.recordEgressBytes(one, 5_000);
