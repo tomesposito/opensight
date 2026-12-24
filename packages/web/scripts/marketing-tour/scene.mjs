@@ -199,13 +199,13 @@ export async function install({ files, question, prompt, portrait }) {
   }
 
   function ask(t) {
-    headline('SALES LEAD   /   AI ASSISTANT', ['Which region', 'led in revenue?'], t + .8, [], 83, 'Ask in your own words.');
+    headline('SALES LEAD / AI ASSISTANT', ['Which region', 'led in revenue?'], t + .8, [], 83, 'Ask in your own words.');
     const u = during(t, .12, 2.92);
     const lift = Math.sin(t * 1.25);
     card('month', 1460 - u * 31, 427 - lift * 24, 670, null, { angle: .095, opacity: .93 });
     card('breakdown', 1130 + u * 20, 757 + lift * 24, 705, null, { angle: -.08, opacity: .96 });
     const travel = during(t, 2.15, 2.98);
-    card('ask' + typed(question, t - .32), 1293, 561 + 8 * lift, 1000 + u * 57, null, {
+    card('ask' + typed(question, t - .32), 1293, 561 + 8 * lift, 1000 + u * 57, [0, 0, 398, 198], {
       pad: 30, draw: s => pointer(265 + 111 * travel, 165 - 30 * travel + 8 * Math.sin(travel * Math.PI),
         s, t - 3.04, during(t, 2, 2.37)),
     });
@@ -218,8 +218,8 @@ export async function install({ files, question, prompt, portrait }) {
       ['East beat West', 'by $10,330.']));
     const click = 6.73;
     const scroll = during(t, click + .08, click + .94);
-    const w = mix(888 + 30 * during(t, 3.42, 6.35), 953, scroll);
-    const y = mix(562, 876, scroll), h = mix(357, 292, scroll);
+    const w = mix(856 + 30 * during(t, 3.42, 6.35), 953, scroll);
+    const y = mix(538, 876, scroll), h = mix(367, 279, scroll);
     const move = during(t, 5.56, click - .09);
     const focus = during(t, 4.25, 4.68) * (1 - during(t, 5.4, 5.9));
     card(t < click ? 'answer' : 'proof', 1313, mix(585, 654, scroll), w, [9, y, 380, h], {
@@ -227,29 +227,29 @@ export async function install({ files, question, prompt, portrait }) {
         // A staggered bottom-up reveal of the photographed bars. Mask
         // with the chart's own adjacent grid, retaining its exact values.
         if (t < 4.4) {
-          [669, 727, 746, 701].forEach((top, i) => {
+          [641, 697, 715, 672].forEach((top, i) => {
             const visible = out((t - 3.4 - i * .082) / .67);
-            const height = (808 - top) * (1 - visible);
+            const height = (775 - top) * (1 - visible);
             if (height > .05) c.drawImage(pictures.answer, 264, 3 * top, 18, 3 * height,
               97 + i * 66.25, top, 49, height);
           });
         }
-        highlight(95, 665, 53, 146, focus);
+        highlight(95, 638, 53, 139, focus);
         const first = during(t, 7.78, 8.21), second = during(t, 8.4, 8.9);
-        highlight(31, 961, 338, 43, first);
-        highlight(31, 1102, 338, 43, second);
-        pointer(127 - 30 * move + 21 * Math.sin(move * Math.PI), 664 + 229 * move, s, t - click,
+        highlight(31, 953, 338, 43, first);
+        highlight(31, 1094, 338, 43, second);
+        pointer(127 - 30 * move + 21 * Math.sin(move * Math.PI), 644 + 246 * move, s, t - click,
           during(t, 5.32, 5.7) * (1 - during(t, 6.88, 7.11)));
       },
     });
     const show = out((t - 8.72) / .66);
-    card('proof', 1210 + 80 * (1 - show), 237 + (1 - show) * 30, 838, [0, 372, 398, 32], {
+    card('proof', 1210 + 80 * (1 - show), 237 + (1 - show) * 30, 838, [0, 351, 398, 30], {
       pad: 16, opacity: show, angle: -.02 * show,
     });
   }
 
   function build(t) {
-    headline('ANALYST   /   AI ASSISTANT', ['Build a sales', 'overview.'], t - 10.8, [], 92, 'Start a dashboard with one prompt.');
+    headline('ANALYST / AI ASSISTANT', ['Build a sales', 'overview.'], t - 10.8, [], 92, 'Start a dashboard with one prompt.');
     const click = 11.7, open = out((t - click) / .62);
     const move = during(t, 11, click - .08);
     card(t < click ? 'answer' : 'build', 1277, 508 - 137 * open, 1056, [0, 0, 398, 90], {
@@ -257,22 +257,24 @@ export async function install({ files, question, prompt, portrait }) {
         during(t, 10.92, 11.19) * (1 - during(t, 11.88, 12.16))),
     });
     const hit = 14.05, reach = during(t, 13.48, hit - .06);
-    card('plan' + typed(prompt, t - 12.01), 1277, 780 - 51 * open, 1045, [0, 0, 310, 82], {
-      opacity: open, pad: 29, draw: s => pointer(190 - 111 * reach, 34 + 21 * reach + 11 * Math.sin(reach * Math.PI),
+    card('plan' + typed(prompt, t - 12.01), 1277, 720 - 51 * open, 1045, null, {
+      opacity: open, pad: 29, draw: s => pointer(216 + 121 * reach, 61 - 35 * reach + 11 * Math.sin(reach * Math.PI),
         s, t - hit, during(t, 13.42, 13.69)),
     });
   }
 
+  // Use the full-height total from the added sheet in both close-ups.
+  const totalCrop = [442, 329, 248, 159];
   function review(t) {
     const dt = t - 14.22;
     headline('ANALYST', ['Review all', 'four views.'], dt, [], 104, 'Total, region, month and category.');
     const shots = [
-      ['total', 958, 376, 514], ['month', 1534, 375, 535],
+      ['editor', 958, 376, 514, totalCrop], ['month', 1534, 375, 535],
       ['region', 958, 753, 532], ['category', 1534, 753, 532],
     ];
-    shots.forEach(([name, x, y, w], i) => {
+    shots.forEach(([name, x, y, w, crop], i) => {
       const u = out((dt - i * .13) / .73);
-      card(name, x, y + (1 - u) * 190 + 6 * Math.sin(i + dt * 1.8), w * (.9 + u * .1), null, {
+      card(name, x, y + (1 - u) * 190 + 6 * Math.sin(i + dt * 1.8), w * (.9 + u * .1), crop, {
         opacity: u, angle: (1 - u) * .08, pad: 10,
       });
     });
@@ -283,9 +285,9 @@ export async function install({ files, question, prompt, portrait }) {
     const click = 18.44;
     const slide = during(t, 17.2, click - .08);
     const change = during(t, click, click + .45);
-    const crop = [0, 679, 398, 77];
+    const crop = [0, 616, 398, 77];
     card(t < click ? 'bar' : 'pie', 1278, 287, 1005, crop, { pad: 17,
-      draw: s => pointer(202 + slide * 173, 744 - slide * 11 - Math.sin(slide * Math.PI) * 22,
+      draw: s => pointer(202 + slide * 173, 683 - slide * 11 - Math.sin(slide * Math.PI) * 22,
         s, t - click, during(t, 17.1, 17.5) * (1 - during(t, 18.7, 18.97))),
     });
     if (change < 1) card('category', 1290, 729, 867, null, { opacity: 1 - change });
@@ -293,8 +295,8 @@ export async function install({ files, question, prompt, portrait }) {
       opacity: change, draw: () => {
         const sweep = out((t - click - .16) / .84);
         if (sweep === 1) return;
-        c.beginPath(); c.moveTo(309, 172);
-        c.arc(309, 172, 92, -Math.PI / 2 + sweep * 2 * Math.PI, Math.PI * 1.5);
+        c.beginPath(); c.moveTo(309, 162);
+        c.arc(309, 162, 80, -Math.PI / 2 + sweep * 2 * Math.PI, Math.PI * 1.5);
         c.fillStyle = '#fff'; c.fill();
       },
     });
@@ -331,7 +333,7 @@ export async function install({ files, question, prompt, portrait }) {
     headline('EDITABLE DRAFT', ['Your sales', 'overview.'], dt, ['getopensight.org'], 104, 'Explore the free demo.');
     card('month', 1367, 451 - out(dt / .7) * 8, 853, null, { angle: .042 });
     card('breakdown', 1064, 752 - out(dt / .76) * 30, 674, null, { angle: -.053 });
-    card('total', 1579, 799 - out(dt / .8) * 29, 478, null, { angle: .035 });
+    card('editor', 1579, 799 - out(dt / .8) * 29, 478, totalCrop, { angle: .035 });
   }
 
   const cuts = [[0, ask], [3.33, answer], [10.93, build], [14.29, review], [16.94, edit],

@@ -50,7 +50,7 @@ try {
   await panel.getByRole('button', { name: 'ADD TO ANALYSIS', exact: true }).click();
   await page.keyboard.press('Escape');
   await page.locator('.author-card .chart svg').waitFor();
-  assert.match(await page.locator('.author-card').innerText(), /avg of revenue/);
+  assert.match(await page.locator('.author-card').innerText(), /Top 2 average revenue by region/);
 
   await page.getByRole('combobox', { name: 'NEW LOOK', exact: true }).selectOption('dark');
   await page.getByRole('button', { name: /^Ask a question about / }).click();

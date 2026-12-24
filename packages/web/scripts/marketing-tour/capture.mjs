@@ -74,7 +74,7 @@ await runJourney('marketing-tour', 'AI Assistant and dashboard authoring', async
   await button(panel, 'Build a dashboard').click();
   await park();
   await capture('build', cut(0, 362));
-  await type('plan', panel.getByLabel('Dashboard prompt'), prompt, cut(280, 82));
+  await type('plan', panel.getByLabel('Dashboard prompt'), prompt, cut(262, 44));
   await button(panel, 'Build dashboard').click();
   await park();
   await panel.getByText('4 tiles delivered', { exact: false }).waitFor();
