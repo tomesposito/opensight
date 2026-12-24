@@ -71,8 +71,8 @@ prerequisite. Columns never appear in this section.
 Draft `pivotRowLabelSorts` holds unique `{fieldId, direction}` entries. Storage
 and the reducer validate structure, explicit direction and Rows membership.
 Invalid edits preserve the last valid state. Removing a row field or moving it
-to Columns clears only its entry. Dataset remaps and O-generated well
-replacement clear entries whose dimensions leave Rows. Changing away from
+to Columns clears only its entry. Dataset remaps and field well replacements by
+the AI Assistant clear entries whose dimensions leave Rows. Changing away from
 pivot clears the state. Authored pivots serialize it only as `rowLabelSort`
 inside `sortConfiguration`; other kinds never emit it.
 

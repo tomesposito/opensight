@@ -240,7 +240,7 @@ for (const [kind, makeRequest] of [
   ['chart', () => request('revenue-trend')],
   ['insight', () => insightRequest([anomalyComputation()])],
 ]) {
-  test(`#483 prepared ${kind} ignores Ask O provenance and rejects invalid or unknown members`, () => {
+  test(`#483 prepared ${kind} ignores AI Assistant provenance and rejects invalid or unknown members`, () => {
     const r = makeRequest(), visual = body(r);
     const columns = [{ name: 'order_date', type: 'DATETIME' }, { name: 'revenue', type: 'DECIMAL' }, { name: 'region', type: 'STRING' }];
     const plan = () => planPreparedVisual(columns, r.analysis, r.visualId, r.localData.dataSetArn);

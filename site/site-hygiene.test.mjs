@@ -58,7 +58,7 @@ test('the shared app shell source carries no robots meta', () => {
   assert.ok(!/name="robots"/.test(shell));
 });
 
-// Issue #452: homepage feature highlights — Ask O leads the feature section,
+// Issue #452: homepage feature highlights — AI Assistant leads the feature section,
 // governed metrics follows it, Blaze is demoted below data prep and embedding,
 // and the Built for agents block sits between Speaks QuickSight and the
 // Apache-2.0 band. Copy is Tom-approved word-for-word; whitespace is
@@ -66,8 +66,8 @@ test('the shared app shell source carries no robots meta', () => {
 const homepage = readFileSync(resolve(root, 'index.html'), 'utf8');
 const flat = homepage.replace(/\s+/g, ' ');
 
-test('homepage feature cards run Ask O, governed metrics, data prep, embedding, Blaze', () => {
-  const order = ['<h3>Ask O</h3>', '<h3>Governed metrics</h3>', '<h3>Visual data prep</h3>',
+test('homepage feature cards run AI Assistant, governed metrics, data prep, embedding, Blaze', () => {
+  const order = ['<h3>AI Assistant</h3>', '<h3>Governed metrics</h3>', '<h3>Visual data prep</h3>',
     '<h3>Embedding SDK</h3>', '<h3>Blaze in-memory engine</h3>'];
   const positions = order.map(heading => flat.indexOf(heading));
   assert.ok(positions.every(p => p >= 0), 'every feature card heading is present');
@@ -75,9 +75,9 @@ test('homepage feature cards run Ask O, governed metrics, data prep, embedding, 
     'feature cards appear in the #452 order');
 });
 
-test('homepage carries the approved Ask O and governed metrics copy', () => {
-  assert.ok(flat.includes('Ask a question in plain words — "revenue by region," "returns last quarter" — and get the chart and the number, built on your data. Ask O shows its work: the fields it used and how confident it is, so an answer you cannot check is never the final word.'));
-  assert.ok(flat.includes('Define revenue, margin, or churn once, in one place. Every dashboard, analysis, and Ask O answer built on that metric uses the same definition, so two people never argue over two different numbers with the same name. Change the definition and every view built on it follows, on the record. A measure whose join could fan out is refused with a named error, never silently doubled.'));
+test('homepage carries the approved AI Assistant and governed metrics copy', () => {
+  assert.ok(flat.includes('Ask a question in plain words — "revenue by region," "returns last quarter" — and get the chart and the number, built on your data. The AI Assistant shows its work: the fields it used and how confident it is, so an answer you cannot check is never the final word.'));
+  assert.ok(flat.includes('Define revenue, margin, or churn once, in one place. Every dashboard, analysis, and AI Assistant answer built on that metric uses the same definition, so two people never argue over two different numbers with the same name. Change the definition and every view built on it follows, on the record. A measure whose join could fan out is refused with a named error, never silently doubled.'));
 });
 
 test('Built for agents block sits between Speaks QuickSight and Apache-2.0, with the approved copy', () => {

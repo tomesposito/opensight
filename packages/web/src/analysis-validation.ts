@@ -211,7 +211,7 @@ export function validateAnalysisDefinition(raw: unknown, schemas: ReadonlyMap<st
     for (const [j, v] of array(sheet.visuals ?? [], `${p}.visuals`).entries()) {
       const vp = `${p}.visuals[${j}]`, ids = new Set<string>();
       const [kind, value] = Object.entries(analysisObject(v, vp))[0]!, bodyPath = `${vp}.${kind}`;
-      // Ask O's revision history has its own filter operators. Keep it out of
+      // The AI Assistant's revision history has its own filter operators. Keep it out of
       // execution binding, but validate the complete visual in normalizeVisual.
       const { opensightO: _provenance, ...execution } = analysisObject(value, bodyPath);
       validateReferences(execution, bodyPath, ids);

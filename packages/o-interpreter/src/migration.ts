@@ -46,7 +46,7 @@ export function migrationSetup(raw: unknown): MigrationSetup {
     || s.auth === 'environment' && s.profile !== undefined) fail();
   return structuredClone(s);
 }
-/** Ask O's deterministic interpreter: pure data -> proposals. No authoring callback,
+/** The AI Assistant's deterministic interpreter: pure data -> proposals. No authoring callback,
  * credentials, execution tool or charge/provider path is available to this function. */
 export function interpretMigration(input: MigrationGuidanceInput): MigrationGuidance {
   const guidance: MigrationGuidance = { mode: 'deterministic', phase: input.phase, applied: false, commands: [], checklist: [],

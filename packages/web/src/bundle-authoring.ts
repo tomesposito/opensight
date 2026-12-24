@@ -383,7 +383,7 @@ function importVisual(raw: BundleVisual, id: string, definition: BundleDefinitio
     if (!forecastConfigValid(candidate)) { forecastProblem = 'forecastConfigurations[0]: invalid forecast configuration'; return undefined; }
     return candidate;
   })() : undefined;
-  if (body.opensightO !== undefined && !validOProvenance(body.opensightO)) throw new Error('Invalid Ask O provenance.');
+  if (body.opensightO !== undefined && !validOProvenance(body.opensightO)) throw new Error('Invalid AI Assistant provenance.');
   const insightMeasureIds = validInsight ? Object.fromEntries(list(wells.values).map(wrapper => { const field = obj(Object.values(obj(wrapper))[0]); return [string(obj(field.column).columnName), string(field.fieldId)]; })) : undefined;
   const visual: AuthorVisual = { ...defaults(), ...(insightMeasureIds ? { insightMeasureIds } : {}), ...(validOProvenance(body.opensightO) ? { o: copy(body.opensightO) } : {}), ...(validInsight && body.insightConfiguration !== undefined ? { insightConfiguration: copy(obj(body.insightConfiguration)) } : {}), ...(paletteValid(body.opensightPalette) ? { palette: [...body.opensightPalette] } : {}), id, kind, title: string(obj(obj(body.title).formatText).plainText),
     ...(formattingValid(body.opensightFormatting) ? { formatting: copy(body.opensightFormatting) } : {}),
@@ -436,7 +436,7 @@ function importVisual(raw: BundleVisual, id: string, definition: BundleDefinitio
   const checked = { [variant]: checkedBody };
   const dataSets = [...new Set(references(body))].map(identifier => ({ identifier, arn: definition.dataSetIdentifierDeclarations.find(d => d.identifier === identifier)?.dataSetArn }));
   const local = dataSets.length === 1 && isLocal(dataSets[0]!.identifier);
-  // MONTH is normally implicit. Ask O compares the explicit grain to the
+  // MONTH is normally implicit. The AI Assistant compares the explicit grain to the
   // saved interpretation before it will allow a conversational revision.
   if (local && dataSets[0]!.arn?.startsWith('opensight:dataset:') && visual.o && dateField?.dateGranularity === 'MONTH') visual.dateGrain = 'MONTH';
   const issues = Object.hasOwn(kinds, variant) ? differences(checked, projectVisual(visual, raw, (definition.calculatedFields ?? []).map(c => ({ name: string(obj(c).name), expression: string(obj(c).expression), role: 'dimension' }))), variant) : [`Unsupported visual type: ${variant}`];

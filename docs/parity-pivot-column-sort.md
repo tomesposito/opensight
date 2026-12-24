@@ -68,8 +68,9 @@ Draft `pivotColumnSort` stores `{measureFieldId, direction, aggregation}`.
 Storage and the reducer validate structure, direction, aggregation, pivot kind,
 Columns presence and measure membership. Invalid edits preserve the last valid
 state. Removing/replacing the referenced measure, removing the last Columns
-field, or changing away from pivot clears the sort. This also covers O-generated
-well replacement. Dataset remaps clear stale references; surviving sort columns
+field, or changing away from pivot clears the sort. This also applies when the AI
+Assistant replaces field wells. Dataset remaps clear stale references; surviving
+sort columns
 rebind alongside the wells on export. Authored pivots emit only `columnSort` for
 this state, alongside any independent `fieldSortOptions`; other kinds never
 emit it.

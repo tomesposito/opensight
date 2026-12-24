@@ -13,7 +13,7 @@ import { defineHoverCases, styles } from './interaction.mjs';
 // author button hovers (light #eef3fd, dark #36486a), but on the
 // dashboard it matched no :hover rule at all: every button :hover rule
 // in the cascade is scoped elsewhere (author, data-page, data-dialog,
-// embed, sign-in, Ask O panel scopes), so it rested at the UA default
+// embed, sign-in, AI Assistant panel scopes), so it rested at the UA default
 // rgb(239,239,239) and hovering changed nothing, while the menuitems
 // inside its own menu tint via their hover rule. A CSSOM probe with
 // all five real stylesheets (1,404 rules) in the real ancestor

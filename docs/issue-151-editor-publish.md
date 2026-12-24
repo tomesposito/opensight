@@ -38,7 +38,7 @@ Linked dataset option discovery and imported filter controls display explicit
 limitations; they do not silently query arbitrary reader data. Existing
 unsupported visual kinds/actions retain execution diagnostics.
 
-AI-capable roles get Ask O scoped to this dashboard. It uses the established
+AI-capable roles get the AI Assistant scoped to this dashboard. It uses the established
 400px dock and content-width card stacking; at mobile widths it stays in document
 flow. No provider means the existing unconfigured-provider notice and disabled
 generative toggle. No sample schema or rows are substituted on this surface.

@@ -17,7 +17,7 @@ import { defineHoverCases, styles } from './interaction.mjs';
 // having "its own header hover", true only when closed. The open
 // summary now takes var(--header-hover) (#126080) on hover: the
 // closed summary's own hover colour and the in-bar precedent for a
-// control resting at var(--header-pressed) (the Ask O bar button
+// control resting at var(--header-pressed) (the AI Assistant bar button
 // rests var(--header-pressed) -> hovers var(--header-hover)), so no
 // new colour is introduced. Background only, so the open rule's
 // inset focus shadow is kept and resting geometry is identical;
@@ -35,8 +35,8 @@ test('the hover colour is the existing --header-hover var, distinct from the --h
   assert.ok(css.match(/--header-hover:\s*#126080/), 'the --header-hover var must remain #126080');
   assert.ok(css.match(/--header-pressed:\s*#0b435f/), 'the --header-pressed var must remain #0b435f');
   assert.notEqual('#126080', '#0b435f', 'the hover colour must differ from the resting colour');
-  assert.ok(css.match(/\.author-workspace \.author-menu \.o-bar button\s*\{[^}]*background:\s*var\(--header-pressed\)/), 'the Ask O bar button must still rest at var(--header-pressed)');
-  assert.ok(css.match(/\.author-workspace \.author-menu \.o-bar button:hover:not\(:disabled\)\s*\{\s*background:\s*var\(--header-hover\)/), 'the Ask O bar button precedent hover must remain var(--header-hover)');
+  assert.ok(css.match(/\.author-workspace \.author-menu \.o-bar button\s*\{[^}]*background:\s*var\(--header-pressed\)/), 'the AI Assistant bar button must still rest at var(--header-pressed)');
+  assert.ok(css.match(/\.author-workspace \.author-menu \.o-bar button:hover:not\(:disabled\)\s*\{\s*background:\s*var\(--header-hover\)/), 'the AI Assistant bar button precedent hover must remain var(--header-hover)');
 });
 
 test('the open-summary hover rule is paint-only: resting geometry cannot shift', () => {

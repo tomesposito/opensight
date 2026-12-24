@@ -16,7 +16,7 @@ These are the [published plan amounts](/pricing/) per workspace (tenant). Monthl
 | Queries per month | 500 | 1,500 | 15,000 | 100,000 | `USAGE_LIMIT_EXCEEDED` |
 | Data sent per month (egress) | 5 GB | 20 GB | 150 GB | 800 GB | `USAGE_LIMIT_EXCEEDED` |
 | Storage in use | 5 GB | 10 GB | 100 GB | 500 GB | `USAGE_LIMIT_EXCEEDED` |
-| Managed Ask O answers per month | 10 | 50 | 500 | 3,000 | `AI_CREDITS_EXHAUSTED` |
+| Managed AI Assistant answers per month | 10 | 50 | 500 | 3,000 | `AI_CREDITS_EXHAUSTED` |
 | Email recipients per month | 100 | 500 | 5,000 | 25,000 | `EMAIL_LIMIT_EXCEEDED` |
 | Users | 3 | 5 | 20 | 75 | Published plan sizes only. No separate user quota error. |
 
@@ -25,7 +25,7 @@ The operator sets the actual API, query, byte and managed AI allowances for each
 - **API calls** count once OpenSight accepts an authenticated request, even if it fails later. A request can use both a call and a query.
 - **Queries** count when work starts, including previews, outputs and refreshes. A scheduled report can use one query for the job and one per recipient render. Retrying the same operation with the same ID keeps its original decision and count.
 - **Egress** counts response body bytes for authenticated workspace API requests. Sign-in, operator, health, billing resolution and embedded session responses are excluded. Each request can temporarily reserve up to 64 KiB of the remaining allowance for up to 15 minutes. **Storage** includes saved data, encoding overhead and any reserved space for files.
-- **Ask O** uses one credit per successful managed answer. Using your own provider consumes no OpenSight credits. The operator can also set a daily spend cap in cents per workspace. There is no default cap. Enforcement requires a positive price per million tokens. The default price of zero disables spend tracking. At the cap, new calls return `AI_SPEND_CAP_EXCEEDED` until the next UTC day or a cap increase.
+- The **AI Assistant** uses one credit per successful managed answer. Using your own provider consumes no OpenSight credits. The operator can also set a daily spend cap in cents per workspace. There is no default cap. Enforcement requires a positive price per million tokens. The default price of zero disables spend tracking. At the cap, new calls return `AI_SPEND_CAP_EXCEEDED` until the next UTC day or a cap increase.
 - **Email** counts recipients across the workspace, including each person in a shared digest. Account and operator mail are excluded. The 14-day self-service trial uses Light allowances with a separate limit of 25 email recipients for the entire trial (`EMAIL_LIMIT_EXCEEDED`).
 
 ## Request rates and sign-in

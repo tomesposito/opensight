@@ -41,6 +41,7 @@ for (const access of accesses) test(`product and secondary navigation preserve g
 });
 
 test('routes round-trip explicit draft URLs and reject malformed or unknown links', () => {
+  assert.deepEqual(pages['ask-o'], { path: '/ask-o', section: 'AI Assistant', title: 'AI Assistant' });
   for (const page of Object.keys(pages)) assert.deepEqual(parseRoute(routeHash({ page })), { page });
   for (const route of [{ page: 'author', draftId: 'saved-123' }, { page: 'author', newAnalysis: true }]) assert.deepEqual(parseRoute(routeHash(route)), route);
   assert.deepEqual(parseRoute(''), { page: 'home' });

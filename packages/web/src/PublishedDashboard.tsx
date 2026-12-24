@@ -42,7 +42,7 @@ function PublishedContent({ value, client }: { value: Definition; client: Reader
   const preview = useMemo(() => buildApiPreview(value, 'dashboard', []), [value]);
   const questionDraft = useMemo(() => publishedQuestionDraft(value), [value]);
   const questionClient = useMemo(() => ({ dataset: questionDraft.dataset, queryO: client.queryO,
-    queryDataset: () => Promise.reject(new Error('DASHBOARD_QUERY_REQUIRED: Reader questions must use the dashboard-scoped O endpoint.')),
+    queryDataset: () => Promise.reject(new Error('DASHBOARD_QUERY_REQUIRED: Reader questions must use the dashboard-scoped AI Assistant endpoint.')),
   }), [client, questionDraft]);
   const [sheetId, setSheetId] = useState(preview.sheets[0]?.id);
   const sheet = preview.sheets.find(s => s.id === sheetId), rawSheet = value.definition.sheets?.find(s => s.sheetId === sheetId);

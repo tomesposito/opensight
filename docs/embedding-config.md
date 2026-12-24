@@ -83,7 +83,7 @@ origins and lifetime ceilings; there is no additional product flag. Enable
 `features.registeredDashboards` for dashboard access. Both the landing route and
 each later operation check the relevant flag and the member's current
 capabilities/resource grants. Anonymous full-app issuance is unsupported even
-when `features.anonymous` is enabled. Ask O additionally requires an AI-capable
+when `features.anonymous` is enabled. The AI Assistant also requires an AI-capable
 member and configured provider.
 
 Changing any embedding configuration revision revokes existing full-app

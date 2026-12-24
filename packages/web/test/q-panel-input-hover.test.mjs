@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defineHoverCases, styles } from './interaction.mjs';
 
-// Issue #108 polish slice 58: hover feedback for the Ask O side
+// Issue #108 polish slice 58: hover feedback for the AI Assistant side
 // panel's search field (.q-side-panel .o-bar input — OEntry's "Ask a
 // question" input, type=search, QSidePanel.tsx). Static audit
 // follow-on to slices 53-57: the panel gives its buttons a hover step

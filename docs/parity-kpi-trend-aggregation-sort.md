@@ -78,7 +78,8 @@ Drafts retain `{fieldId, direction}` for a field sort. The measure form adds
 `measureFieldId` (a draft measure column name) and `aggregation` as a required
 pair. Reducer, storage and migration validation reject invalid pairs and unbound
 references. Invalid actions preserve the last valid state. Removing or changing
-the trend field or sort measure, including O-generated replacements and remaps,
+the trend field or sort measure, including remaps and replacements by the AI
+Assistant,
 clears stale sorts; unrelated edits preserve them. Serialization emits the
 QuickSight column and numerical aggregation wrappers above.
 

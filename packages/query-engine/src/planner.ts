@@ -465,7 +465,7 @@ function fieldWells(visual: Visual, binder: ExpressionBinder, columns: readonly 
   if (!insight && !Object.hasOwn(wellKinds, kind)) fail('UNSUPPORTED_FEATURE', path, 'unsupported visual kind');
   keys(body, ['VisualId', 'Title', 'Subtitle', insight ? 'InsightConfiguration' : 'ChartConfiguration', 'Actions',
     'OpenSightPalette', 'OpenSightFormatting', 'OpenSightReferenceLines', 'OpenSightO'], path);
-  // Ask O revision metadata is opaque to execution. The authoring compiler validates its contents.
+  // AI Assistant revision metadata is opaque to execution. The authoring compiler validates its contents.
   if (Object.hasOwn(body, 'OpenSightO')) object(body.OpenSightO, `${path}.OpenSightO`);
   emptyArray(body.Actions, `${path}.Actions`);
   if (insight) return insightFieldWells(visual, binder, columns);

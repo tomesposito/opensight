@@ -38,7 +38,7 @@ test('full-app HTTP rechecks feature and role authority on navigation and direct
   assert.equal((await limited.app('/api/v1/dashboards')).body.errorCode, 'EMBED_FEATURE_UNSUPPORTED');
 });
 
-test('full-app Ask O fails closed when no provider is configured at issuance or navigation', async t => {
+test('full-app AI Assistant fails closed when no provider is configured at issuance or navigation', async t => {
   const f = await fixture(t), active = await f.open();
   const issued = await f.call('/api/embedding/sessions', 'POST', request('/ask-o'), `Bearer ${(await f.login()).token}`);
   assert.equal(issued.body.errorCode, 'AI_NOT_CONFIGURED');

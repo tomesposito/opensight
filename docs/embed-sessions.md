@@ -291,7 +291,7 @@ subject to normal authorization and revocation checks. Registered claimed
 legacy grants and already-redeemed anonymous claimed legacy grants require
 fresh issuance.
 
-Full-app dashboard and Ask O queries use the same dataset tag rules.
+Full-app dashboard and AI Assistant queries use the same dataset tag rules.
 Cached query and AI retries are scoped to the claimed session.
 
 ### Prepared datasets in full-app sessions (#502)
@@ -548,7 +548,7 @@ that includes `menus.account` and `chrome.header`.
 | `actions.authoring` | Full-app analysis editing, preparation and creation entry points, or the fixed console's author controls. Requires the tenant authoring flag and a registered builder. |
 | `actions.filtering` | Category filter controls on fixed dashboard and visual sessions with filtering enabled. |
 | `actions.parameterControls` | Parameter controls on fixed dashboard and visual sessions and published dashboards in full-app sessions. Requires the parameter-controls flag. |
-| `actions.question` | Fixed Q search, or full-app Ask O and its Q panel for AI-capable members. Explicitly showing or disabling full-app questions also requires a configured provider. |
+| `actions.question` | Fixed Q search, or the full-app AI Assistant and its Q panel for AI-capable members. Explicitly showing or disabling full-app questions also requires a configured provider. |
 | `chrome.header` | The product header or the fixed frame's brand band. Required notices, revocation and expiry feedback stay available. |
 
 Each member accepts `visible`, `disabled` or `hidden`. Omitted members inherit
@@ -708,7 +708,7 @@ reader update to finish before submitting another change. Calling
 `view.refresh()` obtains a fresh session URL.
 
 `sendAction({ type: 'navigate', path: '/dashboards/sales' })` requires a full-app
-session with visible navigation. Authoring, preparation and Ask O destinations
+session with visible navigation. Authoring, preparation and AI Assistant destinations
 also require their corresponding visible action. The server authorizes the
 route and resource before the frame changes location. Unsupported surfaces,
 disabled controls and unknown filter IDs cause no state change.
@@ -781,7 +781,7 @@ strings, fragments, escaped paths and unknown routes fail issuance. Anonymous
 full-app requests fail with `EMBED_FEATURE_UNSUPPORTED`. Editor and prep landings
 require `build` (`EMBED_AUTHOR_REQUIRED`) and `features.authoring`; dashboard
 landings require `features.registeredDashboards`. The landing route is part of
-the grant and is revalidated on every operation. Ask O requires the `ai`
+the grant and is revalidated on every operation. The AI Assistant requires the `ai`
 capability and a configured provider (`SECURITY_AI_REQUIRED` or
 `AI_NOT_CONFIGURED` otherwise). AI readers ask against permitted published
 dashboards; authors can also select their prepared datasets.
@@ -801,7 +801,7 @@ For example, the product backend issues:
 The frame mounts the real web `App`, analysis editor and data-preparation UI.
 The initial route selects the starting page; it does not give access to its
 resources or restrict the session to that single asset. In-frame navigation can
-visit the supported dashboard, catalog, analysis, preparation and Ask O routes,
+visit the supported dashboard, catalog, analysis, preparation and AI Assistant routes,
 including their detail and draft pages, under the same registered user and
 namespace. Each destination is authorized before mounting. Unsupported paths
 fail with `EMBED_SCOPE_DENIED`; inaccessible assets retain `RESOURCE_NOT_FOUND`.
@@ -852,7 +852,7 @@ and the complete `embed-app-assets/` directory from the web build together.
 A missing build file returns `EMBED_RENDERER_NOT_BUILT` (503).
 
 Root tests cover issuance/landing validation, single-redeem transport, real App
-editing and repeated saves, reader Ask O, stale writes, transaction-time
+editing and repeated saves, reader access to the AI Assistant, stale writes, transaction-time
 revocation, tenant/config/policy changes, route and asset bypasses, forged or
 foreign credentials, RLS/CLS and both identity and gzip runtime delivery.
 See [issue #336 verification and visual review](issue-336-gap-notes.md) for the

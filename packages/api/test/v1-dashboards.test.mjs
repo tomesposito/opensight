@@ -686,7 +686,7 @@ async function inputGrantFixture(t, { ai = false, controlled = false, env = {}, 
   return { ...f, id, reader, userId, sourceId, path, version, grant, share, east };
 }
 
-test('#483 hosted reader plans the stored Ask O visual using only the granted rows', async t => {
+test('#483 hosted reader plans the stored AI Assistant visual using only the granted rows', async t => {
   const analysis = input('ask-o', true);
   const provenance = {
     question: 'Sum amount',
@@ -784,7 +784,7 @@ test('Issue 459 HQ-4: one upload, owner 60, east-only reader 40, empty west, pri
   }
 });
 
-test('Issue 459 HTTP: group grants restrict Ask O and dashboard questions, including private field probes and membership loss', async t => {
+test('Issue 459 HTTP: group grants restrict AI Assistant and dashboard questions, including private field probes and membership loss', async t => {
   const f = await inputGrantFixture(t, { ai: true });
   await put(f, 'group', 'east', { name: 'East', userIds: [f.userId] }); await f.renew();
   const grant = `${f.version}/input-grants/group/east`;
@@ -836,7 +836,7 @@ test('Issue 459 HTTP: narrowing an input blocks replay of wider results and conc
   assert.deepEqual(good(await f.call(queryPath, { ...query, headers: {} })).body.rows, [{ value: 40 }]);
 });
 
-test('#460 pinned grants and Ask O use reviewed steps after the owner changes and refreshes BLAZE', async t => {
+test('#460 pinned grants and AI Assistant use reviewed steps after the owner changes and refreshes BLAZE', async t => {
   const f = await inputGrantFixture(t, { ai: true });
   const token = (await f.reader.login()).token;
   const query = { method: 'POST', token, body: {}, headers: { 'Idempotency-Key': 'pinned-cache' } };

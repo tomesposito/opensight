@@ -34,6 +34,7 @@ test('editor can draft for approval; owner can publish and inspect complete vers
   const client = { metricDatasets: async () => [dataset], listMetrics: async () => ({ items: [summary], canCreate: true, canPublish: false }),
     saveMetric: async (...args) => { calls.push(['save', ...args]); return summary; }, publishMetric: async (...args) => { calls.push(['publish', ...args]); }, metricHistory: async () => [{ version: 1, state: 'draft', definition, actor: 'editor', at: '2026-10-31T00:00:00Z' }] };
   const ui = await mount(t, GovernedMetrics, { client });
+  assert.match(JSON.stringify(ui.toJSON()), /the AI Assistant follow the latest published version/);
   assert.match(JSON.stringify(ui.toJSON()), /draft for approval/); assert.equal(button(ui, 'Publish Margin'), undefined);
   await act(() => button(ui, 'Edit Margin').props.onClick());
   await act(async () => ui.root.findByType('form').props.onSubmit({ preventDefault() {} }));

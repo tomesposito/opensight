@@ -53,5 +53,5 @@ the normal blank-analysis creation flow.
 
 **Scope decisions:** search uses dataset fields only. Shared metrics join the
 grammar when #157 lands. Parsing is deterministic: no provider or LLM call;
-grounded Ask O is #158. Direct cell editing/writeback is excluded (#161, gated
+AI Assistant grounding is covered in #158. Direct cell editing/writeback is excluded (#161, gated
 on Tom's IDD). This slice adds no new join UI, SQL dialect, or dependency.

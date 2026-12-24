@@ -9,10 +9,11 @@ import { emptyDraft, parseDraft } from '../build/test/authoring.js';
 import { importBundle, upgradeLegacyReport } from '../build/test/bundle-authoring.js';
 const draft = () => importBundle({ members: [{ path: 'analysis/source.json', resource: { resourceType: 'analysis', analysisId: 'source', name: 'Synthetic', definition: {
   dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:synthetic:data' }], sheets: [{ sheetId: 's', visuals: [{ insightVisual: { visualId: 'v', insightConfiguration: { computations: [{ anomaly: { computationId: 'a' } }] } } }] }] } } }] });
-test('D-97 in-product Ask O offers commands and fingerprinted proposals without applying an authoring change', async () => {
+test('D-97 in-product AI Assistant offers commands and fingerprinted proposals without applying an authoring change', async () => {
   const d = draft(), before = structuredClone(d), actions = [];
   const html = renderToStaticMarkup(createElement(OEntry, { draft: d, dispatch: a => actions.push(a) }));
   assert.match(html, /QuickSight migration guide/); assert.match(html, /visual:anomaly/); assert.match(html, /Confirmation required/);
+  assert.match(html, /Never paste AWS credentials into the AI Assistant/);
   assert.match(html, /converted differently/); assert.match(html, /No AI credits/); assert.match(html, /migration-extractor/);
   let tree; await act(async () => { tree = create(createElement(OMigration, { draft: d })); });
   await act(async () => tree.root.findAllByType('select')[0].props.onChange({ target: { value: 'powershell' } }));
@@ -50,7 +51,7 @@ import { AccessProvider } from '../build/test/access.js';
 import { interpretMigration } from '@opensight/o-interpreter';
 import { serializeImportReport } from '@opensight/bundle-parser/browser';
 import { createApiClient } from '../build/test/api-client.js';
-test('D-97 hosted guide continues an MCP import through governed Ask O and discards late answers after a member switch', async () => {
+test('D-97 hosted guide continues an MCP import through governed AI Assistant and discards late answers after a member switch', async () => {
   const calls = [], guidance = interpretMigration({ phase: 'after-import', report: serializeImportReport(draft().bundle.report) });
   let resolve;
   const aiClient = { migrationGuidance: async id => { calls.push(id); return new Promise(r => { resolve = r; }); } };
@@ -67,7 +68,7 @@ test('D-97 hosted guide continues an MCP import through governed Ask O and disca
   assert.equal(tree.root.findAll(n => n.props['aria-label'] === 'Migration remediation checklist').length, 0);
   await act(async () => tree.unmount());
 });
-test('D-97 web client sends only the import identity to the existing governed Ask O operation', async () => {
+test('D-97 web client sends only the import identity to the existing governed AI Assistant operation', async () => {
   const calls = [];
   const client = createApiClient('https://opensight.example', async (url, init) => {
     calls.push({ url, init }); return new Response(JSON.stringify({ migration: { applied: false } }), { headers: { 'Content-Type': 'application/json' } });

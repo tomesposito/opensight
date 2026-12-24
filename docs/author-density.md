@@ -35,8 +35,8 @@ OPENSIGHT_SCREENSHOT_OUTPUT=/path/to/private/captures \
 ```
 
 The tour adapts issue #4's header checks to the current product navigation and
-O naming. It checks both themes at 1440×900, header contrast, menu focus/closure,
-FIT TO WIDTH, publication disclosure, O submission, saved theme, native utility
+AI Assistant label. It checks both themes at 1440×900, header contrast, menu focus/closure,
+FIT TO WIDTH, publication disclosure, question submission, saved theme, native utility
 disclosures, gallery keyboard access, dock collapse/reopening and responsive
 geometry from 390 to 1920 pixels. Screenshots, per-area reference comparisons
 and geometry reports remain in the private look-and-feel directory. The demo

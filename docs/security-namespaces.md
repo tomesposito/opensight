@@ -80,7 +80,7 @@ The persisted `protectedColumns` list is independent of the grants themselves.
 The query planner rejects requested denied columns with `UNRESOLVED_BINDING` and
 `unknown column: <name>`, exactly like a missing column at the same binding path
 (#180). This includes indirect calculation dependencies, dimensions, filters,
-parameter filters, partition fields and sort fields. Ask O query and generative
+parameter filters, partition fields and sort fields. AI Assistant query and generative
 schema binding use the same diagnostic; invalid generative schema dependencies
 fail before any provider call. The API retains the usual path prefix in the error
 message and returns the same 422 status, error code and path for either case.
@@ -91,7 +91,7 @@ use a denied column internally without granting that column to the caller.
 Direct source-read projection checks, embedded Q name checks and shared analysis
 validation retain their separate `COLUMN_ACCESS_DENIED` diagnostics. Scheduler
 rendering uses the planner and records `UNRESOLVED_BINDING` for these failures;
-delivery remains blocked. Ask O has no existing binding-failure log or telemetry
+delivery remains blocked. The AI Assistant has no existing binding-failure log or telemetry
 hook, so no distinct denied-column diagnostic is recorded there.
 
 ## Namespaces

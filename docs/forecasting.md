@@ -75,7 +75,7 @@ forecast configuration on a non-line visual, a malformed configuration, or
 a forecast whose chart has no date dimension is rejected with a named
 error (#257).
 
-Out of scope: anomaly detection, Ask O forecast phrasing, and forecasts on
+Out of scope: anomaly detection, AI Assistant forecast phrasing, and forecasts on
 other chart types.
 
 The static demo has three date buckets, so enabling a forecast there shows

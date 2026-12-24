@@ -7,7 +7,7 @@ import { OSteps } from './OSteps.js';
 import { editOInterpretation, prepareOPlan, oPlanItems, type StagedPlan } from './o-dashboard.js';
 import { buildAroundPlan } from './o-build-around.js';
 
-/** #485: build a dashboard around the Ask O answer the analyst already checked.
+/** #485: build a dashboard around the AI Assistant answer the analyst already checked.
  * The reviewed chart is tile 0 — reused exactly, never regenerated or charged.
  * Complementary views are derived locally from its edited interpretation, so
  * the maximum additional credit cost is 0 and is stated before anything is

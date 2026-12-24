@@ -38,7 +38,7 @@ test('full-app real App mounts every allowed landing class through the scoped HT
   } });
   const location = testWindow(t, '#/data');
   const embedded = { api: client.api, session: await client.session(), embed: { storage: client.storage, loadAnalysis: client.loadAnalysis, authorizeRoute: client.authorizeRoute } };
-  for (const [path, title] of [['/dashboards', 'Dashboards'], [`/dashboards/${published.body.DashboardId}`, 'Original'], ['/data', 'Data'], ['/analyses/author', null], ['/analyses/author/working', null], ['/data/preparation', 'Transformation pipeline'], ['/ask-o', 'Ask O']]) {
+  for (const [path, title] of [['/dashboards', 'Dashboards'], [`/dashboards/${published.body.DashboardId}`, 'Original'], ['/data', 'Data'], ['/analyses/author', null], ['/analyses/author/working', null], ['/data/preparation', 'Transformation pipeline'], ['/ask-o', 'AI Assistant']]) {
     location.hash = `#${path}`; let ui;
     try {
       await act(() => { ui = create(h(App, { embedded })); });
@@ -105,7 +105,7 @@ test('full-app App opens real Author, edits and saves twice, then navigates unde
   assert.equal((await f.call(`${active.root}/status`, 'GET', undefined, active.auth)).status, 200);
 });
 
-test('full-app Ask O gives AI readers dashboard-scoped questions without authoring requests', async t => {
+test('full-app AI Assistant gives AI readers dashboard-scoped questions without authoring requests', async t => {
   const calls = [], definition = { dataSetIdentifierDeclarations: [{ identifier: 'data', dataSetArn: 'urn:opensight:dataset' }], sheets: [{ sheetId: 'sheet', visuals: [{ kpiVisual: {
     visualId: 'total', chartConfiguration: { fieldWells: { values: [{ numericalMeasureField: { fieldId: 'amount', column: { dataSetIdentifier: 'data', columnName: 'amount' }, aggregationFunction: { simpleNumericalAggregation: 'SUM' } } }] } },
   } }] }] };

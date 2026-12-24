@@ -1,4 +1,4 @@
-# O entry point — Phase 4, issue #6
+# AI Assistant entry point — Phase 4, issue #6
 
 The builder chrome contains **Ask a question**. Its default mode is a local
 deterministic interpreter. A configured provider also enables generative questions. It interprets the active prepared dataset or the local
@@ -9,12 +9,12 @@ and grammar-match confidence.
 the selected visual and its helper calculations to the active sheet in one edit.
 The normal draft save and bundle/JSON export paths retain that definition.
 
-In the local workspace, O uses the visual builder's `queryDataset` path and
+In the local workspace, the AI Assistant uses the visual builder's `queryDataset` path and
 current dataset schema. Sales questions query `/api/datasets/sales/query`;
 uploaded CSVs query their prepared dataset ID, including their own field names,
 types and date grains. The source label names the queried dataset. Imported
-unresolved datasets are not queried. O previews use synthetic fixture rows
-offline; hosted O continues to use `/api/o/query` with its dashboard scope and
+unresolved datasets are not queried. AI Assistant previews use synthetic fixture rows
+offline. The hosted AI Assistant continues to use `/api/o/query` with its dashboard scope and
 existing authorization checks. An API failure is displayed; it never falls back
 to fixtures. Expired uploads retain the re-upload, prepare and reconnect guidance
 described in [local drafts](local-drafts.md). Sheet controls and
@@ -90,7 +90,7 @@ browser fixtures. No separate JavaScript aggregation approximates the answer.
 Generated helper fields are visible in the Data panel. Equivalent helpers are
 reused and name collisions receive a suffix. Adding the visual is atomic; invalid
 definitions cannot leave helper fields behind. Existing aggregate/table calculated
-fields cannot be reaggregated by O and receive `O_UNSUPPORTED_CALCULATION`.
+fields cannot be reaggregated by the AI Assistant and receive `O_UNSUPPORTED_CALCULATION`.
 
 Q creates visuals without totals or subtotals. The builder's existing additive
 SUM rollups are not a recomputation of nonadditive statistics such as AVG.
@@ -131,7 +131,7 @@ The local workspace exposes deterministic questions without hosted AI access;
 generative mode stays disabled there.
 
 Hosted generative mode enables only when both AI capability and a configured
-non-Bedrock provider are present. The provider translates a question into O's
+non-Bedrock provider are present. The provider translates a question into the AI Assistant's
 supported grammar; unsupported output returns a named diagnostic. Preview data
 still runs through the existing query engine and caller's row/column policies.
 Generated calculated fields bind and validate on the server before INSERT
@@ -202,10 +202,10 @@ per-tile re-ask and discard are available before commit. Managed credits charge
 per delivered tile, including tiles later removed. Failed or credit-limited
 tiles cost zero; BYO shows no credit cost.
 
-Stamped Ask O tiles offer **Revise this tile** in Ask mode. A delivered proposal
+Stamped AI Assistant tiles offer **Revise this tile** in Ask mode. A delivered proposal
 uses one managed credit whether replaced or discarded. Replace preserves the
 tile's presentation and custom title; auto titles follow the revised reading.
-Hand-built and older unstamped O tiles cannot be revised because their original
+Hand-built and older unstamped AI Assistant tiles cannot be revised because their original
 question cannot be recovered without guessing. Neither capability appears in
 non-generative mode or on published reader surfaces. See
 [dashboard generation and tile revision](grounded-ask-o.md#dashboard-generation-and-tile-revision-196)

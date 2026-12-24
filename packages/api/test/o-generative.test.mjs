@@ -12,7 +12,7 @@ import { columnProbeApis, assertSameColumnFailure } from './cls-oracle-helpers.m
 const route = '/api/o/generate';
 const response = text => Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: typeof text === 'string' ? text : JSON.stringify(text) }] }] });
 const options = fetcher => ({ bootstrap: { provider: 'openai', model: 'test-model', key: randomBytes(20).toString('hex') }, fetcher });
-test('#460 local Ask O grounds and executes the reviewed metric for a published dashboard', async t => {
+test('#460 local AI Assistant grounds and executes the reviewed metric for a published dashboard', async t => {
   const dataRoot = await dashboardRoot(t), prompts = [];
   const { api } = await organizationApi(t, { dataRoot, security: { storePath: join(dataRoot, 'security.json') },
     ai: options(async (_url, init) => {
@@ -60,7 +60,7 @@ for (const endpoint of [route, '/api/o/calculation', '/api/o/plan', '/api/o/revi
     assert.equal(calls, 0);
   }
 });
-test('#420 Ask O: calculated-field NAME collision does not reveal denied columns', async t => {
+test('#420 AI Assistant: calculated-field NAME collision does not reveal denied columns', async t => {
   let calls = 0;
   const { denied, missing } = await columnProbeApis(t, 'profit', {
     ai: options(async () => { calls++; return response({ question: 'sum revenue' }); }),

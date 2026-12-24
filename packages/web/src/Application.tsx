@@ -153,7 +153,7 @@ function ApiExplorer({ example, api, fixtures }: { example?: Fixture; api: Retur
       <label className="resource-id">Resource ID<input value={id} onChange={event => setId(event.target.value)} required pattern={'[A-Za-z0-9_\\-]{1,512}'} /></label>
       <button type="submit">Load definition</button>
     </form>
-    <p className="fixture-notice">Dashboard charts use fixed, precomputed fixture results. O answer previews query the hosted API with your data permissions.</p>
+    <p className="fixture-notice">Dashboard charts use fixed, precomputed fixture results. AI Assistant answer previews query the hosted API with your data permissions.</p>
     {!current && <p role="status">Loading definition…</p>}
     {current?.error && <div className="visual-error" role="alert"><strong>Unable to load definition</strong><p>{current.error}</p><p>Check that the API is running, then use Load definition to retry.</p></div>}
     {current?.fixture && <Dashboard key={`${request.kind}/${request.id}`} fixture={current.fixture} hosted client={api} dashboardId={request.kind === 'dashboard' ? request.id : undefined} />}

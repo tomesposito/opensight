@@ -6,7 +6,7 @@ import { defineHoverCases, styles } from './interaction.mjs';
 // "Generative mode" label (.o-mode-notice label in OModeNotice.tsx,
 // wrapping its role=switch checkbox). It renders in the standalone O
 // entry (.o-entry), the author toolbar form (.o-entry-toolbar in
-// light and dark chrome), the Ask O side panel, and BuildForMe inside
+// light and dark chrome), the AI Assistant side panel, and BuildForMe inside
 // the calculation dialog — and had zero hover feedback in all of
 // them. Every :hover rule is scoped elsewhere or excludes it: the
 // author and dialog field hovers reach inputs, not labels, and
@@ -18,7 +18,7 @@ import { defineHoverCases, styles } from './interaction.mjs';
 // inside the calculation dialog, via that dialog's generic input
 // hover, slice 46). The label now takes #eef3fd, the author surface's
 // established hover tint (the author button and field hovers, the
-// calculation-dialog hovers, and the Ask O panel's fallback hover
+// calculation-dialog hovers, and the AI Assistant panel's fallback hover
 // tint), so no new colour is introduced. The rule is on the label,
 // not the switch: the switch keeps its native rendering, following
 // the slice-94 connector-toggle, slice-95 sign-in-check, slice-96

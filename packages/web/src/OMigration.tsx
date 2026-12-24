@@ -4,7 +4,7 @@ import { interpretMigration, type MigrationSetup, type MigrationGuidance } from 
 import { serializeImportReport } from '@opensight/bundle-parser/browser';
 import type { AuthorDraft } from './authoring.js';
 
-/** The existing Ask O interpreter produces advice only. Every change is made and
+/** The existing AI Assistant interpreter produces advice only. Every change is made and
  * confirmed in the normal source/dataset/analysis authoring surface. */
 export function OMigration({ draft }: { draft: AuthorDraft }) {
   const access = useAccess(), readStored = access.aiClient?.migrationGuidance;
@@ -39,7 +39,7 @@ export function OMigration({ draft }: { draft: AuthorDraft }) {
     <p>Standard interpreter · No AI credits. Guidance proposes changes; review and confirm each fix in normal authoring before saving.</p>
     <label>Command shell <select value={os} onChange={e => setOs(e.target.value as MigrationSetup['os'])}><option value="posix">macOS / Linux</option><option value="powershell">Windows PowerShell</option></select></label>{' '}
     <label>AWS sign-in <select value={auth} onChange={e => setAuth(e.target.value as MigrationSetup['auth'])}><option value="sso">SSO profile</option><option value="profile">Existing profile</option><option value="environment">Temporary environment credentials</option></select></label>
-    <p>Run these commands from the repository root after npm install. Set your account ID and region locally; replace the example profile and choose a new output directory. Never paste AWS credentials into Ask O.</p>
+    <p>Run these commands from the repository root after npm install. Set your account ID and region locally; replace the example profile and choose a new output directory. Never paste AWS credentials into the AI Assistant.</p>
     {before ? <>
       <pre aria-label="Extractor commands">{before.commands.join('\n')}</pre>
       <p>{before.policyExplanation}</p>

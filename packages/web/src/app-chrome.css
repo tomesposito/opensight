@@ -1,4 +1,4 @@
-/* The offline tour opens a single Ask O form with room for its chart and table. */
+/* The offline tour opens a single AI Assistant form with room for its chart and table. */
 .tour-sample { font: 14px/1.5 Arial, "Helvetica Neue", Helvetica, sans-serif; }
 .tour-sample .product-header, .tour-sample-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .tour-sample .product-header { padding: 8px 20px; min-height: 48px; background: #16264a; }
@@ -34,7 +34,7 @@
 /* Application layout: OpenSight palette, compact identity band and landing rail.
    Keep chart/theme typography and standalone/embedded editors independent. */
 .app-shell { --app-rail: 192px; --app-band: 48px; padding-left: var(--app-rail); min-height: 100dvh; font: 13px/1.5 Arial, "Helvetica Neue", Helvetica, sans-serif; }
-/* Issue #136 / #108 polish slice 65: while the Ask O panel is open the shell
+/* Issue #136 / #108 polish slice 65: while the AI Assistant panel is open the shell
    makes room for it — padding-right reserves the panel's 400px so <main>
    (and the header above it) compress instead of being covered, and the
    panel reads as a docked slide-in column. The 150ms ease-out transition
@@ -514,7 +514,7 @@
 
 .author-workspace[data-chrome] .navigation-scrim { background: #0e1a3355; border: 0; padding: 0; }
 
-/* A reader's narrow-screen Ask O remains in flow; it never covers a dashboard. */
+/* A reader's narrow-screen AI Assistant remains in flow; it never covers a dashboard. */
 @media (max-width: 760px) {
   .published-dashboard .q-side-panel { position: static; width: 100%; max-height: 60dvh; margin-block: 12px; border: 1px solid var(--chrome-border, #c3cfe0); box-shadow: none; }
 }
@@ -555,7 +555,7 @@
 .mcp-connections button { min-height: 32px; }
 .mcp-empty { padding: 24px; border: 1px solid var(--border, #d5dce5); border-radius: 4px; }
 
-/* Ask O migration guidance belongs to the app, not the embed shell. */
+/* AI Assistant migration guidance belongs to the app, not the embed shell. */
 .o-migration { flex-basis: 100%; min-width: 0; }
 .o-migration pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .o-migration summary { cursor: pointer; }

@@ -12,7 +12,7 @@ access submission are separate from the player.
    “About OpenSight and QuickSight compatibility.”
 2. QuickSight alternative: the first H2 and comparison paragraph use Tom's
    exact wording approved on 2026-10-20 (#134).
-3. The feature cards cover Ask O, governed metrics, data prep, embedding and Blaze.
+3. The feature cards cover AI Assistant, governed metrics, data prep, embedding and Blaze.
 4. Compatibility (supporting, not the lead): QuickSight-compatible as a proof
    point under the main vision.
 5. Open source: Apache-2.0 (the repo's actual license — the issue text said
@@ -73,7 +73,7 @@ An analyst uses the same orders to review and refine a draft.
 
 | Start | Visitor action | Evidence on screen |
 | --- | --- | --- |
-| 0s | Ask which region led in revenue | Ask O returns a regional comparison. East leads at $44,000. |
+| 0s | Ask which region led in revenue | The AI Assistant returns a regional comparison. East leads at $44,000. |
 | 6s | Check the answer | View data shows four totals. The grounding names revenue and region. |
 | 11s | Request a sales overview | The proposal includes a total, a monthly trend and breakdowns by region and category. |
 | 17s | Edit the draft | The author changes the category chart to a pie and adds the sheet. Monthly revenue peaks in December at $14,230. |

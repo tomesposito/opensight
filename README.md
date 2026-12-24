@@ -6,15 +6,15 @@
 want to run their own BI and keep their dashboards in QuickSight format.
 It's free to self-host under [Apache-2.0](LICENSE), with no AWS account required.
 
-**From question to dashboard.** Ask O a question in plain English and check
-the numbers behind the answer. With AI enabled in a hosted workspace, Ask O
-can draft a dashboard for you to edit.
+**From question to dashboard.** Ask the AI Assistant a question in plain English
+and check the numbers behind the answer. With AI enabled in a hosted workspace,
+it can draft a dashboard for you to edit.
 
 [Try the demo](https://getopensight.org/demo/) · [Self-host](#self-host) ·
 [Hosted workspace](#hosted-workspace) · [Embedding and MCP](#embedding-and-mcp) ·
 [Documentation](#documentation) · [getopensight.org](https://getopensight.org)
 
-![OpenSight tour of the sales dashboard, Ask O, data preparation and the data source picker](docs/images/opensight-tour.gif)
+![OpenSight tour of the sales dashboard, the AI Assistant, data preparation and the data source picker](docs/images/opensight-tour.gif)
 
 *The offline demo uses synthetic sales data.
 [Try “revenue by region”](https://getopensight.org/demo/#/sample/tour-orders)
@@ -26,15 +26,15 @@ on the Orders sample and press **Ask**. The query runs in your browser without A
 <tr>
 <td width="62%">
 
-### Ask O
+### AI Assistant
 
-Which region led in revenue? Ask O shows the chart, [the fields it used](docs/grounded-ask-o.md)
+Which region led in revenue? The AI Assistant shows the chart, [the fields it used](docs/grounded-ask-o.md)
 and how confident it is. Open **View data** to check the totals. In the
 sample orders, East leads with $44,000.
 
 </td>
 <td align="center">
-<img src="docs/images/tour-orders.png" width="240" alt="Ask O chart and totals for four regions, with East ahead of West">
+<img src="docs/images/tour-orders.png" width="240" alt="AI Assistant chart and totals for four regions, with East ahead of West">
 </td>
 </tr>
 <tr>
@@ -43,7 +43,7 @@ sample orders, East leads with $44,000.
 ### Governed metrics
 
 [Define revenue once](docs/governed-metrics.md) for the analyses, dashboards
-and Ask O answers that use that metric. If a join could double-count a
+and AI Assistant answers that use that metric. If a join could double-count a
 measure, OpenSight stops with a named error.
 
 </td>
@@ -70,7 +70,7 @@ charts from the result.
 
 ### Embedding SDK
 
-Put a dashboard, a single visual, Ask O or the authoring console inside your
+Put a dashboard, a single visual, the AI Assistant or the authoring console inside your
 app. Use signed URLs and choose which domains can host
 [embedded sessions](docs/embed-sessions.md).
 
@@ -245,13 +245,13 @@ Expand a topic for instructions, screenshots and limits.
 ### Analysis and dashboards
 
 <details>
-<summary><strong>Ask O questions, follow-ups and dashboard drafts</strong></summary>
+<summary><strong>AI Assistant questions, follow-ups and dashboard drafts</strong></summary>
 
 A shared right-side panel opens from **Ask a question** in Home and Author.
 The panel names the defined fields, matched metadata synonyms and any unmatched
 question terms. Editable aggregation, grouping, filter, Top N, date granularity
 and visual steps rerun the ordinary preview before adding a visual. See
-[grounded Ask O](docs/grounded-ask-o.md) for the bounded grammar and constraints.
+[AI Assistant grounding](docs/grounded-ask-o.md) for the bounded grammar and constraints.
 Review the interpreted question, chart preview and alternatives in the panel.
 In Author, choose **ADD TO ANALYSIS** to keep the chart. Escape or Close
 returns focus to the trigger.
@@ -262,11 +262,11 @@ support deployment-managed Bedrock with monthly credits, or an administrator's
 own OpenAI, Anthropic or allowlisted compatible provider. Generative answers are
 gated by role and grounded in the caller's authorized dataset. When credits run
 out, the standard interpreter remains available. See
-[hosted Ask O configuration](docs/issue-190-hosted-generative.md).
+[hosted AI Assistant configuration](docs/issue-190-hosted-generative.md).
 
-![Ask O in Author with field grounding, editable steps and a synthetic sales preview](docs/images/q-side-panel.png)
+![AI Assistant in Author with field grounding, editable steps and a synthetic sales preview](docs/images/q-side-panel.png)
 
-![Ask O querying a locally uploaded CSV with totals of 6 for North and 3 for South](docs/images/o-answer.png)
+![AI Assistant querying a locally uploaded CSV with totals of 6 for North and 3 for South](docs/images/o-answer.png)
 
 For a grouped sum such as “sum revenue by region”, choose two members and select
 **How far ahead?** to subtract the second total from the first. **View rows**
@@ -274,20 +274,20 @@ shows the values behind the answer. If a date field is available,
 **Show the gap by month** checks the monthly sums against both totals and the
 overall difference. [See how follow-ups work](docs/issue-484-gap-notes.md).
 
-![Ask O compares East and West on a local test dashboard. The monthly differences total 10,330 and nine of ten test credits remain.](docs/images/ask-o-managed.png)
+![The AI Assistant compares East and West on a local test dashboard. The monthly differences total 10,330 and nine of ten test credits remain.](docs/images/ask-o-managed.png)
 
 Authors with Generative mode enabled can **Build a dashboard** of up to eight
 tiles, review them on a proposed sheet, and commit them in one undoable edit.
-Select a stamped O tile to propose a conversational revision, then replace it
+Select a stamped AI Assistant tile to propose a conversational revision, then replace it
 while keeping its formatting and custom title. Managed credits charge when
 tiles or revision proposals are delivered, including proposals later discarded.
 Hand-built and older unstamped tiles use the normal editors.
 
-![Proposed Ask O sheet with four rendered tiles and six credits remaining, using local hosted synthetic data and the test-only provider](docs/images/ask-o-dashboard-plan.png)
+![Proposed AI Assistant sheet with four rendered tiles and six credits remaining, using local hosted synthetic data and the test-only provider](docs/images/ask-o-dashboard-plan.png)
 
 ![Conversational tile revision with a live proposal, Was/Now reading, and highlighted target, using the same local hosted fixture](docs/images/ask-o-tile-revision.png)
 
-Ask O also guides QuickSight migrations with customer-run extractor commands and
+The AI Assistant also guides QuickSight migrations with customer-run extractor commands and
 an import checklist grouped by construct kind. Each fix requires review and
 confirmation in the normal editor. See the [migration guide](docs/migration-extractor.md).
 
@@ -329,7 +329,7 @@ an instant jump when reduced motion is preferred.
 
 Press **Cmd/Ctrl+K** to open the [command palette](docs/command-palette.md).
 Search navigation and available actions, save the current draft, switch NEW LOOK,
-jump between analysis sheets or open Ask O. Use the arrow keys, Enter and Esc.
+jump between analysis sheets or open the AI Assistant. Use the arrow keys, Enter and Esc.
 
 ![Command palette with navigation and current analysis actions](docs/images/command-palette.png)
 
@@ -541,7 +541,7 @@ save drafts. Dataset owners and administrators publish them. Open a dataset's
 
 Analyses follow the latest published expression, aggregation and format by
 default. [Published dashboards](docs/headless-v1-dashboards.md#recipe-and-metric-revisions-460)
-pin the reviewed version by default and can opt into later updates. Ask O
+pin the reviewed version by default and can opt into later updates. The AI Assistant
 uses the dashboard's version when answering questions about that metric.
 
 Saved dataset calculations can be **promoted** into that same draft form. The
@@ -655,7 +655,7 @@ types remain disabled by default.
 ![Registered hosted embed using synthetic viewer-filtered data](docs/images/embed-session.png)
 
 Registered full-app embeds load the real application at a permitted dashboard,
-catalog, editor, preparation or configured Ask O route. Navigation stays in the
+catalog, editor, preparation or configured AI Assistant route. Navigation stays in the
 frame, and authors can save repeatedly without restarting the session. The four
 fixed experiences remain available. A tenant can set a ceiling for its embeds,
 then a host can hide authoring in its customer portal and show it in an internal

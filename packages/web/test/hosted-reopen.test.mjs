@@ -96,7 +96,7 @@ function savedOverview(editCategory = false) {
   return { added, record };
 }
 
-test('hosted publish (#483): the unchanged Ask O overview is executable and retains every revision seed', () => {
+test('hosted publish (#483): the unchanged AI Assistant overview is executable and retains every revision seed', () => {
   const { added, record } = savedOverview();
   const checked = validateAnalysisDefinition(record.definition, new Map(Object.entries(record.schemas)));
   assert.deepEqual(checked.Errors, []);
@@ -114,11 +114,11 @@ test('hosted publish (#483): invalid provenance and unknown execution properties
   visuals[1].barChartVisual.futureQuery = {};
   const { Errors } = validateAnalysisDefinition(record.definition, new Map(Object.entries(record.schemas)));
   assert.deepEqual(Errors.map(e => e.errorCode), ['ANALYSIS_VISUAL_NOT_EXECUTABLE', 'ANALYSIS_VISUAL_NOT_EXECUTABLE']);
-  assert.match(Errors[0].message, /invalid Ask O provenance/);
+  assert.match(Errors[0].message, /invalid AI Assistant provenance/);
   assert.match(Errors[1].message, /futureQuery: unsupported property/);
 });
 
-test('hosted publish (#483): Ask O revision filters are metadata, independent of execution filters', () => {
+test('hosted publish (#483): AI Assistant revision filters are metadata, independent of execution filters', () => {
   const { record } = savedOverview();
   const visual = record.definition.sheets[1].visuals[0].kpiVisual;
   visual.opensightO.interpretation.filters = [{ field: 'region', operator: 'equals', value: 'East' }];
@@ -126,7 +126,7 @@ test('hosted publish (#483): Ask O revision filters are metadata, independent of
 });
 
 for (const category of ['pie', 'bar']) {
-  test(`hosted reopen (#482): Ask O keeps the shared calculation and revision steps with a ${category} category chart`, () => {
+  test(`hosted reopen (#482): AI Assistant keeps the shared calculation and revision steps with a ${category} category chart`, () => {
     const { added, record } = savedOverview(category === 'pie');
     const reopened = embeddedAnalysisDraft(record);
     const visuals = reopened.sheets.find(s => s.name === 'Sales overview').visuals;

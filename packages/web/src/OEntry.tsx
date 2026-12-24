@@ -39,7 +39,7 @@ function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBa
   useEffect(() => () => { revision.current++; }, []);
   const previewClient = useMemo<QueryClient | undefined>(() => client ? { dataset: client.dataset, queryDataset: (id, query, signal) => {
     if (access.mode !== 'hosted' || draft.dataset && !dashboardId) return client.queryDataset(id, query, signal);
-    if (!client.queryO) return Promise.reject(new Error('SECURITY_AI_REQUIRED: Hosted O endpoint required.'));
+    if (!client.queryO) return Promise.reject(new Error('SECURITY_AI_REQUIRED: Hosted AI Assistant endpoint required.'));
     return client.queryO(query, dashboardId, signal);
   } } : undefined, [access.mode, client, dashboardId, draft.dataset]);
   const [question, setQuestion] = useState(initialQuestion);
@@ -90,7 +90,7 @@ function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBa
       // depends on native form submission.
       if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); if (!pending) void submit(); }
     }}>
-      {renderBar && <span className="o-mark" aria-hidden="true">O</span>}
+      {renderBar && <span className="o-mark" aria-hidden="true">AI</span>}
       <label htmlFor="o-question">Ask a question</label>
       <input id="o-question" type="search" maxLength={2000} value={question} placeholder={renderBar ? `Ask a question about ${draft.dataset?.name ?? 'Local sales'}` : 'Sum of revenue by region'} onChange={e => { revision.current++; setPending(false); setError(''); setQuestion(e.target.value); setAnswer(undefined); setEdited(undefined); setAdded(''); setExecutedMetrics(undefined); }} />
       <button type="button" autoFocus={!!initialQuestion} disabled={pending} onClick={() => void submit()}>Ask</button>
@@ -98,7 +98,7 @@ function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBa
   return <>
     {renderBar?.(bar)}
     <section className={`o-entry${renderBar ? ' o-entry-toolbar' : ''}`} aria-label="Ask a question">
-    {dispatch && allowed(access, 'build') && !extensionsUnavailable && (generative && ai.available || mode === 'build') && <div className="o-mode-tabs" role="group" aria-label="Ask O mode"><button aria-pressed={mode === 'ask'} onClick={() => setMode('ask')}>Ask a question</button><button aria-pressed={mode === 'build'} disabled={!ai.available} onClick={() => setMode('build')}>Build a dashboard</button></div>}
+    {dispatch && allowed(access, 'build') && !extensionsUnavailable && (generative && ai.available || mode === 'build') && <div className="o-mode-tabs" role="group" aria-label="AI Assistant mode"><button aria-pressed={mode === 'ask'} onClick={() => setMode('ask')}>Ask a question</button><button aria-pressed={mode === 'build'} disabled={!ai.available} onClick={() => setMode('build')}>Build a dashboard</button></div>}
     {mode === 'ask' && !renderBar && bar}
     {offlineSample
       ? <span className="o-local-label">The built-in interpreter runs locally without AI or credits.</span>
@@ -107,8 +107,8 @@ function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBa
         <OModeNotice available={ai.available} state={ai.state} mode={ai.mode} credits={ai.credits} checked={generative} onChange={value => { revision.current++; setGenerative(value); if (!value) setMode('ask'); setAnswer(undefined); setError(''); }} />
       </>}
     {mode === 'ask' && !generative && dispatch && allowed(access, 'build') && <OMigration draft={draft} />}
-    {mode === 'ask' && dispatch && allowed(access, 'build') && generative && !extensionsUnavailable && (ai.available || ai.state === 'credit-limit') && selectedVisual && <ORevision visual={selectedVisual} draft={draft} dispatch={dispatch} client={previewClient} ai={ai} onPreview={onRevisionPreview} onUnavailable={() => { setExtensionsUnavailable(true); setError('Ask O tile revision is not configured on this server.'); }} />}
-    {mode === 'build' && dispatch && <ODashboardBuilder draft={draft} dispatch={dispatch} client={previewClient} ai={ai} onCanvasPreview={onCanvasPreview} onUnavailable={() => { setExtensionsUnavailable(true); setMode('ask'); setError('Ask O dashboard generation is not configured on this server.'); }} />}
+    {mode === 'ask' && dispatch && allowed(access, 'build') && generative && !extensionsUnavailable && (ai.available || ai.state === 'credit-limit') && selectedVisual && <ORevision visual={selectedVisual} draft={draft} dispatch={dispatch} client={previewClient} ai={ai} onPreview={onRevisionPreview} onUnavailable={() => { setExtensionsUnavailable(true); setError('AI Assistant tile revision is not configured on this server.'); }} />}
+    {mode === 'build' && dispatch && <ODashboardBuilder draft={draft} dispatch={dispatch} client={previewClient} ai={ai} onCanvasPreview={onCanvasPreview} onUnavailable={() => { setExtensionsUnavailable(true); setMode('ask'); setError('AI Assistant dashboard generation is not configured on this server.'); }} />}
     {pending && <p role="status">Asking configured provider…</p>}{error && <p role="alert">{error}</p>}
     {mode === 'ask' && result && <div className="o-answer">
       <div className="o-answer-actions"><strong>Interpreted question</strong><button type="button" onClick={() => { setAnswer(undefined); setBuildAround(false); }}>Close answer</button></div>

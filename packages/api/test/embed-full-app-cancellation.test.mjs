@@ -66,7 +66,7 @@ test('closing a finished full-app response leaves the successful query signal ac
   assert.equal(call.this.signal(call.arguments[0]).aborted, false);
 });
 
-test('an aborted full-app Ask O request raises EXECUTION_CANCELLED before committing the completion', async t => {
+test('an aborted full-app AI Assistant request raises EXECUTION_CANCELLED before committing the completion', async t => {
   const f = await fixture(t);
   const settings = new HostedAISettings(f.metadata, f.hostedConfig.encryptionKey.toString('base64'), {});
   await settings.save(await f.context(), { provider: 'openai', model: 'synthetic-model' });

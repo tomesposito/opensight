@@ -21,7 +21,7 @@ export async function metricDefinition(definition: Record<string, unknown>, bind
   return resolveMetricDefinition(definition, new Map(resolutions), resolved);
 }
 
-/** Compile Ask O's closed-vocabulary query against the dashboard's one durable binding. */
+/** Compile the AI Assistant's closed-vocabulary query against the dashboard's one durable binding. */
 export function dashboardQuestion(query: InteractiveQuery, version: import('./dashboard-model.js').DashboardVersion): Record<string, unknown> {
   const declarations = version.definition.dataSetIdentifierDeclarations;
   if (declarations.length !== 1) throw new Error('DASHBOARD_DATASET_UNSUPPORTED');

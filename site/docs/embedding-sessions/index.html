@@ -290,7 +290,7 @@ Already-redeemed untagged legacy sessions can still be used until expiry,
 subject to normal authorization and revocation checks. Registered claimed
 legacy grants and already-redeemed anonymous claimed legacy grants require
 fresh issuance.</p>
-<p>Full-app dashboard and Ask O queries use the same dataset tag rules.
+<p>Full-app dashboard and AI Assistant queries use the same dataset tag rules.
 Cached query and AI retries are scoped to the claimed session.</p>
 <h3 id="prepared-datasets-in-full-app-sessions-502">Prepared datasets in full-app sessions (#502)</h3>
 <p>A hosted author can include <code>RowLevelPermissionTagConfiguration</code> alongside
@@ -511,7 +511,7 @@ that includes <code>menus.account</code> and <code>chrome.header</code>.</p>
 <tr><td><code>actions.authoring</code></td><td>Full-app analysis editing, preparation and creation entry points, or the fixed console&#39;s author controls. Requires the tenant authoring flag and a registered builder.</td></tr>
 <tr><td><code>actions.filtering</code></td><td>Category filter controls on fixed dashboard and visual sessions with filtering enabled.</td></tr>
 <tr><td><code>actions.parameterControls</code></td><td>Parameter controls on fixed dashboard and visual sessions and published dashboards in full-app sessions. Requires the parameter-controls flag.</td></tr>
-<tr><td><code>actions.question</code></td><td>Fixed Q search, or full-app Ask O and its Q panel for AI-capable members. Explicitly showing or disabling full-app questions also requires a configured provider.</td></tr>
+<tr><td><code>actions.question</code></td><td>Fixed Q search, or the full-app AI Assistant and its Q panel for AI-capable members. Explicitly showing or disabling full-app questions also requires a configured provider.</td></tr>
 <tr><td><code>chrome.header</code></td><td>The product header or the fixed frame&#39;s brand band. Required notices, revocation and expiry feedback stay available.</td></tr>
 </tbody>
 </table>
@@ -653,7 +653,7 @@ published dashboard. The fixed reader retains applied controls. Wait for a
 reader update to finish before submitting another change. Calling
 <code>view.refresh()</code> obtains a fresh session URL.</p>
 <p><code>sendAction({ type: &#39;navigate&#39;, path: &#39;/dashboards/sales&#39; })</code> requires a full-app
-session with visible navigation. Authoring, preparation and Ask O destinations
+session with visible navigation. Authoring, preparation and AI Assistant destinations
 also require their corresponding visible action. The server authorizes the
 route and resource before the frame changes location. Unsupported surfaces,
 disabled controls and unknown filter IDs cause no state change.</p>
@@ -715,7 +715,7 @@ strings, fragments, escaped paths and unknown routes fail issuance. Anonymous
 full-app requests fail with <code>EMBED_FEATURE_UNSUPPORTED</code>. Editor and prep landings
 require <code>build</code> (<code>EMBED_AUTHOR_REQUIRED</code>) and <code>features.authoring</code>; dashboard
 landings require <code>features.registeredDashboards</code>. The landing route is part of
-the grant and is revalidated on every operation. Ask O requires the <code>ai</code>
+the grant and is revalidated on every operation. The AI Assistant requires the <code>ai</code>
 capability and a configured provider (<code>SECURITY_AI_REQUIRED</code> or
 <code>AI_NOT_CONFIGURED</code> otherwise). AI readers ask against permitted published
 dashboards; authors can also select their prepared datasets.</p>
@@ -731,7 +731,7 @@ dashboards; authors can also select their prepared datasets.</p>
 <p>The frame mounts the real web <code>App</code>, analysis editor and data-preparation UI.
 The initial route selects the starting page; it does not give access to its
 resources or restrict the session to that single asset. In-frame navigation can
-visit the supported dashboard, catalog, analysis, preparation and Ask O routes,
+visit the supported dashboard, catalog, analysis, preparation and AI Assistant routes,
 including their detail and draft pages, under the same registered user and
 namespace. Each destination is authorized before mounting. Unsupported paths
 fail with <code>EMBED_SCOPE_DENIED</code>; inaccessible assets retain <code>RESOURCE_NOT_FOUND</code>.
@@ -776,7 +776,7 @@ accept gzip receive compressed responses. Package <code>opensight-embed-app.html
 and the complete <code>embed-app-assets/</code> directory from the web build together.
 A missing build file returns <code>EMBED_RENDERER_NOT_BUILT</code> (503).</p>
 <p>Root tests cover issuance/landing validation, single-redeem transport, real App
-editing and repeated saves, reader Ask O, stale writes, transaction-time
+editing and repeated saves, reader access to the AI Assistant, stale writes, transaction-time
 revocation, tenant/config/policy changes, route and asset bypasses, forged or
 foreign credentials, RLS/CLS and both identity and gzip runtime delivery.
 See <a href="https://github.com/tomesposito/opensight/blob/master/docs/issue-336-gap-notes.md">issue #336 verification and visual review</a> for the

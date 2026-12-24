@@ -39,7 +39,7 @@ operator measurements; there is no new tenant-accessible metrics endpoint.
 | Upload parsing | Admission before parsing; disposable process; cancellation checked before the atomic source/secret write |
 | File intake and IPC table construction | Bounded row/cell/byte accounting with cooperative yields every 256 rows |
 | Discovery and AI schema | Existing H3 metadata-only authorization; no worker execution |
-| Generative AI | Hosted Ask O uses deployment-managed Bedrock or a tenant BYO provider. Managed requests check monthly credits and the existing daily spend cap before transport; only validated, delivered answers consume credits (#190). Schema admission and result queries use the same tenant security and contained execution as dashboards. |
+| Generative AI | The hosted AI Assistant uses deployment-managed Bedrock or a tenant BYO provider. Managed requests check monthly credits and the existing daily spend cap before transport; only validated, delivered answers consume credits (#190). Schema admission and result queries use the same tenant security and contained execution as dashboards. |
 | Hosted scheduled reports/alerts/refresh and legacy query/embed routes | See the current hosted automation and embedding guides for their explicit routes; fixture executors and ownerless schedulers remain inaccessible. |
 
 The fixture server's DuckDB/PostgreSQL/MySQL executors and legacy scheduler remain
@@ -145,7 +145,7 @@ ceilings, acceptable latency, admission shares and isolation class; HQ-14 owns
 product tiers. None are decided by this slice.
 
 
-## Hosted Ask O (#190)
+## Hosted AI Assistant (#190)
 
 The hosted single-node and serverless dispatchers serve `/api/o/status`,
 `/api/o/generate`, `/api/o/calculation`, `/api/o/query` and admin-only

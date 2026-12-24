@@ -113,7 +113,7 @@ lists show `revisionMode`. Older releases without revision records read as
 `legacy-unpinned` and keep resolving current definitions. That label is
 read-only.
 
-Queries, Ask O and exports use the same revisions and recheck current input
+Queries, the AI Assistant and exports use the same revisions and recheck current input
 access. Pinned prepared queries recompute from authorized sources for owners
 and readers, so newer BLAZE or STORED outputs cannot replace reviewed steps.
 

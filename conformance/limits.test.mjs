@@ -128,7 +128,7 @@ test('hosted quotas match the plan columns, pricing amounts and enforced email l
   assert.deepEqual(row('Allowance'), ['Allowance', ...tiers, 'Error at the limit']);
   const labels = {
     Users: 'Users', Storage: 'Storage in use', 'API calls': 'API calls per month', Queries: 'Queries per month',
-    'Natural-language queries': 'Managed Ask O answers per month', Emails: 'Email recipients per month', Egress: 'Data sent per month (egress)',
+    'Natural-language queries': 'Managed AI Assistant answers per month', Emails: 'Email recipients per month', Egress: 'Data sent per month (egress)',
   };
   assert.deepEqual(pricing.map(([name]) => name).sort(), Object.keys(labels).sort());
   for (const [name, ...amounts] of pricing) {

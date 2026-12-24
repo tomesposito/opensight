@@ -50,7 +50,7 @@ test('full-app published queries preserve source and dataset RLS intersection an
   assert.equal(missing.body.errorCode, denied.body.errorCode);
 });
 
-test('full-app Ask O configured landing rechecks configuration without any provider calls', async t => {
+test('full-app AI Assistant configured landing rechecks configuration without any provider calls', async t => {
   const f = await fixture(t);
   const settings = new HostedAISettings(f.metadata, f.hostedConfig.encryptionKey.toString('base64'), {});
   await settings.save(await f.context(), { provider: 'openai', model: 'synthetic-model' });

@@ -321,7 +321,7 @@ async function askOHandoff(j, stack, freshPage, uploader, unsharedMember) {
     assert.equal((await plan.json()).delivered, 4);
     await editor.waitForFunction(() => document.querySelectorAll('.o-staging-grid .chart svg').length === 4, undefined, { timeout: 90000 });
     await button(editor, 'Add as new sheet').click();
-    await button(editor, 'Close Ask O').click();
+    await button(editor, 'Close AI Assistant').click();
     await editor.getByRole('tab', { name: sheet, selected: true }).waitFor();
     await editor.waitForFunction(() => document.querySelectorAll('.author-card .chart svg').length === 4, undefined, { timeout: 90000 });
     assert.deepEqual(await editor.locator('.author-card .chart-kind').allTextContents(), kinds);

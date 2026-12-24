@@ -21,7 +21,7 @@ test('#196 plan validates per tile, dedupes first wins and charges only delivere
 test('#196 plan caps eight unique questions, validates title and permits zero delivery', async () => {
   for (const sheetTitle of ['', 'x'.repeat(81), '{Sales}', 'Sales\n', null]) {
     const p = await plan({ sheetTitle, questions: Array.from({ length: 12 }, (_, i) => `sum revenue in ${2020 + i}`) });
-    assert.equal(p.result.sheetTitle, 'Ask O dashboard'); assert.equal(p.result.tiles.length, 8); assert.equal(p.result.delivered, 8);
+    assert.equal(p.result.sheetTitle, 'AI Assistant dashboard'); assert.equal(p.result.tiles.length, 8); assert.equal(p.result.delivered, 8);
   }
   for (const questions of [[], ['sum missing']]) {
     const p = await plan({ sheetTitle: 'Empty', questions }); assert.equal(p.result.delivered, 0); assert.deepEqual(p.commits, [0]); assert.deepEqual(p.asked, [0]);

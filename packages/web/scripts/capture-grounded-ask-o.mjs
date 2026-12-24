@@ -13,7 +13,7 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, re
 const errors = [], external = [], geometry = [];
 page.on('pageerror', e => errors.push(e.message));
 await page.route(/^https?:/, route => { external.push(route.request().url()); return route.abort(); });
-const panel = page.getByRole('dialog', { name: 'ASK O', exact: true });
+const panel = page.getByRole('dialog', { name: 'AI Assistant', exact: true });
 const ask = async question => {
   await panel.getByRole('searchbox').fill(question);
   await panel.getByRole('searchbox').press('Enter');
@@ -50,7 +50,7 @@ try {
   await panel.getByRole('button', { name: 'ADD TO ANALYSIS', exact: true }).click();
   await page.keyboard.press('Escape');
   await page.locator('.author-card .chart svg').waitFor();
-  assert.match(await page.locator('.author-card').innerText(), /avg of revenue/);
+  assert.match(await page.locator('.author-card').innerText(), /Top 2 average revenue by region/);
 
   await page.getByRole('combobox', { name: 'NEW LOOK', exact: true }).selectOption('dark');
   await page.getByRole('button', { name: /^Ask a question about / }).click();
@@ -66,7 +66,7 @@ try {
   await ask('sum sales by region');
   await capture('author-grounded-mobile');
   await panel.getByRole('button', { name: 'ADD TO ANALYSIS', exact: true }).scrollIntoViewIfNeeded();
-  const close = await panel.getByRole('button', { name: 'Close Ask O', exact: true }).boundingBox();
+  const close = await panel.getByRole('button', { name: 'Close AI Assistant', exact: true }).boundingBox();
   assert.ok(close.y >= 0 && close.y + close.height <= 844);
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   await writeFile(resolve(output, 'verification.json'), JSON.stringify({ errors, external, geometry }, null, 2) + '\n');

@@ -798,11 +798,11 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
   .visual-content { min-height: 235px; }
 }
 
-/* Issue #140: the rail and docked Ask O panel can leave far less room than
+/* Issue #140: the rail and docked AI Assistant panel can leave far less room than
    the viewport suggests. Use main's content width (excluding its padding)
    to stack dashboard cards before the 350px of fixed gutters crowd out the
    tracks. Keep the 36-column/10px desktop geometry above 600px, including
-   a 1280px viewport with Ask O open. Scope card sizing to this grid so other
+   a 1280px viewport with the AI Assistant open. Scope card sizing to this grid so other
    main content keeps its own layout; the mobile rules above still apply. */
 @container dashboard-content (max-width: 600px) {
   .dashboard-grid { display: flex; flex-direction: column; gap: 16px; }
@@ -1194,7 +1194,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
    group), so route audits only ever hover the closed state. The
    open summary now takes var(--header-hover) (#126080) on hover —
    the closed summary's own hover colour and the in-bar precedent
-   for a control resting at var(--header-pressed) (the Ask O bar
+   for a control resting at var(--header-pressed) (the AI Assistant bar
    button rests var(--header-pressed) -> hovers var(--header-hover)),
    so no new colour is introduced. Specificity (0,3,2) beats the
    open rule. Background only, so the open rule's inset focus shadow
@@ -1315,7 +1315,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
    inside the card heading) had zero hover feedback on the dashboard
    (view) surface: the menu renders there inside .dashboard-grid, outside
    every scoped button hover (author, data-page, data-dialog, embed,
-   sign-in, Ask O panel), so the trigger rested at the UA default and
+   sign-in, AI Assistant panel), so the trigger rested at the UA default and
    hovering changed nothing, while the menuitems inside its own menu
    tint. In the author contexts the trigger already hovers via the
    generic author button hovers, so the rule is scoped to
@@ -1422,7 +1422,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
 .automation-notice h2 { margin-top: 0; }
 .automation-notice p { line-height: 1.6; }
 .automation-notice button:disabled { cursor: not-allowed; opacity: .6; }
-/* Interpreter content is shared by the Author and Home ASK O panel. */
+/* Interpreter content is shared by the Author and Home AI Assistant panel. */
 .o-entry { margin: 8px 0; padding: 10px 14px; border: 1px solid var(--border, #cbd5e1); border-radius: 6px; background: var(--panel, #fff); color: var(--text, #15283d); }
 .o-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .o-bar label { font-weight: 650; }
@@ -1472,7 +1472,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
 .q-trigger { display: flex; align-items: center; gap: 8px; min-height: 28px; max-width: 100%; padding: 4px 8px; border: 1px solid #c3cfe0; border-radius: 5px; background: #fff; color: #1b2740; text-align: left; font: 12px Arial, "Helvetica Neue", Helvetica, sans-serif; }
 .author-workspace[data-chrome] .author-menu > .q-trigger { flex: 0 1 clamp(220px, 18vw, 280px); min-width: 0; margin: 4px auto; padding: 4px 8px; border: 1px solid var(--header-border); border-radius: 20px; background: var(--header-pressed); }
 .q-trigger .o-mark { flex-shrink: 0; }
-/* Standalone Ask O trigger (home sample dashboard, dashboard view) takes the
+/* Standalone AI Assistant trigger (home sample dashboard, dashboard view) takes the
    established menu-item hover tint (#e8eefb), same state language as the
    data-page buttons and tabs (slices 16/19/21). The author-chrome rendering is
    governed by the more specific .author-menu > button:hover rule, which keeps
@@ -1484,7 +1484,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
   .author-workspace[data-chrome] .author-menu > .q-trigger { flex: 1 1 240px; }
 }
 /* Above sticky app/editor headers (60), below notifications and native modals.
-   Issue #108 slice 19: the Ask O side panel slides in from the right edge
+   Issue #108 slice 19: the AI Assistant side panel slides in from the right edge
    (fade + translateX) when it mounts instead of popping in one frame, on the
    same 150ms ease-out beat as the dialog (slice 9), popover (slice 10), toast
    (slice 11), and visual card (slice 13) entry transitions. The panel mounts
@@ -1525,7 +1525,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
    .o-bar scope keeps the mode notice's native checkbox on OS rendering
    by design. */
 .q-side-panel .o-bar input:hover:not(:disabled) { background: var(--chrome-menu-hover, #eef3fd); }
-/* Issue #108 polish slice 132: the Ask O panel's question label
+/* Issue #108 polish slice 132: the AI Assistant panel's question label
    (.q-side-panel .o-bar label — "Ask a question" in OEntry's form,
    rendered inside .q-panel-content) had zero hover feedback. The
    resting rules (.o-bar is a wrapping flex row with an 8px gap, the
@@ -1562,7 +1562,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
    label (.o-mode-notice label in OModeNotice.tsx, wrapping its
    role=switch checkbox) had zero hover feedback. It renders in the
    standalone O entry (.o-entry), the author toolbar form
-   (.o-entry-toolbar in light and dark chrome), the Ask O side panel,
+   (.o-entry-toolbar in light and dark chrome), the AI Assistant side panel,
    and BuildForMe inside the calculation dialog — and in every one of
    those contexts every :hover rule is scoped elsewhere or excludes
    it: the author and dialog field hovers reach inputs, not labels,
@@ -1574,7 +1574,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
    steps only inside the calculation dialog, via that dialog's
    generic input hover, slice 46). The label now takes #eef3fd, the
    author surface's established hover tint (the author button and
-   field hovers, the calculation-dialog hovers, and the Ask O panel's
+   field hovers, the calculation-dialog hovers, and the AI Assistant panel's
    fallback hover tint), so no new colour is introduced. The rule is
    on the label, not the switch: the switch keeps its native
    rendering, following the slice-94 connector-toggle, slice-95
@@ -2648,7 +2648,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
 .notebooks-page label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; }
 .notebooks-page p, .notebooks-page code { overflow-wrap: anywhere; }
 
-/* Hosted Ask O credit and mode states (#190). */
+/* Hosted AI Assistant credit and mode states (#190). */
 .o-managed-label { color: var(--muted); font-size: 11px; }
 .o-credits { display: flex; align-items: center; gap: 8px; padding: 8px; background: #eff6ff; color: #15283d; border-radius: 4px; font-size: 12px; }
 .o-credits progress { flex: 1; min-width: 30px; height: 6px; accent-color: #3b82f6; }
@@ -2740,7 +2740,7 @@ textarea:focus-visible { outline: 3px solid #e5a046; outline-offset: 3px; }
 
 .operator-tenants input, .operator-tenants select { font-weight: 400; }
 
-/* Ask O proposals occupy the sheet surface and never mutate the author draft. */
+/* AI Assistant proposals occupy the sheet surface and never mutate the author draft. */
 .author-layout.o-proposal-layout { grid-template-columns: minmax(0, 1fr); }
 .author-layout.o-proposal-layout > .builder-panel { display: none; }
 .author-layout.o-proposal-layout > .author-center { grid-column: 1 / -1; }

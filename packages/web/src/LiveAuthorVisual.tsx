@@ -38,7 +38,7 @@ export function LiveAuthorVisual({ visual, theme, client, calculations, paramete
   const fixture = useMemo(() => !client && request ? executeFixturePreview(request) : undefined, [client, request]);
   const current = client ? state?.request === request && state.client === client ? state.result : undefined : fixture;
   // Report the governed-metric versions bound to the result actually displayed, so callers
-  // (Ask O grounding) name the version that executed, not the one known at interpretation time.
+  // (AI Assistant grounding) name the version that executed, not the one known at interpretation time.
   const executedMetricsCallback = useRef(onExecutedMetrics); executedMetricsCallback.current = onExecutedMetrics;
   const lastExecutedMetrics = useRef<{ seen: boolean; metrics: AuthorRows['metrics'] }>({ seen: false, metrics: undefined });
   useEffect(() => {

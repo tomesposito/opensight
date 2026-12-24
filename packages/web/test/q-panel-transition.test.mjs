@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromiumPage } from './chromium.mjs';
 
-// Issue #108 polish slice 19: the Ask O side panel slides in from the right
+// Issue #108 polish slice 19: the AI Assistant side panel slides in from the right
 // edge (fade + translateX(24px)) when it mounts instead of popping in one
 // frame, on the same 150ms ease-out beat as the dialog (slice 9), popover
 // (slice 10), toast (slice 11), and visual card (slice 13) entry transitions.
@@ -81,7 +81,7 @@ describe('docked Q side panel geometry in offline Chromium', () => {
     <header class="card-heading"><div class="card-titles"><h3>${id}</h3></div></header>
     <div class="visual-content">${table ? '<div class="table-scroll"><table><tbody><tr><td>Revenue</td><td>100</td></tr></tbody></table></div>' : '<div class="chart"></div>'}</div>
   </section>`;
-  const panel = '<aside class="q-side-panel">Ask O</aside>';
+  const panel = '<aside class="q-side-panel">AI Assistant</aside>';
   const shell = open => `<style>${css}\n${chromeCss}</style><div class="app-shell"><main><div class="dashboard-grid">${
     card('left', 1, 18, 1) + card('rightmost', 19, 18, 1) + card('rightmost-lower', 25, 12, 7) + card('table', 1, 36, 13, true)
   }</div></main>${open ? panel : ''}</div>`;
@@ -170,7 +170,7 @@ describe('docked Q side panel geometry in offline Chromium', () => {
     assert.deepEqual(closed.cards, initial.cards, 'closing restores every original card placement');
   });
 
-  test('compact layout follows available content width even without Ask O or a viewport change', async () => {
+  test('compact layout follows available content width even without AI Assistant or a viewport change', async () => {
     await page.setViewportSize({ width: 1920, height: 800 });
     await page.setContent(shell(false));
     for (const width of [601, 600, 284, 601]) {

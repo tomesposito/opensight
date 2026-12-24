@@ -1,9 +1,9 @@
-# Issue #190 — hosted generative Ask O
+# Issue #190 — hosted generative AI Assistant
 
 The hosted single-node server and serverless invocation composition now expose
-Ask O status, generation, calculation and result queries, plus tenant-admin AI
+AI Assistant status, generation, calculation and result queries, plus tenant-admin AI
 settings, encrypted key replacement and connection testing. Both forms share
-the existing O prompt, PII guard, grammar and expression validation. Reader AI
+the existing AI Assistant prompt, PII guard, grammar and expression validation. Reader AI
 questions require an accessible published dashboard and run against the reader's
 authorized data; calculation suggestions also require build capability.
 
@@ -34,8 +34,8 @@ Provider failures, unsupported/invalid responses, security or quota denials,
 BYO calls and admin connection tests consume no managed credits. Exhaustion
 disables generative mode while the standard interpreter remains available.
 
-See [hosted configuration](hosted-single-node.md#hosted-generative-ask-o-190)
-and [budget containment](h4-budgets-containment.md#hosted-ask-o-190) for deployment
+See [hosted configuration](hosted-single-node.md#hosted-generative-ai-assistant-190)
+and [budget containment](h4-budgets-containment.md#hosted-ai-assistant-190) for deployment
 details. The static demo remains a local fixture preview, not a deployed server.
 
 ## Verification

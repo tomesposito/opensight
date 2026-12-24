@@ -2,7 +2,7 @@
 
 Issue #334 implements all four [D-97](idd/D-97-quicksight-migration.md) sequencing
 steps: the customer-run extractor, shared manifest/report contract, hosted v1
-import and report storage, MCP migration flow, and deterministic Ask O guidance.
+import and report storage, MCP migration flow, and deterministic AI Assistant guidance.
 Existing local bundle import remains available; hosted imports require the API.
 
 ## Run in your own environment
@@ -157,7 +157,7 @@ All four D-97 Q6 steps are implemented:
 2. Atomic, member-owned v1 bundle import and unchanged import-report read (item 4).
 3. MCP import/read/remap flow through the same 60-operation registry, with member
    action history and no extraction operation (item 5).
-4. Deterministic Ask O pre-import commands and post-import proposals, with normal
+4. Deterministic AI Assistant pre-import commands and post-import proposals, with normal
    authoring confirmation and unchanged generative governance (item 6).
 
 Tests use synthetic Describe response shapes modeled on the repository's
@@ -168,7 +168,7 @@ existing workspace packages. No live AWS requests or spend are part of verificat
 live QuickSight verification remains a customer/Tom step.
 
 Targeted verification passed: 15 import/metadata tests, 86 MCP tests, 41
-API/governance tests, 46 interpreter tests and 80 CLI tests, plus the Ask O UI
+API/governance tests, 46 interpreter tests and 80 CLI tests, plus the AI Assistant UI
 checks. Final root `npm test` verification on 2026-11-26 exited 0:
 **8,660 passed / 0 failed / 38 skipped**. Every skip requires live PostgreSQL.
 The full per-suite counts, corrected verification findings and static-demo
@@ -205,9 +205,9 @@ Even another administrator cannot read another member's report. Repeated IDs
 conflict; `Idempotency-Key` follows the existing v1 retry contract. The hosted owner
 metadata migration upgrades the resource-kind constraint before runtime use.
 
-## Ask O migration guidance
+## AI Assistant migration guidance
 
-Open **QuickSight migration guide** in the builder's Ask O panel. The standard
+Open **QuickSight migration guide** in the builder's AI Assistant panel. The standard
 interpreter supplies POSIX/PowerShell commands for SSO, an existing profile or
 existing temporary environment credentials. Keep the account ID and credentials
 local; fill in the account placeholder and adjust profile, region and output
@@ -215,7 +215,7 @@ path before running. IAM explanations are generated from the shipped read-only
 policy and checked for drift at build time.
 
 For a CLI/SDK/MCP import, enter its ID in **Review stored import** in the hosted
-Ask O guide. The request uses the existing governed Ask O operation and only reads
+AI Assistant guide. The request uses the existing governed AI Assistant operation and only reads
 your own report; switching members discards a pending answer.
 
 After a UI import, the guide reads the same shared report and groups proposed
@@ -240,6 +240,6 @@ has `requiresConfirmation: true`; the answer has `applied: false`.
 
 This deterministic interpreter path uses no provider, AWS transport, AI credits or
 AI spend. It remains available with AI generation disabled or credits exhausted,
-subject to the existing Ask O/build permissions. Managed generative answers still
+subject to the existing AI Assistant and authoring permissions. Managed generative answers still
 charge on delivery and enforce the existing spend cap. Migration guidance never
 bypasses those generative rules or performs an authoring mutation.

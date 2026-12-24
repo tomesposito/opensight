@@ -106,8 +106,9 @@ Draft `trendField` stores the column name and `kpiTrendSort` stores
 kind, trend presence and membership. Invalid edits preserve the last valid
 state. Removing/replacing the trend or changing away from KPI clears the sort;
 unrelated edits retain it. Remaps clear missing trend references and rebind
-surviving wells, preserving native field IDs. O-generated replacement clears
-stale trend state. Imported options survive storage and preview.
+surviving wells, preserving native field IDs. Replacing a visual with an AI
+Assistant suggestion clears stale trend state. Imported options survive storage
+and preview.
 
 Bundle/native imports with an explicit valid sort direction become editable,
 including measure aggregation sorts. Their draft shape extends `{fieldId, direction}`

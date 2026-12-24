@@ -8,8 +8,8 @@ import { editOInterpretation } from './o-dashboard.js';
 import { LiveAuthorVisual } from './LiveAuthorVisual.js';
 import { OSteps } from './OSteps.js';
 import { ApiError } from './api-client.js';
-export const UNSTAMPED_O_MESSAGE = "This visual wasn't created by Ask O, so O can't revise it conversationally. You can edit it with the normal editors, or ask a new question and add a fresh tile.";
-export const DIVERGED_O_MESSAGE = 'VISUAL_EDITED: This tile was edited with the normal editors after Ask O created it. A conversational revision starts from the original Ask O interpretation and would silently replace those edits, so it is blocked. Ask a new question for a fresh tile, or undo the manual edits first.';
+export const UNSTAMPED_O_MESSAGE = "This visual wasn't created by the AI Assistant, so you can't revise it here. Use the normal editors or ask a new question and add a fresh tile.";
+export const DIVERGED_O_MESSAGE = 'VISUAL_EDITED: This tile was edited with the normal editors after the AI Assistant created it. A conversational revision starts from the original AI Assistant interpretation and would silently replace those edits, so it is blocked. Ask a new question for a fresh tile, or undo the manual edits first.';
 /** The analytical fields an `o-replace` overwrites from the proposal. Manual
  * edits to exactly these fields are what a revision would silently discard,
  * so the seed check compares them against a fresh prepare of the stamp. */

@@ -91,8 +91,8 @@ These builds and the suite require no external network access.
 | j9-ideas | Member + Operator | Member submission/isolation, operator review and decline reason, member follow-up, hosted-only local notice |
 | j10-ai-agent-mcp | AI Agent | MCP-level: author_ai identity and scoped resources, regional draft, published metric version, identical CLS denied/missing errors, real BLAZE compute quota, PII field-name stop, managed AI spend cap, human draft review; workspace action history with delegating member identities |
 | j11-notebooks | Author | Local CSV preparation, declared-dataset SQL and source totals, published run view versus scratch draft, data mutation and execution timestamps, calibrated result refusal and oldest-run eviction, hosted unavailable notice |
-| j12-reader-handoff | Author + Reader | MCP save, author reopen and publish, dashboard sharing and east-only input grants, reader filters and CSV, tenant isolation, unchanged Ask O proposal through reader queries |
-| j13-ask-o-reopen | Author | Save and reopen edited and unchanged Ask O proposals in fresh hosted sessions, checking all four charts and their revenue totals |
+| j12-reader-handoff | Author + Reader | MCP save, author reopen and publish, dashboard sharing and east-only input grants, reader filters and CSV, tenant isolation, unchanged AI Assistant proposal through reader queries |
+| j13-ask-o-reopen | Author | Save and reopen edited and unchanged AI Assistant proposals in fresh hosted sessions, checking all four charts and their revenue totals |
 
 Run J13 with `node packages/web/scripts/persona-journeys/j13-ask-o-reopen.mjs`.
 It uses the test AI provider and the marketing tour's Orders preparation, which
@@ -115,7 +115,7 @@ controls from the dashboard exports API, saving `j12-reader-handoff.csv`.
 A second tenant registers a PostgreSQL source schema through the API to create
 same-named assets without a second upload. J4 remains the separate security test.
 
-J12 then uses a separate Orders upload for the Ask O handoff (#483). The
+J12 then uses a separate Orders upload for the AI Assistant handoff (#483). The
 administrator asks the test provider to build a sales overview and publishes
 the four proposed charts unchanged. The reader receives viewer access and
 an east-only input grant for version 1 through the hosted API. The reader's

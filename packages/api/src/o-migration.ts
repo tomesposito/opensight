@@ -4,7 +4,7 @@ import { MetadataError } from './metadata-db.js';
 import { object, identifier } from './metadata-resources.js';
 import type { TenantContext, TenantMetadata } from './metadata.js';
 
-/** An alternate input to the existing governed Ask O operation, not another tool.
+/** An alternate input to the existing governed AI Assistant operation, not another tool.
  * Report IDs resolve on the server; a caller cannot supply another member's report. */
 export async function migrationAnswer(raw: unknown, metadata?: TenantMetadata, context?: TenantContext) {
   try {
