@@ -289,6 +289,7 @@ test('asserting on a prior-month reservation moves its claim into the current mo
   await f.usage.assertEgressSize(handle, 100_000);
   const [row] = await reservations(f);
   assert.equal(row.period, '2026-11');
+  assert.equal(row.created_at, '2026-11-01T00:01:00.000Z');
   assert.equal(row.reserved_bytes, 100_000);
   // November's cap sees the claim: only 50,000 bytes remain for anyone else.
   const second = await f.usage.reserveEgress(one);
