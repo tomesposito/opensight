@@ -261,6 +261,45 @@ test('download admission counts recorded bytes and other live claims, ignoring e
   await f.usage.releaseEgress(other);
 });
 
+test('asserting on an expired reservation renews it, so the promoted claim counts against the cap', async t => {
+  const f = await setup(t, { ...base, egressBytes: 150_000 });
+  const stale = await f.usage.reserveEgress(one);
+  f.at('2026-10-03T00:16:00.000Z'); // 16 minutes later: past the 15-minute claim TTL
+  await f.usage.assertEgressSize(stale, 100_000);
+  const [row] = (await reservations(f)).filter(r => r.id === stale.id);
+  assert.equal(row.reserved_bytes, 100_000);
+  assert.equal(row.period, '2026-10');
+  assert.equal(row.created_at, '2026-10-03T00:16:00.000Z');
+  // The renewed claim is one committedEgress counts: a second download can
+  // take only the remaining 50,000 bytes, not a fresh full allowance.
+  const second = await f.usage.reserveEgress(one);
+  assert.equal(second.id !== stale.id, true);
+  await assert.rejects(f.usage.assertEgressSize(second, 50_001), exceeded);
+  await f.usage.assertEgressSize(second, 50_000);
+  await f.usage.settleEgress(stale, 100_000);
+  await f.usage.settleEgress(second, 50_000);
+  assert.equal((await f.usage.rollupMonthlyUsage(one, '2026-10')).egressBytes, 150_000);
+});
+
+test('asserting on a prior-month reservation moves its claim into the current month', async t => {
+  const f = await setup(t, { ...base, egressBytes: 150_000 });
+  f.at('2026-10-31T23:59:00.000Z');
+  const handle = await f.usage.reserveEgress(one);
+  f.at('2026-11-01T00:01:00.000Z'); // two minutes later, still inside the TTL, but a new month
+  await f.usage.assertEgressSize(handle, 100_000);
+  const [row] = await reservations(f);
+  assert.equal(row.period, '2026-11');
+  assert.equal(row.created_at, '2026-11-01T00:01:00.000Z');
+  assert.equal(row.reserved_bytes, 100_000);
+  // November's cap sees the claim: only 50,000 bytes remain for anyone else.
+  const second = await f.usage.reserveEgress(one);
+  await assert.rejects(f.usage.assertEgressSize(second, 50_001), exceeded);
+  await f.usage.releaseEgress(second);
+  await f.usage.settleEgress(handle, 100_000);
+  assert.equal((await f.usage.rollupMonthlyUsage(one, '2026-11')).egressBytes, 100_000);
+  assert.equal((await f.usage.rollupMonthlyUsage(one, '2026-10')).egressBytes, 0);
+});
+
 test('reservation claims the whole remainder, excludes usage reporting, and reconciles only actual bytes', async t => {
   const f = await setup(t, { ...base, egressBytes: 100 });
   await f.usage.recordEgressBytes(one, 20);

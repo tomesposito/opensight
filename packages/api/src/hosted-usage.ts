@@ -414,12 +414,28 @@ export class HostedUsage {
       await this.lockAiScope(c, scope);
       const cap = this.egressCap(scope);
       if (cap === undefined) return;
-      const row = (await c.query('SELECT reserved_bytes FROM h8_egress_reservations WHERE id = ? AND tenant_id = ? AND namespace_id = ?',
+      const row = (await c.query('SELECT reserved_bytes, period, created_at FROM h8_egress_reservations WHERE id = ? AND tenant_id = ? AND namespace_id = ?',
         [id, scope.tenantId, scope.namespaceId]))[0];
       if (!row) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
       const reserved = usageInteger(row.reserved_bytes);
-      const committed = await this.committedEgress(c, scope, this.clock(), id);
+      const now = this.clock();
+      const committed = await this.committedEgress(c, scope, now, id);
       if (bytes > cap - committed) throw new MetadataError('USAGE_LIMIT_EXCEEDED', 429);
+      // committedEgress counts only live claims from the current month, so a
+      // claim that expired or was created last month is invisible to it.
+      // Renew a stale claim in this same transaction — current period, fresh
+      // creation time — before raising it below, so the asserted size is
+      // always backed by a claim the cap counts (#558). The handle's own
+      // expiresAt stays the original, earlier bound: settlement checks the
+      // live row first, and a renewed row cannot be reclaimed before its
+      // fresh creation time ages out, so the earlier bound stays safe.
+      const month = new Date(now).toISOString().slice(0, 7);
+      const cutoff = new Date(now - EGRESS_RESERVATION_TTL_MS).toISOString();
+      if (row.period !== month || String(row.created_at) < cutoff) {
+        const createdAt = new Date(now).toISOString();
+        await c.query('UPDATE h8_egress_reservations SET period = ?, created_at = ? WHERE id = ? AND tenant_id = ? AND namespace_id = ?',
+          [month, createdAt, id, scope.tenantId, scope.namespaceId]);
+      }
       // Promote the claim to the asserted exact size in the same transaction,
       // so parallel known-size downloads are checked against real claims, not
       // the 64 KiB placeholders they started with. Never lower a claim: a
