@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defineHoverCases, styles } from './interaction.mjs';
 
-// Issue #108 polish slice 132: hover feedback for the Ask O panel's
+// Issue #108 polish slice 132: hover feedback for the AI Assistant panel's
 // question label (.q-side-panel .o-bar label — "Ask a question" in
 // OEntry.tsx's form.o-bar, rendered inside .q-panel-content of
 // QSidePanel.tsx). The resting rules (.o-bar { display: flex;
@@ -30,7 +30,7 @@ const styleCss = styles['style.css'];
 
 const labelRule = styleCss.match(/^\.q-side-panel \.o-bar label:hover\s*\{([^}]*)\}/m);
 
-test('the Ask O panel question label hover rule exists and uses the panel hover expression', () => {
+test('the AI Assistant panel question label hover rule exists and uses the panel hover expression', () => {
   assert.ok(labelRule, 'expected the .q-side-panel .o-bar label:hover rule');
   assert.match(labelRule[1], /background:\s*var\(--chrome-menu-hover, #eef3fd\)/);
 });
@@ -53,7 +53,7 @@ test('the resting o-bar rules are preserved', () => {
 });
 
 defineHoverCases('o-bar-label hover', {
-  html: `<div class="q-side-panel"><header class="q-panel-heading"><h2>ASK O</h2></header><div class="q-panel-content"><section class="o-entry"><form class="o-bar"><label id="panelLabel" for="o-question">Ask a question</label><input id="o-question" type="search"/><button type="submit">Ask</button></form><label id="plainPanelLabel">Plain</label></section></div></div>`
+  html: `<div class="q-side-panel"><header class="q-panel-heading"><h2>AI Assistant</h2></header><div class="q-panel-content"><section class="o-entry"><form class="o-bar"><label id="panelLabel" for="o-question">Ask a question</label><input id="o-question" type="search"/><button type="submit">Ask</button></form><label id="plainPanelLabel">Plain</label></section></div></div>`
       + `<div class="author-workspace" data-chrome="dark"><div class="q-side-panel"><div class="q-panel-content"><section class="o-entry"><form class="o-bar"><label id="darkLabel" for="o-question-dark">Ask a question</label><input id="o-question-dark" type="search"/></form></section></div></div></div>`
       + `<div class="author-workspace"><div class="author-menu"><form class="o-bar"><label id="menuLabel" for="o-question-menu">Ask a question</label><input id="o-question-menu" type="search"/></form></div></div>`,
   cases: [

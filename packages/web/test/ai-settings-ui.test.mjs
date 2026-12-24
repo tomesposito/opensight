@@ -69,6 +69,7 @@ test('#190 hosted managed, BYO and off modes save explicitly; managed requires n
   const client = { getQueryTimeoutSettings, async getAnalyticsConfig() { return { configured: false, defaultEnabled: false }; }, async getAIConfig() { return config; }, async saveAIConfig(value) { calls.push(value); return { ...config, ...value }; }, async testAIConnection() {} };
   await act(() => { renderer = create(createElement(AccessProvider, { access: access('administrator') }, createElement(AISettings, { client }))); });
   t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = before; });
+  assert.equal(renderer.root.findByProps({ className: 'ai-mode-options' }).findByType('legend').props.children, 'AI Assistant provider');
   assert.equal(renderer.root.findByProps({ value: 'managed', type: 'radio' }).props.checked, true);
   assert.equal(renderer.root.findAllByProps({ type: 'password' }).length, 0);
   await act(() => renderer.root.findByProps({ value: 'off', type: 'radio' }).props.onChange());

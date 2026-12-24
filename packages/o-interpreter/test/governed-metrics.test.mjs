@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { withGovernedMetrics, interpretQuestion } from '../dist/index.js';
 const fields = [{ name: 'revenue', type: 'DECIMAL' }, { name: 'region', type: 'STRING' }];
 const metric = { id: 'net', datasetId: 'sales', state: 'published', version: 4, name: 'Total sales', synonyms: ['turnover', 'total receipts'], defaultAggregation: 'AVG' };
-test('Ask O selects governed metric names and synonyms with governed aggregation and explicit version grounding', () => {
+test('AI Assistant selects governed metric names and synonyms with governed aggregation and explicit version grounding', () => {
   const schema = withGovernedMetrics(fields, 'sales', [metric]);
   for (const question of ['Total sales by region', 'turnover by region', 'total receipts by region']) {
     const result = interpretQuestion(question, schema);
@@ -14,7 +14,7 @@ test('Ask O selects governed metric names and synonyms with governed aggregation
   }
   assert.ok(interpretQuestion('sum turnover', schema).errors.some(e => e.code === 'METRIC_AGGREGATION_OVERRIDE'));
 });
-test('Ask O excludes drafts and other datasets; metric grouping and ambiguous synonyms fail closed', () => {
+test('AI Assistant excludes drafts and other datasets; metric grouping and ambiguous synonyms fail closed', () => {
   const schema = withGovernedMetrics(fields, 'sales', [{ ...metric, state: 'draft' }, { ...metric, datasetId: 'other', name: 'Foreign sales' }]);
   assert.equal(schema.length, fields.length);
   assert.equal(interpretQuestion('turnover', schema).interpretations.length, 0);

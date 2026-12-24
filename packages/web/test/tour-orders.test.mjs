@@ -39,6 +39,7 @@ test('the sample waits for Ask, interprets editable questions and resets the who
   });
   await act(() => { renderer = create(createElement(TourOrdersSample)); });
   const root = renderer.root;
+  assert.equal(root.findByProps({ className: 'tour-sample-actions' }).findByType('strong').props.children, 'AI Assistant · Orders tour sample');
   const input = () => root.findByProps({ id: 'o-question' });
   const click = name => act(() => root.findAllByType('button').find(b => b.props.children === name).props.onClick());
   const ready = () => {

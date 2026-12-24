@@ -86,7 +86,7 @@ test('linked control choices fail visibly instead of querying arbitrary reader d
   assert.match(readerControls(value.definition, value.definition.sheets[0]).bindings[0].problem, /DASHBOARD_CONTROL_OPTIONS_UNAVAILABLE/);
 });
 
-for (const role of ['reader', 'reader_ai', 'author', 'author_ai', 'administrator']) test(`published dashboard Ask O respects ${role} capabilities and scopes questions`, async t => {
+for (const role of ['reader', 'reader_ai', 'author', 'author_ai', 'administrator']) test(`published dashboard AI Assistant respects ${role} capabilities and scopes questions`, async t => {
   const value = published(); const client = { async getPublishedDashboard() { return value; }, async queryDashboardVisual() { return { rows: [] }; } };
   const ui = await mount(t, h(PublishedDashboard, { id: 'daily', client, navigate() {} }), role);
   const triggers = ui.root.findAllByProps({ className: 'q-trigger' });

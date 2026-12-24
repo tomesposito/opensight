@@ -55,6 +55,7 @@ function nodeButton(node, label) {
 }
 test('#196 Build is author-only and entirely absent without generative mode', async t => {
   const f = await mount(t); assert.equal(button(f.renderer, 'Build a dashboard'), undefined); await toggle(f); assert.ok(button(f.renderer, 'Build a dashboard'));
+  assert.equal(f.renderer.root.findByProps({ className: 'o-mode-tabs' }).props['aria-label'], 'AI Assistant mode');
   const reader = await mount(t, { props: { dispatch: undefined } }); await toggle(reader); assert.equal(button(reader.renderer, 'Build a dashboard'), undefined);
   const off = await mount(t, { status: { configured: false, state: 'not-configured' } }); assert.equal(button(off.renderer, 'Build a dashboard'), undefined); assert.equal(off.renderer.root.findAllByType(ORevision).length, 0);
 });
@@ -117,7 +118,7 @@ test('#196 revise proposal seeds from stamp, outlines target, allows edits and d
 test('#196 unstamped and stale governed metric seeds cannot replace', async t => {
   const unstamped = stamped(); delete activeSheet(unstamped).visuals[0].o;
   const f = await mount(t, { draft: unstamped }); await toggle(f);
-  assert.match(JSON.stringify(f.renderer.toJSON()), /This visual wasn't created by Ask O/); assert.equal(button(f.renderer, 'Replace'), undefined); assert.equal(button(f.renderer, 'Propose revision'), undefined);
+  assert.match(JSON.stringify(f.renderer.toJSON()), /This visual wasn't created by the AI Assistant/); assert.equal(button(f.renderer, 'Replace'), undefined); assert.equal(button(f.renderer, 'Propose revision'), undefined);
   const stale = stamped(); activeSheet(stale).visuals[0].o.interpretation.grounding.metricsUsed = [{ id: 'net', name: 'Net sales', version: 1 }];
   const g = await mount(t, { draft: stale }), before = JSON.stringify(stale); await toggle(g);
   await act(() => g.renderer.root.findByProps({ 'aria-label': 'Tile follow-up' }).props.onChange({ target: { value: 'monthly' } }));
@@ -126,7 +127,7 @@ test('#196 unstamped and stale governed metric seeds cannot replace', async t =>
 });
 
 test('#228 manually edited tiles cannot be conversationally revised over their edits', async t => {
-  // A filter added through the normal editor diverges from the Ask O stamp:
+  // A filter added through the normal editor diverges from the AI Assistant stamp:
   // revision must refuse before any AI call (no credit spent), with no Replace.
   const filtered = stamped(); activeSheet(filtered).visuals[0].filters = [{ columnName: 'region', values: ['West'] }];
   const f = await mount(t, { draft: filtered }), fBefore = JSON.stringify(filtered); await toggle(f);
@@ -148,5 +149,5 @@ test('#228 manually edited tiles cannot be conversationally revised over their e
 test('#196 new-route 404 fails closed as not configured without a local planner', async () => {
   const { createApiClient } = await import('../build/test/api-client.js');
   const client = createApiClient('/', async () => Response.json({ Message: 'Missing route' }, { status: 404 }));
-  for (const call of [() => client.planO({ question: 'overview' }), () => client.reviseO({ question: 'monthly', currentQuestion: 'sum revenue' })]) await assert.rejects(call(), { errorCode: 'AI_NOT_CONFIGURED', status: 404 });
+  for (const call of [() => client.planO({ question: 'overview' }), () => client.reviseO({ question: 'monthly', currentQuestion: 'sum revenue' })]) await assert.rejects(call(), { errorCode: 'AI_NOT_CONFIGURED', status: 404, message: /AI Assistant dashboard generation and revision/ });
 });

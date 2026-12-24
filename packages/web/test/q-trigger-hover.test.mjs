@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defineHoverCases, styles } from './interaction.mjs';
 
-// Issue #108 polish slice 22: hover feedback for the standalone Ask O trigger
+// Issue #108 polish slice 22: hover feedback for the standalone AI Assistant trigger
 // button (.q-trigger). A fresh interactive-state audit on the fixture demo
 // found the trigger had zero hover feedback in its standalone rendering
 // (home sample dashboard, dashboard view): hovering changed nothing, while
@@ -18,7 +18,7 @@ const css = styles['style.css'];
 
 const hoverRule = css.match(/\.q-trigger:hover:not\(:disabled\)\s*\{([^}]*)\}/);
 
-test('the Ask O trigger has a hover state using the menu tint', () => {
+test('the AI Assistant trigger has a hover state using the menu tint', () => {
   assert.ok(hoverRule, 'expected .q-trigger:hover:not(:disabled)');
   assert.match(hoverRule[1], /background:\s*#e8eefb/);
 });
@@ -48,7 +48,7 @@ test('the author-chrome button hover rule still outranks the new rule', () => {
 });
 
 defineHoverCases('q-trigger hover', {
-  html: `<div class="q-entry"><button type="button" class="q-trigger"><span class="o-mark">O</span><span class="q-trigger-label">Ask a question about Local sales</span></button><button type="button" class="q-trigger" disabled><span class="o-mark">O</span><span class="q-trigger-label">Ask a question about Local sales</span></button></div>`,
+  html: `<div class="q-entry"><button type="button" class="q-trigger"><span class="o-mark">AI</span><span class="q-trigger-label">Ask a question about Local sales</span></button><button type="button" class="q-trigger" disabled><span class="o-mark">AI</span><span class="q-trigger-label">Ask a question about Local sales</span></button></div>`,
   cases: [
     {
       target: '.q-entry .q-trigger:not([disabled])',

@@ -87,7 +87,8 @@ test('#190 exhaustion turns the switch off, shows balance/reset and keeps the st
   const renderer = await mount(t, createElement(OEntry, { draft: emptyDraft() }), context('author_ai', aiClient));
   assert.equal(renderer.root.findByProps({ role: 'switch' }).props.disabled, true);
   assert.equal(renderer.root.findByProps({ role: 'switch' }).props.checked, false);
-  assert.match(JSON.stringify(renderer.toJSON()), /Monthly Ask O credits are used up/);
+  assert.equal(renderer.root.findByType('progress').props['aria-label'], 'Monthly AI Assistant credits remaining');
+  assert.match(JSON.stringify(renderer.toJSON()), /Monthly AI Assistant credits are used up/);
   assert.match(JSON.stringify(renderer.toJSON()), /December 1/);
   await act(() => renderer.root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'sum revenue by region' } }));
   await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick());

@@ -5,7 +5,7 @@ import { create } from 'react-test-renderer';
 import { OEntry } from '../build/test/OEntry.js';
 import { authorReducer, emptyDraft } from '../build/test/authoring.js';
 
-// Issue #171: the Ask O grounding line must name the governed-metric version that
+// Issue #171: the AI Assistant grounding line must name the governed-metric version that
 // executed (from the query response), not the version known at interpretation time.
 const metric = { id: 'margin', version: 2, name: 'Margin', expression: 'sum({profit}) / sum({revenue})', defaultAggregation: 'AVG', format: { style: 'percent', decimalPlaces: 1 }, description: '', synonyms: ['profit rate'] };
 const dataset = { id: 'prepared', name: 'Sales', columns: [{ name: 'revenue', type: 'DECIMAL' }, { name: 'profit', type: 'DECIMAL' }, { name: 'region', type: 'STRING' }], metrics: [metric] };

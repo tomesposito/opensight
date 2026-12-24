@@ -149,7 +149,7 @@ test('analysis first visual survives removal and server restart; dashboard views
   assert.ok(calls.every(c => Object.keys(c.properties).length === (c.event === 'dashboard_saved' ? 4 : 3)));
   assert.equal(calls.find(c => c.event === 'dashboard_saved').properties.first, true);
 });
-test('Ask O counts validated questions without text; admin connection tests do not emit questions', async t => {
+test('AI Assistant counts validated questions without text; admin connection tests do not emit questions', async t => {
   const { organizationApi } = await import('./organization-helpers.mjs');
   const { fixture } = await import('./analytics-helpers.mjs');
   const f = await fixture(), calls = [];

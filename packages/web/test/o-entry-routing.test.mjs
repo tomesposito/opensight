@@ -103,7 +103,7 @@ test('hosted O without queryO fails closed without falling back to queryDataset'
   const ui = await mount(t, { client: { queryDataset() { assert.fail('Hosted O must not bypass queryO'); } } }, hosted);
   await ui.ask();
   assert.equal(ui.card().visual.rows, null);
-  assert.match(ui.card().dataMessage, /SECURITY_AI_REQUIRED: Hosted O endpoint required/);
+  assert.match(ui.card().dataMessage, /SECURITY_AI_REQUIRED: Hosted AI Assistant endpoint required/);
 });
 
 test('no-client demo O retains synthetic rows and the offline source label', async t => {

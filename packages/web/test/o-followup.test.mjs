@@ -262,7 +262,7 @@ test('#484 no monthly option without a date', async t => {
   assert.equal(ui.button('Show the gap by month'), undefined);
 });
 
-test('#484 no Ask O for a reader without AI access', async t => {
+test('#484 no AI Assistant for a reader without AI access', async t => {
   const restricted = await reader(t, { role: 'reader' });
   assert.equal(restricted.button('Ask'), undefined);
   assert.deepEqual(restricted.calls, []);

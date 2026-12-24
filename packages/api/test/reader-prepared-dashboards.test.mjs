@@ -152,7 +152,7 @@ test('Issue 155: unsupported or cyclic stored recipe shapes fail with the dashbo
   }
 });
 
-test('Issue 190: Ask O schema follows the authorized dashboard recipe and reader leaves', async t => {
+test('Issue 190: AI Assistant schema follows the authorized dashboard recipe and reader leaves', async t => {
   const f = await fixture(t);
   const context = await f.login('admin');
   await f.metadata.put(context, { kind: 'user', id: 'other' }, { name: 'Reader AI', role: 'reader_ai' }, 2);

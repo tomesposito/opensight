@@ -50,7 +50,7 @@ test('metric panel fields, assignment, serialization and queries retain stable r
   assert.equal(formatMetric(1234, { style: 'number', decimalPlaces: 0 }), '1,234');
 });
 
-test('Ask O produces a stable metric reference without snapshotting a governed expression', async () => {
+test('AI Assistant produces a stable metric reference without snapshotting a governed expression', async () => {
   const { oVocabulary, prepareOVisual } = await import('../build/test/o-authoring.js');
   const { interpretQuestion } = await import('@opensight/o-interpreter');
   const interpreted = interpretQuestion('profit rate', oVocabulary([], dataset)).interpretations[0];

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { convertDefinition, projectDefinition } from '../dist/definition-converter.js';
 
-test('#483 Ask O provenance changes only its visual member name in either direction', () => {
+test('#483 AI Assistant provenance changes only its visual member name in either direction', () => {
   const provenance = {
     question: 'Sum revenue by region',
     interpretation: {
