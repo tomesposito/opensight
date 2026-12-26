@@ -23,7 +23,7 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
     return !path.split('/')[5] ? ['GET', 'PUT'] : /\/publish$/.test(path) ? ['POST']
       : /\/subscriptions$/.test(path) ? ['GET', 'POST'] : ['GET'];
   if (new RegExp(`^/api/v1/datasets/${id}{1,512}/(?:metrics|benchmark-runs)$`).test(path)) return ['GET'];
-  if (new RegExp(`^/api/v1/datasets/${id}{1,512}/benchmarks(?:/${id}{1,512}(?:/runs)?)?$`).test(path))
+  if (new RegExp(`^/api/v1/datasets/${id}{1,512}/(?:benchmarks/${id}{1,512}/runs|(?:benchmarks|verified-answers)(?:/${id}{1,512})?)$`).test(path))
     return path.split('/').length === 7 ? ['GET', 'PUT', 'DELETE'] : ['GET', 'POST'];
   if (new RegExp(`^/api/v1/dashboards/${id}{1,512}/versions/[1-9][0-9]*/input-grants/(?:user|group)/${id}{1,512}$`).test(path)) return ['GET', 'PUT', 'DELETE'];
   if (path === '/api/v1/analyses') return ['GET', 'POST'];
@@ -62,4 +62,11 @@ export function benchmarkPath(path: string) {
   const methods = serverlessV1Methods(path);
   if (!methods || parts[3] !== 'datasets') return undefined;
   return { datasetId: parts[4]!, setId: parts[6], runs: parts[5] === 'benchmark-runs' || parts[7] === 'runs', methods: [...methods] };
+}
+
+export function verifiedAnswerPath(path: string) {
+  const parts = path.split('/');
+  if (parts[3] !== 'datasets' || parts[5] !== 'verified-answers') return undefined;
+  const methods = serverlessV1Methods(path);
+  return methods && { datasetId: parts[4]!, answerId: parts[6], methods: [...methods] };
 }

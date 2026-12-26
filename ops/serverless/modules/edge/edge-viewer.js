@@ -22,7 +22,7 @@ return['GET', 'POST'];return;case "datasets":
 if($f === '/api/v1/datasets')
 return['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,128}(?:\/(?:lineage|refresh-status|query|refresh))?$/.test($f))
 return !$f.split('/')[5] ? ['GET', 'PUT', 'DELETE'] : /\/(?:query|refresh)$/.test($f) ? ['POST'] : ['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,512}\/(?:metrics|benchmark-runs)$/.test($f))
-return['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,512}\/benchmarks(?:\/[\w-]{1,512}(?:\/runs)?)?$/.test($f))
+return['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,512}\/(?:benchmarks\/[\w-]{1,512}\/runs|(?:benchmarks|verified-answers)(?:\/[\w-]{1,512})?)$/.test($f))
 return $f.split('/').length === 7 ? ['GET', 'PUT', 'DELETE'] : ['GET', 'POST'];return;case "metric-datasets":
 if($f === '/api/v1/metric-datasets')
 return['GET'];return;case "dashboards":

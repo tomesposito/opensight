@@ -1,3 +1,4 @@
+import type { OAnswer } from './api-client.js';
 import { OMigration } from './OMigration.js';
 import { ORevision } from './ORevision.js';
 import { ODashboardBuilder } from './ODashboardBuilder.js';
@@ -6,7 +7,7 @@ import { OSteps } from './OSteps.js';
 import { OFollowUp } from './OFollowUp.js';
 import { useAccess, allowed, useAI } from './access.js';
 import { useMemo, useState, useRef, useEffect, type Dispatch, type ReactNode } from 'react';
-import { describeInterpretation, interpretQuestion, type Interpretation, type InterpretationResult } from '@opensight/o-interpreter';
+import { describeInterpretation, interpretQuestion, type Interpretation } from '@opensight/o-interpreter';
 import { activeSheet, type AuthorAction, type AuthorDraft } from './authoring.js';
 import { prepareOVisual, oVocabulary, type PreparedOVisual } from './o-authoring.js';
 import { LiveAuthorVisual } from './LiveAuthorVisual.js';
@@ -44,7 +45,7 @@ function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBa
   } } : undefined, [access.mode, client, dashboardId, draft.dataset]);
   const [question, setQuestion] = useState(initialQuestion);
   const [buildAround, setBuildAround] = useState(false);
-  const [answer, setAnswer] = useState<{ id: number; result: InterpretationResult; schema: string; generated?: boolean }>();
+  const [answer, setAnswer] = useState<{ id: number; result: OAnswer; schema: string; generated?: boolean }>();
   const [selected, setSelected] = useState(0);
   const [edited, setEdited] = useState<Interpretation>();
   const [added, setAdded] = useState('');
@@ -55,6 +56,7 @@ function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBa
   const schema = JSON.stringify([draft.calculatedFields, draft.dataset, dashboardContext]);
   useEffect(() => { revision.current++; setPending(false); setError(''); setAnswer(undefined); setEdited(undefined); setExecutedMetrics(undefined); setBuildAround(false); }, [schema, generative]);
   const result = answer?.schema === schema ? answer.result : undefined;
+  const verified = result?.provenance?.kind === 'verified' ? result.provenance : undefined;
   const interpretation = result?.interpretations[selected] ? edited ?? result.interpretations[selected] : undefined;
   const edit = (patch: Partial<Pick<Interpretation, 'aggregation' | 'dimensions' | 'filters' | 'topN' | 'granularity' | 'suggestedVisualType'>>) => {
     if (!interpretation) return;
@@ -103,7 +105,7 @@ function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBa
     {offlineSample
       ? <span className="o-local-label">The built-in interpreter runs locally without AI or credits.</span>
       : <>
-        <span className="o-local-label">{(result ? answer?.generated : generative && ai.available) ? 'AI interpretation · Review before use' : ai.state === 'credit-limit' ? 'Standard interpreter · No AI' : 'Local deterministic interpreter · No AI'}</span>
+        <span className="o-local-label">{verified ? (edited ? 'Edited interpretation' : 'No AI credit used') : (result ? answer?.generated : generative && ai.available) ? 'AI interpretation · Review before use' : ai.state === 'credit-limit' ? 'Standard interpreter · No AI' : 'Local deterministic interpreter · No AI'}</span>
         <OModeNotice available={ai.available} state={ai.state} mode={ai.mode} credits={ai.credits} checked={generative} onChange={value => { revision.current++; setGenerative(value); if (!value) setMode('ask'); setAnswer(undefined); setError(''); }} />
       </>}
     {mode === 'ask' && !generative && dispatch && allowed(access, 'build') && <OMigration draft={draft} />}
@@ -111,7 +113,8 @@ function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBa
     {mode === 'build' && dispatch && <ODashboardBuilder draft={draft} dispatch={dispatch} client={previewClient} ai={ai} onCanvasPreview={onCanvasPreview} onUnavailable={() => { setExtensionsUnavailable(true); setMode('ask'); setError('AI Assistant dashboard generation is not configured on this server.'); }} />}
     {pending && <p role="status">Asking configured provider…</p>}{error && <p role="alert">{error}</p>}
     {mode === 'ask' && result && <div className="o-answer">
-      <div className="o-answer-actions"><strong>Interpreted question</strong><button type="button" onClick={() => { setAnswer(undefined); setBuildAround(false); }}>Close answer</button></div>
+      <div className="o-answer-actions"><strong>{verified && !edited ? 'Verified answer' : 'Interpreted question'}</strong><button type="button" onClick={() => { setAnswer(undefined); setBuildAround(false); }}>Close answer</button></div>
+      {verified && !edited && <p className="o-grounding">Owner {verified.owner} · Last verified <time dateTime={verified.lastVerifiedAt}>{verified.lastVerifiedAt.slice(0, 10)}</time></p>}
       {result.errors.map(e => <p key={e.code} role="status" className="o-diagnostic">{offlineSample && e.code === 'AMBIGUOUS_QUESTION'
         ? 'Several interpretations fit. Change the aggregation or review the alternatives below.'
         : `${e.code}: ${e.message}`}</p>)}

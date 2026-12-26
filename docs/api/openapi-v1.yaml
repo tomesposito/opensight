@@ -2823,6 +2823,15 @@ components:
       required: [interpretations, errors, question]
       properties:
         question: { type: string }
+        provenance:
+          type: object
+          additionalProperties: false
+          required: [kind, verifiedAnswerId, owner, lastVerifiedAt]
+          properties:
+            kind: { type: string, const: verified }
+            verifiedAnswerId: { type: string }
+            owner: { type: string }
+            lastVerifiedAt: { type: string, format: date-time }
         interpretations:
           type: array
           minItems: 1

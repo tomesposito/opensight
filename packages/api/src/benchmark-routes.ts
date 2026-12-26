@@ -10,13 +10,13 @@ import type { RetryCommit } from './retry-store.js';
 import type { benchmarkPath } from './v1-route-contract.js';
 
 type Publish = (status: number, body: unknown) => Promise<void>;
-interface BenchmarkProtocol extends AnalysisProtocol {
+export interface DatasetProtocol extends AnalysisProtocol {
   publish(status: number, body: unknown, check: () => Promise<void>): Promise<void>;
   mutate(contents: unknown, status: number, work: (receipt: (body: unknown) => RetryCommit | undefined) => Promise<unknown>, publish: Publish): Promise<void>;
 }
 
 export async function benchmarkRoute(request: IncomingMessage, response: ServerResponse, route: NonNullable<ReturnType<typeof benchmarkPath>>,
-  authorize: () => ReturnType<HostedAI['benchmarks']>, protocol: BenchmarkProtocol) {
+  authorize: () => ReturnType<HostedAI['benchmarks']>, protocol: DatasetProtocol) {
   const { setId, runs } = route;
   const verb = method(request, response, route.methods);
   const editing = verb === 'PUT' || verb === 'DELETE';

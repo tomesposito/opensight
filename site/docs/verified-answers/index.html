@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Use verified answers in the AI Assistant — OpenSight docs</title>
+<meta name="description" content="Save a question and a query you’ve checked so your team can reuse the same calculation. A matching question gets a Verified answer without a call to the AI…">
+<meta property="og:title" content="Use verified answers in the AI Assistant — OpenSight docs">
+<meta property="og:description" content="Save a question and a query you’ve checked so your team can reuse the same calculation. A matching question gets a Verified answer without a call to the AI…">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://getopensight.org/docs/verified-answers/">
+<meta property="og:image" content="https://getopensight.org/assets/og-image.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Use verified answers in the AI Assistant — OpenSight docs">
+<meta name="twitter:description" content="Save a question and a query you’ve checked so your team can reuse the same calculation. A matching question gets a Verified answer without a call to the AI…">
+<meta name="twitter:image" content="https://getopensight.org/assets/og-image.jpg">
+<meta property="og:image:width" content="2400">
+<meta property="og:image:height" content="1260">
+<meta property="og:image:alt" content="Use verified answers in the AI Assistant — OpenSight docs">
+<link rel="canonical" href="https://getopensight.org/docs/verified-answers/">
+<link rel="stylesheet" href="../docs.css">
+<script src="../../assets/analytics.js" async></script>
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<header class="topnav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="/" aria-label="OpenSight home">
+      <svg class="brand-mark" viewBox="0 0 100 100" width="26" height="26" aria-hidden="true"><defs><linearGradient id="site-brand-g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.5" stop-color="#3B82F6"/><stop offset="1" stop-color="#6D3BFF"/></linearGradient></defs><path d="M 34.2851 0 L 44.2 0 C 45.5807 0 46.7 1.1193 46.7 2.5 L 46.7 6.5 C 46.7 28.7018 28.7018 46.7 6.5 46.7 L 2.5 46.7 C 1.1193 46.7 0 45.5807 0 44.2 L 0 34.2851 C 0 33.398 0.6463 32.6432 1.5227 32.5066 C 17.4905 30.0171 30.0171 17.4905 32.5066 1.5227 C 32.6432 0.6463 33.398 0 34.2851 0 Z M 100 34.2851 L 100 44.2 C 100 45.5807 98.8807 46.7 97.5 46.7 L 93.5 46.7 C 71.2982 46.7 53.3 28.7018 53.3 6.5 L 53.3 2.5 C 53.3 1.1193 54.4193 0 55.8 0 L 65.7149 0 C 66.602 0 67.3568 0.6463 67.4934 1.5227 C 69.9829 17.4905 82.5095 30.0171 98.4773 32.5066 C 99.3537 32.6432 100 33.398 100 34.2851 Z M 65.7149 100 L 55.8 100 C 54.4193 100 53.3 98.8807 53.3 97.5 L 53.3 93.5 C 53.3 71.2982 71.2982 53.3 93.5 53.3 L 97.5 53.3 C 98.8807 53.3 100 54.4193 100 55.8 L 100 65.7149 C 100 66.602 99.3537 67.3568 98.4773 67.4934 C 82.5095 69.9829 69.9829 82.5095 67.4934 98.4773 C 67.3568 99.3537 66.602 100 65.7149 100 Z M 0 65.7149 L 0 55.8 C 0 54.4193 1.1193 53.3 2.5 53.3 L 6.5 53.3 C 28.7018 53.3 46.7 71.2982 46.7 93.5 L 46.7 97.5 C 46.7 98.8807 45.5807 100 44.2 100 L 34.2851 100 C 33.398 100 32.6432 99.3537 32.5066 98.4773 C 30.0171 82.5095 17.4905 69.9829 1.5227 67.4934 C 0.6463 67.3568 0 66.602 0 65.7149 Z" fill="url(#site-brand-g)" transform="translate(11.5 11.5) scale(0.77)"/></svg>
+      <span class="wordmark">opensight</span>
+    </a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="/">Home</a>
+      <a href="/docs/" aria-current="true">Docs</a>
+      <a href="/pricing/">Pricing</a>
+      <a href="https://github.com/tomesposito/opensight">GitHub</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap docs-layout">
+  <nav class="docs-nav" aria-label="Documentation">
+    <a class="docs-home" href="/docs/">Documentation</a>
+    <ul>
+      <li><a href="/docs/getting-started/">Getting started</a></li>
+      <li><a href="/docs/connectors/">Data sources and connectors</a></li>
+      <li><a href="/docs/embedding/">Embedding configuration</a></li>
+      <li><a href="/docs/embedding-sessions/">Embedded sessions</a></li>
+      <li><a href="/docs/permissions/">Permissions and row-level security</a></li>
+      <li><a href="/docs/limits/">Product limits and rate limits</a></li>
+      <li><a href="/docs/verified-answers/" aria-current="page">Use verified answers in the AI Assistant</a></li>
+      <li><a href="/docs/ask-o-benchmarks/">Check AI Assistant answers against expected results</a></li>
+      <li><a href="/docs/query-watch/">Find slow and frequent queries</a></li>
+      <li><a href="/docs/open-economics/">Open economics: never paywalled</a></li>
+      <li><a href="/docs/migrating-from-quicksight/">Moving from QuickSight to OpenSight</a></li>
+    </ul>
+  </nav>
+  <main id="content">
+    <article>
+<h1 id="use-verified-answers-in-the-ai-assistant">Use verified answers in the AI Assistant</h1>
+<p>Save a question and a query you’ve checked so your team can reuse the
+same calculation. A matching question gets a <strong>Verified answer</strong> without
+a call to the AI provider or an AI credit charge.</p>
+<h2 id="save-a-question-for-your-team">Save a question for your team</h2>
+<p>You need access to the dataset and permission to build analyses. Anyone
+with access to the dataset can read its verified answers. Sharing a
+dashboard alone doesn’t grant permission to manage them.</p>
+<p>For example, suppose your team reports sales as the sum of <code>revenue</code>
+for one region. Check the calculation and field names against your dataset.
+To save it for the dataset named <code>sales</code>, send
+<code>POST /api/v1/datasets/sales/verified-answers</code> with this JSON body.</p>
+<pre><code class="language-json">{
+  &quot;questionPattern&quot;: &quot;How much did we sell in {place}?&quot;,
+  &quot;vettedQuery&quot;: &quot;sum revenue where region is \&quot;{place}\&quot;&quot;
+}
+</code></pre>
+<p>Write the query in the AI Assistant’s question language. You can use
+a fixed question and query without placeholders, such as “Regional
+totals” and <code>sum revenue by region</code>. Keep the returned <code>id</code> and <code>version</code>
+for later changes.</p>
+<h2 id="ask-a-question">Ask a question</h2>
+<p>Turn on <strong>Generative mode</strong> in the AI Assistant. Ask “How much did we
+sell in North West?” The saved query becomes
+<code>sum revenue where region is &quot;North West&quot;</code>. The answer shows the
+<strong>Verified answer</strong> label, its owner and the date it was last checked.
+Editing the steps removes the label.</p>
+<p>OpenSight checks the query against the fields you can use today. Your
+usual row and column permissions still apply when you run it. Verification
+covers the query. The data can change between visits.</p>
+<p>You can also send <code>POST /api/v1/ai/ask</code> with <code>datasetId</code> and <code>question</code>.
+A verified response includes <code>provenance.kind</code> set to <code>verified</code>, plus
+<code>verifiedAnswerId</code>, <code>owner</code> and <code>lastVerifiedAt</code> inside <code>provenance</code>.
+The API returns the interpreted question. Run it separately to get rows.</p>
+<h2 id="how-matching-works">How matching works</h2>
+<ul>
+<li>OpenSight ignores capitalization and extra whitespace. A fixed pattern
+must match the entire question, including punctuation.</li>
+<li>With placeholders, the surrounding text must match in order from start
+to finish. Each placeholder takes a nonempty value. The first matching
+separator ends a value. Values keep their capitalization and repeated
+spaces become one space.</li>
+<li>Use the same placeholder names in both texts. A repeated name in the
+question must have the same value each time. The query can reuse a
+value or put values in a different order.</li>
+<li>If more than one pattern matches, the earliest one created wins.
+Rechecking or editing an entry keeps its place. Matching is exact or
+template-based only. There’s no fuzzy matching or search by meaning.</li>
+</ul>
+<p>If the saved query no longer works, for example after a field is renamed,
+the AI Assistant tries normal generation. The same happens if no pattern
+matches. Normal AI settings and charges apply. The provider may receive
+up to five saved question and query pairs from that dataset as examples.
+OpenSight masks common forms of personal information before sending them.
+Keep sensitive details out of both texts.</p>
+<h2 id="review-update-or-delete-an-answer">Review, update or delete an answer</h2>
+<p>Use the API with the dataset and answer IDs from your workspace.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Task</th><th scope="col">Request</th></tr></thead>
+<tbody>
+<tr><td>List answers in creation order</td><td><code>GET /api/v1/datasets/{datasetId}/verified-answers</code></td></tr>
+<tr><td>Read one answer</td><td><code>GET /api/v1/datasets/{datasetId}/verified-answers/{id}</code></td></tr>
+<tr><td>Recheck or replace an answer</td><td><code>PUT /api/v1/datasets/{datasetId}/verified-answers/{id}</code></td></tr>
+<tr><td>Remove an answer</td><td><code>DELETE /api/v1/datasets/{datasetId}/verified-answers/{id}</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>For a list, use the <code>Limit</code> header to set the page size. Pass the returned
+<code>nextCursor</code> in the <code>Cursor</code> header for the next page.</p>
+<p>For changes and deletions, include the current version in a quoted
+<code>If-Match</code> header, for example <code>If-Match: &quot;1&quot;</code>. To recheck an answer,
+review the query and send both texts again with <code>PUT</code>. This updates
+<code>lastVerifiedAt</code> and <code>updatedAt</code> and increases the version. The original
+creator remains the owner. If the version has changed, read the latest
+answer before retrying.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>Each dataset can have up to 100 verified answers in its workspace.
+Each text can contain up to 2,000 characters and 20 placeholders.
+Names can contain up to 64 letters (A–Z or a–z), digits or underscores
+and must start with a letter or underscore. Reserve braces for placeholders.</li>
+<li>The hosted API uses the selected dataset. The authenticated local API
+supports the <code>sales</code> dataset. The offline demo uses the built-in
+interpreter and has no verified answers.</li>
+<li>These rules apply to individual questions. Calculation suggestions,
+dashboard plans and tile revisions keep their usual behavior.</li>
+</ul>
+    </article>
+  </main>
+</div>
+<footer class="footer">
+  <div class="wrap footer-grid">
+    <div>
+      <p class="brand"><svg class="brand-mark" viewBox="0 0 100 100" width="22" height="22" aria-hidden="true"><defs><linearGradient id="site-foot-g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#38BDF8"/><stop offset="0.5" stop-color="#3B82F6"/><stop offset="1" stop-color="#6D3BFF"/></linearGradient></defs><path d="M 34.2851 0 L 44.2 0 C 45.5807 0 46.7 1.1193 46.7 2.5 L 46.7 6.5 C 46.7 28.7018 28.7018 46.7 6.5 46.7 L 2.5 46.7 C 1.1193 46.7 0 45.5807 0 44.2 L 0 34.2851 C 0 33.398 0.6463 32.6432 1.5227 32.5066 C 17.4905 30.0171 30.0171 17.4905 32.5066 1.5227 C 32.6432 0.6463 33.398 0 34.2851 0 Z M 100 34.2851 L 100 44.2 C 100 45.5807 98.8807 46.7 97.5 46.7 L 93.5 46.7 C 71.2982 46.7 53.3 28.7018 53.3 6.5 L 53.3 2.5 C 53.3 1.1193 54.4193 0 55.8 0 L 65.7149 0 C 66.602 0 67.3568 0.6463 67.4934 1.5227 C 69.9829 17.4905 82.5095 30.0171 98.4773 32.5066 C 99.3537 32.6432 100 33.398 100 34.2851 Z M 65.7149 100 L 55.8 100 C 54.4193 100 53.3 98.8807 53.3 97.5 L 53.3 93.5 C 53.3 71.2982 71.2982 53.3 93.5 53.3 L 97.5 53.3 C 98.8807 53.3 100 54.4193 100 55.8 L 100 65.7149 C 100 66.602 99.3537 67.3568 98.4773 67.4934 C 82.5095 69.9829 69.9829 82.5095 67.4934 98.4773 C 67.3568 99.3537 66.602 100 65.7149 100 Z M 0 65.7149 L 0 55.8 C 0 54.4193 1.1193 53.3 2.5 53.3 L 6.5 53.3 C 28.7018 53.3 46.7 71.2982 46.7 93.5 L 46.7 97.5 C 46.7 98.8807 45.5807 100 44.2 100 L 34.2851 100 C 33.398 100 32.6432 99.3537 32.5066 98.4773 C 30.0171 82.5095 17.4905 69.9829 1.5227 67.4934 C 0.6463 67.3568 0 66.602 0 65.7149 Z" fill="url(#site-foot-g)" transform="translate(11.5 11.5) scale(0.77)"/></svg><span class="wordmark">opensight</span></p>
+      <p class="footer-tag">The open-source BI platform.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="https://app.getopensight.org">Open the app</a>
+      <a href="/demo/">Live demo</a>
+      <a href="https://github.com/tomesposito/opensight">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a href="https://github.com/tomesposito/opensight/issues">Discuss</a>
+      <a href="/legal/terms/">Terms</a>
+      <a href="/legal/privacy/">Privacy</a>
+      <a href="/alternatives/tableau/">Tableau alternative</a>
+      <a href="/alternatives/power-bi/">Power BI alternative</a>
+      <a href="/vs/metabase/">OpenSight vs Metabase</a>
+      <a href="/vs/superset/">OpenSight vs Apache Superset</a>
+    </nav>
+  </div>
+  <div class="wrap footer-base">
+    <p>© 2026 OpenSight contributors · <a href="https://github.com/tomesposito/opensight/blob/master/LICENSE">Apache-2.0</a></p>
+    <p>Last updated October 2026</p>
+  </div>
+</footer>
+</body>
+</html>

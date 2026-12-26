@@ -1,4 +1,5 @@
-import { benchmarkRoute } from './benchmark-routes.js';
+import { verifiedAnswerRoute, type VerifiedAnswerAccess } from './verified-answer-routes.js';
+import { benchmarkRoute, type DatasetProtocol } from './benchmark-routes.js';
 import type { HostedAI } from './hosted-ai.js';
 import { MigrationRoutes, migrationPath } from './migration-routes.js';
 import { digestPath, digestRoute } from './digest-routes.js';
@@ -8,7 +9,7 @@ import { disabledAnalytics, type Analytics } from './analytics.js';
 import { MetricRoutes, type MetricBackend } from './metric-routes.js';
 import { guardMetricDefinitions } from './metric-model.js';
 import { AssetRoutes } from './asset-routes.js';
-import type { AssetBackend } from './asset-model.js';
+import type { AssetBackend, AssetScope } from './asset-model.js';
 import { DashboardRoutes } from './dashboard-routes.js';
 import { HostedDashboards } from './hosted-dashboards.js';
 import type { DashboardBackend } from './dashboard-model.js';
@@ -28,7 +29,7 @@ import { BlazeError } from './blaze.js';
 import type { HostedDataRoutes } from './hosted-data-routes.js';
 import type { TenantContext } from './metadata.js';
 import { RetryStore, RETRY_TTL_MS, v1RateLimit, type RetryAdapter, type RetryCommit } from './retry-store.js';
-import { benchmarkPath, serverlessV1Methods } from './v1-route-contract.js';
+import { benchmarkPath, serverlessV1Methods, verifiedAnswerPath } from './v1-route-contract.js';
 import { readWorkspaceAudit } from './operator-audit.js';
 import type { EmbedInteractionFeatures } from './embed-sessions.js';
 import type { Database } from './metadata-db.js';
@@ -102,7 +103,7 @@ export class V1Routes {
   private readonly metrics: MetricRoutes;
   private readonly dashboards: DashboardRoutes;
   constructor(private readonly hostedRoutes?: HostedDataRoutes, private readonly env: NodeJS.ProcessEnv = process.env,
-    private readonly options: { invocation?: boolean; analytics?: Analytics; durable?: DurableV1Factory; digests?: DigestStore; benchmarks?: HostedAI['benchmarks']; auditDatabase?: Database; ask?: (request: IncomingMessage, response: ServerResponse, context: TenantContext, recheck: () => Promise<void>) => Promise<void> } = {}) {
+    private readonly options: { invocation?: boolean; analytics?: Analytics; durable?: DurableV1Factory; digests?: DigestStore; benchmarks?: HostedAI['benchmarks']; verifiedAnswers?: HostedAI['verifiedAnswers']; auditDatabase?: Database; ask?: (request: IncomingMessage, response: ServerResponse, context: TenantContext, recheck: () => Promise<void>) => Promise<void> } = {}) {
     this.limiter = new RateLimiter(env);
     this.templates = new PrepTemplateRoutes({ paging: r => this.paging(r), ifMatch: r => this.ifMatch(r) });
     this.metrics = new MetricRoutes({ paging: r => this.paging(r), ifMatch: r => this.ifMatch(r) });
@@ -115,7 +116,7 @@ export class V1Routes {
   close(): void { this.retries.close(); }
   private get routes(): HostedDataRoutes { if (!this.hostedRoutes) throw new MetadataError('HOSTED_API_REQUIRED', 503); return this.hostedRoutes; }
   async local(request: IncomingMessage, response: ServerResponse, path: string, backend: AnalysisBackend, dashboards: DashboardBackend, assets: MetricBackend & TemplateBackend, ask?: () => Promise<void>,
-    history?: { tenantId: string; recheck(): Promise<void> }): Promise<void> {
+    history?: { tenantId: string; recheck(): Promise<void> }, verifiedAnswers?: VerifiedAnswerAccess): Promise<void> {
     try {
       const gate = this.limiter.take(backend.scope.tenantId);
       if (!gate.allowed) { response.setHeader('Retry-After', String(gate.retryAfter)); v1Fail('RATE_LIMIT_EXCEEDED', 429, 'Rate limit exceeded'); }
@@ -124,6 +125,12 @@ export class V1Routes {
       if (path === '/api/v1/workspace/action-history') {
         if (!history) throw new MetadataError('HOSTED_API_REQUIRED', 503);
         await this.history(request, response, history.tenantId, history.recheck); return;
+      }
+      const verified = verifiedAnswerPath(path);
+      if (verified) {
+        await verifiedAnswerRoute(request, response, verified, verifiedAnswers, this.datasetProtocol(request, response, backend.scope, path,
+          async (status, body) => send(response, status, body)));
+        return;
       }
       if (benchmarkPath(path) || digestPath(path)) throw new MetadataError('HOSTED_API_REQUIRED', 503);
       if (this.templates.matches(path)) await this.templates.route(request, response, path, assets);
@@ -157,16 +164,20 @@ export class V1Routes {
           const output = await this.routes.output(r, context, status, body, async () => { await recheck(); await validate(); });
           send(res, output.status, output.body);
         } };
+      const datasetProtocol = this.datasetProtocol(request, response, context, path,
+        (status, body, check) => protocol.publishData(request, response, status, body, check));
+      const verified = verifiedAnswerPath(path);
+      if (verified) {
+        const authorize = this.options.verifiedAnswers;
+        await verifiedAnswerRoute(request, response, verified, authorize && !embedded
+          ? (id, write) => authorize(context, id, write, recheck) : undefined, datasetProtocol);
+        return true;
+      }
       const benchmark = benchmarkPath(path);
       if (benchmark) {
         const authorize = this.options.benchmarks;
         if (!authorize || embedded) throw new MetadataError('HOSTED_API_REQUIRED', 503);
-        await benchmarkRoute(request, response, benchmark, () => authorize(context, benchmark.datasetId, recheck), {
-          ...protocol,
-          publish: (status, body, check) => protocol.publishData(request, response, status, body, check),
-          mutate: (contents, status, work, publish) => this.idempotent(request, response, context, path, contents,
-            async receipt => ({ status, body: await work(body => receipt(status, body)) }), publish),
-        });
+        await benchmarkRoute(request, response, benchmark, () => authorize(context, benchmark.datasetId, recheck), datasetProtocol);
         return true;
       }
       const assets = durable ? new AssetRoutes(protocol, this.options.analytics, durable) : this.assets;
@@ -213,6 +224,15 @@ export class V1Routes {
       await this.dispatch(request, response, path, context, input, publish);
     } catch (error) { request.resume(); this.sendError(response, error); }
     return true;
+  }
+
+  private datasetProtocol(request: IncomingMessage, response: ServerResponse, context: TenantContext | AssetScope,
+    path: string, publish: DatasetProtocol['publish']): DatasetProtocol {
+    return {
+      paging: r => this.paging(r), ifMatch: r => this.ifMatch(r), publish,
+      mutate: (contents, status, work, sendResult) => this.idempotent(request, response, context, path, contents,
+        async receipt => ({ status, body: await work(body => receipt(status, body)) }), sendResult),
+    };
   }
 
   private async ask(request: IncomingMessage, response: ServerResponse, serve?: () => Promise<void>): Promise<void> {
@@ -299,7 +319,7 @@ export class V1Routes {
    * its own transaction (#430, the analysis-write pattern), so the write and
    * its receipt succeed or fail together. Claimed receipts skip the separate
    * commit below; every other run keeps the post-execution commit flow. */
-  private async idempotent<T>(request: IncomingMessage, response: ServerResponse, context: TenantContext, path: string,
+  private async idempotent<T>(request: IncomingMessage, response: ServerResponse, context: TenantContext | AssetScope, path: string,
     contents: unknown, run: (receipt: (status: number, body: T) => RetryCommit | undefined) => Promise<{ status: number; body: T }>,
     publish: (status: number, body: unknown) => void | Promise<void> = (status, body) => send(response, status, body),
     revisionScope = '', guardBody?: (body: T) => void): Promise<void> {
@@ -313,7 +333,7 @@ export class V1Routes {
     if (key === undefined) { const r = await execute(() => undefined); await publish(r.status, r.body); return; }
     const storeKey = `${context.tenantId}:${context.namespaceId}:${context.userId}:${request.method}:${path}:${identifier(key)}:${revisionScope}`;
     const fingerprint = createHash('sha256').update(canonical(contents)).digest('hex');
-    const store = this.options.durable?.(context) ?? this.retries;
+    const store = 'authorizationRevision' in context && this.options.durable ? this.options.durable(context) : this.retries;
     await this.serial(storeKey, async () => {
       const now = Date.now();
       const receiptKey = `v1:${storeKey}`, seen = await store.get<Receipt<T>>(receiptKey);
