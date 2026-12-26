@@ -51,3 +51,17 @@ test('#520 cancellation stops a run before a provider call', async t => {
   await assert.rejects(f.access.execute('total'), { code: 'EXECUTION_CANCELLED' });
   assert.equal(f.prompts.length, 0);
 });
+
+test('#520 governed legacy execution excludes denied fields and returns only rows allowed by policy', async t => {
+  const f = await fixture(t);
+  const policy = { rowLevel: true, rowRules: [{ id: 'east', principals: [{ type: 'user', id: 'admin' }],
+    predicate: { column: 'region', operator: 'eq', value: 'east' } }], protectedColumns: ['private'], columnGrants: [] };
+  const file = await f.sources.upload(f.context, upload(policy));
+  await f.metadata.put(f.context, { kind: 'dataset', id: 'legacy' }, { definition: {}, sources: [{ kind: 'source', id: file.id, ownerId: 'admin' }] });
+  const context = await f.login(); f.data.begin(context);
+  const access = await f.ai.benchmarks(context, 'legacy', async () => {});
+  f.callbacks.push(() => ({ question: 'sum amount by region' }), () => ({ question: 'sum amount by private' }));
+  assert.deepEqual(await access.execute('Revenue by region'), [{ region: 'east', 'O sum amount': 40 }]);
+  assert.ok(!f.prompts[0].fields.some(field => field.name === 'private'));
+  await assert.rejects(access.execute('Group by hidden column'), { code: 'O_UNSUPPORTED_QUESTION' });
+});

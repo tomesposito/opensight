@@ -1,3 +1,5 @@
+import { benchmarkRoute } from './benchmark-routes.js';
+import type { HostedAI } from './hosted-ai.js';
 import { MigrationRoutes, migrationPath } from './migration-routes.js';
 import { digestPath, digestRoute } from './digest-routes.js';
 import type { DigestStore } from './digest-store.js';
@@ -26,7 +28,7 @@ import { BlazeError } from './blaze.js';
 import type { HostedDataRoutes } from './hosted-data-routes.js';
 import type { TenantContext } from './metadata.js';
 import { RetryStore, RETRY_TTL_MS, v1RateLimit, type RetryAdapter, type RetryCommit } from './retry-store.js';
-import { serverlessV1Methods } from './v1-route-contract.js';
+import { benchmarkPath, serverlessV1Methods } from './v1-route-contract.js';
 import { readWorkspaceAudit } from './operator-audit.js';
 import type { EmbedInteractionFeatures } from './embed-sessions.js';
 import type { Database } from './metadata-db.js';
@@ -100,7 +102,7 @@ export class V1Routes {
   private readonly metrics: MetricRoutes;
   private readonly dashboards: DashboardRoutes;
   constructor(private readonly hostedRoutes?: HostedDataRoutes, private readonly env: NodeJS.ProcessEnv = process.env,
-    private readonly options: { invocation?: boolean; analytics?: Analytics; durable?: DurableV1Factory; digests?: DigestStore; auditDatabase?: Database; ask?: (request: IncomingMessage, response: ServerResponse, context: TenantContext, recheck: () => Promise<void>) => Promise<void> } = {}) {
+    private readonly options: { invocation?: boolean; analytics?: Analytics; durable?: DurableV1Factory; digests?: DigestStore; benchmarks?: HostedAI['benchmarks']; auditDatabase?: Database; ask?: (request: IncomingMessage, response: ServerResponse, context: TenantContext, recheck: () => Promise<void>) => Promise<void> } = {}) {
     this.limiter = new RateLimiter(env);
     this.templates = new PrepTemplateRoutes({ paging: r => this.paging(r), ifMatch: r => this.ifMatch(r) });
     this.metrics = new MetricRoutes({ paging: r => this.paging(r), ifMatch: r => this.ifMatch(r) });
@@ -123,7 +125,7 @@ export class V1Routes {
         if (!history) throw new MetadataError('HOSTED_API_REQUIRED', 503);
         await this.history(request, response, history.tenantId, history.recheck); return;
       }
-      if (digestPath(path)) throw new MetadataError('HOSTED_API_REQUIRED', 503);
+      if (benchmarkPath(path) || digestPath(path)) throw new MetadataError('HOSTED_API_REQUIRED', 503);
       if (this.templates.matches(path)) await this.templates.route(request, response, path, assets);
       else if (this.metrics.matches(path)) await this.metrics.route(request, response, path, assets);
       else if (this.assets.matches(path, request.method)) await this.assets.route(request, response, path, assets);
@@ -155,6 +157,18 @@ export class V1Routes {
           const output = await this.routes.output(r, context, status, body, async () => { await recheck(); await validate(); });
           send(res, output.status, output.body);
         } };
+      const benchmark = benchmarkPath(path);
+      if (benchmark) {
+        const authorize = this.options.benchmarks;
+        if (!authorize || embedded) throw new MetadataError('HOSTED_API_REQUIRED', 503);
+        await benchmarkRoute(request, response, benchmark, () => authorize(context, benchmark.datasetId, recheck), {
+          ...protocol,
+          publish: (status, body, check) => protocol.publishData(request, response, status, body, check),
+          mutate: (contents, status, work, publish) => this.idempotent(request, response, context, path, contents,
+            async receipt => ({ status, body: await work(body => receipt(status, body)) }), publish),
+        });
+        return true;
+      }
       const assets = durable ? new AssetRoutes(protocol, this.options.analytics, durable) : this.assets;
       const analyses = durable ? new AnalysisRoutes(protocol, durable, this.options.analytics) : this.analyses;
       const dashboards = durable ? new DashboardRoutes(protocol, this.env, this.options.analytics, durable) : this.dashboards;

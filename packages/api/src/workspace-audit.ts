@@ -11,6 +11,7 @@ const additionalPaths = [
   '/dashboards/{id}/versions/{version}/input-grants/{principalType}/{principalId}',
   '/datasets/{id}/metrics', '/dashboards/{id}/question', '/prep-templates', '/prep-templates/{id}',
   ...['publish', 'versions', 'export', 'datasets'].map(action => `/prep-templates/{id}/${action}`),
+  '/datasets/{id}/benchmarks', '/datasets/{id}/benchmarks/{setId}', '/datasets/{id}/benchmarks/{setId}/runs', '/datasets/{id}/benchmark-runs',
   '/metrics/{id}/subscriptions', '/metric-subscriptions/{id}', '/metric-subscriptions/{id}/preview',
 ];
 const operations: readonly { path: string; method?: string; operationId?: string }[] = [
