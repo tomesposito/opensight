@@ -73,10 +73,13 @@ To save it for the dataset named <code>sales</code>, send
   &quot;vettedQuery&quot;: &quot;sum revenue where region is \&quot;{place}\&quot;&quot;
 }
 </code></pre>
-<p>Write the query in the AI Assistant’s question language. You can use
-a fixed question and query without placeholders, such as “Regional
-totals” and <code>sum revenue by region</code>. Keep the returned <code>id</code> and <code>version</code>
-for later changes.</p>
+<p>Write the query in the AI Assistant’s question language. In the saved
+query, each placeholder must be the whole value inside double quotes.
+For example, <code>&quot;{place}&quot;</code> stands for the full region name. OpenSight
+rejects <code>&quot;North {place}&quot;</code> because it includes extra text inside the quotes.</p>
+<p>You can also use a fixed question and query without placeholders, such
+as “Regional totals” and <code>sum revenue by region</code>. Keep the returned <code>id</code>
+and <code>version</code> for later changes.</p>
 <h2 id="ask-a-question">Ask a question</h2>
 <p>Turn on <strong>Generative mode</strong> in the AI Assistant. Ask “How much did we
 sell in North West?” The saved query becomes
@@ -98,9 +101,14 @@ must match the entire question, including punctuation.</li>
 to finish. Each placeholder takes a nonempty value. The first matching
 separator ends a value. Values keep their capitalization and repeated
 spaces become one space.</li>
+<li>A value can contain several words, such as <code>North West</code>. If it contains
+a double quote (<code>&quot;</code>), the pattern doesn’t match and the AI Assistant
+answers the question normally.</li>
 <li>Use the same placeholder names in both texts. A repeated name in the
 question must have the same value each time. The query can reuse a
 value or put values in a different order.</li>
+<li>OpenSight skips older queries that don’t follow the double quote rule.
+You can edit and save them again to use them for verified answers.</li>
 <li>If more than one pattern matches, the earliest one created wins.
 Rechecking or editing an entry keeps its place. Matching is exact or
 template-based only. There’s no fuzzy matching or search by meaning.</li>
