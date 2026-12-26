@@ -1,10 +1,11 @@
-import { placeholder, type VerifiedAnswerInput } from './verified-answer-model.js';
+import { placeholder, validVerifiedQueryTemplate, type VerifiedAnswerInput } from './verified-answer-model.js';
 
 const normalize = (text: string) => text.trim().replace(/\s+/g, ' ');
 
 /** Scan literal delimiters from left to right. Never turn a template into a
  * chain of backtracking wildcards. Keep the caller's case for filter values. */
 export function matchVerifiedAnswer({ questionPattern, vettedQuery }: VerifiedAnswerInput, question: string): string | undefined {
+  if (!validVerifiedQueryTemplate(vettedQuery)) return undefined;
   const input = normalize(question), [prefix, ...parts] = normalize(questionPattern).split(placeholder);
   const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (!parts.length) return prefix!.toLowerCase() === input.toLowerCase() ? vettedQuery : undefined;
@@ -21,6 +22,8 @@ export function matchVerifiedAnswer({ questionPattern, vettedQuery }: VerifiedAn
     const match = next.exec(input);
     if (!match) return undefined;
     const value = input.slice(start, match.index).trim(), previous = values.get(name);
+    // The interpreter has no escape for a double quote inside a literal.
+    if (value.includes('"')) return undefined;
     if (previous !== undefined && previous.toLowerCase() !== value.toLowerCase()) return undefined;
     values.set(name, previous ?? value);
     start = next.lastIndex;
