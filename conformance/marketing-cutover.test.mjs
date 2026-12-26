@@ -285,6 +285,33 @@ test('#501 www redirects safe public paths to the exact apex without forwarding 
   assert.equal(request(host, '/', 'POST').statusCode, 404);
 });
 
+test('#574 both hosts deny private paths before redirect and www reaches the final destination in one hop', () => {
+  const apex = 'opensight.example', alias = 'www.' + apex;
+  for (const method of ['GET', 'HEAD']) {
+    for (const host of [alias, apex]) for (const path of ['/manifest.json', '/MANIFEST.json', '/opensight-embed.html',
+      '/opensight-embed-preview.html', '/opensight-embed-session.html', '/assets', '/assets/private.js',
+      '/.well-known/oauth-authorization-server', '/API/private', '/embed', '/marketing/', '/%2e', '/a/../b']) {
+      const result = request(host, path, method);
+      assert.equal(result.statusCode, 404, host + path);
+      assert.equal(result.headers.location, undefined);
+      assert.equal(result.body, undefined);
+    }
+    for (const path of ['/pricing', '/docs/limits', '/docs/query-watch', '/demo', '/legal/privacy', '/vs/metabase',
+      '/pricing/', '/pricing/index.html', '/assets/analytics.js', '/assets/hero.mp4', '/unknown']) {
+      const first = request(alias, path, method);
+      assert.equal(first.statusCode, 301);
+      const url = new URL(first.headers.location.value);
+      assert.equal(url.origin, 'https://' + apex);
+      const direct = request(apex, path, method);
+      assert.equal(url.pathname, direct.statusCode === 308 ? path + '/' : path);
+      const final = request(url.host, url.pathname, method);
+      assert.equal(final.headers.location, undefined);
+      if (path === '/unknown') assert.equal(final.statusCode, 404);
+      else assert.ok(final.uri.startsWith('/marketing/'), path);
+    }
+  }
+});
+
 test('#488 the packaged pageview loader is reachable and strips input before the approved sink', () => {
   const target = request('opensight.example', '/assets/analytics.js');
   assert.equal(target.uri, '/marketing/assets/analytics.js');
