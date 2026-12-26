@@ -19,9 +19,9 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS h1_resources (
     tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, kind TEXT NOT NULL,
     owner_id TEXT NOT NULL, resource_id TEXT NOT NULL, body TEXT NOT NULL, version INTEGER NOT NULL CHECK (version > 0),
-    CHECK (kind IN ('user','group','folder','analysis','dashboard','dataset','prepared-dataset','policy','source','secret','ai-config','invitation','job','metric','prep-template','migration-import')),
+    CHECK (kind IN ('user','group','folder','analysis','dashboard','dataset','prepared-dataset','policy','source','secret','ai-config','invitation','job','metric','prep-template','migration-import','benchmark','benchmark-run')),
     CHECK (kind NOT IN ('user','group','folder','analysis','dashboard','dataset','policy','ai-config','invitation','job','metric','prep-template') OR owner_id = ''),
-    CHECK (kind NOT IN ('prepared-dataset','migration-import') OR owner_id <> ''),
+    CHECK (kind NOT IN ('prepared-dataset','migration-import','benchmark','benchmark-run') OR owner_id <> ''),
     PRIMARY KEY (tenant_id, namespace_id, kind, owner_id, resource_id),
     FOREIGN KEY (tenant_id, namespace_id) REFERENCES h1_namespaces(tenant_id, namespace_id))`,
   `CREATE TABLE IF NOT EXISTS h1_links (
@@ -106,7 +106,7 @@ export async function ensureMetricKind(c: SqlConnection, dialect: 'sqlite' | 'po
     for (const row of checks) {
       const definition = String(row.definition), name = String(row.conname);
       const ownerConstraint = definition.includes('owner_id');
-      const additions = ownerConstraint ? ['metric', 'prep-template'] : ['metric', 'prep-template', 'migration-import'];
+      const additions = ownerConstraint ? ['metric', 'prep-template'] : ['metric', 'prep-template', 'migration-import', 'benchmark', 'benchmark-run'];
       if (!definition.includes("'job'") || additions.every(k => definition.includes(`'${k}'`))) continue;
       if (!/^[a-zA-Z0-9_]+$/.test(name)) throw new Error('Unexpected metadata constraint name');
       await c.query(`ALTER TABLE h1_resources DROP CONSTRAINT "${name}"`);
@@ -115,10 +115,13 @@ export async function ensureMetricKind(c: SqlConnection, dialect: 'sqlite' | 'po
     if (!checks.some(row => String(row.definition).includes("'migration-import'") && String(row.definition).includes('owner_id'))) {
       await c.query("ALTER TABLE h1_resources ADD CONSTRAINT h1_migration_owner CHECK (kind <> 'migration-import' OR owner_id <> '')");
     }
+    if (!checks.some(row => String(row.definition).includes("'benchmark'") && String(row.definition).includes('owner_id'))) {
+      await c.query("ALTER TABLE h1_resources ADD CONSTRAINT h1_benchmark_owner CHECK (kind NOT IN ('benchmark','benchmark-run') OR owner_id <> '')");
+    }
     return;
   }
   const rows = await c.query("SELECT sql FROM sqlite_master WHERE name = 'h1_resources'");
-  if (["metric", "prep-template", "migration-import"].every(k => String(rows[0]?.sql).includes(`'${k}'`))) return;
+  if (["metric", "prep-template", "migration-import", "benchmark", "benchmark-run"].every(k => String(rows[0]?.sql).includes(`'${k}'`))) return;
   await c.query('CREATE TEMP TABLE metric_link_backup AS SELECT * FROM h1_links');
   await c.query('DROP TABLE h1_links');
   await c.query(schema[3]!.replace('h1_resources', 'h1_resources_metrics'));
