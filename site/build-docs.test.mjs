@@ -335,3 +335,15 @@ test('#520 benchmark article includes the API example, scoring and access limits
   assert.match(page, /BENCHMARK_ACCESS_CHANGED/);
   assert.doesNotMatch(page, /#520|D-106|#554/);
 });
+
+test('#521 verified answer article explains exact matching, credit use and how to recheck', () => {
+  const pages = renderDocs(), page = pages.get('site/docs/verified-answers/index.html');
+  assert.match(pages.get('site/docs/index.html'), /href="\/docs\/verified-answers\/"/);
+  assert.match(page, /Use verified answers in the AI Assistant/);
+  assert.match(page, /POST \/api\/v1\/datasets\/sales\/verified-answers/);
+  assert.match(page, /earliest one created wins/);
+  assert.match(page, /AI credit charge/);
+  assert.match(page, /If-Match/);
+  assert.match(page, /lastVerifiedAt/);
+  assert.doesNotMatch(page, /#521|#554/);
+});
