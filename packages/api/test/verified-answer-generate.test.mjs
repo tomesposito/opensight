@@ -4,11 +4,18 @@ import { readFileSync } from 'node:fs';
 import { load } from 'js-yaml';
 import { Validator } from '@cfworker/json-schema';
 import { generateAnswer } from '../dist/o-generative.js';
+import { verifiedAnswerRegistry } from '../dist/verified-answer-model.js';
+import { VerifiedAnswerStore } from '../dist/verified-answer-store.js';
+import { injectedQuestion, sales } from './verified-answer-cases.mjs';
 
 const at = '2026-01-01T00:00:00.000Z';
 const entry = { id: 'first', datasetId: 'sales', owner: 'creator', version: 1, lastVerifiedAt: at, createdAt: at, updatedAt: at,
   questionPattern: 'Total for {area}', vettedQuery: 'sum revenue where region is "{area}"' };
-const schema = { datasetId: 'sales', columns: [{ name: 'revenue', type: 'DECIMAL', scalarType: 'number' }, { name: 'region', type: 'STRING', scalarType: 'string' }], deniedColumns: [] };
+const schema = { datasetId: 'sales', columns: [
+  { name: 'revenue', type: 'DECIMAL', scalarType: 'number' },
+  { name: 'region', type: 'STRING', scalarType: 'string' },
+  { name: 'category', type: 'STRING', scalarType: 'string' },
+], deniedColumns: [] };
 const request = { question: '  TOTAL  for North West ' };
 
 function fixture(entries = [entry]) {
@@ -41,6 +48,36 @@ test('#521 the first created match rechecks the current schema and returns verif
   const validator = new Validator({ ...spec.components.schemas.QuestionAnswer, components: spec.components });
   assert.equal(validator.validate(answer).valid, true);
   assert.equal(validator.validate({ ...answer, provenance: { kind: 'verified' } }).valid, false);
+});
+
+test('#564 a question that closes the quoted region and adds a category goes to normal generation', async () => {
+  const f = fixture([{ ...entry, ...sales }]);
+  const result = await f.ask({ body: { question: injectedQuestion } });
+  assert.equal(result.provenance, undefined);
+  assert.equal(result.question, 'count rows');
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].prompt.question, injectedQuestion);
+  assert.deepEqual(f.commits, [1]);
+});
+
+test('#564 a multiword region binds as a single verified filter, even when it contains clause words', async () => {
+  const f = fixture([{ ...entry, ...sales }]);
+  for (const value of ['North West', 'East where category is Office']) {
+    const result = await f.ask({ body: { question: `Sales for ${value}?` } });
+    assert.equal(result.provenance.kind, 'verified');
+    assert.deepEqual(result.interpretations[0].filters, [{ field: 'region', operator: 'equals', value }]);
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test('#564 an older unquoted query in the store cannot produce a verified answer', async () => {
+  const legacy = { ...entry, ...sales, vettedQuery: 'sum revenue where region is {place}' };
+  const store = new VerifiedAnswerStore(verifiedAnswerRegistry({ entries: [legacy] }, 'sales'), 'sales', 'reader');
+  const f = fixture(store.all());
+  const result = await f.ask({ body: { question: 'Sales for East where category is Office?' } });
+  assert.equal(result.provenance, undefined);
+  assert.equal(result.question, 'count rows');
+  assert.equal(f.calls.length, 1);
 });
 
 test('#521 stale, renamed or newly denied matches fall through once, without a verified label or the stale example', async () => {

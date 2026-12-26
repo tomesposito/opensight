@@ -13,6 +13,7 @@ import { HostedDataRoutes } from '../dist/hosted-data-routes.js';
 import { publicPath } from '../dist/runtime-ingress.js';
 import { serverlessV1Methods } from '../dist/v1-route-contract.js';
 import { workspaceAuditAction } from '../dist/workspace-audit.js';
+import { sales, unsafeQueries } from './verified-answer-cases.mjs';
 
 const base = '/api/v1/datasets/sales/verified-answers';
 const spec = { questionPattern: 'Revenue by region', vettedQuery: 'count rows by region' };
@@ -71,6 +72,17 @@ test('#521 hosted versioned CRUD, pagination, zero-credit receipts and stale fal
   good(await api(item, 'DELETE', undefined, at(2)));
   error(await api(item), 404, 'RESOURCE_NOT_FOUND');
   assert.equal(good(await api('/api/o/generate', 'POST', ask)).provenance.verifiedAnswerId, second.id);
+});
+
+test('#564 creating or updating an unsafe query returns the placeholder error without changing the saved answer', async t => {
+  const { api } = await hosted(t);
+  const created = good(await api(base, 'POST', sales), 201);
+  for (const vettedQuery of unsafeQueries) {
+    const body = { ...sales, vettedQuery };
+    error(await api(base, 'POST', body), 400, 'VERIFIED_ANSWER_PLACEHOLDER_INVALID');
+    error(await api(base + '/' + created.id, 'PUT', body, at(1)), 400, 'VERIFIED_ANSWER_PLACEHOLDER_INVALID');
+  }
+  assert.deepEqual(good(await api(base)).items, [created]);
 });
 
 test('#521 hosted callers cannot read, overwrite, replay or match another workspace or dataset', async t => {
