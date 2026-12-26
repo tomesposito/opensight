@@ -1,4 +1,4 @@
-import { benchmarkRecord } from './benchmark-model.js';
+import { benchmarkRecord, benchmarkRunRecord } from './benchmark-model.js';
 import { prepInputs } from './dashboard-revisions.js';
 import { inputGrants } from './dashboard-inputs.js';
 import { migrationRecord } from './migration-model.js';
@@ -109,7 +109,12 @@ export function resourceLinks(key: ResourceKey, raw: JsonObject): ResourceKey[] 
       add(set.datasetKind, set.datasetId, set.datasetKind === 'prepared-dataset' ? key.ownerId : undefined);
       break;
     }
-    case 'benchmark-run': invalidMetadata(); // Reserved until a scored run can be persisted.
+    case 'benchmark-run': {
+      const run = benchmarkRunRecord(body);
+      add('benchmark', run.setId, key.ownerId);
+      add(run.datasetKind, run.datasetId, run.datasetKind === 'prepared-dataset' ? key.ownerId : undefined);
+      break;
+    }
     case 'migration-import': migrationRecord(body); break;
     case 'prep-template': {
       const template = validateTemplateRecord(body); add('user', template.owner); add('user', template.createdBy);

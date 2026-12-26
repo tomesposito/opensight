@@ -8,6 +8,7 @@ import { sourceFixture } from './source-helpers.mjs';
 
 const question = { question: 'sum amount by region', expectedRows: [{ region: 'East', amount: 4, tagged: true, note: null }], notes: 'Check total', orderSignificant: false };
 const spec = { name: 'Daily', questions: [question, { question: 'count rows', expectedRows: [] }] };
+const stamp = { authorization: 1, policy: 1, configuration: 1 };
 const dataset = { datasetId: 'sales', datasetKind: 'dataset' };
 test('#520 benchmark set validation preserves typed values, rejects unknown fields, malformed rows and unbounded inputs', () => {
   assert.deepEqual(benchmarkInput(spec), spec);
@@ -29,7 +30,7 @@ test('#520 benchmark set validation preserves typed values, rejects unknown fiel
 test('#520 linked metadata store persists sets, isolates owner, tenant and dataset, and checks versions', async t => {
   const f = await sourceFixture(t);
   const one = await f.login(), two = await f.login('two'), other = await f.login('one', 'other');
-  const store = (work, context = one, ref = dataset) => f.db.transaction(c => work(new BenchmarkStore(c, context, ref)));
+  const store = (work, context = one, ref = dataset) => f.db.transaction(c => work(new BenchmarkStore(c, context, ref, stamp)));
   await f.db.transaction(async c => {
     await insertResource(c, one, { kind: 'dataset', id: 'sales' }, { definition: {}, sources: [] });
     await insertResource(c, one, { kind: 'dataset', id: 'orders' }, { definition: {}, sources: [] });
@@ -69,6 +70,41 @@ test('#520 SQLite kind upgrade preserves earlier resources and links and support
     await c.query('CREATE TABLE h1_links AS SELECT * FROM links');
     await ensureMetricKind(c, 'sqlite');
     assert.deepEqual(await c.query('SELECT * FROM h1_links'), oldLinks);
-    await new BenchmarkStore(c, context, dataset).create(spec);
+    await new BenchmarkStore(c, context, dataset, stamp).create(spec);
   });
+});
+
+test('#520 history is newest first by set or dataset, survives edits, and retires evidence on access changes', async t => {
+  const f = await sourceFixture(t), context = await f.login();
+  const store = (work, revisions = stamp) => f.db.transaction(c => work(new BenchmarkStore(c, context, dataset, revisions)));
+  await f.db.transaction(c => insertResource(c, context, { kind: 'dataset', id: 'sales' }, { definition: {}, sources: [] }));
+  const a = await store(s => s.create(spec)), b = await store(s => s.create(spec));
+  const result = { ...dataset, setId: a.id, setVersion: 1, timestamp: '2026-01-01T00:00:00.000Z',
+    configuration: { mode: 'managed', provider: 'stub', model: 'synthetic', version: 1 }, passed: 1, total: 2, accuracy: 0.5,
+    outcomes: [{ question: question.question, passed: true }, { question: 'count rows', passed: false, expectedRows: [], actualRows: [{ sensitive: 1 }] }] };
+  const old = await store(s => s.saveRun(result));
+  await store(s => s.update(a.id, 1, spec));
+  await assert.rejects(store(s => s.saveRun(result)), { code: 'BENCHMARK_VERSION_CONFLICT' });
+  const recent = await store(s => s.saveRun({ ...result, timestamp: '2026-01-03T00:00:00.000Z', setVersion: 2 }));
+  const middle = await store(s => s.saveRun({ ...result, timestamp: '2026-01-02T00:00:00.000Z', setId: b.id }));
+  await f.restart();
+  const history = (id, offset = 0, limit = 10, revisions) => store(s => s.history(id, { offset, limit }), revisions);
+  assert.deepEqual((await history()).items, [recent, middle, old]);
+  assert.deepEqual((await history(a.id)).items, [recent, old]);
+  const first = await history(undefined, 0, 1);
+  assert.deepEqual(first.items, [recent]);
+  assert.deepEqual((await history(undefined, JSON.parse(Buffer.from(first.nextCursor, 'base64')).offset)).items, [middle, old]);
+  assert.deepEqual((await history(b.id, 0, 1, { ...stamp, configuration: 2 })).items, [middle]);
+  for (const change of [{ policy: 2 }, { authorization: 2 }]) {
+    const [entry] = (await history(b.id, 0, 1, { ...stamp, ...change })).items;
+    assert.equal(entry.errorCode, 'BENCHMARK_ACCESS_CHANGED');
+    assert.equal(entry.accuracy, 0.5);
+    assert.ok(!JSON.stringify(entry).includes('sensitive'));
+  }
+  for (const change of [{ total: 1 }, { passed: 2 }, { accuracy: 1 }, { configuration: { ...result.configuration, key: 'unexpected' } }]) {
+    await assert.rejects(store(s => s.saveRun({ ...result, setVersion: 2, ...change })), { status: 400 });
+  }
+  await store(s => s.remove(a.id, 2));
+  assert.deepEqual((await history()).items, [middle]);
+  await assert.rejects(history(a.id), { code: 'RESOURCE_NOT_FOUND' });
 });

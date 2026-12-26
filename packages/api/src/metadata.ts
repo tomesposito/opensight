@@ -727,7 +727,7 @@ export class TenantMetadata {
       }
       requireSourceCapability(user, 'ai');
       requireSourceCapability(user, 'build');
-      const result = await work(new BenchmarkStore(c, context, dataset));
+      const result = await work(new BenchmarkStore(c, context, dataset, current));
       if (write) {
         await appendMetadataEvent(c, context, 'benchmarks.changed');
         await receipt?.(result)?.persist?.(c);

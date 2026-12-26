@@ -1,3 +1,4 @@
+import type { BenchmarkResult } from './benchmark-scoring.js';
 import { MetadataError } from './metadata-db.js';
 import { identifier, object } from './metadata-resources.js';
 
@@ -56,4 +57,38 @@ export function benchmarkRecord(raw: unknown): BenchmarkInput & BenchmarkDataset
   const { datasetKind, datasetId, ...input } = object(raw);
   if (datasetKind !== 'dataset' && datasetKind !== 'prepared-dataset') throw new MetadataError('BENCHMARK_DATASET_INVALID', 400);
   return { datasetKind, datasetId: identifier(datasetId), ...benchmarkInput(input) };
+}
+
+export interface StoredBenchmarkRun extends BenchmarkResult { authorization: number; policy: number }
+function invalidRun(): never { throw new MetadataError('BENCHMARK_RUN_INVALID', 400); }
+function positive(value: unknown) { return Number.isSafeInteger(value) && Number(value) > 0; }
+
+/** Persist only the public provider identity and result evidence. No provider
+ * payload, credentials, prompts, raw errors or server-selected principals. */
+export function benchmarkRunRecord(raw: unknown): StoredBenchmarkRun {
+  const run = object(raw, ['setId', 'setVersion', 'datasetKind', 'datasetId', 'timestamp', 'configuration',
+    'authorization', 'policy', 'total', 'passed', 'accuracy', 'outcomes']);
+  identifier(run.setId); identifier(run.datasetId);
+  if (!positive(run.setVersion) || !positive(run.authorization) || !positive(run.policy)
+    || run.datasetKind !== 'dataset' && run.datasetKind !== 'prepared-dataset'
+    || typeof run.timestamp !== 'string' || new Date(run.timestamp).toJSON() !== run.timestamp
+    || !Array.isArray(run.outcomes) || !run.outcomes.length || run.outcomes.length > 50 || run.total !== run.outcomes.length) invalidRun();
+  const config = object(run.configuration, ['mode', 'provider', 'model', 'version']);
+  if (config.mode !== 'managed' && config.mode !== 'byo' || !Number.isSafeInteger(config.version) || Number(config.version) < 0) invalidRun();
+  text(config.model, 2048); text(config.provider, 64);
+  let passed = 0;
+  for (const item of run.outcomes) {
+    const outcome = object(item);
+    text(outcome.question, 2000);
+    if (outcome.passed === true) { object(item, ['question', 'passed']); passed++; }
+    else if (outcome.passed !== false) invalidRun();
+    else if (outcome.errorCode !== undefined) {
+      object(item, ['question', 'passed', 'errorCode']); identifier(outcome.errorCode);
+    } else {
+      object(item, ['question', 'passed', 'expectedRows', 'actualRows']);
+      benchmarkRows(outcome.expectedRows); benchmarkRows(outcome.actualRows);
+    }
+  }
+  if (run.passed !== passed || run.accuracy !== passed / run.outcomes.length) invalidRun();
+  return raw as StoredBenchmarkRun;
 }
