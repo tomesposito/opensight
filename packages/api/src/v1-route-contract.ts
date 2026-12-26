@@ -22,7 +22,9 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
   if (new RegExp(`^/api/v1/metrics/${id}{1,512}(?:/(?:publish|subscriptions|versions|export))?$`).test(path))
     return !path.split('/')[5] ? ['GET', 'PUT'] : /\/publish$/.test(path) ? ['POST']
       : /\/subscriptions$/.test(path) ? ['GET', 'POST'] : ['GET'];
-  if (new RegExp(`^/api/v1/datasets/${id}{1,512}/metrics$`).test(path)) return ['GET'];
+  if (new RegExp(`^/api/v1/datasets/${id}{1,512}/(?:metrics|benchmark-runs)$`).test(path)) return ['GET'];
+  if (new RegExp(`^/api/v1/datasets/${id}{1,512}/benchmarks(?:/${id}{1,512}(?:/runs)?)?$`).test(path))
+    return path.split('/').length === 7 ? ['GET', 'PUT', 'DELETE'] : ['GET', 'POST'];
   if (new RegExp(`^/api/v1/dashboards/${id}{1,512}/versions/[1-9][0-9]*/input-grants/(?:user|group)/${id}{1,512}$`).test(path)) return ['GET', 'PUT', 'DELETE'];
   if (path === '/api/v1/analyses') return ['GET', 'POST'];
   if (new RegExp(`^/api/v1/analyses/${id}{1,512}(?:/publish|/reopen)?$`).test(path))
@@ -52,4 +54,12 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
   if (/^\/api\/v1\/(?:assets|assets\/(?:analyses|dashboards|datasets))$/.test(path)) return ['GET'];
   if (path === '/api/v1/assets/search' || new RegExp(`^/api/v1/assets/${id}{1,512}/${id}{1,512}/(?:move|copy)$`).test(path)) return ['POST'];
   return undefined;
+}
+
+export function benchmarkPath(path: string) {
+  const parts = path.split('/');
+  if (parts[5] !== 'benchmarks' && parts[5] !== 'benchmark-runs') return undefined;
+  const methods = serverlessV1Methods(path);
+  if (!methods || parts[3] !== 'datasets') return undefined;
+  return { datasetId: parts[4]!, setId: parts[6], runs: parts[5] === 'benchmark-runs' || parts[7] === 'runs', methods: [...methods] };
 }

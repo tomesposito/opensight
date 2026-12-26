@@ -16,7 +16,7 @@ function handler(event) {
       headers: { location: { value: 'https://' + MARKETING_HOST + uri }, 'cache-control': { value: 'no-store' } } };
   }
   if (h.value === MARKETING_HOST) {
-    var page = /^\/(demo|pricing|signup|legal\/(?:terms|privacy)|alternatives\/(?:quicksight|tableau|power-bi)|vs\/(?:metabase|superset)|docs(?:\/(?:connectors|embedding|embedding-sessions|getting-started|limits|migrating-from-quicksight|open-economics|permissions|query-watch))?)(\/|\/index\.html)?$/.exec(uri);
+    var page = /^\/(demo|pricing|signup|legal\/(?:terms|privacy)|alternatives\/(?:quicksight|tableau|power-bi)|vs\/(?:metabase|superset)|docs(?:\/(?:ask-o-benchmarks|connectors|embedding|embedding-sessions|getting-started|limits|migrating-from-quicksight|open-economics|permissions|query-watch))?)(\/|\/index\.html)?$/.exec(uri);
     if (page && !page[2]) return { statusCode: 308, statusDescription: 'Permanent Redirect',
       headers: { location: { value: uri + '/' }, 'cache-control': { value: 'no-store' } } };
     if (uri === '/' || uri === '/index.html') r.uri = '/marketing/index.html';

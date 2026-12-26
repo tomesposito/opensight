@@ -199,6 +199,11 @@ function handler(event) {
   const aliases = new Map(names.map((name, i) => [name, '$' + i.toString(36)]));
   const shorten = context => {
     const visit = node => {
+      // Match the folded v1 identifier shorthand in the other path checks.
+      // In flagless JS regexes \w is exactly ASCII letters, digits and '_'.
+      if (ts.isRegularExpressionLiteral(node) && node.text.endsWith('/') && node.text.includes('[A-Za-z0-9_-]')) {
+        return ts.factory.createRegularExpressionLiteral(node.text.replaceAll('[A-Za-z0-9_-]', '[\\w-]'));
+      }
       if (ts.isShorthandPropertyAssignment(node) && aliases.has(node.name.text)) return ts.factory.createPropertyAssignment(node.name, ts.factory.createIdentifier(aliases.get(node.name.text)));
       if (ts.isIdentifier(node) && aliases.has(node.text)
         && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)

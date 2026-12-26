@@ -5,7 +5,7 @@ return['POST'];if(/^\/api\/v1\/(?:analyses|dashboards)\/[\w-]{1,512}\/shares\/(?
 return['GET', 'PUT', 'DELETE'];switch ($f.slice(8).split('/')[0]) {case "workspace":
 if($f === '/api/v1/workspace/action-history')
 return['GET'];return;case "bundle-imports":
-if(/^\/api\/v1\/bundle-imports\/[A-Za-z0-9_-]{1,128}\/report$/.test($f))
+if(/^\/api\/v1\/bundle-imports\/[\w-]{1,128}\/report$/.test($f))
 return['GET'];return;case "metrics":
 if($f === '/api/v1/metrics/promote-calc')
 return['GET', 'PUT', 'POST'];if($f === '/api/v1/metrics')
@@ -21,8 +21,9 @@ if(/^\/api\/v1\/metric-unsubscribe\/[\w-]{1,512}\/[\w-]{1,512}\/[\w-]{1,512}\/[a
 return['GET', 'POST'];return;case "datasets":
 if($f === '/api/v1/datasets')
 return['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,128}(?:\/(?:lineage|refresh-status|query|refresh))?$/.test($f))
-return !$f.split('/')[5] ? ['GET', 'PUT', 'DELETE'] : /\/(?:query|refresh)$/.test($f) ? ['POST'] : ['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,512}\/metrics$/.test($f))
-return['GET'];return;case "metric-datasets":
+return !$f.split('/')[5] ? ['GET', 'PUT', 'DELETE'] : /\/(?:query|refresh)$/.test($f) ? ['POST'] : ['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,512}\/(?:metrics|benchmark-runs)$/.test($f))
+return['GET'];if(/^\/api\/v1\/datasets\/[\w-]{1,512}\/benchmarks(?:\/[\w-]{1,512}(?:\/runs)?)?$/.test($f))
+return $f.split('/').length === 7 ? ['GET', 'PUT', 'DELETE'] : ['GET', 'POST'];return;case "metric-datasets":
 if($f === '/api/v1/metric-datasets')
 return['GET'];return;case "dashboards":
 if(/^\/api\/v1\/dashboards\/[\w-]{1,512}\/versions\/[1-9][0-9]*\/input-grants\/(?:user|group)\/[\w-]{1,512}$/.test($f))
@@ -44,30 +45,30 @@ return !$f.split('/')[5] ? ['GET', 'PUT', 'DELETE'] : /\/assets$/.test($f) ? ['G
 if(/^\/api\/v1\/(?:assets|assets\/(?:analyses|dashboards|datasets))$/.test($f))
 return['GET'];if($f === '/api/v1/assets/search' || /^\/api\/v1\/assets\/[\w-]{1,512}\/[\w-]{1,512}\/(?:move|copy)$/.test($f))
 return['POST'];return;}}function $1() { throw new $m('HOSTED_REQUEST_INVALID', 400); }function $2() { throw new $m('UNTRUSTED_INGRESS', 403); }var $3 = function (v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : $1(); };var $4 = { "host": 1, "authorization": 1, "origin": 1, "content-type": 1, "content-length": 1, "idempotency-key": 1, "if-match": 1, "if-none-match": 1, "if-modified-since": 1, "if-unmodified-since": 1, "range": 1, "limit": 1, "cursor": 1, "mcp-protocol-version": 1, "mcp-session-id": 1, "x-opensight-ingress-key-id": 1, "x-opensight-ingress-secret": 1, "x-opensight-ingress-origin": 1, "x-opensight-ingress-peer": 1, "cloudfront-viewer-address": 1 };var $5 = ['x-user', 'x-user-id', 'x-principal', 'x-groups', 'x-group-ids', 'x-namespace', 'x-namespace-id', 'x-tenant', 'x-tenant-id', 'x-subject', 'x-role', 'x-roles', 'x-capabilities'];function $6($f) {if(typeof $f !== 'string' || $f.length > 4096 || !/^\/[A-Za-z0-9_./-]*$/.test($f) || $f.includes('//') || $f.split('/').some(function (p) { return p === '.' || p === '..'; }))
-$1();var $h;if(/^\/embed\/sessions\/[A-Za-z0-9_-]+(?:\/assets\/(?:[A-Za-z0-9_-]{1,512}|[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]+\.(?:js|css)))?$/.test($f)
-|| /^\/api\/embed\/sessions\/[A-Za-z0-9_-]+\/(redeem|status|content|question|analysis|save|bookmarks(?:\/[A-Za-z0-9_-]{1,512})?|app\/[A-Za-z0-9_/-]+)$/.test($f))
+$1();var $h;if(/^\/embed\/sessions\/[\w-]+(?:\/assets\/(?:[\w-]{1,512}|[\w-]{43}\/[\w-]+\.(?:js|css)))?$/.test($f)
+|| /^\/api\/embed\/sessions\/[\w-]+\/(redeem|status|content|question|analysis|save|bookmarks(?:\/[\w-]{1,512})?|app\/[A-Za-z0-9_/-]+)$/.test($f))
 return $f;if($f === '/api/access-requests' || $0($f))
 $h = $f;else if($f.startsWith('/api/api/'))
 $h = $f.slice(4);else
 throw new $m('RESOURCE_NOT_FOUND', 404);if($f.startsWith('/api/api/embed/') || /^\/api\/namespaces\/[^/]+\/(startup|auth|embed)(?:\/|$)/.test($h))
 throw new $m('RESOURCE_NOT_FOUND', 404);if(/^\/api\/(?:host|api|healthz|readyz|metrics|migrate|migration|drain)(?:\/|$)/.test($h))
-throw new $m('RESOURCE_NOT_FOUND', 404);var $i = $h.replace(/^\/api\/namespaces\/[A-Za-z0-9_-]+\//, '/api/');if($h !== '/api/access-requests'
+throw new $m('RESOURCE_NOT_FOUND', 404);var $i = $h.replace(/^\/api\/namespaces\/[\w-]+\//, '/api/');if($h !== '/api/access-requests'
 && !$0($h)
 && !serverlessV1Methods($i)
 && !/^\/api\/(?:o\/(?:status|generate|calculation|query|plan|revise)|admin\/ai(?:\/(?:key|test))?)$/.test($i)
-&& !/^\/api\/invitations(?:\/[A-Za-z0-9_-]+)?$/.test($i)
-&& !/^\/api\/users\/(?:removed|[A-Za-z0-9_-]+\/(?:reinstate|transfer-assets))$/.test($i)
+&& !/^\/api\/invitations(?:\/[\w-]+)?$/.test($i)
+&& !/^\/api\/users\/(?:removed|[\w-]+\/(?:reinstate|transfer-assets))$/.test($i)
 && !/^\/api\/(?:startup|session|ideas|namespaces|users|groups|connectors|sources|prep-sources|uploads|prep-datasets|automation-status|job-recipients|jobs)$/.test($i)
 && !/^\/api\/auth\/(?:enroll|accept|login(?:\/select)?|switch|logout|restore)$/.test($i)
 && $i !== '/api/connectors/s3/browse'
-&& !/^\/api\/sources\/[A-Za-z0-9_-]+(?:\/(?:bind|rotate|preview|rows|output|query|refresh|policy))?$/.test($i)
-&& !/^\/api\/(?:uploads\/[A-Za-z0-9_-]+|ai\/sources(?:\/[A-Za-z0-9_-]+\/schema)?|prep-datasets\/import)$/.test($i)
-&& !/^\/api\/(?:uploads\/reservations(?:\/[A-Za-z0-9_-]+(?:\/complete)?)?|operations\/[A-Za-z0-9_-]+(?:\/result\/(?:0|[1-9]\d{0,5}))?)$/.test($i)
-&& !/^\/api\/datasets\/[A-Za-z0-9_-]+\/(?:prep(?:\/(?:preview|join-diagnostics))?|execution|refresh|rows|query|share|permissions|embed)$/.test($i)
-&& !/^\/api\/jobs\/[A-Za-z0-9_-]+(?:\/(?:runs|deliveries))?$/.test($i)
-&& !/^\/api\/embedding\/(?:config|sessions(?:\/[A-Za-z0-9_-]+(?:\/renew)?)?|GenerateEmbedUrlForRegisteredUser|GenerateEmbedUrlForAnonymousUser)$/.test($i))
+&& !/^\/api\/sources\/[\w-]+(?:\/(?:bind|rotate|preview|rows|output|query|refresh|policy))?$/.test($i)
+&& !/^\/api\/(?:uploads\/[\w-]+|ai\/sources(?:\/[\w-]+\/schema)?|prep-datasets\/import)$/.test($i)
+&& !/^\/api\/(?:uploads\/reservations(?:\/[\w-]+(?:\/complete)?)?|operations\/[\w-]+(?:\/result\/(?:0|[1-9]\d{0,5}))?)$/.test($i)
+&& !/^\/api\/datasets\/[\w-]+\/(?:prep(?:\/(?:preview|join-diagnostics))?|execution|refresh|rows|query|share|permissions|embed)$/.test($i)
+&& !/^\/api\/jobs\/[\w-]+(?:\/(?:runs|deliveries))?$/.test($i)
+&& !/^\/api\/embedding\/(?:config|sessions(?:\/[\w-]+(?:\/renew)?)?|GenerateEmbedUrlForRegisteredUser|GenerateEmbedUrlForAnonymousUser)$/.test($i))
 throw new $m('RESOURCE_NOT_FOUND', 404);return $h;}function $7($b) {if(Buffer.byteLength($b) > 2048)
-$1();var $j;try {$j = JSON.parse($b);}catch (_a) {$1();}var ref = $3($j);var $n = function (v) { return typeof v === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(v); };if(Object.keys(ref).some(function (k) { return !['kind', 'id', 'ownerId'].includes(k); }) || !$n(ref.id))
+$1();var $j;try {$j = JSON.parse($b);}catch (_a) {$1();}var ref = $3($j);var $n = function (v) { return typeof v === 'string' && /^[\w-]{1,512}$/.test(v); };if(Object.keys(ref).some(function (k) { return !['kind', 'id', 'ownerId'].includes(k); }) || !$n(ref.id))
 $1();if(ref.kind === 'dataset') {if(ref.ownerId !== undefined)
 $1();}else if(ref.kind === 'prepared-dataset') {if(!$n(ref.ownerId))
 $1();}else

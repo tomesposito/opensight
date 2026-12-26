@@ -73,6 +73,13 @@ export class HostedAISettings {
       provider: mode === 'managed' ? 'bedrock' : body?.provider ?? null, model: mode === 'managed' ? this.managed?.model ?? '' : body?.model ?? '',
       ...(body?.baseUrl ? { baseUrl: body.baseUrl } : {}), hasKey, keyStorage: 'encrypted-metadata', canSaveKey: true, compatibleBaseUrls: this.allowed };
   }
+  /** The non-secret identity of the same provider selected by complete(). */
+  async configurationIdentity(context: TenantContext) {
+    const { config, mode } = await this.saved(context);
+    const provider = mode === 'managed' ? this.managed : mode === 'byo' && config ? this.provider(config.body) : undefined;
+    if (!provider) throw new AIError(503, 'AI_NOT_CONFIGURED', 'AI provider is not configured');
+    return { mode, provider: provider.provider, model: provider.model, version: config?.version ?? 0 };
+  }
   async status(context: TenantContext) {
     const { mode, configured, state, credits, managedAvailable } = await this.summary(context);
     return { mode, configured, state, credits, managedAvailable };

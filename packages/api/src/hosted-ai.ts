@@ -1,3 +1,7 @@
+import { executeBenchmarkQuestion } from './benchmark-runner.js';
+import type { BenchmarkStore } from './benchmark-store.js';
+import type { BenchmarkDataset } from './benchmark-model.js';
+import type { RetryCommit } from './retry-store.js';
 import { migrationAnswer } from './o-migration.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { hasCapability, type MetricDataset, type UploadType } from '@opensight/query-engine';
@@ -36,7 +40,7 @@ export class HostedAI {
     const user = await this.metadata.get(context, { kind: 'user', id: context.userId });
     if (!hasCapability(user.body.role, capability)) throw new AIError(403, `SECURITY_${capability.toUpperCase()}_REQUIRED`, `${capability} capability required`);
   }
-  private async source(context: TenantContext, body: Record<string, unknown>, recheck: () => Promise<void>): Promise<GenerativeSchemaSource> {
+  private async source(context: TenantContext, body: Record<string, unknown>, recheck: () => Promise<void>): Promise<GenerativeSchemaSource & Partial<BenchmarkDataset>> {
     await this.require(context, 'ai');
     if (body.dashboardId !== undefined) {
       const dashboard = new HostedDashboards(this.routes, context, recheck), dashboardId = id(body.dashboardId, '$.dashboardId');
@@ -55,6 +59,7 @@ export class HostedAI {
     const ref: MetricDataset = prepared ? { kind: 'prepared-dataset', id: datasetId, ownerId: context.userId } : { kind: 'dataset', id: datasetId };
     const analyses = new HostedAnalyses(this.routes, context, recheck);
     return {
+      datasetKind: ref.kind, datasetId,
       securitySchema: async () => { const schema = (await analyses.resolve({ data: { kind: ref.kind, id: ref.id } })).get('data')!; return { columns: columns(schema.columns), deniedColumns: schema.deniedColumns ?? [], datasetId }; },
       metricLookup: () => this.metadata.metricVocabulary(context, ref),
       execute: async query => {
@@ -70,6 +75,31 @@ export class HostedAI {
         const { bindings: _bindings, ...result } = await new HostedDashboards(this.routes, context, recheck).query(v, wire.Definition, 'query'); return result;
       },
     };
+  }
+  /** Benchmarks are dataset questions. Never accept dashboard privileges,
+   * a caller-selected owner, or a previously resolved dataset from the wire. */
+  async benchmarks(context: TenantContext, datasetId: string, recheck: () => Promise<void>) {
+    await recheck();
+    const stamp = await this.metadata.revisions(context);
+    const source = await this.source(context, { datasetId }, recheck);
+    if (!source.datasetKind || source.datasetId !== datasetId) throw new MetadataError('SECURITY_DATASET_SCOPE', 403);
+    const dataset = { datasetId, datasetKind: source.datasetKind };
+    const checkCancelled = () => { if (this.routes.data.signal(context)?.aborted) throw new MetadataError('EXECUTION_CANCELLED', 409); };
+    const check = async () => {
+      await recheck();
+      await this.routes.data.publication(context, stamp);
+      checkCancelled();
+    };
+    await source.securitySchema();
+    await check();
+    const transaction = async <T>(write: boolean, work: (store: BenchmarkStore) => Promise<T>, receipt?: (result: T) => RetryCommit | undefined) => {
+      await check();
+      return this.metadata.benchmarkTransaction(context, dataset, stamp, write, work, receipt);
+    };
+    const execute = (question: string) => executeBenchmarkQuestion(question, source,
+      async input => { await check(); return this.settings.complete(context, input); }, check,
+      count => this.routes.data.analytics.track(context, { name: 'ask_o_asked', props: { count } }), checkCancelled);
+    return { transaction, check, stamp, dataset, execute, configuration: () => this.settings.configurationIdentity(context) };
   }
   async route(request: IncomingMessage, response: ServerResponse, path: string, context: TenantContext, recheck: () => Promise<void>): Promise<boolean> {
     const admin = /^\/api\/admin\/ai(?:\/(key|test))?$/.exec(path);

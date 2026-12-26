@@ -324,3 +324,14 @@ test('open economics rule stays published and no published page paywalls core go
       `${path} must not describe a core governance feature as a paid or enterprise tier feature`);
   }
 });
+
+test('#520 benchmark article includes the API example, scoring and access limits', () => {
+  const pages = renderDocs(), page = pages.get('site/docs/ask-o-benchmarks/index.html');
+  assert.match(pages.get('site/docs/index.html'), /href="\/docs\/ask-o-benchmarks\/"/);
+  assert.match(page, /Check AI Assistant answers against expected results/);
+  assert.match(page, /POST \/api\/v1\/datasets\/\{datasetId\}\/benchmarks\/\{setId\}\/runs/);
+  assert.match(page, /orderSignificant/);
+  assert.match(page, /actualRows/);
+  assert.match(page, /BENCHMARK_ACCESS_CHANGED/);
+  assert.doesNotMatch(page, /#520|D-106|#554/);
+});

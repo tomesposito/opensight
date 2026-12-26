@@ -1,3 +1,5 @@
+import { BenchmarkStore } from './benchmark-store.js';
+import type { BenchmarkDataset } from './benchmark-model.js';
 import type { DashboardPins } from './dashboard-revisions.js';
 import { inputGrants, type DashboardUse } from './dashboard-inputs.js';
 import { grantAllows } from './embed-content.js';
@@ -715,6 +717,25 @@ export class TenantMetadata {
       return read(new MetricCatalog(new AssetCatalog(context, resources)), dataset);
     });
   }
+  /** A dataset was resolved through HostedAI before this short transaction.
+   * Fence changes to the principal, inputs or policy since that resolution. */
+  async benchmarkTransaction<T>(context: TenantContext, dataset: BenchmarkDataset, stamp: Revisions, write: boolean,
+    work: (store: BenchmarkStore) => Promise<T>, receipt?: (result: T) => RetryCommit | undefined): Promise<T> {
+    return this.checked(context, async (c, current, user) => {
+      if (current.authorization !== stamp.authorization || current.policy !== stamp.policy || current.configuration !== stamp.configuration) {
+        throw new MetadataError('METADATA_REVISED', 403);
+      }
+      requireSourceCapability(user, 'ai');
+      requireSourceCapability(user, 'build');
+      const result = await work(new BenchmarkStore(c, context, dataset, current));
+      if (write) {
+        await appendMetadataEvent(c, context, 'benchmarks.changed');
+        await receipt?.(result)?.persist?.(c);
+      }
+      return result;
+    }, write);
+  }
+
   /** Assets use the same tenant lock, links, quota accounting and durable rows as authoring. */
   async assetTransaction<T>(context: TenantContext, write: boolean, work: (catalog: AssetCatalog) => T, receipt?: (result: T) => RetryCommit): Promise<T> {
     return this.checked(context, async c => {
