@@ -1,3 +1,4 @@
+import { localVerifiedAnswers } from './verified-answer-routes.js';
 import { workspaceDownloads } from './table-download.js';
 import { lookupMetrics } from './metric-consumption.js';
 import { assetKey } from './asset-model.js';
@@ -272,7 +273,8 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
         await v1.local(request, response, path, analyses, new LocalDashboards(analyses, scopedStore, scopedSales, prepRoutes, v1Identity, recheck, organization, root, !!options.security?.storePath), new LocalAssets(scopedStore, prepRoutes, v1Identity, recheck, organization, root, !!options.security?.storePath, scopedSales),
           security && identity && organization ? () => askLocalQuestion(request, response, identity, security, organization, ai, scopedSales, analytics, recheck) : undefined,
           path === '/api/v1/workspace/action-history' && renderers && identity
-            ? { tenantId: renderers.scope(identity.namespaceId) ?? 'unconfigured', recheck } : undefined); return;
+            ? { tenantId: renderers.scope(identity.namespaceId) ?? 'unconfigured', recheck } : undefined,
+          security && identity ? localVerifiedAnswers(identity, security, scopedSales, recheck) : undefined); return;
       }
       if (/^\/api\/notebooks(?:\/|$)/.test(path)) {
         await notebooks.route(request, response, path, query, localIdentity ?? identity); return;

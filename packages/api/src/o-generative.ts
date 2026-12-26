@@ -90,13 +90,20 @@ export function askQuestionBody(value: unknown): Record<string, unknown> {
   if (typeof body.question !== 'string' || !body.question.trim() || body.question.length > 2000) invalid('$.question', 'expected 1–2000 characters');
   return body;
 }
+export function localSalesSchema(identity: Identity, security: SecurityService, sales: SalesQuery) {
+  const { columns, localData } = sales.securitySchema();
+  const resolved = resolveSecurity(security.context(identity), columns, localData.dataSetArn);
+  if (localData.security.dataset === 'protected' && !resolved.protected) throw new AIError(403, 'SECURITY_REJECTED', 'Protected dataset requires a policy');
+  return { columns, deniedColumns: resolved.deniedColumns, datasetId: 'sales' };
+}
 async function localAnswer(request: IncomingMessage, response: ServerResponse, path: string, body: Record<string, unknown>, identity: Identity,
   security: SecurityService, organization: OrganizationService, ai: AISettings, sales: SalesQuery | undefined, analytics = disabledAnalytics,
   recheck: () => Promise<void> = async () => {}) {
   const calculation = path === '/api/o/calculation';
   const pins = requireOScope(body, identity, security, organization, sales);
   const source: GenerativeSchemaSource = {
-    securitySchema: async () => { const m = sales!.securitySchema(); return { columns: m.columns, deniedColumns: resolveSecurity(security.context(identity), m.columns, m.localData.dataSetArn).deniedColumns, datasetId: 'sales' }; },
+    securitySchema: async () => localSalesSchema(identity, security, sales!),
+    verifiedAnswers: () => security.verifiedAnswerTransaction(identity, false, s => s.all()),
     metricLookup: async () => sales!.metricLookup ? (await sales!.metricLookup(identity)({ kind: 'dataset', id: 'sales' }, pins)).metrics : [],
     execute: query => sales!.execute(query, identity, pins),
   };
