@@ -8,6 +8,17 @@ export interface VerifiedAnswer extends VerifiedAnswerInput {
 }
 export const maxVerifiedAnswers = 100;
 export const placeholder = /\{([A-Za-z_][A-Za-z0-9_]{0,63})\}/g;
+const quotedPlaceholder = new RegExp(`^"${placeholder.source}"$`);
+
+/** Scan whole literals in order. A single-quoted string must never swallow
+ * the double quotes that are supposed to delimit a parameter. */
+export function validVerifiedQueryTemplate(query: string): boolean {
+  for (const [token] of query.matchAll(/"[^"]*"|'[^'"]*'|["'{}]/g)) {
+    if (token.length === 1) return false; // Stray quote or bare brace.
+    if (/[{}]/.test(token) && !quotedPlaceholder.test(token)) return false;
+  }
+  return true;
+}
 
 function text(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 2000 || value.includes('\0')) {
@@ -20,12 +31,18 @@ function names(template: string) {
   if (found.length > 20 || /[{}]/.test(template.replace(placeholder, ''))) throw new MetadataError('VERIFIED_ANSWER_PLACEHOLDER_INVALID', 400);
   return new Set(found);
 }
-export function verifiedAnswerInput(raw: unknown): VerifiedAnswerInput {
+// Keep older entries readable so owners can repair or delete unsafe queries.
+function readDefinition(raw: unknown): VerifiedAnswerInput {
   const body = object(raw, ['questionPattern', 'vettedQuery']);
   const questionPattern = text(body.questionPattern), vettedQuery = text(body.vettedQuery);
   const pattern = names(questionPattern), query = names(vettedQuery);
   if (pattern.size !== query.size || [...pattern].some(name => !query.has(name))) throw new MetadataError('VERIFIED_ANSWER_PLACEHOLDER_MISMATCH', 400);
   return { questionPattern, vettedQuery };
+}
+export function verifiedAnswerInput(raw: unknown): VerifiedAnswerInput {
+  const input = readDefinition(raw);
+  if (!validVerifiedQueryTemplate(input.vettedQuery)) throw new MetadataError('VERIFIED_ANSWER_PLACEHOLDER_INVALID', 400);
+  return input;
 }
 
 function invalid(): never { throw new MetadataError('VERIFIED_ANSWER_REGISTRY_INVALID', 400); }
@@ -44,7 +61,7 @@ export function verifiedAnswerRegistry(raw: unknown, datasetId: string): Verifie
     if (storedId !== datasetId || ids.has(id) || !Number.isSafeInteger(version) || Number(version) < 1
       || updatedAt < createdAt || lastVerifiedAt !== updatedAt) invalid();
     ids.add(id);
-    return { ...verifiedAnswerInput(input), id, datasetId, owner: identifier(owner), version: Number(version),
+    return { ...readDefinition(input), id, datasetId, owner: identifier(owner), version: Number(version),
       createdAt, updatedAt, lastVerifiedAt };
   });
 }

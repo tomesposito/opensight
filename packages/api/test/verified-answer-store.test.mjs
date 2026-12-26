@@ -4,6 +4,7 @@ import { verifiedAnswerInput, verifiedAnswerRegistry } from '../dist/verified-an
 import { VerifiedAnswerStore } from '../dist/verified-answer-store.js';
 import { resourceLinks } from '../dist/metadata-resources.js';
 import { sourceFixture } from './source-helpers.mjs';
+import { sales, unsafeQueries } from './verified-answer-cases.mjs';
 
 const spec = { questionPattern: 'Sales in {place}', vettedQuery: 'sum amount where region is "{place}"' };
 test('#521 limits the registry, validates matching names and keeps identity and timestamps server-controlled', () => {
@@ -33,6 +34,30 @@ test('#521 limits the registry, validates matching names and keeps identity and 
   assert.throws(() => editor.get(first.id), { code: 'RESOURCE_NOT_FOUND' });
   assert.deepEqual(resourceLinks({ kind: 'verified-answers', id: 'sales', ownerId: 'bob' }, { entries }),
     [{ kind: 'user', id: 'bob' }, { kind: 'prepared-dataset', id: 'sales', ownerId: 'bob' }]);
+});
+
+test('#564 only complete double-quoted values can be saved as query placeholders', () => {
+  const invalid = { code: 'VERIFIED_ANSWER_PLACEHOLDER_INVALID', status: 400 };
+  for (const vettedQuery of unsafeQueries) {
+    assert.throws(() => verifiedAnswerInput({ ...sales, vettedQuery }), invalid, vettedQuery);
+  }
+  assert.throws(() => verifiedAnswerInput({ questionPattern: 'Sales?', vettedQuery: 'sum revenue"' }), invalid);
+  assert.throws(() => verifiedAnswerInput({ ...sales, questionPattern: 'Sales for {area}?' }),
+    { code: 'VERIFIED_ANSWER_PLACEHOLDER_MISMATCH', status: 400 });
+  const valid = { questionPattern: 'Sales for "North {place}"?', vettedQuery: sales.vettedQuery + ' where category is "Office"' };
+  assert.deepEqual(verifiedAnswerInput(valid), valid);
+});
+
+test('#564 older queries stay readable and can be repaired, but cannot be saved unchanged', () => {
+  const store = new VerifiedAnswerStore([], 'sales', 'author');
+  const legacy = { ...store.create(sales), vettedQuery: 'sum revenue where region is {place}' };
+  const loaded = new VerifiedAnswerStore(verifiedAnswerRegistry({ entries: [legacy] }, 'sales'), 'sales', 'author');
+  const unsafe = { ...sales, vettedQuery: legacy.vettedQuery };
+  const invalid = { code: 'VERIFIED_ANSWER_PLACEHOLDER_INVALID', status: 400 };
+  assert.throws(() => loaded.create(unsafe), invalid);
+  assert.throws(() => loaded.update(legacy.id, 1, unsafe), invalid);
+  assert.deepEqual(loaded.all(), [legacy]);
+  assert.equal(loaded.update(legacy.id, 1, sales).vettedQuery, sales.vettedQuery);
 });
 
 test('#521 hosted registry survives restart and is scoped by tenant, dataset and prepared owner', async t => {
