@@ -12,7 +12,7 @@ const context = (role, aiClient) => ({ mode: 'hosted', session: { id: 'u', names
 async function mount(t, component, access) {
   const before = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   let renderer;
-  await act(() => { renderer = create(createElement(AccessProvider, { access }, component)); });
+  await act(async () => { renderer = create(createElement(AccessProvider, { access }, component)); });
   t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = before; });
   return renderer;
 }
@@ -107,4 +107,25 @@ for (const paused of ['credit-limit', 'off']) test(`#190 last delivered answer r
   assert.equal(calls, 1);
   assert.equal(renderer.root.findAllByProps({ className: 'o-answer' }).length, 1);
   assert.match(JSON.stringify(renderer.toJSON()), /interpreter · No AI/);
+});
+
+test('#521 shows verified provenance only on the original checked answer', async t => {
+  const provenance = { kind: 'verified', verifiedAnswerId: 'checked', owner: 'alex', lastVerifiedAt: '2026-12-22T13:30:00.000Z' };
+  const responses = [{ ...answer(), provenance }, answer()];
+  const aiClient = { async getAIStatus() { return status; }, async generateO() { return responses.shift(); } };
+  const renderer = await mount(t, createElement(OEntry, { draft: emptyDraft() }), context('author_ai', aiClient));
+  const { root } = renderer;
+  const ask = () => act(async () => { root.findAllByType('button').find(b => b.props.children === 'Ask').props.onClick(); });
+  const label = () => root.findByProps({ className: 'o-answer' }).findByType('strong').children.join('');
+  await act(async () => root.findByProps({ role: 'switch' }).props.onChange({ target: { checked: true } }));
+  await act(async () => root.findByProps({ id: 'o-question' }).props.onChange({ target: { value: 'Total sales' } }));
+  await ask();
+  assert.equal(label(), 'Verified answer');
+  assert.equal(root.findByType('time').children.join(''), '2026-12-22');
+  assert.match(JSON.stringify(renderer.toJSON()), /alex/);
+  await act(async () => root.findByProps({ 'aria-label': 'Aggregation step' }).props.onChange({ target: { value: 'AVG' } }));
+  assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Verified answer|alex|Last verified/);
+  await ask();
+  assert.equal(label(), 'Interpreted question');
+  assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Verified answer|alex|Last verified/);
 });

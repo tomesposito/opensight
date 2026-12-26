@@ -89,6 +89,9 @@ export interface JobHistory { id: string; state: string; errorCode: string | nul
 export interface JobDelivery { delivery_id: string; recipient_id: string; state: string; attempts: number; error_code: string | null }
 export interface AICredits { period: string; limit: number | null; used: number; remaining: number; resetsAt: string }
 export interface AIStatus { configured: boolean; state: 'configured' | 'not-configured' | 'needs-approval' | 'credit-limit'; mode?: 'managed' | 'byo' | 'off'; credits?: AICredits | null; managedAvailable?: boolean }
+export interface OAnswer extends InterpretationResult {
+  provenance?: { kind: 'verified'; verifiedAnswerId: string; owner: string; lastVerifiedAt: string };
+}
 export interface OPlanTile { question: string; status: 'ok' | 'failed' | 'credit-limited'; result?: InterpretationResult; code?: string; message?: string }
 export interface OPlan { sheetTitle: string; tiles: OPlanTile[]; delivered: number }
 export interface ORequest { question: string; dashboardId?: string; datasetId?: string; calculatedFields?: readonly CalculatedField[] }
@@ -470,7 +473,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const planO = (request: ORequest) => oExtension<OPlan>('/api/o/plan', request);
   const reviseO = (request: ORequest & { currentQuestion: string }) => oExtension<InterpretationResult & { question: string }>('/api/o/revise', request);
   const migrationGuidance = (importId: string) => resource<{ migration: MigrationGuidance }>('/api/v1/ai/ask', 'POST', { question: 'Review this QuickSight import', migration: { phase: 'after-import', importId } });
-  const generateO = (request: ORequest) => resource<InterpretationResult>('/api/o/generate', 'POST', request);
+  const generateO = (request: ORequest) => resource<OAnswer>('/api/o/generate', 'POST', request);
   const generateCalculation = (request: ORequest) => resource<CalculationResult>('/api/o/calculation', 'POST', request);
   const getRendererSettings = (signal?: AbortSignal) => resource<RendererSettings>('/api/renderer/config', 'GET', undefined, signal);
   const saveRendererSettings = (update: RendererUpdate, revision: number) =>
