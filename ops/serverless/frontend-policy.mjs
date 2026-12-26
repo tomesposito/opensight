@@ -4,7 +4,7 @@ export const marketingFiles = Object.freeze([
   'pricing/index.html', 'legal/terms/index.html', 'legal/privacy/index.html',
   'alternatives/quicksight/index.html', 'alternatives/tableau/index.html',
   'alternatives/power-bi/index.html', 'vs/metabase/index.html', 'vs/superset/index.html',
-  'docs/index.html', 'docs/docs.css', 'docs/connectors/index.html', 'docs/embedding/index.html',
+  'docs/index.html', 'docs/docs.css', 'docs/ask-o-benchmarks/index.html', 'docs/connectors/index.html', 'docs/embedding/index.html',
   'docs/embedding-sessions/index.html', 'docs/getting-started/index.html', 'docs/limits/index.html',
   'docs/migrating-from-quicksight/index.html', 'docs/open-economics/index.html', 'docs/permissions/index.html',
   'docs/query-watch/index.html',
