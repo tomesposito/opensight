@@ -1,3 +1,4 @@
+import { executeBenchmarkQuestion } from './benchmark-runner.js';
 import type { BenchmarkStore } from './benchmark-store.js';
 import type { BenchmarkDataset } from './benchmark-model.js';
 import type { RetryCommit } from './retry-store.js';
@@ -83,10 +84,11 @@ export class HostedAI {
     const source = await this.source(context, { datasetId }, recheck);
     if (!source.datasetKind || source.datasetId !== datasetId) throw new MetadataError('SECURITY_DATASET_SCOPE', 403);
     const dataset = { datasetId, datasetKind: source.datasetKind };
+    const checkCancelled = () => { if (this.routes.data.signal(context)?.aborted) throw new MetadataError('EXECUTION_CANCELLED', 409); };
     const check = async () => {
       await recheck();
       await this.routes.data.publication(context, stamp);
-      if (this.routes.data.signal(context)?.aborted) throw new MetadataError('EXECUTION_CANCELLED', 409);
+      checkCancelled();
     };
     await source.securitySchema();
     await check();
@@ -94,7 +96,10 @@ export class HostedAI {
       await check();
       return this.metadata.benchmarkTransaction(context, dataset, stamp, write, work, receipt);
     };
-    return { transaction, check, stamp, dataset };
+    const execute = (question: string) => executeBenchmarkQuestion(question, source,
+      async input => { await check(); return this.settings.complete(context, input); }, check,
+      count => this.routes.data.analytics.track(context, { name: 'ask_o_asked', props: { count } }), checkCancelled);
+    return { transaction, check, stamp, dataset, execute, configuration: () => this.settings.configurationIdentity(context) };
   }
   async route(request: IncomingMessage, response: ServerResponse, path: string, context: TenantContext, recheck: () => Promise<void>): Promise<boolean> {
     const admin = /^\/api\/admin\/ai(?:\/(key|test))?$/.exec(path);

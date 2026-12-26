@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { HostedAI } from '../dist/hosted-ai.js';
+import { HostedData } from '../dist/hosted-data.js';
+import { HostedDataRoutes } from '../dist/hosted-data-routes.js';
+import { sourceFixture, upload } from './source-helpers.mjs';
+
+async function fixture(t) {
+  const f = await sourceFixture(t);
+  t.after(() => f.budgets.close());
+  const data = new HostedData(f.sources, undefined, f.budgets), routes = new HostedDataRoutes(data);
+  const prompts = [], callbacks = [];
+  const ai = new HostedAI(routes, f.key, {}, undefined, { fetcher: async (_, init) => {
+    prompts.push(JSON.parse(JSON.parse(init.body).input));
+    const text = JSON.stringify(await callbacks.shift()());
+    return Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text }] }] });
+  } });
+  const context = await f.login(), file = await f.sources.upload(context, upload());
+  await routes.prep.save(context, 'sales', { name: 'Sales', pipeline: { version: 1, input: file.id, steps: [] }, expectedVersion: 0 });
+  await ai.settings.save(context, { mode: 'byo', provider: 'openai', model: 'synthetic-model' });
+  await ai.settings.saveKey(context, { key: randomBytes(32).toString('hex') });
+  data.begin(context);
+  return { ...f, data, routes, context, ai, prompts, callbacks, access: await ai.benchmarks(context, 'sales', async () => {}) };
+}
+test('#520 runner executes the provider rewrite with the editor query and guarded hosted source', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(await f.access.configuration(), { mode: 'byo', provider: 'openai', model: 'synthetic-model', version: 2 });
+  f.callbacks.push(() => ({ question: 'sum amount by region' }), () => ({ question: 'sum amount' }));
+  const rows = await f.access.execute('total for test@example.test');
+  assert.deepEqual(rows, [{ region: 'east', 'O sum amount': 40 }, { region: 'west', 'O sum amount': 20 }]);
+  assert.equal(f.prompts[0].question, 'total for [redacted]');
+  assert.deepEqual(Object.keys(f.prompts[0]).sort(), ['fields', 'question']);
+  assert.deepEqual(await f.access.execute('total'), [{ 'O sum amount': 60 }]);
+});
+test('#520 runner refuses provider-supplied rows and stale provider results before execution', async t => {
+  const f = await fixture(t);
+  f.callbacks.push(() => ({ question: 'sum amount', rows: [{ amount: 0 }] }), async () => {
+    await f.ai.settings.save(f.context, { mode: 'off' });
+    return { question: 'sum amount' };
+  });
+  f.routes.prep.execute = () => assert.fail('must not execute');
+  await assert.rejects(f.access.execute('total'), { code: 'O_INVALID_PROVIDER_RESPONSE' });
+  await assert.rejects(f.access.execute('total'), { code: 'METADATA_REVISED' });
+  await assert.rejects(f.access.execute('total'), { code: 'METADATA_REVISED' });
+  assert.equal(f.prompts.length, 2);
+});
+test('#520 cancellation stops a run before a provider call', async t => {
+  const f = await fixture(t);
+  f.data.begin(f.context, AbortSignal.abort());
+  await assert.rejects(f.access.execute('total'), { code: 'EXECUTION_CANCELLED' });
+  assert.equal(f.prompts.length, 0);
+});

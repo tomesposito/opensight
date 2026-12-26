@@ -41,6 +41,10 @@
       "types": "./build/server/compiler.d.ts",
       "import": "./build/server/compiler.js"
     },
+    "./ask-o-query": {
+      "types": "./build/server/ask-o-query.d.ts",
+      "import": "./build/server/ask-o-query.js"
+    },
     "./analysis": {
       "types": "./build/server/analysis-validation.d.ts",
       "import": "./build/server/analysis-validation.js"
