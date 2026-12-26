@@ -185,7 +185,7 @@ export class SecurityService {
       return tenantId;
     });
   }
-  /** Local Ask O has exactly one dataset binding per namespace (sales). */
+  /** Local AI Assistant has exactly one dataset binding per namespace (sales). */
   async verifiedAnswerTransaction<T>(identity: Identity, write: boolean, work: (store: VerifiedAnswerStore) => T): Promise<T> {
     const run = (state: SecurityState) => {
       this.user(identity, state);
