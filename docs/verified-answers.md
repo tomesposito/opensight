@@ -22,10 +22,14 @@ To save it for the dataset named `sales`, send
 }
 ```
 
-Write the query in the AI Assistant’s question language. You can use
-a fixed question and query without placeholders, such as “Regional
-totals” and `sum revenue by region`. Keep the returned `id` and `version`
-for later changes.
+Write the query in the AI Assistant’s question language. In the saved
+query, each placeholder must be the whole value inside double quotes.
+For example, `"{place}"` stands for the full region name. OpenSight
+rejects `"North {place}"` because it includes extra text inside the quotes.
+
+You can also use a fixed question and query without placeholders, such
+as “Regional totals” and `sum revenue by region`. Keep the returned `id`
+and `version` for later changes.
 
 ## Ask a question
 
@@ -52,9 +56,14 @@ The API returns the interpreted question. Run it separately to get rows.
   to finish. Each placeholder takes a nonempty value. The first matching
   separator ends a value. Values keep their capitalization and repeated
   spaces become one space.
+- A value can contain several words, such as `North West`. If it contains
+  a double quote (`"`), the pattern doesn’t match and the AI Assistant
+  answers the question normally.
 - Use the same placeholder names in both texts. A repeated name in the
   question must have the same value each time. The query can reuse a
   value or put values in a different order.
+- OpenSight skips older queries that don’t follow the double quote rule.
+  You can edit and save them again to use them for verified answers.
 - If more than one pattern matches, the earliest one created wins.
   Rechecking or editing an entry keeps its place. Matching is exact or
   template-based only. There’s no fuzzy matching or search by meaning.

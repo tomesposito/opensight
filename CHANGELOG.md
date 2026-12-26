@@ -13,6 +13,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Readers can no longer add unreviewed filters to a [verified answer](docs/verified-answers.md) by including double quotes in a question’s filter value (#564).
 - The MySQL and MariaDB connectors now use mysql2 3.25.0 to address GHSA-f763-mv98-7rv9.
 - Signed v1 dashboard and visual embed URLs now work only once, even when two requests arrive together. Request a fresh URL for each load. The SDK already does this on `refresh()` (#492).
 - cross-spawn is bumped from 7.1.0 to 7.1.2 in the lockfile, clearing GHSA-w3gc-668g-rf8f (command injection on Windows via batch-file argument handling), which the 7.1.0 bump in #445 did not clear because 7.1.0 is still inside that advisory's vulnerable range — this is what kept the CI audit job failing on every master merge (#453).
