@@ -14,8 +14,6 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
   if (new RegExp(`^/api/v1/metric-subscriptions/${id}{1,512}(?:/preview)?$`).test(path))
     return !path.split('/')[5] ? ['DELETE'] : ['GET'];
   if (new RegExp(`^/api/v1/metric-unsubscribe/${id}{1,512}/${id}{1,512}/${id}{1,512}/[a-f0-9]{64}$`).test(path)) return ['GET', 'POST'];
-  const benchmark = benchmarkPath(path);
-  if (benchmark) return benchmark.methods;
   if (path === '/api/v1/datasets') return ['GET'];
   if (new RegExp(`^/api/v1/datasets/${id}{1,128}(?:/(?:lineage|refresh-status|query|refresh))?$`).test(path))
     return !path.split('/')[5] ? ['GET', 'PUT', 'DELETE'] : /\/(?:query|refresh)$/.test(path) ? ['POST'] : ['GET'];
@@ -24,7 +22,9 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
   if (new RegExp(`^/api/v1/metrics/${id}{1,512}(?:/(?:publish|subscriptions|versions|export))?$`).test(path))
     return !path.split('/')[5] ? ['GET', 'PUT'] : /\/publish$/.test(path) ? ['POST']
       : /\/subscriptions$/.test(path) ? ['GET', 'POST'] : ['GET'];
-  if (new RegExp(`^/api/v1/datasets/${id}{1,512}/metrics$`).test(path)) return ['GET'];
+  if (new RegExp(`^/api/v1/datasets/${id}{1,512}/(?:metrics|benchmark-runs)$`).test(path)) return ['GET'];
+  if (new RegExp(`^/api/v1/datasets/${id}{1,512}/benchmarks(?:/${id}{1,512}(?:/runs)?)?$`).test(path))
+    return path.split('/').length === 7 ? ['GET', 'PUT', 'DELETE'] : ['GET', 'POST'];
   if (new RegExp(`^/api/v1/dashboards/${id}{1,512}/versions/[1-9][0-9]*/input-grants/(?:user|group)/${id}{1,512}$`).test(path)) return ['GET', 'PUT', 'DELETE'];
   if (path === '/api/v1/analyses') return ['GET', 'POST'];
   if (new RegExp(`^/api/v1/analyses/${id}{1,512}(?:/publish|/reopen)?$`).test(path))
@@ -56,11 +56,10 @@ export function serverlessV1Methods(path: string): readonly string[] | undefined
   return undefined;
 }
 
-/** Keep hosted dispatch and the ingress allowlist on the same literal paths. */
 export function benchmarkPath(path: string) {
-  const match = /^\/api\/v1\/datasets\/([A-Za-z0-9_-]{1,512})\/(benchmark-runs|benchmarks(?:\/([A-Za-z0-9_-]{1,512})(\/runs)?)?)$/.exec(path);
-  if (!match) return undefined;
-  const datasetId = match[1]!, setId = match[3], runs = match[2] === 'benchmark-runs' || !!match[4];
-  const methods = runs && !setId ? ['GET'] : setId && !runs ? ['GET', 'PUT', 'DELETE'] : ['GET', 'POST'];
-  return { datasetId, setId, runs, methods };
+  const parts = path.split('/');
+  if (parts[5] !== 'benchmarks' && parts[5] !== 'benchmark-runs') return undefined;
+  const methods = serverlessV1Methods(path);
+  if (!methods || parts[3] !== 'datasets') return undefined;
+  return { datasetId: parts[4]!, setId: parts[6], runs: parts[5] === 'benchmark-runs' || parts[7] === 'runs', methods: [...methods] };
 }
