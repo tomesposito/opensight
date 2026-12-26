@@ -1,3 +1,4 @@
+import { verifiedAnswerRegistry } from './verified-answer-model.js';
 import { benchmarkRecord, benchmarkRunRecord } from './benchmark-model.js';
 import { prepInputs } from './dashboard-revisions.js';
 import { inputGrants } from './dashboard-inputs.js';
@@ -14,7 +15,7 @@ import { isObject, type JsonObject } from './mapping.js';
 import { MetadataError, type SqlConnection } from './metadata-db.js';
 import type { AIProvider } from './ai-providers.js';
 
-export const resourceKinds = ['user', 'group', 'folder', 'analysis', 'dashboard', 'dataset', 'prepared-dataset', 'policy', 'source', 'secret', 'ai-config', 'invitation', 'job', 'metric', 'prep-template', 'migration-import', 'benchmark', 'benchmark-run'] as const;
+export const resourceKinds = ['user', 'group', 'folder', 'analysis', 'dashboard', 'dataset', 'prepared-dataset', 'policy', 'source', 'secret', 'ai-config', 'invitation', 'job', 'metric', 'prep-template', 'migration-import', 'benchmark', 'benchmark-run', 'verified-answers'] as const;
 export type MetadataKind = typeof resourceKinds[number];
 export interface ResourceKey { kind: MetadataKind; id: string; ownerId?: string }
 export interface MetadataResource extends ResourceKey { body: JsonObject; version: number }
@@ -38,7 +39,7 @@ export function resourceKey(value: ResourceKey): ResourceKey {
   const key = object(value, ['kind', 'id', 'ownerId']);
   if (!resourceKinds.includes(key.kind as MetadataKind)) invalidMetadata();
   const kind = key.kind as MetadataKind, ownerId = key.ownerId === undefined ? undefined : identifier(key.ownerId);
-  if (ownerId && !['prepared-dataset', 'source', 'secret', 'migration-import', 'benchmark', 'benchmark-run'].includes(kind) || ['prepared-dataset', 'migration-import', 'benchmark', 'benchmark-run'].includes(kind) && !ownerId) invalidMetadata();
+  if (ownerId && !['prepared-dataset', 'source', 'secret', 'migration-import', 'benchmark', 'benchmark-run', 'verified-answers'].includes(kind) || ['prepared-dataset', 'migration-import', 'benchmark', 'benchmark-run'].includes(kind) && !ownerId) invalidMetadata();
   return { kind, id: identifier(key.id), ...(ownerId ? { ownerId } : {}) };
 }
 function reference(value: unknown): ResourceKey { return resourceKey(object(value) as unknown as ResourceKey); }
@@ -104,6 +105,11 @@ export function resourceLinks(key: ResourceKey, raw: JsonObject): ResourceKey[] 
   };
   if (key.ownerId) add('user', key.ownerId);
   switch (key.kind) {
+    case 'verified-answers': {
+      verifiedAnswerRegistry(body, key.id);
+      add(key.ownerId ? 'prepared-dataset' : 'dataset', key.id, key.ownerId);
+      break;
+    }
     case 'benchmark': {
       const set = benchmarkRecord(body);
       add(set.datasetKind, set.datasetId, set.datasetKind === 'prepared-dataset' ? key.ownerId : undefined);

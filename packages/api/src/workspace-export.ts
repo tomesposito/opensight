@@ -10,7 +10,7 @@ export async function exportWorkspace(metadata: TenantMetadata, data: HostedData
   const user = await metadata.get(context, { kind: 'user', id: context.userId });
   if (!hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
   const revisions = await metadata.revisions(context);
-  const kinds = resourceKinds.filter(kind => !['secret', 'ai-config', 'invitation', 'job', 'benchmark', 'benchmark-run'].includes(kind));
+  const kinds = resourceKinds.filter(kind => !['secret', 'ai-config', 'invitation', 'job', 'benchmark', 'benchmark-run', 'verified-answers'].includes(kind));
   const resources = (await Promise.all(kinds.map(kind => metadata.list(context, kind)))).flat();
   data.begin(context);
   const sources: { id: string; data: unknown }[] = [];

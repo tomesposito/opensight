@@ -1,3 +1,5 @@
+import { VerifiedAnswerStore } from './verified-answer-store.js';
+import { verifiedAnswerRegistry } from './verified-answer-model.js';
 import { BenchmarkStore } from './benchmark-store.js';
 import type { BenchmarkDataset } from './benchmark-model.js';
 import type { DashboardPins } from './dashboard-revisions.js';
@@ -717,6 +719,35 @@ export class TenantMetadata {
       return read(new MetricCatalog(new AssetCatalog(context, resources)), dataset);
     });
   }
+  /** The server-resolved dataset key also identifies its ordered registry.
+   * A prepared binding carries its owner, including on a shared dashboard. */
+  async verifiedAnswerTransaction<T>(context: TenantContext, dataset: MetricDataset, stamp: Revisions, write: boolean,
+    work: (store: VerifiedAnswerStore) => T, receipt?: (result: T) => RetryCommit | undefined): Promise<T> {
+    const ref = resourceKey(dataset);
+    const key: ResourceKey = { ...ref, kind: 'verified-answers' };
+    return this.checked(context, async (c, current, user) => {
+      if (current.authorization !== stamp.authorization || current.policy !== stamp.policy || current.configuration !== stamp.configuration) {
+        throw new MetadataError('METADATA_REVISED', 403);
+      }
+      if (write) {
+        requireSourceCapability(user, 'build');
+        this.key(context, key);
+      }
+      const args = keyValues(context, key);
+      const [row] = await c.query(`SELECT body FROM h1_resources WHERE ${predicates}`, args);
+      const entries = row ? verifiedAnswerRegistry(JSON.parse(String(row.body)), ref.id) : [];
+      const result = work(new VerifiedAnswerStore(entries, ref.id, context.userId));
+      if (write) {
+        if (!entries.length) await c.query(`DELETE FROM h1_resources WHERE ${predicates}`, args);
+        else if (!row) await insertResource(c, context, key, { entries });
+        else await c.query(`UPDATE h1_resources SET body = ?, version = version + 1 WHERE ${predicates}`, [JSON.stringify({ entries }), ...args]);
+        await appendMetadataEvent(c, context, 'verified-answers.changed');
+        await receipt?.(result)?.persist?.(c);
+      }
+      return result;
+    }, write);
+  }
+
   /** A dataset was resolved through HostedAI before this short transaction.
    * Fence changes to the principal, inputs or policy since that resolution. */
   async benchmarkTransaction<T>(context: TenantContext, dataset: BenchmarkDataset, stamp: Revisions, write: boolean,

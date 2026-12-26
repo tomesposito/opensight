@@ -1,3 +1,5 @@
+import { verifiedAnswerRegistry, type VerifiedAnswer } from './verified-answer-model.js';
+import { VerifiedAnswerStore } from './verified-answer-store.js';
 import { randomUUID } from 'node:crypto';
 import { resourceLinks } from './metadata-resources.js';
 import { isRole, hasCapability, validateGroupGraph, type Role, type Capability } from '@opensight/query-engine';
@@ -20,6 +22,7 @@ export interface SecurityState {
   folders?: Folder[];
   assets?: OrganizedAsset[];
   templates?: { namespaceId: string; resource: import('./metadata-resources.js').MetadataResource }[];
+  verifiedAnswers?: { namespaceId: string; entries: VerifiedAnswer[] }[];
   metrics?: { namespaceId: string; resource: import('./metadata-resources.js').MetadataResource }[];
   namespaces: { id: string; name: string }[];
   users: User[];
@@ -50,7 +53,7 @@ export function groupFields(r: Record<string, unknown>): Pick<Group, 'name' | 'u
   return { ...fields, groupIds: r.groupIds.map(v => id(v, '$.groupIds')) };
 }
 export function validateSecurityState(raw: unknown, columns: readonly BoundColumn[]): SecurityState {
-  const s = record(raw, ['version', 'namespaces', 'users', 'groups', 'datasets', 'folders', 'assets', 'invitations', 'metrics', 'templates', 'rendererScopes']);
+  const s = record(raw, ['version', 'namespaces', 'users', 'groups', 'datasets', 'folders', 'assets', 'invitations', 'metrics', 'templates', 'rendererScopes', 'verifiedAnswers']);
   if (s.version !== 1) invalid('$.version', 'expected 1');
   const namespaces = rows(s.namespaces).map(r => { record(r, ['id', 'name']); return { id: id(r.id, '$.id'), name: name(r.name) }; });
   const users = rows(s.users).map(r => {
@@ -101,6 +104,15 @@ export function validateSecurityState(raw: unknown, columns: readonly BoundColum
     });
     if (new Set(scopes.map(r => r.namespaceId)).size !== scopes.length || new Set(scopes.map(r => r.tenantId)).size !== scopes.length) invalid('$.rendererScopes', 'duplicate renderer scope');
     result.rendererScopes = scopes;
+  }
+  if (s.verifiedAnswers !== undefined) {
+    const seen = new Set<string>();
+    result.verifiedAnswers = rows(s.verifiedAnswers).map(r => {
+      const { namespaceId, ...registry } = record(r, ['namespaceId', 'entries']);
+      if (typeof namespaceId !== 'string' || seen.has(namespaceId) || !namespaces.some(n => n.id === namespaceId)) invalid('$.verifiedAnswers', 'Invalid workspace');
+      seen.add(namespaceId);
+      return { namespaceId, entries: verifiedAnswerRegistry(registry, 'sales') };
+    });
   }
   if (s.metrics !== undefined) {
     if (!Array.isArray(s.metrics)) invalid('$.metrics', 'Expected metrics');
@@ -172,6 +184,20 @@ export class SecurityService {
       scopes.push({ namespaceId: identity.namespaceId, tenantId });
       return tenantId;
     });
+  }
+  /** Local Ask O has exactly one dataset binding per namespace (sales). */
+  async verifiedAnswerTransaction<T>(identity: Identity, write: boolean, work: (store: VerifiedAnswerStore) => T): Promise<T> {
+    const run = (state: SecurityState) => {
+      this.user(identity, state);
+      if (write) this.require(identity, 'build', state);
+      const { namespaceId, userId } = identity;
+      const registry = state.verifiedAnswers?.find(r => r.namespaceId === namespaceId);
+      const entries = registry?.entries ?? [];
+      const result = work(new VerifiedAnswerStore(entries, 'sales', userId));
+      if (write && !registry) (state.verifiedAnswers ??= []).push({ namespaceId, entries });
+      return result;
+    };
+    return write ? this.store.change(run) : run(this.store.read());
   }
   context(identity?: Identity): SecurityContext {
     const state = this.store.read(), namespaceId = identity?.namespaceId ?? 'default';
