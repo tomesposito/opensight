@@ -21,6 +21,29 @@ test('SR1 authoring and embed routing preserves authorization and trusted normal
   for (const peer of [undefined, '', '192.0.2.1', '192.0.2.1:0', '192.0.2.1:65536', '[192.0.2.1]:10', '2001:db8::1:80', '[fe80::1%eth0]:80', '192.0.2.1:443,192.0.2.2:443']) assert.throws(() => viewerPeer(peer));
 });
 
+test('#573 gateway admits only matching bounded watch parameters and drops them before dispatch', () => {
+  const watch = '/api/api/admin/query-watch';
+  const valid = { ...event(watch), rawQueryString: 'limit=5&windowHours=24', queryStringParameters: { windowHours: '24', limit: '5' } };
+  assert.equal(adaptGatewayRequest(valid, runtimeEnv()).path, '/api/admin/query-watch');
+  for (const query of ['windowHours=169', 'limit=101', 'limit=0', 'limit=01', 'limit=1.5', 'limit=%31', '%6cimit=1',
+    'limit=1&limit=1', 'limit=1&', 'other=1', 'limit=1&windowHours=0', 'windowHours=9999999999999999999999']) {
+    const bad = { ...event(watch), rawQueryString: query, queryStringParameters: Object.fromEntries(new URLSearchParams(query)) };
+    assert.equal(authorizeIngress(bad, runtimeEnv()).isAuthorized, false, query);
+    assert.throws(() => adaptGatewayRequest(bad, runtimeEnv()), query);
+  }
+  for (const bad of [
+    { ...valid, rawQueryString: 'limit=6&windowHours=24' }, { ...valid, rawQueryString: 'limit=5' },
+    { ...valid, rawQueryString: '' }, { ...valid, queryStringParameters: undefined },
+    { ...valid, multiValueQueryStringParameters: { limit: ['5'] } },
+    { ...valid, ...event('/api/api/session'), rawQueryString: valid.rawQueryString },
+    { ...valid, ...event('/api/api/query-timeout/config'), rawQueryString: valid.rawQueryString },
+    event(watch, 'POST'), event('/api/api/namespaces/one/query-timeout/config', 'DELETE'),
+  ]) {
+    assert.equal(authorizeIngress(bad, runtimeEnv()).isAuthorized, false);
+    assert.throws(() => adaptGatewayRequest(bad, runtimeEnv()));
+  }
+});
+
 test('SR1 ingress rejects route, header, encoding and gateway bypasses without constructing SQL', async () => {
   let opened = 0;
   const runtime = createRuntime(runtimeEnv, { databases() { opened++; assert.fail('rejected ingress touched SQL'); } });

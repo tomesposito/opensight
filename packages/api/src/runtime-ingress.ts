@@ -36,6 +36,34 @@ export function ingressConfig(env: NodeJS.ProcessEnv): IngressConfig {
   } catch { throw new MetadataError('INGRESS_CONFIG_INVALID', 503); }
 }
 
+function queryAdminMethods(path: string): readonly string[] | undefined {
+  if (path === '/api/query-timeout/config') return ['GET', 'PUT'];
+  if (path === '/api/admin/query-watch') return ['GET'];
+}
+
+function checkWatchField(key: string, value: unknown): void {
+  const max = key === 'windowHours' ? 168 : key === 'limit' ? 100 : 0;
+  if (typeof value !== 'string' || !/^[1-9]\d{0,2}$/.test(value) || Number(value) > max) invalid();
+}
+
+/** Both boundaries check the same method and parameter rules. Hosted watch
+ * reads report unavailability, so no query data reaches the application. */
+function checkQuery(path: string, method: unknown, raw: unknown, viewer: boolean): void {
+  const route = path.replace(/^\/api\/namespaces\/[A-Za-z0-9_-]+\//, '/api/');
+  const allowed = queryAdminMethods(route);
+  if (allowed && (typeof method !== 'string' || !allowed.includes(method))) invalid();
+  const fields = record(raw), keys = Object.keys(fields);
+  if (!keys.length) return;
+  if (route !== '/api/admin/query-watch' || keys.length > 2) invalid();
+  for (const key of keys) {
+    if (viewer) {
+      const field = record(fields[key]);
+      if (field.multiValue !== undefined) invalid();
+      checkWatchField(key, field.value);
+    } else checkWatchField(key, fields[key]);
+  }
+}
+
 /** Literal routes only: percent encoding is unnecessary for the API's identifier grammar. */
 export function publicPath(path: unknown): string {
   if (typeof path !== 'string' || path.length > 4096 || !/^\/[A-Za-z0-9_./-]*$/.test(path) || path.includes('//') || path.split('/').some(p => p === '.' || p === '..')) invalid();
@@ -51,6 +79,7 @@ export function publicPath(path: unknown): string {
   const unscoped = internal.replace(/^\/api\/namespaces\/[A-Za-z0-9_-]+\//, '/api/');
   if (internal !== '/api/access-requests'
     && !isMcpPublicPath(internal)
+    && !queryAdminMethods(unscoped)
     && !serverlessV1Methods(unscoped)
     && !/^\/api\/(?:o\/(?:status|generate|calculation|query|plan|revise)|admin\/ai(?:\/(?:key|test))?)$/.test(unscoped)
     && !/^\/api\/invitations(?:\/[A-Za-z0-9_-]+)?$/.test(unscoped)
@@ -70,7 +99,9 @@ export function publicPath(path: unknown): string {
 function routeMethod(path: string, method: string): void {
   const p = path.replace(/^\/api\/namespaces\/[A-Za-z0-9_-]+\//, '/api/');
   let allowed: readonly string[] = ['GET'];
-  if (isMcpPublicPath(path)) allowed = path.startsWith('/.well-known/') ? ['GET'] : path.endsWith('/connections') ? ['GET', 'POST'] : path === '/api/mcp' ? ['POST', 'GET', 'DELETE'] : ['POST'];
+  const admin = queryAdminMethods(p);
+  if (admin) allowed = admin;
+  else if (isMcpPublicPath(path)) allowed = path.startsWith('/.well-known/') ? ['GET'] : path.endsWith('/connections') ? ['GET', 'POST'] : path === '/api/mcp' ? ['POST', 'GET', 'DELETE'] : ['POST'];
   else if (/^\/api\/embed\/sessions\/[^/]+\/app\//.test(p)) allowed = fullAppMethods(p);
   else if (/^\/api\/embed\/sessions\/[^/]+\/bookmarks(?:\/|$)/.test(p)) allowed = p.includes('/bookmarks/') ? ['GET', 'DELETE'] : ['GET', 'POST'];
   else if (serverlessV1Methods(p)) allowed = serverlessV1Methods(p)!;
@@ -172,7 +203,21 @@ function trusted(raw: unknown, config: IngressConfig): { event: Record<string, u
   const method = http.method;
   if (typeof method !== 'string' || !['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(method)) invalid();
   const path = publicPath(event.rawPath);
-  if (http.path !== event.rawPath || event.rawQueryString !== '' || event.queryStringParameters !== undefined || event.multiValueHeaders !== undefined) invalid();
+  if (http.path !== event.rawPath || event.multiValueHeaders !== undefined || event.multiValueQueryStringParameters !== undefined) invalid();
+  const query = event.rawQueryString;
+  if (query === '') {
+    if (event.queryStringParameters !== undefined) invalid();
+    checkQuery(path, method, {}, false);
+  } else {
+    if (typeof query !== 'string' || query.length > 'windowHours=168&limit=100'.length) invalid();
+    const fields = record(event.queryStringParameters);
+    checkQuery(path, method, fields, false);
+    // Compare literal pairs in either order. Reject duplicate keys even
+    // when a gateway has coalesced them into a single value.
+    const pairs = new Set(Object.entries(fields).map(([key, value]) => key + '=' + value));
+    for (const pair of query.split('&')) if (!pairs.delete(pair)) invalid();
+    if (pairs.size) invalid();
+  }
   trustedPeer(h, config);
   return { event, context, h, method, path };
 }
@@ -233,8 +278,8 @@ export function validateViewerRequest(raw: unknown, origin: string): void {
   if (h.host !== new URL(origin).host || request.protocol !== 'https') denied();
   if (Object.keys(h).some(k => k.startsWith('x-opensight-ingress-') || k === 'cloudfront-viewer-address' || k === 'x-forwarded-for' || k === 'x-forwarded-proto' || k === 'x-forwarded-port')) denied();
   if (!['/api/access-requests', '/api/api/access-requests'].includes(String(request.uri)) && h.origin !== undefined && h.origin !== origin) denied();
-  publicPath(request.uri);
-  if (Object.keys(record(request.querystring)).length) invalid();
+  const path = publicPath(request.uri);
+  checkQuery(path, request.method, request.querystring, true);
 }
 
 export function runtimeError(error: unknown): RuntimeResponse {
