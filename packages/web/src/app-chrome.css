@@ -136,6 +136,8 @@
    identical; static (no animation), so no reduced-motion variant. */
 .account-menu[open] summary:hover { background: #24407c; }
 .account-menu .account-panel { position: absolute; right: 0; top: calc(100% + 8px); width: min(260px, calc(100vw - 24px)); padding: 16px; background: #fff; color: #1b2740; border: 1px solid #c3cfe0; border-radius: 6px; box-shadow: 0 4px 16px #16264a26; z-index: 70; overflow-wrap: anywhere; }
+.product-header .account-panel a { display: block; padding: 7px 0; color: #2352ab; font-size: 13px; text-underline-offset: 3px; }
+.product-header .account-panel a:hover { color: #173d87; text-decoration: underline; }
 .account-panel p { font-size: 12px; margin: 8px 0 12px; color: #5b6b8c; }
 .product-header .account-panel button { padding: 6px 12px; min-height: 32px; border: 1px solid #3b82f6; border-radius: 4px; background: #3b82f6; color: #fff; font-size: 12px; }
 /* Issue #108 polish slice 51: the account panel's Sign out button is a
