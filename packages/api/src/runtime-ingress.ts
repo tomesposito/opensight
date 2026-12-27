@@ -38,7 +38,7 @@ export function ingressConfig(env: NodeJS.ProcessEnv): IngressConfig {
 
 function queryAdminMethods(path: string): readonly string[] | undefined {
   if (path === '/api/query-timeout/config') return ['GET', 'PUT'];
-  if (path === '/api/admin/query-watch') return ['GET'];
+  if (path === '/api/admin/help' || path === '/api/admin/query-watch') return ['GET'];
 }
 
 function checkWatchField(key: string, value: unknown): void {
