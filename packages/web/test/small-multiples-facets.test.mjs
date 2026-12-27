@@ -193,33 +193,47 @@ test('faceted bar100 normalizes to percent per facet', () => {
   assert.deepEqual(c.option.series[3].data.map(n => Math.round(n)), [17, 25]);
 });
 
+const stackedRows = [
+  { group: 'January', region: 'West', a: 10, b: 30 },
+  { group: 'January', region: 'East', a: 4000, b: 1000 },
+];
+function assertPanelStacks(option, expectedEnds) {
+  assert.deepEqual(option.series.map(s => [s.xAxisIndex, s.yAxisIndex]), [[0, 0], [0, 0], [1, 1], [1, 1]]);
+
+  // Raw values can be correct even when ECharts stacks East on top of West (#539, #565).
+  const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 900, height: 500 });
+  try {
+    chart.setOption(option);
+    const ends = chart.getModel().getSeries().map(series => {
+      const data = series.getData();
+      return data.get(data.getCalculationInfo('stackResultDimension'), 0);
+    });
+    assert.deepEqual(ends, expectedEnds);
+  } finally { chart.dispose(); }
+
+  const [westA, westB, eastA, eastB] = option.series;
+  assert.equal(westA.stack, westB.stack);
+  assert.equal(eastA.stack, eastB.stack);
+  assert.notEqual(westA.stack, eastA.stack);
+}
+
 for (const orientation of ['VERTICAL', 'HORIZONTAL']) {
+  test(`${orientation.toLowerCase()} faceted stacked bar starts a separate value stack in each ECharts panel`, () => {
+    const wells = { category: [dim('group')], values: [measure('a'), measure('b')], smallMultiples: [dim('region')] };
+    const chartConfiguration = { orientation, barsArrangement: 'STACKED', fieldWells: { barChartAggregatedFieldWells: wells } };
+    const { option } = compileVisual({ source: 'bundle', path: '$.test', bindings: {}, rows: stackedRows,
+      definition: { barChartVisual: { visualId: 'bar', chartConfiguration } } });
+    assert.deepEqual(option.series.map(s => s.data), [[10], [30], [4000], [1000]]);
+    assertPanelStacks(option, [10, 40, 4000, 5000]);
+  });
+
   test(`${orientation.toLowerCase()} faceted bar100 starts a separate 0–100% stack in each ECharts panel`, () => {
-    const input = extraInput('bar100', [
-      { group: 'January', region: 'West', a: 10, b: 30 },
-      { group: 'January', region: 'East', a: 4000, b: 1000 },
-    ]);
+    const input = extraInput('bar100', stackedRows);
     input.definition.barChartVisual.chartConfiguration.orientation = orientation;
     const { option } = compileVisual(input);
     const valueAxes = orientation === 'HORIZONTAL' ? option.xAxis : option.yAxis;
     assert.deepEqual(valueAxes.map(axis => [axis.gridIndex, axis.min, axis.max]), [[0, 0, 100], [1, 0, 100]]);
-    assert.deepEqual(option.series.map(s => [s.xAxisIndex, s.yAxisIndex]), [[0, 0], [0, 0], [1, 1], [1, 1]]);
-
-    // The raw shares can be correct even when ECharts stacks East on top of West (#539).
-    const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 900, height: 500 });
-    try {
-      chart.setOption(option);
-      const ends = chart.getModel().getSeries().map(series => {
-        const data = series.getData();
-        return data.get(data.getCalculationInfo('stackResultDimension'), 0);
-      });
-      assert.deepEqual(ends, [25, 100, 80, 100]);
-    } finally { chart.dispose(); }
-
-    const [westA, westB, eastA, eastB] = option.series;
-    assert.equal(westA.stack, westB.stack);
-    assert.equal(eastA.stack, eastB.stack);
-    assert.notEqual(westA.stack, eastA.stack);
+    assertPanelStacks(option, [25, 100, 80, 100]);
   });
 }
 

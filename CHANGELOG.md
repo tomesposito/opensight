@@ -76,6 +76,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- In vertical and horizontal stacked bar charts with small multiples, each panel now starts its own stack at zero. Totals from earlier panels no longer carry over (#565).
 - Serverless administrators now see that query timeouts are managed by the deployment and query watch is unavailable, instead of a misleading retry prompt (#573).
 - The www site now takes visitors straight to the canonical page, including the trailing slash. Reserved paths return an empty 404 on both marketing hosts (#574).
 - On hosted workspaces with a monthly download limit, a download that starts long after its allowance was claimed, or just across a month boundary, can no longer slip past the limit: its claim is renewed into the current month at its full known size before it starts, so the limit counts it like any other download (#558).
