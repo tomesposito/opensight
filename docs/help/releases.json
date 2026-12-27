@@ -106,5 +106,58 @@
         "text": "Bookmarks that start with **www.getopensight.org** now take you to the main site."
       }
     ]
+  },
+  {
+    "source": "7fcf795a480c1ae508439e6df3f571cbf2554bda",
+    "completed": "2026-12-27T04:31:06.122Z",
+    "receipt": "d6afccec2f30e748aac335d191afb609a0859f03e1a8726d31ae79ade7003cce",
+    "revisions": [
+      "sample@v1",
+      "ask@v1",
+      "build@v1"
+    ],
+    "changes": [
+      {
+        "group": "New",
+        "text": "Search the Help Center from the website or your Account menu. Start with a sample sales question and check the answer against the totals.",
+        "task": "sample"
+      },
+      {
+        "group": "New",
+        "text": "Save a verified answer for a recurring question. You can see who checked it and when.",
+        "task": "ask"
+      },
+      {
+        "group": "New",
+        "text": "Test how accurately the AI Assistant answers a set of questions by comparing its results with the rows you expect."
+      },
+      {
+        "group": "Improved",
+        "text": "Ask O is now called AI Assistant. You can still use your existing links to open an analysis.",
+        "task": "build"
+      },
+      {
+        "group": "Improved",
+        "text": "Workspace history now shows when an embedded session starts, renews or ends.",
+        "task": "embed"
+      },
+      {
+        "group": "Fixed",
+        "text": "Dashboard CSV downloads now keep the values from every chart when several charts share a column.",
+        "task": "shared-dashboard"
+      },
+      {
+        "group": "Fixed",
+        "text": "Monthly totals that differ only by rounding no longer trigger a warning in the AI Assistant."
+      },
+      {
+        "group": "Fixed",
+        "text": "Each panel in a 100% stacked bar chart now shows its full range, from 0% to 100%."
+      },
+      {
+        "group": "Fixed",
+        "text": "Links starting with **www.getopensight.org** take you directly to the right page, even if the final slash is missing."
+      }
+    ]
   }
 ]
