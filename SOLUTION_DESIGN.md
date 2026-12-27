@@ -1459,6 +1459,10 @@ repository test command remains the independent verification baseline.
   documentation, checks or offline tour scripts may use a separate signed
   master marketing release. Require a delivered content change. Test the site,
   check source boundaries and verify all packaged paths, hashes and sizes.
+  A verified help history update may accompany the existing release notes
+  page and its existing guide pages. Require an append-only change to
+  `docs/help/releases.json` and check the generated pages against that
+  history. Keep other JSON inputs and inventory changes on the full path.
   Changes to routing, asset inventory, workflows, libraries, application,
   demo or infrastructure require the normal build. Keep a manual full build
   available. The convenience artifact has no promotion authority.
