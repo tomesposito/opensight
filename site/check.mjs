@@ -8,10 +8,16 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { analyticsJs, analyticsTag, canonicalUrl, docsPath, manifest, renderDocs } from './build-docs.mjs';
 
+import { helpPages } from '../ops/serverless/frontend-policy.mjs';
+import { buildHelp } from './build-help.mjs';
+
+
 const root = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(resolve(root, 'index.html'), 'utf8');
 const failures = [];
 const check = (cond, msg) => { if (!cond) failures.push(msg); };
+
+try { buildHelp(true); } catch (error) { failures.push(error.message); }
 
 // 1. Required sections.
 for (const id of ['features', 'compatibility', 'open-source', 'get-started', 'request-access']) {
@@ -111,6 +117,7 @@ const publicUrls = ['https://getopensight.org/', 'https://getopensight.org/prici
   'https://getopensight.org/alternatives/power-bi/',
   'https://getopensight.org/vs/metabase/',
   'https://getopensight.org/vs/superset/',
+  ...helpPages.map(name => 'https://getopensight.org/' + name.slice(0, -10)),
   canonicalUrl(''), ...manifest.map(page => canonicalUrl(page.slug))];
 check(locations.length === publicUrls.length, `sitemap.xml must list exactly ${publicUrls.length} public entry points`);
 for (const url of publicUrls) {
@@ -558,7 +565,7 @@ for (const page of legalPages) {
     check(existsSync(target), `${name}: missing local reference: ${ref}`);
   }
 }
-const footerPages = ['index.html', 'pricing/index.html',
+const footerPages = [...helpPages, 'index.html', 'pricing/index.html',
   'alternatives/quicksight/index.html', 'alternatives/tableau/index.html',
   'alternatives/power-bi/index.html', 'vs/metabase/index.html', 'vs/superset/index.html',
   'legal/terms/index.html', 'legal/privacy/index.html',
@@ -698,13 +705,17 @@ if (pricingLd) {
 }
 
 // 20. Only the local initializer loads the PostHog SDK (#442, #477).
-// Every sitemap page uses the same async tag relative to its directory.
+// Help search and article reading run entirely without tracking.
 const analyticsScript = /<script\b[^>]*\banalytics\.js\b/i;
 const inlineAnalytics = /window\.posthog|posthog\._i|\bphc_[A-Za-z0-9]+|us-assets\.i\.posthog\.com/i;
 for (const url of publicUrls) {
   const directory = new URL(url).pathname;
   const name = directory.slice(1) + 'index.html';
   const page = readArtifact(name);
+  if (helpPages.includes(name)) {
+    check(!analyticsScript.test(page) && !inlineAnalytics.test(page), name + ': analytics forbidden');
+    continue;
+  }
   const tag = analyticsTag(directory);
   check(page.includes(tag) && !analyticsScript.test(page.replace(tag, '')),
     `${name}: exactly one analytics script tag required`);

@@ -359,6 +359,7 @@ ${analyticsTag(docsPath(slug))}
     <nav class="nav-links" aria-label="Main">
       <a href="/">Home</a>
       <a href="/docs/" aria-current="${slug ? 'true' : 'page'}">Docs</a>
+      <a href="/help/">Help</a>
       <a href="/pricing/">Pricing</a>
       <a href="${github}">GitHub</a>
     </nav>

@@ -11,11 +11,11 @@ function handler(event) {
   if (typeof uri !== 'string' || !/^\/[A-Za-z0-9_./-]*$/.test(uri) || uri.indexOf('//') !== -1
       || uri.split('/').some(function (p) { return p === '.' || p === '..'; })) return denied;
   if (h.value !== APP_HOST) {
-    var page = /^\/(demo|pricing|signup|legal\/(?:terms|privacy)|alternatives\/(?:quicksight|tableau|power-bi)|vs\/(?:metabase|superset)|docs(?:\/(?:ask-o-benchmarks|connectors|embedding|embedding-sessions|getting-started|limits|migrating-from-quicksight|open-economics|permissions|query-watch|verified-answers))?)(\/|\/index\.html)?$/.exec(uri);
+    var page = /^\/(demo|pricing|signup|help(?:\/(?:releases|get-access|signup|first-login|sign-in|sample|connect-data|ask|build|shared-dashboard|embed|plans))?|legal\/(?:terms|privacy)|alternatives\/(?:quicksight|tableau|power-bi)|vs\/(?:metabase|superset)|docs(?:\/(?:ask-o-benchmarks|connectors|embedding|embedding-sessions|getting-started|limits|migrating-from-quicksight|open-economics|permissions|query-watch|verified-answers))?)(\/|\/index\.html)?$/.exec(uri);
     var target;
     if (uri === '/' || uri === '/index.html') target = '/index.html';
     else if (page) target = '/' + page[1] + '/index.html';
-    else if (/^\/(?:robots\.txt|sitemap\.xml|docs\/docs\.css|signup\/signup\.js|demo\/app\.js|assets\/analytics\.js|styles\.css|app\.js|assets\/[A-Za-z0-9_-]+\.(?:png|jpg|svg|mp4|webm|gif))$/.test(uri)) target = uri;
+    else if (/^\/(?:robots\.txt|sitemap\.xml|docs\/docs\.css|help\/help\.(?:css|js)|signup\/signup\.js|demo\/app\.js|assets\/analytics\.js|styles\.css|app\.js|assets\/[A-Za-z0-9_-]+\.(?:png|jpg|svg|mp4|webm|gif))$/.test(uri)) target = uri;
     else if (/^\/(?:marketing|api|embed|assets|\.well-known)(?:\/|$)|^\/(?:manifest\.json|opensight-embed[^/]*)$/i.test(uri)) return denied;
     var alias = h.value !== MARKETING_HOST, slash = page && !page[2];
     if (alias || slash) return { statusCode: alias ? 301 : 308, statusDescription: alias ? 'Moved Permanently' : 'Permanent Redirect',
