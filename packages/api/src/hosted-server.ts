@@ -1,3 +1,4 @@
+import { adminHelp } from './admin-help.js';
 import { McpOAuth } from './mcp/oauth.js';
 import { serveMcp } from './mcp/server.js';
 import { isMcpToolRequest } from './runtime-http-bridge.js';
@@ -629,7 +630,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       const invitationPath = /^\/api\/(?:namespaces\/[^/]+\/)?invitations(?:\/[A-Za-z0-9_-]+)?$/;
       const memberAction = /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?users\/([A-Za-z0-9_-]+)\/(reinstate|transfer-assets)$/.exec(path);
       if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/namespaces', '/api/users', '/api/groups'].includes(path)
-        && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config|admin\/query-watch|users\/removed)$/.test(path)
+        && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config|admin\/(?:query-watch|help)|users\/removed)$/.test(path)
         && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
       if (await unsubscribeRoute(request, response, path, digests)) return;
       if (await invocation?.embedOperation?.(request, response, path, sessions)) return;
@@ -751,10 +752,11 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         send(response, 200, [{ id: context.namespaceId, tenantId: context.tenantId }]); return;
       }
       if ((!options.invocation || invocation?.jobs) && await jobRoute(request, response, path, context, jobs, renderer, mail)) return;
-      if (path === '/api/users' || path === '/api/groups' || path === '/api/users/removed' || memberAction) {
+      if (path === '/api/admin/help' || path === '/api/users' || path === '/api/groups' || path === '/api/users/removed' || memberAction) {
         method(request, response, memberAction ? ['POST'] : ['GET']);
         const user = await metadata.get(context, { kind: 'user', id: context.userId });
         if (!hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
+        if (path === '/api/admin/help') { send(response, 200, adminHelp(true)); return; }
         if (path === '/api/users/removed') {
           send(response, 200, await provisioning.listRemovedMembers(context)); return;
         }

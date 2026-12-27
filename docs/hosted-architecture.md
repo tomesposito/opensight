@@ -981,3 +981,5 @@ not regenerated for this documentation-only draft. No service was deployed.
 
 - [ITD D-105 — Shorter verified releases](itd/D-105-release-latency.md) updates SR4c verification, marketing promotion and approved request follow-through.
 - [ITD D-107 — Canonical marketing host and missing pages](itd/D-107-marketing-edge.md) covers www, the public 404 and the approved analytics rollout.
+- [IDD D-108 — Help center](idd/D-108-help-center.md) covers public task guides, restricted member guidance and dated release notes.
+- [ITD D-109 — Help delivery](itd/D-109-help-delivery.md) covers static publication, administrator authorization and release evidence.

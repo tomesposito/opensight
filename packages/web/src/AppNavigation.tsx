@@ -97,6 +97,10 @@ export function AppNavigation({ route, navigate, recentPages = [], children }: {
   const surface = access.embed?.surface;
   const navigation = surface?.menus.navigation ?? 'visible';
   const account = surface?.menus.account ?? 'visible';
+  const [guide, task] = access.mode === 'demo' ? ['sample', 'Check sample sales']
+    : access.mode === 'local' ? ['connect-data', 'Import a CSV']
+    : access.session?.role === 'author_ai' ? ['ask', 'Ask about a dataset']
+    : ['shared-dashboard', 'Check a shared dashboard'];
   const headerState = surface?.chrome.header ?? 'visible';
   const palette = useCommandPalette();
   const search = useGlobalSearch();
@@ -145,6 +149,10 @@ export function AppNavigation({ route, navigate, recentPages = [], children }: {
           <strong>{access.mode === 'hosted' ? access.session?.name ?? 'Hosted workspace' : access.mode === 'local' ? 'Local workspace' : 'Public sample preview'}</strong>
           {access.mode === 'hosted' && (access.session?.workspaceName || access.session?.tenantId) && <p className="account-workspace">{access.session?.workspaceName || access.session?.tenantId}</p>}
           <p>{access.mode === 'hosted' ? access.session?.role ?? 'No active session' : access.mode === 'local' ? 'Files and drafts stay on this computer.' : 'Synthetic sample data · No hosted account.'}</p>
+          {!access.embed && <>
+            <a href="https://getopensight.org/help/" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Help Center</a>
+            <a href={`https://getopensight.org/help/${guide}/`} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{task}</a>
+          </>}
           {access.mode === 'hosted' && <AppLink to={{ page: 'mcp-connections' }} navigate={navigate} current={route?.page === 'mcp-connections'}>MCP connections</AppLink>}
           {access.mode === 'hosted' && access.signOut && <button type="button" onClick={() => void access.signOut?.()}>Sign out</button>}
         </div>

@@ -146,6 +146,10 @@ test('account disclosure presents the real hosted identity and invokes existing 
   const ui = await mount(t, { ...hosted('author'), signOut: async () => { signOuts++; } }, '#/my-stuff');
   const account = ui.root.findByType(AppNavigation).findByType('details');
   assert.equal(account.findByType('summary').props['aria-label'], 'Account');
+  const help = account.findByProps({ href: 'https://getopensight.org/help/' });
+  assert.equal(help.props.target, '_blank');
+  assert.equal(help.props.rel, 'noopener noreferrer');
+  assert.equal(help.props.referrerPolicy, 'no-referrer');
   assert.equal(account.findByType('strong').props.children, 'User');
   await act(() => account.findByType('button').props.onClick());
   assert.equal(signOuts, 1);

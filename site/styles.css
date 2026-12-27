@@ -347,3 +347,19 @@ img { max-width: 100%; height: auto; display: block; }
   .tour-controls button:not([data-start]) { min-width: 34px; }
   .tour-notes summary { font-size: .7rem; }
 }
+
+/* Keep Help accessible alongside the other entry points when the main links collapse. */
+@media(max-width:1200px) {
+  .home-nav .nav-links { display: flex; gap: 0; margin-left: 0; }
+  .home-nav .nav-links a:not([href="/help/"]) { display: none; }
+}
+@media(max-width:700px) {
+  .home-nav .nav-inner { gap: 10px; }
+  .home-nav .nav-links a { font-size: .83rem; }
+}
+@media(max-width:390px) {
+  .home-nav .wordmark { display: none; }
+}
+@media(min-width:561px) and (max-width:640px) {
+  .home-nav .nav-cta a { padding-inline: 6px; font-size: 14px; }
+}

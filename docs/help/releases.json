@@ -1,0 +1,110 @@
+[
+  {
+    "source": "354beb8b61b24e41c4abb7d29bad67d2e856b2f5",
+    "completed": "2026-10-29T15:09:42.071Z",
+    "receipt": "44b336e0cd2a69b4f889cba69ce97e08e8c997bb961f95e7f2d23da897db48b4",
+    "revisions": [
+      "first-login@v1",
+      "shared-dashboard@v1"
+    ],
+    "changes": [
+      {
+        "group": "New",
+        "text": "Set up a password and authenticator directly from your email invitation.",
+        "task": "first-login"
+      },
+      {
+        "group": "New",
+        "text": "Open a published dashboard from your workspace and see the data shared with you.",
+        "task": "shared-dashboard"
+      }
+    ]
+  },
+  {
+    "source": "1a8420057552821959e6e2661b4e272d50964979",
+    "completed": "2026-11-24T04:11:21.145Z",
+    "receipt": "8c33b9cceb650e89eec56f60de635dc116cc6800ff6d964d5cce7633f8942186",
+    "revisions": [
+      "connect-data@v1"
+    ],
+    "changes": [
+      {
+        "group": "Improved",
+        "text": "Use a configured database connection or prepare a file from the Data workspace.",
+        "task": "connect-data"
+      }
+    ]
+  },
+  {
+    "source": "fa01d6ec7e6bd5ae6903e692a99a4972cf9dbaad",
+    "completed": "2026-12-05T16:24:56.169Z",
+    "receipt": "e1c0d387e6a779b3c0e3aeedcb4fa5851cb259f82e924c654d03ed56af8b8d11",
+    "revisions": [
+      "get-access@v1",
+      "signup@v1"
+    ],
+    "changes": [
+      {
+        "group": "Improved",
+        "text": "When you request access or start a trial, you can tell us how you found OpenSight. You can skip this question.",
+        "task": "get-access"
+      }
+    ]
+  },
+  {
+    "source": "1df4e4304c6e4bccebd043f436dec489479c7cae",
+    "completed": "2026-12-15T01:22:21.831Z",
+    "receipt": "3338928bbf5efd895e7bf74001482687e660178034b4128116edb891b59d9056",
+    "revisions": [
+      "sign-in@v1",
+      "plans@v1"
+    ],
+    "changes": [
+      {
+        "group": "Improved",
+        "text": "Opening the sign-in page lets you enter your details while the workspace starts.",
+        "task": "sign-in"
+      },
+      {
+        "group": "Improved",
+        "text": "The pricing table explains which activities count toward query limits and what happens at the end of a trial.",
+        "task": "plans"
+      }
+    ]
+  },
+  {
+    "source": "ef36f6cecbb621ad478b718fb23c7d6bfb36bfc3",
+    "completed": "2026-12-15T04:59:34.437Z",
+    "receipt": "762086f31e815ce2eacbc45d3243ec3a5b283743a45afd127185c5901641abf2",
+    "revisions": [],
+    "changes": [
+      {
+        "group": "New",
+        "text": "Watch the [homepage tour](/) to see a sales question turn into an editable dashboard. You can also read the transcript."
+      }
+    ]
+  },
+  {
+    "source": "9047a624b613a008f20bcc93a9ef52c227e40dda",
+    "completed": "2026-12-22T16:54:56.826Z",
+    "receipt": "256448d76adf15f25c71a477b40921f9d27aa86756565754926829c3f13c956e",
+    "revisions": [
+      "embed@v1"
+    ],
+    "changes": [
+      {
+        "group": "New",
+        "text": "Test an embedded dashboard from your development site and check when the viewer is ready.",
+        "task": "embed"
+      },
+      {
+        "group": "New",
+        "text": "A missing page now offers routes back to the homepage and the [documentation](/docs/)."
+      },
+      {
+        "group": "Fixed",
+        "text": "Bookmarks that start with **www.getopensight.org** now take you to the main site."
+      }
+    ]
+  }
+]

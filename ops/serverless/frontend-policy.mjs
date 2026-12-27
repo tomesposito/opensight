@@ -1,6 +1,15 @@
 // Public site files are deliberately bounded. Operator inputs never become assets.
+export const helpTasks = Object.freeze([
+  'get-access', 'signup', 'first-login', 'sign-in', 'sample', 'connect-data', 'ask', 'build', 'shared-dashboard', 'embed', 'plans',
+]);
+export const helpImages = Object.freeze([
+  'access', 'signup', 'invite', 'signin', 'start', 'question', 'chart', 'totals', 'dataset', 'upload', 'preview', 'save',
+  'generate', 'assistant', 'panel', 'answer', 'prompt', 'sheet', 'publish', 'published', 'shared', 'filtered', 'sandbox', 'plans',
+]);
+export const helpPages = Object.freeze(['', 'releases', ...helpTasks].map(slug => 'help/' + (slug ? slug + '/' : '') + 'index.html'));
 export const marketingFiles = Object.freeze([
   'index.html', '404.html', 'styles.css', 'app.js', 'robots.txt', 'sitemap.xml', 'demo/index.html', 'demo/app.js',
+  ...helpPages, 'help/help.css', 'help/help.js', ...helpImages.map(id => 'assets/help-' + id + '.png'),
   'pricing/index.html', 'legal/terms/index.html', 'legal/privacy/index.html',
   'alternatives/quicksight/index.html', 'alternatives/tableau/index.html',
   'alternatives/power-bi/index.html', 'vs/metabase/index.html', 'vs/superset/index.html',

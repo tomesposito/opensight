@@ -697,6 +697,19 @@ and [CLI command and output contracts](docs/headless-v1-cli.md).
 
 ## Documentation
 
+Use **Account → Help Center** in the standalone app to find an illustrated
+guide without leaving your draft. In the sample dashboard, choose
+**Check sample sales** to ask about revenue by region and verify the totals.
+
+<details>
+<summary>Preview the Help Center</summary>
+
+![Help Center with task search, a sample exercise and guides grouped by topic](docs/images/help-center.png)
+
+See [how guides and release notes are maintained](docs/help-center.md).
+
+</details>
+
 Start with the [first-run guide](docs/first-run.md) or browse
 [all guides](https://github.com/tomesposito/opensight/tree/master/docs).
 

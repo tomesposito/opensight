@@ -336,3 +336,21 @@ test('#488 the packaged pageview loader is reachable and strips input before the
     $current_url: 'https://opensight.example/', $referrer: 'https://source.example'
   });
 });
+
+test('#554 help routes work on the public hosts and stay outside the application', () => {
+  assert.ok(Buffer.byteLength(code) <= 10000);
+  for (const method of ['GET', 'HEAD']) {
+    for (const name of marketingFiles.filter(path => path.startsWith('marketing/help/'))) {
+      const path = name.slice('marketing'.length).replace(/index\.html$/, '');
+      assert.equal(request('opensight.example', path, method).uri, '/' + name);
+      const redirect = request('www.opensight.example', path, method);
+      assert.equal(redirect.statusCode, 301);
+      assert.equal(redirect.headers.location.value, 'https://opensight.example' + path);
+      assert.equal(request('app.opensight.example', path, method).statusCode, 404);
+    }
+    for (const path of ['/help/admin/', '/help/unknown/', '/help/private.png']) {
+      assert.equal(request('opensight.example', path, method).statusCode, 404);
+    }
+    assert.equal(request('opensight.example', '/api/admin/help', method).body, undefined);
+  }
+});

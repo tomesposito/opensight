@@ -117,3 +117,33 @@ test('invitation acceptance is explicit, surfaces authentication errors and send
   assert.equal(sent, 'synthetic-token'); assert.equal(accepted, false);
   assert.match(JSON.stringify(renderer.toJSON()), /SECURITY_INVITATION_PRINCIPAL_MISMATCH/);
 });
+
+test('#555 help loads on demand and does not survive close, role loss or embedding', async t => {
+  const prior = globalThis.IS_REACT_ACT_ENVIRONMENT;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  let renderer;
+  t.after(async () => { await act(() => renderer?.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = prior; });
+  const signals = [];
+  const client = {
+    async listUsers() { return []; }, async listInvitations() { return []; },
+    async getAdminHelp(signal) {
+      signals.push(signal);
+      return [{ title: 'Private guide', steps: ['Step one'], image: 'image', alt: 'Example' }];
+    },
+  };
+  const view = value => createElement(AccessProvider, { access: value }, createElement(UserManagement, { client }));
+  const admin = access('administrator');
+  await act(() => { renderer = create(view(admin)); });
+  const toggle = open => act(() => renderer.root.findByProps({ className: 'page-help' }).props.onToggle({ currentTarget: { open } }));
+  assert.equal(signals.length, 0);
+  await toggle(true);
+  assert.equal(renderer.root.findByType('img').props.alt, 'Example');
+  await toggle(false);
+  assert.ok(signals[0].aborted);
+  assert.equal(renderer.root.findAllByType('img').length, 0);
+  await toggle(true);
+  await act(() => renderer.update(view(access('reader'))));
+  assert.ok(signals[1].aborted);
+  assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /Private guide/);
+  assert.doesNotMatch(renderToStaticMarkup(view({ ...admin, embed: {} })), /Help with this page/);
+});

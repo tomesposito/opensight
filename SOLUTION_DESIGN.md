@@ -15,6 +15,7 @@
 
 | Date       | Change |
 |------------|--------|
+| 2026-12-26 | [IDD D-108](docs/idd/D-108-help-center.md) and [ITD D-109](docs/itd/D-109-help-delivery.md) define task guides, deployment notes and restricted help (#554, #555). |
 | 2026-12-26 | Clarify the D-107 redirect target and reserved paths (#574) and the D-20 serverless admin routes and query bounds (#573). |
 | 2026-12-22 | [ITD D-107](docs/itd/D-107-marketing-edge.md) specifies the canonical www redirect, branded marketing errors and pageview rollout (#501, #500, #488). |
 | 2026-12-15 | [ITD D-105](docs/itd/D-105-release-latency.md) specifies parallel verification, exact-tree reuse, independent marketing releases and automatic follow-through after operator approval. |
@@ -1381,6 +1382,32 @@ AWS watchdog is scheduled fifteen minutes after preparation to stop an unfinishe
 deployment if the twelve-minute CI job disappears; AWS delivery can be delayed.
 It never reopens admission. CI access recovery retains an explicit token-issue-time
 cutoff so it cannot revive pre-recovery AWS sessions.
+
+**SR4c help and release notes (#554, #555).** Preserve the approved
+navy header, search field, sample exercise, topic lists, numbered guides,
+enlargeable screenshots and dated release history. Link Help from the
+marketing header and footer and from the standalone app without passing
+workspace state or losing drafts. Preserve the technical docs URLs.
+Publish public guides at `/help/<task>/`, the index at `/help/` and dated
+changes at `/help/releases/`. Serve real links without JavaScript. Optional
+search runs in memory without transmitting or saving terms. No tracking
+on help pages. Escape constrained Markdown and check links, visibility,
+article metadata, two or three related tasks and reviewed synthetic images.
+Use the shared signed inventory for static routing and verify both hosts,
+unknown routes, deployment and rollback boundaries. Use the verified
+deployment date for each changed behavior. Keep dates pending when the
+matching deployment is unverified. Publish only verified release entries.
+
+Begin with access, first use and checking a sample answer, then cover
+connecting data, building, sharing, embedding and asking about a dataset.
+Distinguish hosted, self-hosted, sample and device-local behavior. Provide
+member guidance on the Users page through authenticated GET
+`/api/admin/help`, including namespace scope. Check current admin rights
+before returning the guide or its image. Use no-store, omit the guide from
+public assets, and exclude embedded surfaces. Test denied access, browser
+navigation, keyboard use, phones and actual task outcomes. See
+[IDD D-108](docs/idd/D-108-help-center.md) and
+[ITD D-109](docs/itd/D-109-help-delivery.md).
 
 **SR4c serverless admin routes (#573).** Apply the same route grammar at
 the viewer and gateway, with or without the authenticated namespace prefix.

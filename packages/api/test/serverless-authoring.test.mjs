@@ -381,3 +381,16 @@ test('#190 edge and serverless composition forward AI routes and commit managed 
   assert.equal((await f.call('/api/admin/ai', 'POST', { mode: 'off' })).status, 200);
   assert.equal((await f.call('/api/o/status')).body.configured, false);
 });
+
+test('#555 the viewer and gateway carry only authenticated, scoped help', async t => {
+  const f = await fixture(t);
+  for (const base of ['/api', '/api/namespaces/one']) {
+    const result = await f.call(base + '/admin/help');
+    assert.equal(result.status, 200);
+    assert.match(result.body[0].steps[0], /Email address/);
+    assert.match(result.headers['cache-control'], /no-store/);
+  }
+  assert.equal((await f.call('/api/admin/help', 'GET', undefined, { authorization: 'invalid' })).status, 401);
+  assert.equal((await f.call('/api/namespaces/two/admin/help')).status, 404);
+  assert.equal(f.queued.length, 0);
+});

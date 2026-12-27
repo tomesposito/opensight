@@ -1,3 +1,4 @@
+import { adminHelp } from './admin-help.js';
 import { localVerifiedAnswers } from './verified-answer-routes.js';
 import { workspaceDownloads } from './table-download.js';
 import { lookupMetrics } from './metric-consumption.js';
@@ -317,6 +318,13 @@ export async function createApiServer(options: ApiOptions): Promise<Server> {
       if (path === '/api/admin/analytics') {
         if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Hosted administrator access required');
         if (await analyticsSettingsRoute(request, response, path, query, analytics, { tenantId: identity.namespaceId, namespaceId: identity.namespaceId }, async () => { security.admin(identity); })) return;
+      }
+      if (path === '/api/admin/help') {
+        if (!security || !identity) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Authenticated administrator required');
+        security.admin(identity);
+        method(request, response, ['GET']);
+        if (query) throw new RequestError(400, 'Query parameters are not supported');
+        send(response, 200, adminHelp(false)); return;
       }
       if (path === '/api/admin/query-watch') {
         if (!security || !identity || !queryWatch) throw new SecurityError(503, 'SECURITY_NOT_CONFIGURED', 'Authenticated administrator required');

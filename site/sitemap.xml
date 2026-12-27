@@ -63,4 +63,43 @@
   <url>
     <loc>https://getopensight.org/docs/migrating-from-quicksight/</loc>
   </url>
+  <url>
+    <loc>https://getopensight.org/help/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/releases/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/get-access/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/signup/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/first-login/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/sign-in/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/sample/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/connect-data/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/ask/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/build/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/shared-dashboard/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/embed/</loc>
+  </url>
+  <url>
+    <loc>https://getopensight.org/help/plans/</loc>
+  </url>
 </urlset>

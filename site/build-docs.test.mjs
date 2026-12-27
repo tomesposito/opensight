@@ -244,8 +244,15 @@ test('site integrity checks catch missing docs, sitemap/canonical drift and exte
   cpSync(resolve(repoRoot, 'packages/web/index.html'), join(root, 'packages/web/index.html'));
   cpSync(resolve(repoRoot, 'packages/web/scripts/build-demo.mjs'),
     join(root, 'packages/web/scripts/build-demo.mjs'));
-  // Only the initializer needs real bytes. Stub the media files.
+  for (const name of ['docs/help', 'site/help', 'site/build-help.mjs', 'site/help-intro.html', 'site/help-topics.mjs',
+    'ops/serverless/frontend-policy.mjs', 'ops/serverless/edge-static.js']) {
+    cpSync(resolve(repoRoot, name), join(root, name), { recursive: true });
+  }
+  // Only the initializer and digest-checked help images need real bytes.
   mkdirSync(join(root, 'site/assets'));
+  for (const name of readdirSync(resolve(repoRoot, 'site/assets')).filter(name => name.startsWith('help-'))) {
+    cpSync(resolve(repoRoot, 'site/assets', name), join(root, 'site/assets', name));
+  }
   const home = readFileSync(join(root, 'site/index.html'), 'utf8');
   for (const match of home.matchAll(/(?:src|href|poster)="(assets\/[^"?#]+)(?:[?#][^"]*)?"/g)) {
     writeFileSync(join(root, 'site', match[1]), '');
@@ -255,6 +262,8 @@ test('site integrity checks catch missing docs, sitemap/canonical drift and exte
   const baseline = run();
   assert.equal(baseline.status, 0, baseline.stderr);
   const cases = [
+    ['help/index.html', text => text + '<script src="/assets/analytics.js"></script>', /analytics forbidden/],
+    ['help/sample/index.html', text => text.replace('500 for East', '200 for East'), /is stale/],
     ['index.html', text => text.replace(analyticsTag('/'), ''), /exactly one analytics script tag/],
     ['pricing/index.html', text => text.replace('analytics.js" async', 'analytics.js" defer'), /exactly one analytics script tag/],
     ['legal/terms/index.html', text => text + '<script async src="/assets/analytics.js"></script>', /exactly one analytics script tag/],
