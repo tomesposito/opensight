@@ -1036,12 +1036,14 @@ export function compileVisual(input: Input): CompiledVisual {
       option.series = [pieSeries(rows.map(pieDatum), ['50%', '45%'], [model.innerRadius, '70%'])];
     }
   } else if (model.kind === 'bar' || model.kind === 'line') {
-    const panelParts = (panelRows: Row[]) => {
+    const panelParts = (panelRows: Row[], panelIndex?: number) => {
       const category = { type: 'category' as const, data: panelRows.map(row => displayCell(cell(row, model.dimensions[0]!))), axisLabel: { hideOverlap: true }, ...(model.horizontal ? { inverse: true } : {}) };
       const value = { type: 'value' as const, splitLine: { lineStyle: { color: '#e7edef' } } };
+      // ECharts accumulates a named stack across grids, even on separate axes.
+      const stack = panelIndex === undefined ? 'values' : `values-${panelIndex}`;
       const series = model.measures.map((field): BarSeriesOption | LineSeriesOption => model.kind === 'bar' ? {
         type: 'bar', name: fieldName(field, model.formatting), data: panelRows.map(row => number(row, field)),
-        barMaxWidth: 72, ...(model.stacked ? { stack: 'values' } : {}),
+        barMaxWidth: 72, ...(model.stacked ? { stack } : {}),
         label: { show: model.labels },
       } : {
         type: 'line', name: fieldName(field, model.formatting), data: panelRows.map(row => number(row, field)),
@@ -1072,7 +1074,7 @@ export function compileVisual(input: Input): CompiledVisual {
           } : {}),
         };
       });
-      const panels = shown.map(group => panelParts(group.rows));
+      const panels = shown.map((group, i) => panelParts(group.rows, i));
       option.xAxis = panels.map((panel, i) => ({ ...(model.horizontal ? panel.value : panel.category), gridIndex: i }));
       option.yAxis = panels.map((panel, i) => ({ ...(model.horizontal ? panel.category : panel.value), gridIndex: i }));
       option.series = panels.flatMap((panel, i) => panel.series.map(s => ({ ...s, xAxisIndex: i, yAxisIndex: i })));
