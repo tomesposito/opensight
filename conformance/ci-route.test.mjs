@@ -1,7 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { marketingOnly, verifiedPR } from '../ops/serverless/ci-route.mjs';
+import { helpHistoryOnly, marketingOnly, verifiedPR } from '../ops/serverless/ci-route.mjs';
+
+test('#554 the signed notes update can only append the immediate deployment to existing help pages', () => {
+  const records = JSON.parse(readFileSync('docs/help/releases.json', 'utf8'));
+  const previous = records.slice(0, -1);
+  const base = records.at(-1).source;
+  const paths = ['docs/help/releases.json', 'site/help/releases/index.html', 'site/help/ask/index.html'];
+  const eligible = (changed, after = records, before = previous) =>
+    helpHistoryOnly(changed, base, ref => ref === base ? before : after);
+  assert.ok(eligible(paths));
+  assert.ok(eligible(paths.slice(0, 2)));
+  assert.ok(!eligible(paths.slice(1)));
+  assert.ok(!eligible([paths[0], paths[2]]));
+  for (const other of ['docs/help/images.json', 'site/help/new/index.html', 'site/help/help.js',
+    'site/pricing/index.html', 'ops/serverless/frontend-policy.mjs', 'site/help/../index.html']) {
+    assert.ok(!eligible([...paths, other]), other);
+  }
+  assert.ok(!eligible(paths, previous));
+  assert.ok(!eligible(paths, records, previous.slice(1)));
+  assert.ok(!eligible(paths, records, previous.toReversed()));
+  assert.ok(!eligible(paths, [...previous, { ...records.at(-1), changes: [] }]));
+  assert.ok(!eligible(paths, [...previous, { ...records.at(-1), source: previous[0].source }]));
+  assert.ok(!helpHistoryOnly(paths, base, () => { throw Error('missing history'); }));
+});
 
 test('only published marketing files with optional check, tour or doc changes use the static path', () => {
   assert.ok(marketingOnly(['site/index.html', 'site/assets/hero.mp4', 'docs/site.md',

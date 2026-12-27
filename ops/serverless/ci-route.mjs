@@ -2,13 +2,31 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { marketingFiles } from './frontend-policy.mjs';
+import { helpPages, marketingFiles } from './frontend-policy.mjs';
+import { validateHistory } from '../../site/build-help.mjs';
 
 const sha = /^[a-f0-9]{40}$/;
 const delivered = new Set(marketingFiles.filter(n => !n.startsWith('marketing/demo/') && n !== 'marketing/404.html').map(n => 'site/' + n.slice(10)));
 const support = /^(?:CHANGELOG\.md|SOLUTION_DESIGN\.md|docs\/[\w./-]+\.md|site\/(?:build-docs|site-hygiene)\.test\.mjs|packages\/web\/scripts\/marketing-tour\/(?:capture|check|render|scene)\.mjs|packages\/web\/scripts\/marketing-tour\/encode\.sh)$/;
 const policy = /^(?:\.github\/|ops\/serverless\/|(?:packages\/[^/]+\/)?package(?:-lock)?\.json$|\.dockerignore$)/;
 const groups = ['api-1','api-2','api-3','api-4','other'];
+const history = 'docs/help/releases.json';
+const guidePages = new Set(helpPages.map(name => 'site/' + name));
+
+// The operator verifies the receipt after deployment. The following site
+// release can then date that exact predecessor without replacing the app.
+export function helpHistoryOnly(paths, base, load) {
+  if (!paths.includes(history) || !paths.includes('site/help/releases/index.html') ||
+      !paths.every(p => p === history || guidePages.has(p))) return false;
+  try {
+    const before = load(base), after = load('HEAD');
+    validateHistory(after);
+    return Array.isArray(before) && after.length === before.length + 1 &&
+      after.at(-1).source === base && JSON.stringify(before) === JSON.stringify(after.slice(0, -1));
+  } catch {
+    return false;
+  }
+}
 
 export function marketingOnly(paths) {
   return paths.some(p => delivered.has(p)) &&
@@ -68,8 +86,11 @@ export function route(env, event) {
   // Include both sides of a rename. Links, deletions and type changes take the full path.
   const diff = git('diff','--no-renames','--name-status','-z',base,'HEAD').split('\0').slice(0,-1);
   const paths = diff.filter((_, i) => i % 2 === 1);
-  if (marketingOnly(paths) && diff.every((v,i) => i % 2 || v === 'M' || (v === 'A' && !delivered.has(diff[i+1]))) &&
-      paths.every(p => git('ls-tree','HEAD','--',p).startsWith('100644 blob '))) {
+  const content = marketingOnly(paths) &&
+    diff.every((v,i) => i % 2 || v === 'M' || (v === 'A' && !delivered.has(diff[i+1])));
+  const notes = diff.every((v,i) => i % 2 || v === 'M') &&
+    helpHistoryOnly(paths, base, ref => JSON.parse(git('show', ref + ':' + history)));
+  if ((content || notes) && paths.every(p => git('ls-tree','HEAD','--',p).startsWith('100644 blob '))) {
     return { kind: 'marketing', reuse: false, base };
   }
   if (!push || parents.length !== 2 || paths.some(p => policy.test(p))) return full;
