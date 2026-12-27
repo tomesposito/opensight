@@ -69,6 +69,11 @@ record separately. The application receipt cannot date that change.
 
 Append the reviewed entry once. Bind only revisions whose behavior changed.
 Rebuild and check the pages. Dates without a verified match remain pending.
+For a signed site update, start from the deployed commit. Change only
+`docs/help/releases.json`, the existing release notes page and affected
+guide pages. CI checks the previous entries, the new entry's source and
+the rendered pages. The operator still verifies the live predecessor and
+the release receipt before promotion.
 For restricted guides update the date on the server after verifying the
 corresponding behavior. Keep empty groups and unverified changes off the page.
 

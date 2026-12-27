@@ -9,6 +9,7 @@ operator selects the exact release and approves promotion.
 | Change | CI output on master | Public request command |
 | --- | --- | --- |
 | Existing marketing content, optionally with its docs, tests or offline tour scripts | `marketing-<sha>` | `request-marketing` |
+| One [verified history entry](help-center.md) for the immediate predecessor and the corresponding existing Help Center pages | `marketing-<sha>` | `request-marketing` |
 | Application, demo, asset inventory, policy, infrastructure, dependency or mixed changes | `build-<sha>` | `request` |
 | Manual CI run on master | `build-<sha>` | `request` |
 
