@@ -169,3 +169,14 @@ DB-free authorizer and negative origin requests; preserve the ongoing Aurora
 pause experiment. Keep publish_site false until the activation slice proves
 startup, tester authentication, upload/ingestion/query and isolation through this
 same endpoint. No maintenance/static shell is called a completed deployment.
+
+## Hosted query administration (#573)
+
+The viewer and gateway accept GET and PUT for query timeout configuration
+and GET for query watch, including namespace-scoped paths. Only the watch
+accepts query parameters. Each of `windowHours` (1–168) and `limit` (1–100)
+may appear once, as literal decimal digits without leading zeros. The
+gateway checks both representations and removes the query before dispatch.
+Authenticated requests get the deployment-managed 409 responses described
+in [query timeout](query-timeout.md) and [query watch](query-watch.md).
+Authentication and namespace checks still precede those responses.

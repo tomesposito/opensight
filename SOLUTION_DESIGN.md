@@ -8,13 +8,14 @@
 >   and serverless readiness) in progress. The phase sections below are the
 >   historical plan as written; current decisions live in `docs/idd/` and
 >   `docs/itd/`, and the hosted contract in `docs/hosted-architecture.md`.
-> - **Last updated:** 2026-12-22
+> - **Last updated:** 2026-12-26
 > - **Name:** OpenSight *(decided 2026-09-26 — see OQ-1)*
 
 ## Changelog
 
 | Date       | Change |
 |------------|--------|
+| 2026-12-26 | Clarify the D-107 redirect target and reserved paths (#574) and the D-20 serverless admin routes and query bounds (#573). |
 | 2026-12-22 | [ITD D-107](docs/itd/D-107-marketing-edge.md) specifies the canonical www redirect, branded marketing errors and pageview rollout (#501, #500, #488). |
 | 2026-12-15 | [ITD D-105](docs/itd/D-105-release-latency.md) specifies parallel verification, exact-tree reuse, independent marketing releases and automatic follow-through after operator approval. |
 | 2026-12-14 | Issue #474: decision-register cleanup — header no longer heads this document "Draft — Phase 0"; ITD D-21 marked decided (approved 2026-12-08, #444); decision IDs are cited scoped by kind (IDD D-95 vs ITD D-95) per `docs/decisions/README.md`. |
@@ -1381,11 +1382,27 @@ deployment if the twelve-minute CI job disappears; AWS delivery can be delayed.
 It never reopens admission. CI access recovery retains an explicit token-issue-time
 cutoff so it cannot revive pre-recovery AWS sessions.
 
+**SR4c serverless admin routes (#573).** Apply the same route grammar at
+the viewer and gateway, with or without the authenticated namespace prefix.
+Allow GET and PUT on `/api/query-timeout/config` and GET on
+`/api/admin/query-watch`. Only the watch GET may carry a query string.
+Allow one each of `windowHours` (1–168) and `limit` (1–100) as canonical
+positive decimal integers in either order. Reject duplicates, alternate
+encodings, unknown fields and inconsistent gateway representations before
+database access. Discard validated parameters before dispatch. After normal
+authentication and scope checks, hosted requests receive 409 with
+`QUERY_TIMEOUT_UNAVAILABLE` or `QUERY_WATCH_UNAVAILABLE`. No serverless
+setting or timing history is created. Generate both viewer copies from
+shared rules and test the full request path within CloudFront limits.
+
 **SR4c public edge (2026-12-22).** [ITD D-107](docs/itd/D-107-marketing-edge.md)
 extends the D-77 host boundary. An explicitly enabled www alias on the
 marketing distribution uses a certificate covering all three hosts. Safe
-public GET and HEAD paths redirect once to the fixed HTTPS apex, retaining
-the path. Keep private routes, unsafe requests and the application isolated.
+public GET and HEAD paths redirect once to the fixed HTTPS apex. Classify
+paths identically on both marketing hosts before redirecting. Use the final
+trailing slash for known directory pages and preserve other public paths.
+Drop query data. Return empty 404s on both hosts for reserved or unsafe
+requests. Keep the application isolated.
 Serve the exact packaged, script-free marketing 404 with status 404 for
 unknown public pages, suppressing the body on HEAD. Bind that HTML into the
 static viewer function at deployment. Require a full signed build for any

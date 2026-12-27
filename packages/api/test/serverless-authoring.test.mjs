@@ -9,7 +9,7 @@ import { createHostedApiServer } from '../dist/hosted-server.js';
 import { serverlessAdapters, serverlessDataPath, serverlessUsage } from '../dist/serverless-application.js';
 import { InvocationAws } from '../dist/runtime-aws.js';
 import { event, context, payload } from './runtime-helpers.mjs';
-import { adaptGatewayRequest } from '../dist/runtime-ingress.js';
+import { adaptGatewayRequest, authorizeIngress } from '../dist/runtime-ingress.js';
 import { serverlessV1Methods } from '../dist/v1-route-contract.js';
 import { hostedConfig } from '../dist/hosted-config.js';
 import { HostedAuth } from '../dist/hosted-auth.js';
@@ -46,14 +46,43 @@ async function fixture(t, overrides = {}) {
   const code = (await readFile(new URL('../../../ops/serverless/edge-viewer.js', import.meta.url), 'utf8'))
     .replaceAll('__OPENSIGHT_HOST__', JSON.stringify('opensight.example')).replaceAll('__OPENSIGHT_ORIGIN__', JSON.stringify('https://opensight.example'));
   const sandbox = vm.createContext({ Buffer }); vm.runInContext(code, sandbox);
-  async function call(path, method = 'GET', body, headers = {}) {
+  async function call(path, method = 'GET', body, headers = {}, query = {}) {
     const e = event(path === '/api/mcp' ? path : '/api' + path, method, body); Object.assign(e.headers, headers);
-    const edge = sandbox.handler({ viewer: { ip: '192.0.2.1' }, request: { method, uri: e.rawPath, querystring: {}, headers: { host: { value: 'opensight.example' } } } });
+    const querystring = Object.fromEntries(Object.entries(query).map(([key, value]) => [key, { value }]));
+    const edge = sandbox.handler({ viewer: { ip: '192.0.2.1' }, request: { method, uri: e.rawPath, querystring, headers: { host: { value: 'opensight.example' } } } });
     assert.equal(edge.statusCode, undefined, `edge rejected ${method} ${path}`);
+    if (Object.keys(query).length) {
+      e.queryStringParameters = Object.fromEntries(Object.entries(edge.querystring).map(([key, field]) => [key, field.value]));
+      e.rawQueryString = new URLSearchParams(e.queryStringParameters).toString();
+      assert.deepEqual(e.queryStringParameters, query);
+      assert.equal(authorizeIngress(e, env).isAuthorized, true);
+    }
     const result = await runtime.lambda(e, context); return { status: result.statusCode, headers: result.headers, body: payload(result) };
   }
   return { ...f, env, call, queries, queued };
 }
+
+test('#573 generated viewer and gateway reach the authenticated hosted admin responses', async t => {
+  const f = await fixture(t);
+  for (const base of ['/api', '/api/namespaces/one']) {
+    for (const method of ['GET', 'PUT']) {
+      const result = await f.call(base + '/query-timeout/config', method,
+        method === 'PUT' ? { queryTimeoutMs: 2000 } : undefined, { 'if-match': '"0"' });
+      assert.equal(result.status, 409, JSON.stringify(result.body));
+      assert.equal(result.body.errorCode, 'QUERY_TIMEOUT_UNAVAILABLE');
+    }
+    for (const query of [{}, { windowHours: '168', limit: '100' }, { limit: '1', windowHours: '1' }]) {
+      const result = await f.call(base + '/admin/query-watch', 'GET', undefined, {}, query);
+      assert.equal(result.status, 409, JSON.stringify(result.body));
+      assert.equal(result.body.errorCode, 'QUERY_WATCH_UNAVAILABLE');
+    }
+  }
+  assert.equal((await f.call('/api/admin/query-watch', 'GET', undefined, { authorization: 'invalid' })).status, 401);
+  const foreign = await f.call('/api/namespaces/two/query-timeout/config');
+  assert.equal(foreign.status, 404);
+  assert.equal(foreign.body.errorCode, 'RESOURCE_NOT_FOUND');
+  assert.equal(f.queued.length, 0);
+});
 
 test('#376 invocation MCP discovers supported tools and queries the same prepared dataset as v1', async t => {
   const f = await fixture(t, { OPENSIGHT_SERVERLESS_DATA: 'durable' });

@@ -71,8 +71,12 @@ with current operator checks, audit and no anonymous URL. It does not expose
 operator credentials to the browser. Block the same surfaces after rewriting.
 `/api/api/api/...`, encoded separators, backslashes, dot segments, repeated
 slashes and malformed escapes are rejected; never normalize twice. Preserve
-existing query-string rejection for API routes. The embed bootstrap secret is
-in the URL fragment, never a query string or access log.
+query-string rejection except for the read-only query watch (#573).
+The viewer and adapter both enforce the bounded, singleton decimal fields
+in the [SR4c contract](../../SOLUTION_DESIGN.md). The adapter checks the
+raw and parsed query agree and drops the fields before dispatch because
+hosted watch requests can only report unavailability. The embed bootstrap
+secret is in the URL fragment, never a query string or access log.
 
 **Ingress checks, before database construction:**
 

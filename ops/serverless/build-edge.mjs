@@ -1,12 +1,13 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { transformSync } from 'esbuild';
 const sourcePath = new URL('../../packages/api/src/runtime-ingress.ts', import.meta.url);
 const outputPaths = ['./edge-viewer.js', './modules/edge/edge-viewer.js'].map(path => new URL(path, import.meta.url));
 /** Compile the actual SR1 viewer/path checks; do not maintain a second route list. */
 export async function edgeSource() {
   const source = await readFile(sourcePath, 'utf8'), file = ts.createSourceFile('ingress.ts', source, ts.ScriptTarget.Latest, true);
-  const functions = ['invalid', 'denied', 'publicPath', 'validMetricDataset', 'headers', 'validateViewerRequest'];
+  const functions = ['invalid', 'denied', 'queryAdminMethods', 'checkWatchField', 'checkQuery', 'publicPath', 'validMetricDataset', 'headers', 'validateViewerRequest'];
   const variables = ['record', 'singleton', 'forgedPrincipalHeaders'];
   const selected = [];
   for (const statement of file.statements) {
@@ -36,9 +37,9 @@ export async function edgeSource() {
           .replace(loop.getText(file), '').replace('headers(values)', 'headers(request.headers)');
         // Unsupported paths must not spend the CloudFront regex budget scanning
         // large browser headers first. All edge denials remain the same 403.
-        if (!text.includes('publicPath(request.uri);')) throw Error('EDGE_SOURCE_CHANGED');
-        text = text.replace('publicPath(request.uri);', '')
-          .replace('const request = record(raw);', 'const request = record(raw); publicPath(request.uri);');
+        if (!text.includes('const path = publicPath(request.uri);')) throw Error('EDGE_SOURCE_CHANGED');
+        text = text.replace('const path = publicPath(request.uri);', '')
+          .replace('const request = record(raw);', 'const request = record(raw); const path = publicPath(request.uri);');
       }
       selected.push(text);
     }
@@ -183,7 +184,7 @@ function handler(event) {
     // It has no identity authority in viewer-function mode, including when forged.
     delete request.headers['cloudfront-viewer-address'];
     // Every API behavior enforces HTTPS before forwarding to the origin.
-    validateViewerRequest({ headers: request.headers, uri: request.uri, querystring: request.querystring, protocol: 'https' }, __OPENSIGHT_ORIGIN__);
+    validateViewerRequest({ headers: request.headers, uri: request.uri, method: request.method, querystring: request.querystring, protocol: 'https' }, __OPENSIGHT_ORIGIN__);
     if (!event.viewer || typeof event.viewer.ip !== 'string' || !/^[a-fA-F0-9:.]{3,45}$/.test(event.viewer.ip)) denied();
     request.headers['x-opensight-ingress-peer'] = { value: event.viewer.ip };
     return request;
@@ -191,11 +192,9 @@ function handler(event) {
     return { statusCode: 403, statusDescription: 'Forbidden', headers: { 'cache-control': { value: 'no-store' } } };
   }
 }`;
-  // The TypeScript printer emits explicit semicolons and removes comments.
-  // Compact punctuation whitespace while preserving keyword boundaries (for example throw/new).
   // Shorten private identifiers through the parser, never inside strings,
   // regexes or property names. Keep the tested public function entry points.
-  const names = ['isMcpPublicPath','invalid','denied','record','singleton','forgedPrincipalHeaders','publicPath','validMetricDataset','headers','request','result','value','name','key','bytes','path','raw','internal','unscoped','parsed','origin','field','MetadataError','idOk'];
+  const names = [...functions.filter(name => name !== 'validateViewerRequest'), ...variables, 'isMcpPublicPath', 'MetadataError'];
   const aliases = new Map(names.map((name, i) => [name, '$' + i.toString(36)]));
   const shorten = context => {
     const visit = node => {
@@ -212,7 +211,12 @@ function handler(event) {
     };
     return node => ts.visitNode(node, visit);
   };
-  const output = ts.transpileModule(`${adapted}\n${wrapper}`, { compilerOptions: { target: ts.ScriptTarget.ES5, module: ts.ModuleKind.None, removeComments: true }, transformers: { before: [shorten] } }).outputText.replace(/\n[ \t]+/g, '\n').replace(/;\n/g, ';').replace(/([{}])\n/g, '$1').replace(/\b(if|return) (?=[([])/g, '$1');
+  // Preserve the global entry points and literal route grammar. Minify
+  // local identifiers and whitespace with the existing pinned ES5 toolchain.
+  const js = ts.transpileModule(`${adapted}\n${wrapper}`, { compilerOptions: {
+    target: ts.ScriptTarget.ES5, module: ts.ModuleKind.None, removeComments: true,
+  }, transformers: { before: [shorten] } }).outputText;
+  const output = transformSync(js, { target: 'es5', minifyWhitespace: true, minifyIdentifiers: true, minifySyntax: true }).code;
   if (Buffer.byteLength(output) > 9900 || /\b(?:require|URL|Set)\s*\(|(?:^|\n)\s*(?:import|export)\s|\bexports\.|\bBuffer\.(?!byteLength\()|Object\.hasOwn/.test(output)) throw Error(`EDGE_RUNTIME_UNSUPPORTED (${Buffer.byteLength(output)} bytes)`);
   return '// Generated by build-edge.mjs from the shared ingress boundary. No secrets.\n' + output;
 }

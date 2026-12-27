@@ -24,6 +24,26 @@ test('Issue #176: generated edge admits marketing capture and preflight without 
     assert.equal(context.handler(e).statusCode, 403);
   }
 });
+test('#573 reject off-contract query admin requests in the viewer and shared boundary', () => {
+  for (const base of ['/api/api/', '/api/api/namespaces/one/']) {
+    for (const [path, method, querystring] of [
+      ['admin/query-watch', 'PUT', {}], ['query-timeout/config', 'POST', {}],
+      ['admin/query-watch/extra', 'GET', {}], ['query-timeout', 'GET', {}],
+      ['session', 'GET', { limit: { value: '1' } }], ['query-timeout/config', 'GET', { limit: { value: '1' } }],
+      ['admin/query-watch', 'GET', { limit: { value: '1', multiValue: [{ value: '1' }, { value: '2' }] } }],
+      ['admin/query-watch', 'GET', { windowHours: { value: '169' } }],
+      ['admin/query-watch', 'GET', { limit: { value: '101' } }],
+      ['admin/query-watch', 'GET', { other: { value: '1' } }],
+      ['admin/query-watch', 'GET', { limit: { value: '01' } }],
+    ]) {
+      const e = frame();
+      Object.assign(e.request, { method, uri: base + path, querystring });
+      assert.throws(() => validateViewerRequest({ ...e.request, protocol: 'https' }, origin));
+      assert.equal(context.handler(e).statusCode, 403);
+    }
+  }
+});
+
 test('SR4a generated edge boundary is current, within CloudFront size limit and injects only the platform viewer peer', async () => {
   assert.equal(source, await edgeSource()); assert.ok(Buffer.byteLength(source) < 10000);
   const event = frame(), output = context.handler(event); assert.equal(output.uri, event.request.uri); assert.equal(output.headers['x-opensight-ingress-peer'].value, event.viewer.ip);

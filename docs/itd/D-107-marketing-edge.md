@@ -27,6 +27,8 @@ rejects before origin selection. The release must check the generated
 function size and that the response matches the signed page. A fixed
 destination avoids accepting a redirect host from the request. Only the
 public path travels to the canonical site. Query parameters are discarded.
+Both hosts use the same classification before any redirect (#574). For a
+known directory, add its missing slash in the www redirect itself.
 
 ## IMPLICATIONS
 
