@@ -24,6 +24,8 @@
 **/node_modules
 **/dist
 **/build
+# The dashboard guide is a public page, even though its URL ends in /build/.
+!site/help/build/index.html
 **/.opensight
 **/.env*
 **/*.log
