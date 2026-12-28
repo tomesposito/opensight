@@ -55,6 +55,7 @@ function ApplicationWorkspace({ api, fixtures }: { api: ReturnType<typeof create
   const access = useAccess();
   const connected = access.mode === 'hosted' || access.mode === 'local';
   const { route, navigate, entry, routePending, routeError } = useAppRoute();
+  const [sourceRevision, setSourceRevision] = useState(0);
   const [creation, setCreation] = useState<'dataset' | 'source' | 'file'>();
   const [authorDataset, setAuthorDataset] = useState<AuthorDataset>();
   const [newAnalysisChoice, setNewAnalysisChoice] = useState<{ entry: number; dataset?: AuthorDataset; initialDraft?: AuthorDraft }>();
@@ -101,7 +102,7 @@ function ApplicationWorkspace({ api, fixtures }: { api: ReturnType<typeof create
       case 'data': if (route.datasetId) return <DatasetDetail key={route.datasetId} datasetId={route.datasetId} client={connected ? api : undefined} navigate={navigate} onGenerate={dataset => { const draftId = createDraftStore(access.embed?.storage ?? browserDraftStorage, access).save({ ...emptyDraft(), dataset }); navigate({ page: 'author', draftId }); }} />;
       // Data sources is a bookmarkable tab of the Data landing page.
       // falls through
-      case 'data-sources': return <DataLanding key={route.page} onSuggestIdea={() => navigate({ page: 'ideas', ideaSurface: 'data-empty' })} initialTab={route.page === 'data-sources' ? 'Data sources' : 'Datasets'} client={connected ? api : undefined} onCreate={() => setCreation('dataset')} onCreateSource={() => setCreation('source')} onOpen={dataset => navigate({ page: 'data', datasetId: dataset.dataSetId })} onEdit={dataset => navigate({ page: 'data-prep', datasetId: dataset.dataSetId })} onPrep={source => navigate({ page: 'data-prep', sourceId: source.id })} />;
+      case 'data-sources': return <DataLanding key={route.page + sourceRevision} onSuggestIdea={() => navigate({ page: 'ideas', ideaSurface: 'data-empty' })} initialTab={route.page === 'data-sources' ? 'Data sources' : 'Datasets'} client={connected ? api : undefined} onCreate={() => setCreation('dataset')} onCreateSource={() => setCreation('source')} onOpen={dataset => navigate({ page: 'data', datasetId: dataset.dataSetId })} onEdit={dataset => navigate({ page: 'data-prep', datasetId: dataset.dataSetId })} onPrep={source => navigate({ page: 'data-prep', sourceId: source.id })} />;
       case 'data-prep': return <DataPrep key={entry} initialSource={route.baseDatasetId ? { dataset: route.baseDatasetId } : route.sourceId} initialDatasetId={route.datasetId} onDatasets={() => navigate({ page: 'data' })} onSaved={dataset => navigate({ page: 'data', datasetId: dataset.dataSetId })} onBuild={access.mode === 'local' ? dataset => { setAuthorDataset(dataset); navigate({ page: 'author' }); } : undefined} client={connected ? api : undefined} onSources={() => navigate({ page: 'data-sources' })} onAuthor={() => navigate({ page: 'author' })} />;
       case 'mcp-connections': return <McpConnections client={api} />;
       case 'billing': return <BillingPage client={api} />;
@@ -121,7 +122,7 @@ function ApplicationWorkspace({ api, fixtures }: { api: ReturnType<typeof create
       onSelect={(dataset, initialDraft) => { setAuthorDataset(dataset); setNewAnalysisChoice({ entry, dataset, initialDraft }); }}
       onCreateDataset={() => navigate({ page: 'data', createDataset: true })}
       onClose={() => navigate({ page: 'analyses' }, true)} />}
-    {authoring === 'visible' && !problem && (mode === 'data' || mode === 'data-sources') && (creation || route?.createDataset) && <CreateDatasetDialog client={connected ? api : undefined} start={creation ?? 'dataset'} onClose={() => { setCreation(undefined); if (route?.createDataset) navigate({ page: 'data' }, true); }} onPrep={sourceId => { setCreation(undefined); navigate({ page: 'data-prep', sourceId }); }} />}
+    {authoring === 'visible' && !problem && (mode === 'data' || mode === 'data-sources') && (creation || route?.createDataset) && <CreateDatasetDialog onCreated={() => setSourceRevision(value => value + 1)} client={connected ? api : undefined} start={creation ?? 'dataset'} onClose={() => { setCreation(undefined); if (route?.createDataset) navigate({ page: 'data' }, true); }} onPrep={sourceId => { setCreation(undefined); navigate({ page: 'data-prep', sourceId }); }} />}
     <footer className="app-footer">OpenSight · Local rendering preview · visual fidelity not measured</footer>
     <BackToTop />
   </div>;
