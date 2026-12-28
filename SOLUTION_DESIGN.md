@@ -2501,6 +2501,12 @@ scanning from the app, billable probes or changes to production defaults.
   OAuth, explicit database, warehouse and role, typed binds, bounded polling,
   partition checks and cancellation. This source adapter does not imply
   unrestricted visual SQL support.
+  Require Athena engine version 3 for hosted reads. Check returned execution
+  identity, output and catalog against the grant, accepting the service's
+  case variants of the default catalog. Refuse changing decimal metadata.
+  Require unambiguous uppercase Snowflake schema, table and column names
+  so account-specific quoting rules cannot silently select another object.
+  Preserve the case of data values and reject failed partition envelopes.
 * Exercise real driver boundaries offline, scope/revocation failures, prep,
   direct/cached reads and discovery. Publish a coverage guide distinguishing
   native, federated and unverified paths. For this phase use only previously
