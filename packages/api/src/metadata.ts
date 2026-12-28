@@ -259,7 +259,9 @@ export class TenantMetadata {
       const sources = await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, ref));
       if (!sources[0]) missing();
       const source = resource(sources[0]);
-      if (sourceBody(source.body).binding.version === 4) return { source };
+      const { binding } = sourceBody(source.body);
+      if (binding.version === 6) throw new MetadataError('EMBED_SOURCE_UNRESOLVED', 403);
+      if (binding.version === 4) return { source };
       if (typeof source.body.secretId !== 'string') throw new MetadataError('SOURCE_SECRET_REQUIRED', 403);
       const secrets = await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, { kind: 'secret', id: identifier(source.body.secretId), ownerId: ref.ownerId }));
       if (!secrets[0]) missing();
@@ -857,7 +859,11 @@ export class TenantMetadata {
         // Check the final graph, including forward references in this batch, before commit.
         if (changes.some(e => e.key.kind === 'group')) await loadGroups(c, context);
         const authorization = changes.some(e => ['user', 'group', 'folder', 'analysis', 'dashboard', 'policy', 'invitation'].includes(e.key.kind)) ? 1 : 0;
-        const policy = changes.some(e => e.key.kind === 'policy' || e.key.kind === 'source') ? 1 : 0;
+        // A brand-new private table has no existing grants to revoke. The
+        // configuration fence invalidates snapshots while keeping the creator
+        // signed in for preparation. Edits and retirement still revoke sessions.
+        const policy = changes.some(e => e.key.kind === 'policy' || e.key.kind === 'source' &&
+          !(e.expectedVersion === 0 && e.key.ownerId === context.userId && e.body && object(e.body.binding).version === 6)) ? 1 : 0;
         const configuration = changes.some(e => ['dataset', 'prepared-dataset', 'source', 'secret', 'ai-config'].includes(e.key.kind)) ? 1 : 0;
         await c.query('UPDATE h1_revisions SET "authorization" = "authorization" + ?, policy = policy + ?, configuration = configuration + ? WHERE tenant_id = ? AND namespace_id = ?',
           [authorization, policy, configuration, ...scopeValues(context)]);

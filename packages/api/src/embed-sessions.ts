@@ -55,6 +55,10 @@ function sessionAuditDetail({ namespaceId, issuerId, userId, anonymous, experien
 // Hosted handlers receive a fresh authenticated context on every frame request.
 // Standalone requests for the same user have a different context.
 type Viewer = Pick<TenantContext, 'tenantId' | 'namespaceId' | 'userId'>;
+// A full-app frame can be authenticated without carrying any row tags.
+// Personal credentials must stay out of both tagged and untagged embeds.
+const embedContexts = new WeakSet<Viewer>();
+export function isEmbedContext(context: Viewer) { return embedContexts.has(context); }
 const claimedApps = new WeakMap<Viewer, Pick<EmbedSession, 'id' | 'tags' | 'anonymous'>>();
 export function claimedAppSession(context: Viewer) { return claimedApps.get(context); }
 export interface EmbedKey { id: string; secret: Buffer }
@@ -249,6 +253,7 @@ export class EmbedSessions {
   private async context(g: SessionGrant): Promise<TenantContext> {
     const context = await this.metadata.authenticate(null, async () => ({ namespaceId: g.namespaceId, userId: g.userId }));
     if (context.tenantId !== g.tenantId || context.authorizationRevision !== g.revisions.authorization) embedFailure('EMBED_SESSION_REVOKED', 401);
+    embedContexts.add(context);
     return context;
   }
   private async load(c: SqlConnection, id: string): Promise<SqlRow> {

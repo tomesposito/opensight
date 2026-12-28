@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { inputPolicy, type DashboardUse } from './dashboard-inputs.js';
 import { intersectSecurity } from './digest-admission.js';
 import { datasetSecurity, type DatasetSecurity } from './embed-content.js';
-import { claimedAppSession } from './embed-sessions.js';
+import { claimedAppSession, isEmbedContext } from './embed-sessions.js';
 import type { PreparedTags } from './prepared-tags.js';
 import { artifactScalar } from '@opensight/query-engine';
 import { PREP_JOIN_SAMPLE_LIMIT, PrepJoinBudget } from '@opensight/query-engine';
@@ -16,6 +16,7 @@ import { containedWork, wireTable, type TableResult, type QueryResult } from './
 import { resolveSecurity, resolveSourceRead, planSourceRead, planPreparedQuery, streamSourcePostgres, streamSourceMySql, streamSourceRedshift,
   type SecurityContext, type RowPredicate, type SourceRead, type PrepReadLimits, type PrepSink, type ExecutionControl, type PrepSource, type InteractiveQuery } from '@opensight/query-engine';
 import { HostedSources, type HostedSource, type UploadParser } from './hosted-sources.js';
+import { personalReader } from './personal-snowflake.js';
 import { sourceBody, boundColumns, isQueryConnectorId, isWarehouse, sourceCredentials, sourceError } from './source-schema.js';
 import { type TenantContext, type Revisions } from './metadata.js';
 import { object } from './metadata-resources.js';
@@ -126,7 +127,19 @@ export class HostedData {
   /** Registering a live database source is the connection point for #179.
    * File uploads emit `dataset_uploaded` instead and never this event. */
   async createSource(context: TenantContext, id: string, raw: unknown) {
-    if (object(raw).connectorId === 's3') return this.ingestFile(context, parse => this.sources.create(context, id, raw, parse, this.scope(context).signal));
+    const input = object(raw);
+    if (input.connectorId === 'snowflake' && Object.hasOwn(input, 'connection')) {
+      return this.sources.connectSnowflake(context, id, input, async (run, revisions) => {
+        // End the budgeted admission before the write advances configuration.
+        const columns = await this.work(context, false, [], () => {
+          const scope = this.scope(context);
+          return run({ signal: scope.signal, executionMs: scope.limits.executionMs, check: () => scope.check() });
+        }, revisions);
+        await this.verifiers.get(context)?.();
+        return columns;
+      }, this.signal(context));
+    }
+    if (input.connectorId === 's3') return this.ingestFile(context, parse => this.sources.create(context, id, raw, parse, this.scope(context).signal));
     const result = await this.sources.create(context, id, raw);
     if (isQueryConnectorId(result.connectorId)) this.analytics.track(context, { name: 'data_source_connected', props: { sourceType: result.connectorId } });
     return result;
@@ -145,7 +158,7 @@ export class HostedData {
     if (shared) this.sources.active(source, context);
     const b = source.binding;
     const endpoint = b.endpointId ? this.sources.endpoint(b.endpointId) : undefined;
-    const tenantColumn = isWarehouse(b.connectorId) ? this.sources.warehouses.check(context, b) : endpoint?.tenantColumn;
+    const tenantColumn = b.version === 5 ? this.sources.warehouses.check(context, b) : endpoint?.tenantColumn;
     const tenantPredicate: RowPredicate | undefined = tenantColumn ? { column: tenantColumn, operator: 'eq', value: context.tenantId } : undefined;
     const protectedData = !!shared || source.policy.rowLevel || !!source.policy.protectedColumns?.length || !!tenantPredicate;
     if (path === 'prep' && protectedData) sourceError('PREP_SECURITY_REJECTED', 403);
@@ -192,6 +205,11 @@ export class HostedData {
   private async reader(context: TenantContext, a: Admission) {
     const binding = a.source.binding, id = binding.connectorId;
     type Reader = (read: SourceRead, limits: PrepReadLimits, sink: PrepSink, control?: ExecutionControl) => Promise<void>;
+    if (binding.version === 6) {
+      const reader = personalReader(context, a.source, await this.sources.payload(context, a.source));
+      await this.finish(context, [a]);
+      return reader;
+    }
     if (isWarehouse(id)) {
       await this.finish(context, [a]);
       const reader: Reader = (read, ...args) => this.sources.warehouses.stream(context, binding, read, ...args);
@@ -208,6 +226,7 @@ export class HostedData {
     const results = [];
     for (const r of await this.sources.metadata.list(context, 'source')) {
       if (r.ownerId !== context.userId) continue;
+      if (isEmbedContext(context) && object(r.body.binding).version === 6) continue;
       try {
         const a = await this.admit(context, r.id, path);
         results.push({ id: r.id, version: r.version, connectorId: a.source.binding.connectorId, available: true,

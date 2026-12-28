@@ -8,7 +8,7 @@ export type QueryConnectorId = 'postgresql' | 'mysql' | 'mariadb' | 'redshift-ma
 export function isQueryConnectorId(value: unknown): value is QueryConnectorId { return value === 'postgresql' || value === 'mysql' || value === 'mariadb' || value === 'redshift-manual'; }
 export type SourcePolicy = Omit<DatasetPolicy, 'namespaceId' | 'dataSetArn'>;
 export interface SourceBinding {
-  version: 3 | 4 | 5; connectorId: 'file' | 's3' | QueryConnectorId | WarehouseId; state: 'active' | 'retired' | 'expired';
+  version: 3 | 4 | 5 | 6; connectorId: 'file' | 's3' | QueryConnectorId | WarehouseId; state: 'active' | 'retired' | 'expired';
   columns: UploadColumn[]; grantId?: string; target?: string; endpointId?: string; schema?: string; table?: string;
   expiresAt?: string; rowCount?: number; objectId?: string; s3Config?: ConnectorConfig;
 }
@@ -34,12 +34,19 @@ export function sourcePolicy(value: unknown, columns: readonly UploadColumn[]): 
 export function sourceBody(raw: unknown): SourceBody {
   const body = object(raw, ['binding', 'secretId', 'policy']);
   const version = object(body.binding).version;
-  if (version === 5) {
-    const b = object(body.binding, ['version', 'connectorId', 'state', 'columns', 'grantId', 'target', 'schema', 'table']);
-    if (!isWarehouse(b.connectorId) || (b.state !== 'active' && b.state !== 'retired') || body.secretId !== undefined
+  if (version === 5 || version === 6) {
+    const b = object(body.binding, ['version', 'connectorId', 'state', 'columns', 'target', ...(version === 5 ? ['grantId', 'schema', 'table'] : [])]);
+    if (!isWarehouse(b.connectorId) || (b.state !== 'active' && b.state !== 'retired')
         || typeof b.target !== 'string' || !/^[a-f0-9]{64}$/.test(b.target) || !Array.isArray(b.columns)) sourceError();
     for (const column of b.columns) object(column, ['name', 'type']);
     const columns = prepColumns(b.columns as UploadColumn[], '$.columns');
+    if (version === 6) {
+      if (b.connectorId !== 'snowflake' || columns.some(c => /[^ -~]|[a-z]/.test(c.name))
+          || b.state === 'retired' && body.secretId !== undefined) sourceError();
+      return { binding: { version, connectorId: b.connectorId, state: b.state, target: b.target, columns },
+        ...(b.state === 'active' ? { secretId: identifier(body.secretId) } : {}), policy: sourcePolicy(body.policy, columns) };
+    }
+    if (body.secretId !== undefined) sourceError();
     return { binding: { version, connectorId: b.connectorId, state: b.state, grantId: identifier(b.grantId), target: b.target,
       schema: identifier(b.schema), table: identifier(b.table), columns }, policy: sourcePolicy(body.policy, columns) };
   }

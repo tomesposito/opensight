@@ -3,8 +3,11 @@ import type { DashboardUse } from './dashboard-inputs.js';
 import { PREP_JOIN_SAMPLE_LIMIT } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
 import { randomUUID } from 'node:crypto';
-import { parseUpload, readS3Upload, listS3Objects, type UploadColumn, type UploadRequest } from '@opensight/query-engine';
+import { parseUpload, readS3Upload, listS3Objects, type ExecutionControl, type UploadColumn, type UploadRequest } from '@opensight/query-engine';
 import { TenantMetadata, type TenantContext, type Revisions } from './metadata.js';
+import { MetadataError } from './metadata-db.js';
+import { isEmbedContext } from './embed-sessions.js';
+import { personalSettings, personalTarget, probeSnowflake } from './personal-snowflake.js';
 import { object, identifier, type MetadataResource, type Scope } from './metadata-resources.js';
 import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets.js';
 import { sourceBody, isQueryConnectorId, isWarehouse, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
@@ -56,13 +59,15 @@ export class HostedSources {
   }
   async stored(context: TenantContext, id: string): Promise<HostedSource> {
     const r = await this.metadata.get(context, this.key(context, 'source', id));
-    return { ...sourceBody(r.body), id: r.id, version: r.version };
+    const body = sourceBody(r.body);
+    if (body.binding.version === 6 && isEmbedContext(context)) sourceError('SOURCE_ENDPOINT_DENIED', 403);
+    return { ...body, id: r.id, version: r.version };
   }
   active(source: HostedSource, context: S3GrantScope): void {
     if (source.binding.state === 'expired') sourceError('UPLOAD_EXPIRED', 403);
     if (source.binding.state !== 'active') sourceError('SOURCE_RETIRED', 403);
     if (source.binding.expiresAt && Date.parse(source.binding.expiresAt) <= this.clock()) sourceError('UPLOAD_EXPIRED', 403);
-    if (isWarehouse(source.binding.connectorId)) this.warehouses.check(context, source.binding);
+    if (source.binding.version === 5) this.warehouses.check(context, source.binding);
     if (source.binding.connectorId === 's3') permittedS3Config(source.binding.s3Config, this.s3, context);
     if (source.binding.endpointId) this.endpoint(source.binding.endpointId, source.binding.connectorId);
   }
@@ -144,6 +149,33 @@ export class HostedSources {
     }
     try { return JSON.parse(decryptMetadataSecret(String(r.body.ciphertext), this.encryptionKey, context, key)) as unknown; }
     catch { return sourceError('SOURCE_SECRET_UNAVAILABLE', 503); }
+  }
+  async connectSnowflake(context: TenantContext, id: string, raw: unknown,
+    probe: (run: (control: ExecutionControl) => Promise<UploadColumn[]>, revisions: Revisions) => Promise<UploadColumn[]>,
+    signal?: AbortSignal) {
+    if (isEmbedContext(context)) sourceError('SOURCE_ACCESS_DENIED', 403);
+    const settings = personalSettings(raw);
+    const revisions = await this.capability(context, 'build');
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) sourceError('SNOWFLAKE_SETTINGS_INVALID');
+    const key = this.key(context, 'source', id);
+    // Refuse known collisions before even a zero-row statement can start compute.
+    try {
+      await this.metadata.get(context, key);
+      sourceError('METADATA_CONFLICT', 409);
+    } catch (error) {
+      if (!(error instanceof MetadataError && error.code === 'RESOURCE_NOT_FOUND')) throw error;
+    }
+    const columns = await probe(control => probeSnowflake(settings, control), revisions);
+    const secretId = randomUUID(), target = personalTarget(context, id, secretId, settings, columns);
+    const body = sourceBody({ binding: { version: 6, connectorId: 'snowflake', state: 'active', columns, target },
+      secretId, policy: { rowLevel: false, rowRules: [] } });
+    await this.capability(context, 'build');
+    if (signal?.aborted) sourceError('EXECUTION_CANCELLED', 409);
+    await this.metadata.batch(context, [
+      { key: this.key(context, 'secret', secretId), body: this.seal(context, secretId, settings), expectedVersion: 0 },
+      { key, body: json(body), expectedVersion: 0 },
+    ], revisions);
+    return this.summary({ ...body, id, version: 1 });
   }
   async create(context: TenantContext, id: string, raw: unknown, parse: UploadParser = parseUpload, signal?: AbortSignal): Promise<ReturnType<HostedSources['summary']>> {
     await this.capability(context, 'build'); identifier(id);
@@ -232,7 +264,7 @@ export class HostedSources {
       body: json({ binding: { ...source.binding, state: 'retired' }, policy: source.policy }) }];
     const secret: MetadataResource | undefined = source.secretId ? await this.metadata.get(context, this.key(context, 'secret', source.secretId)) : undefined;
     let sample: MetadataResource | undefined;
-    if (source.secretId && !isQueryConnectorId(source.binding.connectorId)) {
+    if (source.secretId && (source.binding.connectorId === 'file' || source.binding.connectorId === 's3')) {
       try { sample = await this.metadata.get(context, this.key(context, 'secret', source.secretId + '_sample')); }
       catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'RESOURCE_NOT_FOUND')) throw error; }
     }
