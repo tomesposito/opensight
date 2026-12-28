@@ -2481,6 +2481,10 @@ scanning from the app, billable probes or changes to production defaults.
   connector ID and policy. Pin the approved target, reject changes, recheck
   scope on access, and keep secrets and provider details off the wire.
   Grant removal must deny existing bindings including cached reads.
+  In the source picker, let authors search by RDS, Aurora or Redshift
+  Serverless and show the matching engines. For Athena and Snowflake show
+  only authorized source choices, a cost warning and setup guidance.
+  The browser never collects warehouse credentials.
 * Use the existing hosted work budgets and version checks for direct reads,
   join samples and refresh. Validate policy, projection and identifiers
   before I/O. Bind row rules and AND the immutable tenant predicate.
