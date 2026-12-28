@@ -8,7 +8,7 @@ import { useAccess } from './access.js';
 import { DataDialog, DataTable } from './DataSectionUI.js';
 import { ConnectorDetails } from './DataSources.js';
 import { databaseOffering, queryConnector } from './query-connectors.js';
-import { rawSources, useDataCatalog } from './data-section.js';
+import { rawSources, useDataCatalog, type DataCatalogState } from './data-section.js';
 
 export type DatasetCreationClient = Pick<ReturnType<typeof createApiClient>, 'listPrepSources' | 'listPrepDatasets' | 'uploadFile' | 'validateConnector'> & ConnectionClient;
 export const creationConnectors = connectors.filter(connector => connector.id === 'file' || connector.implementation === 'query');
@@ -29,8 +29,8 @@ export function SourcePickerSkeleton() {
     </div>
   </div>;
 }
-export function CreateDatasetDialog({ client, start = 'dataset', onClose, onPrep, onCreated }: { onCreated?: () => void; client?: DatasetCreationClient; start?: 'dataset' | 'source' | 'file'; onClose: () => void; onPrep: (source: string) => void }) {
-  const access = useAccess(), catalog = useDataCatalog(client);
+export function CreateDatasetDialog({ client, catalog: shared, start = 'dataset', onClose, onPrep, onCreated }: { catalog?: DataCatalogState; onCreated?: () => void; client?: DatasetCreationClient; start?: 'dataset' | 'source' | 'file'; onClose: () => void; onPrep: (source: string) => void }) {
+  const access = useAccess(), standalone = useDataCatalog(shared ? undefined : client), catalog = shared ?? standalone;
   const [stage, setStage] = useState<'dataset' | 'source' | 'config'>(start === 'file' ? 'config' : start);
   const [search, setSearch] = useState(''), [selectedSource, setSelectedSource] = useState('');
   const [connectorId, setConnectorId] = useState(start === 'file' ? 'file' : '');
@@ -45,7 +45,7 @@ export function CreateDatasetDialog({ client, start = 'dataset', onClose, onPrep
   const title = stage === 'dataset' ? 'Create dataset' : stage === 'source' ? 'Create data source' : `${connector?.name ?? 'Data source'} setup`;
   const querySources = access.mode === 'hosted' ? sources.filter(source => source.connectorId === connector?.id && !!queryConnector(source.connectorId) && source.available) : [];
   if (stage === 'config' && connector && isDatabaseId(connector.id)) return <DatabaseSetup id={connector.id} name={connector.name}
-    key={JSON.stringify([access.mode, access.session?.tenantId, access.session?.namespaceId, access.session?.id, !!access.embed])}
+    key={catalog.scope}
     client={client} sources={querySources} loading={catalog.loading} error={catalog.error} reload={catalog.reload}
     onBack={() => nextStage('source')} onClose={onClose} onPrep={onPrep} onCreated={onCreated} />;
   return <DataDialog title={title} description={stage === 'dataset' ? 'Choose a data source to create a dataset.' : stage === 'source' ? 'Choose a connector for your data.' : undefined} onClose={onClose}>

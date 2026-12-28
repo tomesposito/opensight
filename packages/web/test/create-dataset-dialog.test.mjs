@@ -139,6 +139,46 @@ function formSubmission(ui, checked = true) {
   return { controls, submit };
 }
 const engines = creationConnectors.filter(c => c.id !== 'file');
+for (const { id, name } of engines) test(name + ' accepts input during discovery and preserves it when saved sources arrive', async t => {
+  let finish, calls = 0;
+  const ui = await setup(t, name, { client: { ...client,
+    listPrepSources: () => new Promise(resolve => { finish = resolve; }),
+    browseConnection: async () => { calls++; throw new Error(); },
+  } });
+  const form = ui.root.findByType('form'), fields = form.findAllByType('input');
+  assert.match(ui.text(), /Checking saved sources/);
+  assert.ok(button(ui, 'Test connection'));
+  await act(formSubmission(ui, false).submit);
+  await act(() => finish([{ ...raw, id: 'orders', connectorId: id }]));
+  assert.doesNotMatch(ui.text(), /Checking saved sources/);
+  assert.equal(button(ui, 'New connection').props['aria-pressed'], true);
+  assert.equal(ui.root.findByType('form'), form);
+  // These inputs are uncontrolled. Keeping the same nodes preserves edits and focus.
+  fields.forEach((field, i) => assert.equal(form.findAllByType('input')[i], field));
+  await click(ui, 'Saved sources');
+  const select = ui.root.findByProps({ 'aria-label': 'Configured ' + name + ' source' });
+  assert.equal(select.findAllByType('option')[1].props.value, 'orders');
+  assert.equal(calls, 0);
+});
+test('saved source failures and retries leave the connection form usable without provider calls', async t => {
+  let requests = 0, finish;
+  const ui = await setup(t, 'Snowflake', { client: { ...client, browseConnection: assert.fail,
+    listPrepSources: async () => {
+      if (++requests === 1) throw new Error('catalog details');
+      return new Promise(resolve => { finish = resolve; });
+    },
+  } });
+  const field = ui.root.findByProps({ name: 'account' });
+  assert.match(ui.text(), /Could not load your saved sources/);
+  assert.doesNotMatch(ui.text(), /catalog details/);
+  await click(ui, 'Retry');
+  assert.equal(ui.root.findByProps({ name: 'account' }), field);
+  assert.match(ui.text(), /Checking saved sources/);
+  await act(() => finish([{ ...raw, connectorId: 'snowflake' }]));
+  assert.equal(ui.root.findByProps({ name: 'account' }), field);
+  assert.equal(requests, 2);
+  assert.ok(button(ui, 'Saved sources'));
+});
 for (const { id, name } of engines) test(name + ' can test, browse, save, preview and start preparation in an empty workspace', async t => {
   const calls = [], opened = [], created = [];
   const schema = ['postgresql','snowflake','redshift-manual'].includes(id);

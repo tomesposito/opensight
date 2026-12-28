@@ -18,7 +18,7 @@ export class EmbedSources extends HostedSources {
   private dataset(context: TenantContext, id: string): string {
     return this.bindings.get(context)?.get(id) ?? embedFailure('EMBED_SOURCE_UNRESOLVED', 403);
   }
-  override async stored(context: TenantContext, id: string): Promise<HostedSource> {
+  protected override async readStored(context: TenantContext, id: string): Promise<HostedSource> {
     const { source } = await this.metadata.embedDatasetSource(context, this.dataset(context, id));
     return { ...sourceBody(source.body), id, version: source.version };
   }

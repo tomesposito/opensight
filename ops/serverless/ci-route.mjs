@@ -9,6 +9,9 @@ const sha = /^[a-f0-9]{40}$/;
 const delivered = new Set(marketingFiles.filter(n => !n.startsWith('marketing/demo/') && n !== 'marketing/404.html').map(n => 'site/' + n.slice(10)));
 const support = /^(?:CHANGELOG\.md|SOLUTION_DESIGN\.md|docs\/[\w./-]+\.md|site\/(?:build-docs|site-hygiene)\.test\.mjs|packages\/web\/scripts\/marketing-tour\/(?:capture|check|render|scene)\.mjs|packages\/web\/scripts\/marketing-tour\/encode\.sh)$/;
 const policy = /^(?:\.github\/|ops\/serverless\/|(?:packages\/[^/]+\/)?package(?:-lock)?\.json$|\.dockerignore$)/;
+const viewers = ['ops/serverless/edge-viewer.js', 'ops/serverless/modules/edge/edge-viewer.js'];
+const viewerInputs = ['runtime-ingress.ts', 'v1-route-contract.ts', 'mcp/paths.ts'].map(p => 'packages/api/src/' + p);
+const policyChange = path => policy.test(path) && !viewers.includes(path);
 const groups = ['api-1','api-2','api-3','api-4','other'];
 const history = 'docs/help/releases.json';
 const guidePages = new Set(helpPages.map(name => 'site/' + name));
@@ -33,8 +36,29 @@ export function marketingOnly(paths) {
     paths.every(p => !p.split('/').includes('..') && (delivered.has(p) || support.test(p)));
 }
 
-export function verifiedPR({ repo, workflow, base, head, tree, changed, runs, jobs, merge, now, pulls, commit }) {
-  if (changed.some(p => policy.test(p)) || runs.length !== 1) return false;
+// The output pair is the only exception under ops/serverless. Compare raw
+// Git transitions from the same base, including modes and full blob IDs.
+// The independent audit must also have reproduced both files on the tested tree.
+function generatedViewer(changed, diffs, jobs) {
+  const inputs = viewerInputs.filter(p => changed.includes(p));
+  if (!inputs.length || !viewers.every(p => changed.includes(p)) ||
+      !diffs?.landed || diffs.landed !== diffs.proposed) return false;
+  const fields = diffs.landed.split('\0');
+  if (fields.pop() !== '' || fields.length !== 2 * (inputs.length + viewers.length)) return false;
+  const edits = new Map();
+  for (let i = 0; i < fields.length; i += 2) {
+    const match = /^:100644 100644 ([a-f0-9]{40}) ([a-f0-9]{40}) M$/.exec(fields[i]);
+    if (!match || match[1] === match[2]) return false;
+    edits.set(fields[i + 1], fields[i]);
+  }
+  if (![...inputs, ...viewers].every(p => edits.has(p)) || edits.get(viewers[0]) !== edits.get(viewers[1])) return false;
+  const steps = jobs.find(j => j.name === 'audit')?.steps?.filter(s => s.name === 'Verify generated CloudFront viewer');
+  return steps?.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'success';
+}
+
+export function verifiedPR({ repo, workflow, base, head, tree, changed, viewerDiffs, runs, jobs, merge, now, pulls, commit }) {
+  if (changed.some(policyChange) || runs.length !== 1) return false;
+  if (changed.some(p => viewers.includes(p)) && !generatedViewer(changed, viewerDiffs, jobs)) return false;
   const [r] = runs, age = now - Date.parse(r.updated_at);
   if (r.event !== 'pull_request' || r.path !== '.github/workflows/ci.yml' || r.workflow_id !== workflow ||
       r.repository?.full_name !== repo || r.head_repository?.full_name !== repo || r.head_sha !== head ||
@@ -61,6 +85,8 @@ function git(...args) {
   return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trimEnd();
 }
 function proof(env, base, head, changed) {
+  const delta = ref => git('diff','--raw','--no-abbrev','--no-renames','-z',base,ref,'--',...viewers,...viewerInputs);
+  const viewerDiffs = changed.some(p => viewers.includes(p)) ? { landed: delta('HEAD'), proposed: delta(head) } : undefined;
   const repo = env.GITHUB_REPOSITORY;
   const api = path => JSON.parse(execFileSync('gh', ['api', 'repos/' + repo + '/' + path],
     { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] }));
@@ -73,7 +99,7 @@ function proof(env, base, head, changed) {
   if (records.length !== 1) return false;
   const merge = api('git/commits/' + records[0].name.split(' ')[2]);
   const pulls = api('commits/' + env.GITHUB_SHA + '/pulls?per_page=2');
-  return verifiedPR({ repo, workflow, base, head, changed, pulls, commit: env.GITHUB_SHA, tree: git('rev-parse','HEAD^{tree}'),
+  return verifiedPR({ repo, workflow, base, head, changed, viewerDiffs, pulls, commit: env.GITHUB_SHA, tree: git('rev-parse','HEAD^{tree}'),
     runs: runs.workflow_runs, jobs: jobs.jobs, merge, now: Date.now() });
 }
 export function route(env, event) {
@@ -93,10 +119,11 @@ export function route(env, event) {
   if ((content || notes) && paths.every(p => git('ls-tree','HEAD','--',p).startsWith('100644 blob '))) {
     return { kind: 'marketing', reuse: false, base };
   }
-  if (!push || parents.length !== 2 || paths.some(p => policy.test(p))) return full;
+  if (!push || parents.length !== 2 || paths.some(policyChange)) return full;
   try {
-    if (git('diff','--name-only',base,parents[1],'--','.github','ops/serverless')) return full;
-    return { ...full, reuse: proof(env,base,parents[1],paths) };
+    const proposed = git('diff','--no-renames','--name-only','-z',base,parents[1]).split('\0').slice(0,-1);
+    if (proposed.some(policyChange)) return full;
+    return { ...full, reuse: proof(env,base,parents[1],[...new Set([...paths,...proposed])]) };
   } catch {
     console.log('Exact GitHub evidence unavailable. Running every suite.');
     return full;
