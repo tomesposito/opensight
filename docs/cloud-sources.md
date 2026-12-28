@@ -1,9 +1,11 @@
 # Connect a hosted database
 
-Choose the engine your database runs. OpenSight reads approved tables and
-uses the shared preparation engine for transformations and charts. Registration
-validates the configuration offline. A successful preview proves a particular
-source can return rows. Test other engines, versions and networks separately.
+Hosted authors can [connect a personal table or view](personal-connections.md)
+in PostgreSQL, MySQL, MariaDB, Redshift, Athena or Snowflake. See the
+[gallery](connector-gallery.md) to test credentials, browse and preview.
+Check provider costs before testing. Operator registration remains available
+and validates configuration offline. Verify each engine, version and network
+separately.
 
 ## Coverage and evidence
 
@@ -13,7 +15,7 @@ source can return rows. Test other engines, versions and networks separately.
 | RDS MySQL, Aurora MySQL and RDS MariaDB | [MySQL or MariaDB](connector-mysql.md) | Real client against loopback protocol harnesses, TLS settings checked |
 | Redshift provisioned and Serverless | [Manual Redshift](connector-redshift.md) | Loopback driver tests and SDK discovery with recorded-format synthetic responses |
 | Athena | [Athena query API](connector-athena.md) | Generated SQL, SDK command doubles and hosted preparation |
-| Snowflake on AWS | [Snowflake SQL API](connector-snowflake.md) | OAuth request and partitioned response doubles, hosted preparation |
+| Snowflake on AWS | [Snowflake SQL API](connector-snowflake.md) | Synthetic token and OAuth requests, column checks, partitioned reads and hosted preparation |
 | Approved files in S3 | [S3 import](connector-s3.md) | SDK doubles and file staging |
 
 No live cloud query was run for this change. The RDS and Redshift discovery
@@ -40,7 +42,7 @@ types, simple non-reserved identifiers and working parameterized reads.
 Complex or nested data may need a projection prepared upstream. If no
 driver or compatible catalog exists, export a supported file for upload.
 
-## Register an Athena or Snowflake table
+## Register an operator-approved Athena or Snowflake table
 
 **Check costs before enabling reads.** An Athena scan can cost money even
 if canceled. S3, catalog, network, source, Lambda and Snowflake warehouse

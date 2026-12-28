@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { VerifiedAnswerStore } from './verified-answer-store.js';
 import { verifiedAnswerRegistry } from './verified-answer-model.js';
 import { BenchmarkStore } from './benchmark-store.js';
@@ -19,7 +20,7 @@ import { identifier, insertLinks, insertResource, metadataGroups, object, resour
 import type { JsonObject } from './mapping.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
 import { resourceBytes, type HostedUsage } from './hosted-usage.js';
-import { sourceBody } from './source-schema.js';
+import { isPersonalVersion, sourceBody } from './source-schema.js';
 import type { RetryCommit } from './retry-store.js';
 
 export interface TenantContext extends Scope { readonly userId: string; readonly authorizationRevision: number; readonly delegated?: boolean }
@@ -259,7 +260,9 @@ export class TenantMetadata {
       const sources = await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, ref));
       if (!sources[0]) missing();
       const source = resource(sources[0]);
-      if (sourceBody(source.body).binding.version === 4) return { source };
+      const { binding } = sourceBody(source.body);
+      if (isPersonalVersion(binding.version)) throw new MetadataError('EMBED_SOURCE_UNRESOLVED', 403);
+      if (binding.version === 4) return { source };
       if (typeof source.body.secretId !== 'string') throw new MetadataError('SOURCE_SECRET_REQUIRED', 403);
       const secrets = await c.query(`SELECT * FROM h1_resources WHERE ${predicates}`, keyValues(context, { kind: 'secret', id: identifier(source.body.secretId), ownerId: ref.ownerId }));
       if (!secrets[0]) missing();
@@ -822,18 +825,28 @@ export class TenantMetadata {
     await this.checked(context, async (c, _revisions, user) => {
       if (expectedRevisions && Object.keys(expectedRevisions).some(k => expectedRevisions[k as keyof Revisions] !== _revisions[k as keyof Revisions])) throw new MetadataError('METADATA_REVISED', 403);
       const seen = new Set<string>();
+      let sourcePolicyChanged = false;
       for (const edit of changes) {
         const key = this.key(context, edit.key), encoded = JSON.stringify(keyValues(context, key));
         if (seen.has(encoded) || !Number.isSafeInteger(edit.expectedVersion) || edit.expectedVersion < 0) throw new MetadataError('METADATA_INVALID', 400);
         seen.add(encoded);
         const capability = key.ownerId ? 'build' : 'admin';
         if (!hasCapability(user.role as Parameters<typeof hasCapability>[0], capability)) throw new MetadataError('METADATA_WRITE_FORBIDDEN', 403);
+        // A personal connection is accessible only to its owner. A new one,
+        // credential rotation or retirement invalidates results through the
+        // configuration revision. Policy changes still revoke sessions.
+        const personal = key.kind === 'source' && key.ownerId === context.userId && edit.body && isPersonalVersion(object(edit.body.binding).version);
+        if (key.kind === 'source' && !personal) sourcePolicyChanged = true;
         if (edit.expectedVersion === 0 && edit.body !== null) await insertResource(c, context, key, edit.body);
         else {
-          const columns = key.kind === 'prepared-dataset' ? 'version, body' : 'version';
+          const columns = key.kind === 'prepared-dataset' || personal ? 'version, body' : 'version';
           const [existing] = await c.query(`SELECT ${columns} FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
           if (!existing) missing();
           if (Number(existing.version) !== edit.expectedVersion) throw new MetadataError('METADATA_CONFLICT');
+          if (personal) {
+            const old = object(JSON.parse(String(existing.body)));
+            if (!isPersonalVersion(object(old.binding).version) || !isDeepStrictEqual(old.policy, edit.body?.policy)) sourcePolicyChanged = true;
+          }
           await c.query(`DELETE FROM h1_links WHERE ${predicates}`, keyValues(context, key));
           if (edit.body === null) {
             if (key.kind === 'prepared-dataset') await this.retainDeletedGeneration(c, context, key, object(JSON.parse(String(existing.body))));
@@ -857,7 +870,7 @@ export class TenantMetadata {
         // Check the final graph, including forward references in this batch, before commit.
         if (changes.some(e => e.key.kind === 'group')) await loadGroups(c, context);
         const authorization = changes.some(e => ['user', 'group', 'folder', 'analysis', 'dashboard', 'policy', 'invitation'].includes(e.key.kind)) ? 1 : 0;
-        const policy = changes.some(e => e.key.kind === 'policy' || e.key.kind === 'source') ? 1 : 0;
+        const policy = sourcePolicyChanged || changes.some(e => e.key.kind === 'policy') ? 1 : 0;
         const configuration = changes.some(e => ['dataset', 'prepared-dataset', 'source', 'secret', 'ai-config'].includes(e.key.kind)) ? 1 : 0;
         await c.query('UPDATE h1_revisions SET "authorization" = "authorization" + ?, policy = policy + ?, configuration = configuration + ? WHERE tenant_id = ? AND namespace_id = ?',
           [authorization, policy, configuration, ...scopeValues(context)]);

@@ -196,12 +196,17 @@ test('#196 generated and packaged edge admit plan/revise without opening neighbo
   }
 });
 
-test('#273 generated and packaged edge admit S3 prefix browsing and reject neighboring connector routes', async () => {
+test('generated and packaged edge admit only supported connector browse routes', async () => {
   for (const code of [source, await readFile(new URL('../../../ops/serverless/modules/edge/edge-viewer.js', import.meta.url), 'utf8')]) {
     const edge = vm.createContext({ Buffer: { byteLength: Buffer.byteLength } });
     vm.runInContext(code.replaceAll('__OPENSIGHT_ORIGIN__', JSON.stringify(origin)).replaceAll('__OPENSIGHT_HOST__', JSON.stringify(host)), edge);
-    for (const uri of ['/api/api/connectors/s3/browse', '/api/api/namespaces/one/connectors/s3/browse']) {
-      const e = frame(); e.request.uri = uri; e.request.method = 'POST'; assert.equal(edge.handler(e).uri, uri);
+    for (const id of ['s3', 'postgresql', 'mysql', 'mariadb', 'redshift-manual', 'athena', 'snowflake']) {
+      for (const prefix of ['/api/api/connectors/', '/api/api/namespaces/one/connectors/']) {
+        const e = frame(); e.request.uri = prefix + id + '/browse'; e.request.method = 'POST';
+        assert.equal(edge.handler(e).uri, e.request.uri);
+        const get = frame(); get.request.uri = e.request.uri; get.request.method = 'GET';
+        assert.equal(edge.handler(get).statusCode, 403);
+      }
     }
     for (const uri of ['/api/api/connectors/s3/read', '/api/api/connectors/s3-analytics/browse', '/api/api/connectors/s3/browse/extra']) {
       const e = frame(); e.request.uri = uri; assert.equal(edge.handler(e).statusCode, 403);

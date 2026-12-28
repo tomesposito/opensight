@@ -2484,7 +2484,7 @@ scanning from the app, billable probes or changes to production defaults.
   In the source picker, let authors search by RDS, Aurora or Redshift
   Serverless and show the matching engines. For Athena and Snowflake show
   only authorized source choices, a cost warning and setup guidance.
-  The browser never collects warehouse credentials.
+  The browser never collects credentials for these operator grants.
 * Use the existing hosted work budgets and version checks for direct reads,
   join samples and refresh. Validate policy, projection and identifiers
   before I/O. Bind row rules and AND the immutable tenant predicate.
@@ -2512,3 +2512,80 @@ scanning from the app, billable probes or changes to production defaults.
   native, federated and unverified paths. For this phase use only previously
   captured or no-charge control-plane evidence. Obtain explicit approval
   before enabling or testing anything that could incur a charge.
+
+### Phase 8 follow-up — Connect a personal Snowflake table (D-111)
+
+* Distinguish a new connection from choosing an approved table. In Create
+  data source show locally bundled product marks or distinctive connector
+  artwork beside accessible product names. Never fetch an icon at runtime.
+  Hosted builders can connect directly to Snowflake even in an empty
+  workspace. Keep saved sources available, omit empty selectors, and explain
+  the hosted requirement in the demo. Preserve D-110 operator grants.
+* Collect a unique source name, public org-account identifier, warehouse,
+  database, role, schema, table or view and a masked programmatic or OAuth
+  access token. Use standard unquoted identifiers normalized to uppercase.
+  Explain charges for the test and future reads, require explicit consent,
+  and run only on **Test and connect**. Show success and discovered fields
+  before a separate action to open preparation. Provide actionable, redacted
+  errors. Never cache, log or echo credentials. Clear them on success or exit.
+* On the existing hosted source PUT, require a non-embed builder and
+  personal credentials. Never consult operator grants or process environment
+  for this path. Restrict requests to the validated public Snowflake account
+  over HTTPS. Use the existing bounded SQL API transport for one generated
+  SELECT * FROM the quoted schema and table with LIMIT 0. Validate the
+  result envelope, supported types and unambiguous uppercase columns.
+  Recheck authority, cancellation and revisions before atomically saving
+  an owner-scoped v6 binding and encrypted settings and token. Fail closed
+  on collisions or failed probes. Never accept client SQL or inferred fields.
+* Enforce the binding through preparation, direct reads, cache and retirement.
+  Keep results inline and exclude embeds and sharing. Respect the existing
+  network boundary. Verify with offline provider responses, negative access
+  tests, a rebuilt demo and a hosted UI fixture. No live provider tests or
+  paid infrastructure changes without separate approval.
+
+### Phase 8 follow-up — Personal database connections (D-112)
+
+* Extend D-111 to PostgreSQL, MySQL, MariaDB, manual Redshift, Athena
+  and Snowflake. Preserve approved operator sources, the Snowflake v6
+  save API, local file uploads and the honest demo. In the hosted picker
+  offer a new connection or an available saved source. Show connection
+  management from Data sources. Only standalone authenticated builders
+  can enter credentials or use personal sources.
+* Show provider fields, a charge warning and affirmative consent before
+  testing. Keep secrets in memory only during setup. Never echo, log,
+  persist in the browser, forward on redirects or automatically retry.
+  Test credentials and let users browse databases, schemas where supported,
+  tables and views. MySQL and MariaDB use database as schema. Athena uses
+  a configured catalog and database. Allow exact names for restricted
+  catalogs. Bound lists at 200, signal truncation, discard stale choices,
+  and distinguish empty results, unsupported metadata and connection errors.
+* Use server-generated statements or provider metadata requests only.
+  Support PostgreSQL (including compatible RDS and Aurora), MySQL
+  (including compatible RDS and Aurora), MariaDB and Redshift provisioned
+  or Serverless via a public DNS hostname, standard database port,
+  username and password. Require verified TLS, reject private and special
+  destinations, pin a validated address for each connection and verify
+  the requested hostname. Keep the existing network closed by default.
+  Document operator-controlled IPv6 database egress for the serverless
+  deployment. Do not change deployed networking or provision services.
+* Athena takes explicit personal AWS credentials including optional session
+  token, region, workgroup, catalog and S3 output location. Enforce existing
+  workgroup limits, engine and output controls, with no ambient AWS identity.
+  Snowflake keeps the pinned public account, warehouse, role and token.
+  Test and browse through budgeted authenticated POSTs without storing
+  settings. Accept no caller SQL, provider URLs or client-inferred columns.
+* Validate the chosen table or view on save, then atomically seal one
+  owner-only table binding with discovered fields, fixed scope and target.
+  Keep v6 for Snowflake and use v7 for the other personal sources. Guard
+  reads, caches, and inline results through the existing runtime. Deny
+  embeds and sharing. Preview at most ten rows on explicit request in
+  setup and offer **Create dataset** through data preparation. Warn that
+  previews and later reads may incur charges even when row counts are low.
+* Let owners test replacement credentials and update them in place only
+  when the destination and columns match. Preserve source IDs and dependent
+  datasets. Check versions and authority, invalidate obsolete cached reads,
+  and retire with confirmation and secret removal. Keep old credentials
+  intact on failure. Preserve unrelated session and grant behavior.
+* Exercise synthetic provider and access checks, real local drivers where
+  possible, full tests and browser walkthroughs. Refresh docs and screenshots.
+  No live cloud tests or paid changes without explicit approval.

@@ -16,7 +16,7 @@ export function DataMenu({ label, children }: { label: string; children: ReactNo
     <summary aria-label={label}>⋮</summary><div className="data-menu-items" onClick={event => { const target = event.target; if (target instanceof HTMLButtonElement && !target.disabled) { const disclosure = event.currentTarget.parentElement; if (disclosure instanceof HTMLDetailsElement) disclosure.open = false; } }}>{children}</div>
   </details>;
 }
-export function DataDialog({ title, description, onClose, children }: { title: string; description?: string; onClose: () => void; children: ReactNode }) {
+export function DataDialog({ title, icon, description, onClose, children }: { title: string; icon?: ReactNode; description?: string; onClose: () => void; children: ReactNode }) {
   const id = useId(), ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current, previous = dialog?.ownerDocument.activeElement;
@@ -24,7 +24,7 @@ export function DataDialog({ title, description, onClose, children }: { title: s
     return () => { dialog?.close(); if (typeof HTMLElement !== 'undefined' && previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, []);
   return <dialog ref={ref} className="data-dialog" aria-labelledby={`${id}-title`} aria-describedby={description ? `${id}-description` : undefined} onCancel={event => { event.preventDefault(); onClose(); }}>
-    <header><div><h2 id={`${id}-title`}>{title}</h2>{description && <p id={`${id}-description`}>{description}</p>}</div><button type="button" aria-label={`Close ${title}`} onClick={onClose}>×</button></header>{children}
+    <header><div>{icon}<h2 id={`${id}-title`}>{title}</h2>{description && <p id={`${id}-description`}>{description}</p>}</div><button type="button" aria-label={`Close ${title}`} onClick={onClose}>×</button></header>{children}
   </dialog>;
 }
 export function DataTable({ headings, children, empty }: { headings: readonly string[]; children?: ReactNode; empty?: string }) {

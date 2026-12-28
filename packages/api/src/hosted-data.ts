@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { inputPolicy, type DashboardUse } from './dashboard-inputs.js';
 import { intersectSecurity } from './digest-admission.js';
 import { datasetSecurity, type DatasetSecurity } from './embed-content.js';
-import { claimedAppSession } from './embed-sessions.js';
+import { claimedAppSession, isEmbedContext } from './embed-sessions.js';
 import type { PreparedTags } from './prepared-tags.js';
 import { artifactScalar } from '@opensight/query-engine';
 import { PREP_JOIN_SAMPLE_LIMIT, PrepJoinBudget } from '@opensight/query-engine';
@@ -16,7 +16,8 @@ import { containedWork, wireTable, type TableResult, type QueryResult } from './
 import { resolveSecurity, resolveSourceRead, planSourceRead, planPreparedQuery, streamSourcePostgres, streamSourceMySql, streamSourceRedshift,
   type SecurityContext, type RowPredicate, type SourceRead, type PrepReadLimits, type PrepSink, type ExecutionControl, type PrepSource, type InteractiveQuery } from '@opensight/query-engine';
 import { HostedSources, type HostedSource, type UploadParser } from './hosted-sources.js';
-import { sourceBody, boundColumns, isQueryConnectorId, isWarehouse, sourceCredentials, sourceError } from './source-schema.js';
+import type { Probe } from './personal-sources.js';
+import { sourceBody, boundColumns, isPersonalId, isPersonalVersion, isQueryConnectorId, isWarehouse, sourceCredentials, sourceError } from './source-schema.js';
 import { type TenantContext, type Revisions } from './metadata.js';
 import { object } from './metadata-resources.js';
 import { BlazeTable } from './blaze.js';
@@ -123,10 +124,43 @@ export class HostedData {
     await this.sources.capability(context, 'build');
     return this.work(context, false, [], () => this.sources.browseS3(context, raw, this.scope(context).signal), await this.sources.metadata.revisions(context));
   }
+  private personalControl(context: TenantContext) {
+    const scope = this.scope(context);
+    return { signal: scope.signal, executionMs: scope.limits.executionMs, check: () => scope.check() };
+  }
+  async browsePersonal(context: TenantContext, id: string, raw: unknown) {
+    const revisions = await this.sources.personalCapability(context);
+    const { phase, connection, allowBillableReads } = object(raw, ['phase', 'connection', 'allowBillableReads']);
+    if (allowBillableReads !== true) sourceError('PERSONAL_CONSENT_REQUIRED');
+    if (!isPersonalId(id) || phase !== 'test' && phase !== 'databases' && phase !== 'schemas' && phase !== 'tables')
+      sourceError('PERSONAL_SETTINGS_INVALID');
+    const settings = structuredClone(object(connection));
+    return this.work(context, false, [], async () => {
+      const result = await this.sources.personal.browse(id, settings, phase, this.personalControl(context));
+      if (result.items.length > 200 || phase === 'test' && result.items.length) sourceError('PERSONAL_SETTINGS_INVALID');
+      return { items: result.items.map(({ name, kind }) => ({ name, ...(kind ? { kind } : {}) })), truncated: result.truncated };
+    }, revisions);
+  }
+  private probe(context: TenantContext): Probe {
+    return async (settings, revisions) => {
+      // End the budgeted admission before the write advances configuration.
+      const columns = await this.work(context, false, [], () =>
+        this.sources.personal.discover(settings, this.personalControl(context)), revisions);
+      await this.verifiers.get(context)?.();
+      return columns;
+    };
+  }
+  async rotateSource(context: TenantContext, id: string, raw: unknown) {
+    const version = await this.sources.rotate(context, id, raw, this.probe(context), this.signal(context));
+    return { updated: true, ...(version ? { version } : {}) };
+  }
   /** Registering a live database source is the connection point for #179.
    * File uploads emit `dataset_uploaded` instead and never this event. */
   async createSource(context: TenantContext, id: string, raw: unknown) {
-    if (object(raw).connectorId === 's3') return this.ingestFile(context, parse => this.sources.create(context, id, raw, parse, this.scope(context).signal));
+    const input = object(raw);
+    if (isPersonalId(input.connectorId) && Object.hasOwn(input, 'connection'))
+      return this.sources.connectPersonal(context, id, input, this.probe(context), this.signal(context));
+    if (input.connectorId === 's3') return this.ingestFile(context, parse => this.sources.create(context, id, raw, parse, this.scope(context).signal));
     const result = await this.sources.create(context, id, raw);
     if (isQueryConnectorId(result.connectorId)) this.analytics.track(context, { name: 'data_source_connected', props: { sourceType: result.connectorId } });
     return result;
@@ -145,7 +179,7 @@ export class HostedData {
     if (shared) this.sources.active(source, context);
     const b = source.binding;
     const endpoint = b.endpointId ? this.sources.endpoint(b.endpointId) : undefined;
-    const tenantColumn = isWarehouse(b.connectorId) ? this.sources.warehouses.check(context, b) : endpoint?.tenantColumn;
+    const tenantColumn = b.version === 5 ? this.sources.warehouses.check(context, b) : endpoint?.tenantColumn;
     const tenantPredicate: RowPredicate | undefined = tenantColumn ? { column: tenantColumn, operator: 'eq', value: context.tenantId } : undefined;
     const protectedData = !!shared || source.policy.rowLevel || !!source.policy.protectedColumns?.length || !!tenantPredicate;
     if (path === 'prep' && protectedData) sourceError('PREP_SECURITY_REJECTED', 403);
@@ -192,6 +226,11 @@ export class HostedData {
   private async reader(context: TenantContext, a: Admission) {
     const binding = a.source.binding, id = binding.connectorId;
     type Reader = (read: SourceRead, limits: PrepReadLimits, sink: PrepSink, control?: ExecutionControl) => Promise<void>;
+    if (isPersonalVersion(binding.version)) {
+      const reader = this.sources.personal.reader(context, a.source, await this.sources.payload(context, a.source));
+      await this.finish(context, [a]);
+      return reader;
+    }
     if (isWarehouse(id)) {
       await this.finish(context, [a]);
       const reader: Reader = (read, ...args) => this.sources.warehouses.stream(context, binding, read, ...args);
@@ -208,13 +247,16 @@ export class HostedData {
     const results = [];
     for (const r of await this.sources.metadata.list(context, 'source')) {
       if (r.ownerId !== context.userId) continue;
+      const personal = isPersonalVersion(object(r.body.binding).version);
+      if (personal && (isEmbedContext(context) || context.delegated)) continue;
       try {
         const a = await this.admit(context, r.id, path);
-        results.push({ id: r.id, version: r.version, connectorId: a.source.binding.connectorId, available: true,
+        results.push({ id: r.id, version: r.version, connectorId: a.source.binding.connectorId, available: true, ...(personal ? { personal: true } : {}),
           columns: a.physical.columns.filter(c => !a.deniedColumns.includes(c.name)), ...(a.source.binding.expiresAt ? { expiresAt: a.source.binding.expiresAt } : {}) });
       } catch (error) {
         if (!(error instanceof MetadataError) && !(error instanceof Error && 'code' in error)) throw error;
         const code = String((error as { code: unknown }).code);
+        if (personal && code === 'SOURCE_ACCESS_DENIED') continue;
         if (!['SOURCE_RETIRED', 'UPLOAD_EXPIRED', 'ROW_ACCESS_DENIED', 'SOURCE_POLICY_REQUIRED', 'EMBED_TAG_CONFIGURATION_REQUIRED', 'SOURCE_ENDPOINT_DENIED', 'SOURCE_MIGRATION_REQUIRED'].includes(code)) throw error;
         results.push({ id: r.id, available: false, columns: [], errorCode: code });
       }
@@ -310,7 +352,7 @@ export class HostedData {
     for (const [i, row] of computed.rows.entries()) { if (i % 256 === 0) await yieldTurn(); sink.row(row); }
     return result;
   }
-  async table(context: TenantContext, a: Admission, columns: readonly string[], mode: 'DIRECT_QUERY' | 'BLAZE' = 'DIRECT_QUERY'): Promise<BlazeTable> {
+  async table(context: TenantContext, a: Admission, columns: readonly string[], mode: 'DIRECT_QUERY' | 'BLAZE' = 'DIRECT_QUERY', previewRows?: number): Promise<BlazeTable> {
     const scope = this.scope(context);
     if (a.promoted && mode !== 'DIRECT_QUERY') sourceError('SOURCE_ACCESS_DENIED', 403);
     const read = this.read(a, [...columns]);
@@ -320,7 +362,9 @@ export class HostedData {
     if (mode === 'DIRECT_QUERY' && (isQueryConnectorId(a.source.binding.connectorId) || isWarehouse(a.source.binding.connectorId))) {
       result = new BlazeTable(this.limits(context));
       const reader = await this.reader(context, a);
-      await reader(read, this.limits(context), this.sink(context, result, true), scope);
+      const limits = this.limits(context);
+      const sample = previewRows && previewRows < limits.maxRows ? { ...limits, maxRows: previewRows, allowProbeRow: true } : limits;
+      await reader(read, sample, this.sink(context, result, true), scope);
     } else {
       let table: BlazeTable;
       if (mode === 'BLAZE') {
@@ -339,11 +383,13 @@ export class HostedData {
     if (path === 'query') { query = validateQuery(raw.query); planPreparedQuery(a.physical.columns, query, a.security); }
     const columns = raw.columns === undefined ? this.read(a).columns : raw.columns;
     if (!Array.isArray(columns) || columns.some(c => typeof c !== 'string')) sourceError('SOURCE_COLUMNS_INVALID');
-    const limit = raw.limit ?? (path === 'preview' ? Math.min(100, this.limits(context).maxRows) : this.limits(context).maxRows);
-    if (!Number.isSafeInteger(limit) || Number(limit) < 1 || Number(limit) > this.limits(context).maxRows) sourceError('SOURCE_LIMIT_INVALID');
+    const requested = raw.limit ?? (path === 'preview' ? Math.min(100, this.limits(context).maxRows) : this.limits(context).maxRows);
+    if (!Number.isSafeInteger(requested) || Number(requested) < 1 || Number(requested) > this.limits(context).maxRows) sourceError('SOURCE_LIMIT_INVALID');
+    const previewRows = path === 'preview' && isPersonalVersion(a.source.binding.version) ? Math.min(10, Number(requested)) : undefined;
+    const limit = previewRows ?? Number(requested);
     this.plan(context, this.read(a, columns as string[]));
     return this.work(context, false, [a], async () => {
-      const table = await this.table(context, a, columns as string[], mode);
+      const table = await this.table(context, a, columns as string[], mode, previewRows);
       const result = query ? await this.computeQuery(context, table, query) : { columns: table.columns, rows: table.rows(Number(limit)), rowCount: table.rowCount, truncated: table.rowCount > Number(limit) };
       await this.finish(context, [a]); return result;
     });

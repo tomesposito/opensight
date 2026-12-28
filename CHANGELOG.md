@@ -34,6 +34,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Hosted authors can [connect their own tables and views](docs/personal-connections.md) in PostgreSQL, MySQL, MariaDB, Redshift, Athena and Snowflake. Pick a product by its icon, review costs, test access, browse or enter names, preview rows and create a dataset. **Manage** lets you replace expired credentials or remove a connection (#8, #270, #272, #304, follow-up to #576).
 - Authors can prepare approved Snowflake and Athena tables, including existing Athena federated catalogs. Operators can discover provisioned and Serverless Redshift endpoints. Search for RDS and Aurora by service name to find compatible engines (#8, #272, #274, #304).
 
 - Find illustrated task guides and dated release notes from the site or the app’s Account menu. Help search runs in your browser (#554).

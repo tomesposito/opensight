@@ -5,7 +5,8 @@ typed connector registry and strict validator. Unknown connectors, missing field
 unknown fields, incompatible options and invalid values produce named
 `ConnectorError` diagnostics. Validation never echoes supplied values.
 
-Connection settings store environment variable **names**, never secret values.
+[Personal database connections](personal-connections.md) use encrypted, owner-only settings.
+Registry settings for operators store environment variable **names**, never secret values.
 S3 additionally stores plain bucket/key/prefix strings.
 Database schemas use `hostEnv`, `portEnv`, `databaseEnv`, `userEnv`, `passwordEnv`
 and optional `caEnv`. PostgreSQL uses `connectionEnv`. SaaS schemas use
@@ -24,12 +25,12 @@ returns availability; it never performs I/O or claims a successful connection.
 | Module / connectors | Dialect | Connection semantics |
 | --- | --- | --- |
 | File (CSV, TSV, JSON, XLS, XLSX) | DuckDB | Local or authenticated staging; static demo requires an API |
-| MySQL | MySQL | Operator-provisioned hosted sources and library executor; see [MySQL](connector-mysql.md) |
-| PostgreSQL | PostgreSQL | Operator-provisioned hosted sources; no local self-serve setup |
-| MariaDB | MySQL | Operator-provisioned hosted sources and library executor; see [MariaDB](connector-mysql.md) |
-| Redshift (manual) | Redshift | Operator-provisioned hosted sources and library executor; loopback verified, live verification pending; see [Redshift](connector-redshift.md) |
+| MySQL | MySQL | Personal and operator-approved hosted sources and library executor; see [MySQL](connector-mysql.md) |
+| PostgreSQL | PostgreSQL | Personal and operator-approved hosted sources; no local self-serve setup |
+| MariaDB | MySQL | Personal and operator-approved hosted sources and library executor; see [MariaDB](connector-mysql.md) |
+| Redshift (manual) | Redshift | Personal and operator-approved hosted sources and library executor; loopback verified, live verification pending; see [Redshift](connector-redshift.md) |
 | SQL Server, Presto, Trino, Spark, Teradata | None | Not yet implemented |
-| Snowflake | Source SELECT only | [Scoped OAuth reads](connector-snowflake.md) through the SQL API, offline transport checks |
+| Snowflake | Source SELECT only | [Programmatic and OAuth token reads](connector-snowflake.md) through the SQL API, offline transport checks |
 | Salesforce, GitHub, Twitter, Jira, ServiceNow | None | Needs a hosted connector implementation |
 | Athena | Athena (Presto/Trino forms) | Hosted table reads and library visual execution with workgroup limits, offline SDK checks, live verification pending. see [Athena](connector-athena.md) |
 | S3 | DuckDB file pipeline | Operator-allowlisted hosted source snapshots and bounded prefix browse; fake SDK coverage, live AWS verification pending; see [S3](connector-s3.md) |

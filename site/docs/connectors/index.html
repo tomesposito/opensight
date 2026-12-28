@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Data sources gallery — OpenSight docs</title>
-<meta name="description" content="Choose Data → Data sources. Choose Create data source. For a database, ask your workspace operator to register a source for your account before you start. A…">
+<meta name="description" content="In a hosted workspace with author access, open Data → Data sources → Create data source. Search for your engine, choose it and select Next.">
 <meta property="og:title" content="Data sources gallery — OpenSight docs">
-<meta property="og:description" content="Choose Data → Data sources. Choose Create data source. For a database, ask your workspace operator to register a source for your account before you start. A…">
+<meta property="og:description" content="In a hosted workspace with author access, open Data → Data sources → Create data source. Search for your engine, choose it and select Next.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://getopensight.org/docs/connectors/">
 <meta property="og:image" content="https://getopensight.org/assets/og-image.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Data sources gallery — OpenSight docs">
-<meta name="twitter:description" content="Choose Data → Data sources. Choose Create data source. For a database, ask your workspace operator to register a source for your account before you start. A…">
+<meta name="twitter:description" content="In a hosted workspace with author access, open Data → Data sources → Create data source. Search for your engine, choose it and select Next.">
 <meta name="twitter:image" content="https://getopensight.org/assets/og-image.jpg">
 <meta property="og:image:width" content="2400">
 <meta property="og:image:height" content="1260">
@@ -58,15 +58,8 @@
   <main id="content">
     <article>
 <h1 id="data-sources-gallery">Data sources gallery</h1>
-<p>Choose <strong>Data → Data sources</strong>. Choose <strong>Create data source</strong>.
-For a database, ask your workspace operator to register a source for your
-account before you start. A registration alone does not test a login.</p>
-<ol>
-<li>Search for your database or service. Pick the connector that matches its engine.</li>
-<li>Choose <strong>Next</strong> and select your table under <strong>Configured source</strong>.</li>
-<li>Choose <strong>Select</strong> to open data preparation. Confirm your provider&#39;s costs
-before you preview data, build a chart or refresh a dataset.</li>
-</ol>
+<p>In a hosted workspace with author access, open <strong>Data → Data sources →
+Create data source</strong>. Search for your engine, choose it and select <strong>Next</strong>.</p>
 <div class="table-scroll" role="region" aria-label="Table" tabindex="0">
 <table>
 <thead><tr><th scope="col">Database or service</th><th scope="col">Choose</th></tr></thead>
@@ -75,16 +68,35 @@ before you preview data, build a chart or refresh a dataset.</li>
 <tr><td>Amazon RDS for MySQL or Aurora MySQL</td><td>MySQL</td></tr>
 <tr><td>Amazon RDS for MariaDB</td><td>MariaDB</td></tr>
 <tr><td>Amazon Redshift provisioned or Serverless</td><td>Redshift (manual)</td></tr>
-<tr><td>Approved Athena tables and existing federated catalogs</td><td>Athena</td></tr>
-<tr><td>Snowflake on AWS</td><td>Snowflake</td></tr>
+<tr><td>Athena and existing federated catalogs</td><td>Athena</td></tr>
+<tr><td>Snowflake</td><td>Snowflake</td></tr>
 </tbody>
 </table>
 </div>
-<p>If the table is missing, check the workspace and account, then ask your
-operator to check the grant. OpenSight never asks for warehouse credentials
-in the browser. The static demo lets you explore setup with connections
-disabled. In the standalone gallery, <strong>Show unavailable connectors</strong>
-reveals the full registry. Search and category matches respect that toggle.</p>
+<h2 id="connect-your-own-table">Connect your own table</h2>
+<ol>
+<li>Choose <strong>New connection</strong> if saved sources appear. Enter your
+<a href="https://github.com/tomesposito/opensight/blob/master/docs/personal-connections.md">connection details</a>. For Snowflake, use
+your account identifier, warehouse, role and a programmatic or OAuth token.</li>
+<li>Review potential charges. With approval, check the consent box and
+choose <strong>Test connection</strong>. Testing and browsing can incur charges.</li>
+<li>Choose a database, then a schema if shown. Choose a table or view.
+Each list shows up to 200 names. Use <strong>Enter names manually</strong> if you
+have access to a table but cannot list it.</li>
+<li>Give the source a unique name of up to 128 letters, digits, underscores
+or hyphens. Choose <strong>Save source</strong> to check the fields and save the
+connection to your account.</li>
+<li>Review the fields. <strong>Preview data</strong> requests up to ten rows.
+<strong>Create dataset</strong> opens data preparation, which can run another preview.
+Save your prepared dataset there. Providers can charge for each read.</li>
+</ol>
+<p>Choose <strong>Manage</strong> beside a personal source to update credentials or remove
+the connection. For a saved or operator-approved source, choose it under
+<strong>Configured source</strong> and select <strong>Select</strong> to open preparation.
+If an approved table is missing, ask the operator to check your grant.</p>
+<p>The static demo shows the connector choices without requesting credentials.
+In the standalone gallery, <strong>Show unavailable connectors</strong> reveals the
+full registry. Search and category matches respect that toggle.</p>
 <p>The default fixture API enables a <a href="https://github.com/tomesposito/opensight/blob/master/docs/local-data.md">local file workspace</a>: upload
 files up to 8 MiB, inspect their expiry and choose <strong>Prepare this upload</strong>.
 After saving a prep pipeline, <strong>Build a chart</strong> opens its fields in Author.

@@ -17,7 +17,7 @@ export function validMySqlHost(host: string, tls: boolean): boolean {
 /** Text-protocol binding must honor NO_BACKSLASH_ESCAPES and skip quoted question marks.
  * mysql2's default formatter assumes backslash escaping, so use its queryFormat hook with
  * UTF-8 hex literals. No user string can become SQL syntax, including quotes/backslashes. */
-function queryFormat(sql: string, values: unknown): string {
+export function queryFormat(sql: string, values: unknown): string {
   if (values === undefined) return sql;
   if (!Array.isArray(values)) return prepFail('PREP_EXECUTION_FAILED', '$.source', 'Invalid source parameters');
   let index = 0;
