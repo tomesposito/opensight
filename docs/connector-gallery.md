@@ -1,23 +1,28 @@
 # Data sources gallery
 
-Choose **Data → Data sources**. The default gallery features **Upload a file**
-with the upload → prepare → chart path. **Show unavailable connectors** defaults
-off; enabling it reveals the rest of the 23-entry catalog under **Not yet
-available**. Turning it off removes those cards and returns their selected
-details to upload. Search matches names or categories within the visible groups;
-searching never bypasses the toggle. Source details remain docked
-beside the gallery on desktop and flow below it on narrow screens. All controls
-have labels; cards are keyboard-accessible buttons with selected state.
+Choose **Data → Data sources**. Choose **Create data source**.
+For a database, ask your workspace operator to register a source for your
+account before you start. A registration alone does not test a login.
 
-The static demo uses the browser-safe registry without loading database drivers
-or the Excel parser. It shows **Needs local or hosted API** for files,
-**Needs a hosted API and an operator-configured connection** for PostgreSQL,
-**Needs hosted API and an operator-configured S3 source** for S3,
-**Needs a hosted connector implementation** for SaaS and the remaining AWS stubs,
-and **Not yet implemented** for unsupported database connections. MySQL, MariaDB,
-manual Redshift and Athena report the need for an operator-configured connection. Its upload and
-validation controls are disabled. There are no
-simulated connections, sample upload success messages, or network requests.
+1. Search for your database or service. Pick the connector that matches its engine.
+2. Choose **Next** and select your table under **Configured source**.
+3. Choose **Select** to open data preparation. Confirm your provider's costs
+   before you preview data, build a chart or refresh a dataset.
+
+| Database or service | Choose |
+| --- | --- |
+| Amazon RDS for PostgreSQL or Aurora PostgreSQL | PostgreSQL |
+| Amazon RDS for MySQL or Aurora MySQL | MySQL |
+| Amazon RDS for MariaDB | MariaDB |
+| Amazon Redshift provisioned or Serverless | Redshift (manual) |
+| Approved Athena tables and existing federated catalogs | Athena |
+| Snowflake on AWS | Snowflake |
+
+If the table is missing, check the workspace and account, then ask your
+operator to check the grant. OpenSight never asks for warehouse credentials
+in the browser. The static demo lets you explore setup with connections
+disabled. In the standalone gallery, **Show unavailable connectors**
+reveals the full registry. Search and category matches respect that toggle.
 
 The default fixture API enables a [local file workspace](local-data.md): upload
 files up to 8 MiB, inspect their expiry and choose **Prepare this upload**.
@@ -26,13 +31,11 @@ Credentialed connector validation stays disabled. PostgreSQL stays behind the
 toggle in local mode: the missing capability is an operator-provisioned hosted
 source, not merely an API process.
 
-In hosted mode, the existing prep-source discovery endpoint must report an
-available PostgreSQL source before its card appears in the default view. The
-card says **Needs setup** and **Prepare PostgreSQL data** opens that source in
-prep. An API client, unavailable source, derived dataset or failed discovery
-does not establish availability. Discovery errors are reported in the expanded
-catalog. This gallery cannot provision credentials or create a database
-connection; the documented configuration fields remain disabled.
+The hosted picker lists only available, matching raw sources. A
+prepared dataset, an API client or a failed lookup cannot enable **Select**.
+The standalone gallery links the first matching source to preparation.
+See [the operator guide](cloud-sources.md) for access rules, coverage and
+limits. Every database and region needs its own connectivity verification.
 
 The hosted app exposes this mode to users with build capability. Its file form
 sends selected bytes to the authenticated upload API, reports actual staged row
@@ -48,15 +51,8 @@ artifact is `packages/web/dist/opensight-demo.html`, rebuilt using
 `npm run build:demo --workspace @opensight/web`. It is a local preview, not a
 deployed server.
 
-S3 now supports [hosted API ingestion and prefix browsing](connector-s3.md).
-The current source-creation dialog still excludes AWS connectors; S3 provisioning
-is through the documented API, not a simulated connection in the gallery.
-
-RDS and Aurora auto-discovery are implemented as a
-[library discovery service](connector-rds-discovery.md): their cards report the
-need for an operator-configured discovery connection. Redshift auto-discovery
-is a hosted stub: Redshift clusters are not visible through the RDS API, so it
-reports that it needs a hosted connector implementation instead of pretending
-to discover. Hosted provisioning and the gallery's one-click source creation
-from a discovery result are follow-on work, not a simulated flow in the
-gallery.
+[S3](connector-s3.md) supports hosted ingestion and prefix browsing
+through the API. Operators can run [RDS and Aurora discovery](connector-rds-discovery.md)
+and [Redshift discovery](connector-redshift.md) from the server library.
+Discovery gives operators endpoint information. Credentials and registration
+are separate steps. The gallery never scans an AWS account.

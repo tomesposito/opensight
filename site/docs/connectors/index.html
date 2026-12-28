@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Data sources gallery — OpenSight docs</title>
-<meta name="description" content="Choose Data → Data sources. The default gallery features Upload a file with the upload → prepare → chart path. Show unavailable connectors defaults off…">
+<meta name="description" content="Choose Data → Data sources. Choose Create data source. For a database, ask your workspace operator to register a source for your account before you start. A…">
 <meta property="og:title" content="Data sources gallery — OpenSight docs">
-<meta property="og:description" content="Choose Data → Data sources. The default gallery features Upload a file with the upload → prepare → chart path. Show unavailable connectors defaults off…">
+<meta property="og:description" content="Choose Data → Data sources. Choose Create data source. For a database, ask your workspace operator to register a source for your account before you start. A…">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://getopensight.org/docs/connectors/">
 <meta property="og:image" content="https://getopensight.org/assets/og-image.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Data sources gallery — OpenSight docs">
-<meta name="twitter:description" content="Choose Data → Data sources. The default gallery features Upload a file with the upload → prepare → chart path. Show unavailable connectors defaults off…">
+<meta name="twitter:description" content="Choose Data → Data sources. Choose Create data source. For a database, ask your workspace operator to register a source for your account before you start. A…">
 <meta name="twitter:image" content="https://getopensight.org/assets/og-image.jpg">
 <meta property="og:image:width" content="2400">
 <meta property="og:image:height" content="1260">
@@ -58,36 +58,44 @@
   <main id="content">
     <article>
 <h1 id="data-sources-gallery">Data sources gallery</h1>
-<p>Choose <strong>Data → Data sources</strong>. The default gallery features <strong>Upload a file</strong>
-with the upload → prepare → chart path. <strong>Show unavailable connectors</strong> defaults
-off; enabling it reveals the rest of the 23-entry catalog under <strong>Not yet
-available</strong>. Turning it off removes those cards and returns their selected
-details to upload. Search matches names or categories within the visible groups;
-searching never bypasses the toggle. Source details remain docked
-beside the gallery on desktop and flow below it on narrow screens. All controls
-have labels; cards are keyboard-accessible buttons with selected state.</p>
-<p>The static demo uses the browser-safe registry without loading database drivers
-or the Excel parser. It shows <strong>Needs local or hosted API</strong> for files,
-<strong>Needs a hosted API and an operator-configured connection</strong> for PostgreSQL,
-<strong>Needs hosted API and an operator-configured S3 source</strong> for S3,
-<strong>Needs a hosted connector implementation</strong> for SaaS and the remaining AWS stubs,
-and <strong>Not yet implemented</strong> for unsupported database connections. MySQL, MariaDB,
-manual Redshift and Athena report the need for an operator-configured connection. Its upload and
-validation controls are disabled. There are no
-simulated connections, sample upload success messages, or network requests.</p>
+<p>Choose <strong>Data → Data sources</strong>. Choose <strong>Create data source</strong>.
+For a database, ask your workspace operator to register a source for your
+account before you start. A registration alone does not test a login.</p>
+<ol>
+<li>Search for your database or service. Pick the connector that matches its engine.</li>
+<li>Choose <strong>Next</strong> and select your table under <strong>Configured source</strong>.</li>
+<li>Choose <strong>Select</strong> to open data preparation. Confirm your provider&#39;s costs
+before you preview data, build a chart or refresh a dataset.</li>
+</ol>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0">
+<table>
+<thead><tr><th scope="col">Database or service</th><th scope="col">Choose</th></tr></thead>
+<tbody>
+<tr><td>Amazon RDS for PostgreSQL or Aurora PostgreSQL</td><td>PostgreSQL</td></tr>
+<tr><td>Amazon RDS for MySQL or Aurora MySQL</td><td>MySQL</td></tr>
+<tr><td>Amazon RDS for MariaDB</td><td>MariaDB</td></tr>
+<tr><td>Amazon Redshift provisioned or Serverless</td><td>Redshift (manual)</td></tr>
+<tr><td>Approved Athena tables and existing federated catalogs</td><td>Athena</td></tr>
+<tr><td>Snowflake on AWS</td><td>Snowflake</td></tr>
+</tbody>
+</table>
+</div>
+<p>If the table is missing, check the workspace and account, then ask your
+operator to check the grant. OpenSight never asks for warehouse credentials
+in the browser. The static demo lets you explore setup with connections
+disabled. In the standalone gallery, <strong>Show unavailable connectors</strong>
+reveals the full registry. Search and category matches respect that toggle.</p>
 <p>The default fixture API enables a <a href="https://github.com/tomesposito/opensight/blob/master/docs/local-data.md">local file workspace</a>: upload
 files up to 8 MiB, inspect their expiry and choose <strong>Prepare this upload</strong>.
 After saving a prep pipeline, <strong>Build a chart</strong> opens its fields in Author.
 Credentialed connector validation stays disabled. PostgreSQL stays behind the
 toggle in local mode: the missing capability is an operator-provisioned hosted
 source, not merely an API process.</p>
-<p>In hosted mode, the existing prep-source discovery endpoint must report an
-available PostgreSQL source before its card appears in the default view. The
-card says <strong>Needs setup</strong> and <strong>Prepare PostgreSQL data</strong> opens that source in
-prep. An API client, unavailable source, derived dataset or failed discovery
-does not establish availability. Discovery errors are reported in the expanded
-catalog. This gallery cannot provision credentials or create a database
-connection; the documented configuration fields remain disabled.</p>
+<p>The hosted picker lists only available, matching raw sources. A
+prepared dataset, an API client or a failed lookup cannot enable <strong>Select</strong>.
+The standalone gallery links the first matching source to preparation.
+See <a href="https://github.com/tomesposito/opensight/blob/master/docs/cloud-sources.md">the operator guide</a> for access rules, coverage and
+limits. Every database and region needs its own connectivity verification.</p>
 <p>The hosted app exposes this mode to users with build capability. Its file form
 sends selected bytes to the authenticated upload API, reports actual staged row
 counts and column types, and clears earlier success when a different file is
@@ -100,17 +108,11 @@ and <a href="https://github.com/tomesposito/opensight/blob/master/docs/connector
 artifact is <code>packages/web/dist/opensight-demo.html</code>, rebuilt using
 <code>npm run build:demo --workspace @opensight/web</code>. It is a local preview, not a
 deployed server.</p>
-<p>S3 now supports <a href="https://github.com/tomesposito/opensight/blob/master/docs/connector-s3.md">hosted API ingestion and prefix browsing</a>.
-The current source-creation dialog still excludes AWS connectors; S3 provisioning
-is through the documented API, not a simulated connection in the gallery.</p>
-<p>RDS and Aurora auto-discovery are implemented as a
-<a href="https://github.com/tomesposito/opensight/blob/master/docs/connector-rds-discovery.md">library discovery service</a>: their cards report the
-need for an operator-configured discovery connection. Redshift auto-discovery
-is a hosted stub: Redshift clusters are not visible through the RDS API, so it
-reports that it needs a hosted connector implementation instead of pretending
-to discover. Hosted provisioning and the gallery&#39;s one-click source creation
-from a discovery result are follow-on work, not a simulated flow in the
-gallery.</p>
+<p><a href="https://github.com/tomesposito/opensight/blob/master/docs/connector-s3.md">S3</a> supports hosted ingestion and prefix browsing
+through the API. Operators can run <a href="https://github.com/tomesposito/opensight/blob/master/docs/connector-rds-discovery.md">RDS and Aurora discovery</a>
+and <a href="https://github.com/tomesposito/opensight/blob/master/docs/connector-redshift.md">Redshift discovery</a> from the server library.
+Discovery gives operators endpoint information. Credentials and registration
+are separate steps. The gallery never scans an AWS account.</p>
     </article>
   </main>
 </div>
