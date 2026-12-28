@@ -87,6 +87,28 @@ for (const legacy of [true, false]) test(`#503 registered migration preserves me
   await f.db.transaction(c => c.query('UPDATE h2_memberships SET last_activity_at = 1700000000001'));
   await assert.rejects(migrate(), /MIGRATION_PRESERVATION_FAILED/);
 });
+for (const legacy of [true, false]) test(`#566 registered migration preserves removal history and held restore clears it (legacy=${legacy})`, async t => {
+  const f = await fixture(t);
+  const { migrateRegistered } = await import('../dist/serverless-backup.js');
+  const query = sql => f.db.transaction(c => c.query(sql));
+  await query("UPDATE h2_memberships SET status = 'removed', status_before_removal = status");
+  if (legacy) await query('ALTER TABLE h2_memberships DROP COLUMN status_before_removal');
+  const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+  const registry = { ...f.registry, backups: { [snapshot.id]: checksum(snapshot) } };
+  const operation = randomUUID();
+  const migrate = () => migrateRegistered(f.db, f.env, snapshot, { ...registry, epoch: 1 }, operation, 'sqlite');
+  assert.equal((await migrate()).replayed, false);
+  assert.equal((await migrate()).replayed, true);
+  const rows = await query('SELECT status_before_removal FROM h2_memberships');
+  assert.ok(rows.length > 0 && rows.every(row => row.status_before_removal === (legacy ? null : 'active')));
+  await query("UPDATE h2_memberships SET status_before_removal = 'invited'");
+  await assert.rejects(migrate(), { code: 'MIGRATION_PRESERVATION_FAILED' });
+
+  await restoreServerless(f.target, snapshot, registry, 'sqlite');
+  const restored = await f.target.transaction(c => c.query('SELECT status, status_before_removal FROM h2_memberships'));
+  assert.equal(restored.length, rows.length);
+  assert.ok(restored.every(row => row.status === 'removed' && row.status_before_removal === null));
+});
 test('registered migration preserves populated requests and tenants from before discovery capture', async t => {
   const f = await fixture(t);
   const request = await storeAccessRequest(f.db, { name: 'Legacy', email: 'legacy@example.test', now: Date.now() });
