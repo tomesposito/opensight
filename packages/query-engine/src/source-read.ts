@@ -1,3 +1,4 @@
+import { athenaTimestamp } from './athena-sql.js';
 import { redshiftTimestamp } from './redshift-sql.js';
 import type { PrepColumn } from '@opensight/bundle-parser/prep';
 import { prepColumns, type PrepSource } from './prep.js';
@@ -17,8 +18,7 @@ function bound(columns: readonly PrepColumn[]): BoundColumn[] {
   return columns.map(c => ({ name: c.name, type: c.type === 'BOOLEAN' ? 'STRING' : c.type,
     scalarType: c.type === 'BOOLEAN' ? 'boolean' : c.type === 'STRING' ? 'string' : c.type === 'DATETIME' ? 'datetime' : 'number', nullable: true }));
 }
-/** A single projection/predicate compiler for SQL, uploaded rows and server caches. */
-export function planSourceRead(read: SourceRead, limits: PrepReadLimits, dialect: 'postgres' | 'duckdb' | 'mysql' | 'redshift', options: { mysqlVariant?: MySqlVariant } = {}) {
+export function resolveSourceRead(read: SourceRead) {
   const columns = prepColumns(read.source.columns, '$.columns'), physical = bound(columns);
   const resolved = resolveSecurity(read.security, physical, read.security.policy.dataSetArn);
   if (!read.columns.length || new Set(read.columns).size !== read.columns.length) fail('INVALID_INPUT', '$.columns', 'Expected unique requested columns');
@@ -26,16 +26,22 @@ export function planSourceRead(read: SourceRead, limits: PrepReadLimits, dialect
     if (resolved.deniedColumns.includes(name)) fail('COLUMN_ACCESS_DENIED', '$.columns', 'Requested column is denied');
     return columns.find(c => c.name === name) ?? fail('INVALID_INPUT', '$.columns', 'Unknown requested column');
   });
-  const parameters: (string | number)[] = [], bind = (v: string | number) => { parameters.push(v); return dialect === 'mysql' ? '?' : `$${parameters.length}`; };
-  const predicates: string[] = [];
+  const predicates: RowPredicate[] = [];
   if (read.tenantPredicate) {
     validateRowRule({ id: 'tenant', principals: [{ type: 'user', id: read.security.userId }], predicate: read.tenantPredicate }, physical);
-    predicates.push(rowSecuritySql(read.tenantPredicate, physical, bind, dialect, options.mysqlVariant));
+    predicates.push(read.tenantPredicate);
   }
-  if (resolved.rowPredicate) predicates.push(rowSecuritySql(resolved.rowPredicate, physical, bind, dialect, options.mysqlVariant));
+  if (resolved.rowPredicate) predicates.push(resolved.rowPredicate);
+  return { columns: selected, physical, predicates };
+}
+/** A single projection/predicate compiler for SQL, uploaded rows and server caches. */
+export function planSourceRead(read: SourceRead, limits: PrepReadLimits, dialect: 'postgres' | 'duckdb' | 'mysql' | 'redshift' | 'athena', options: { mysqlVariant?: MySqlVariant } = {}) {
+  const { columns: selected, physical, predicates: rules } = resolveSourceRead(read);
+  const parameters: (string | number)[] = [], bind = (v: string | number) => { parameters.push(v); return dialect === 'mysql' ? '?' : `$${parameters.length}`; };
+  const predicates = rules.map(rule => rowSecuritySql(rule, physical, bind, dialect, options.mysqlVariant));
   const quote = (name: string) => q(name, dialect);
   const projection = selected.map(c => {
-    const value = c.type !== 'DATETIME' ? quote(c.name) : dialect === 'redshift' ? redshiftTimestamp(quote(c.name)) : dialect === 'mysql' ? mysqlTimestamp(quote(c.name)) : dialect === 'postgres' ? `TO_CHAR(${quote(c.name)}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` : `STRFTIME(${quote(c.name)}, '%Y-%m-%dT%H:%M:%S.%gZ')`;
+    const value = c.type !== 'DATETIME' ? quote(c.name) : dialect === 'athena' ? athenaTimestamp(quote(c.name)) : dialect === 'redshift' ? redshiftTimestamp(quote(c.name)) : dialect === 'mysql' ? mysqlTimestamp(quote(c.name)) : dialect === 'postgres' ? `TO_CHAR(${quote(c.name)}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')` : `STRFTIME(${quote(c.name)}, '%Y-%m-%dT%H:%M:%S.%gZ')`;
     return `${value} AS ${quote(c.name)}`;
   });
   const relation = (read.source.schema ? `${quote(read.source.schema)}.` : '') + quote(read.source.table);

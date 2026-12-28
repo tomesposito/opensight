@@ -54,10 +54,19 @@ export async function withPrepMemory<T>(tables: readonly PrepMemoryTable[], run:
   } finally { instance.closeSync(); }
 }
 /** A per-row guard bounds driver allocation even for unexpectedly large source text. */
-export function boundedPrepSql(plan: Pick<PrepPlan, 'columns' | 'sql' | 'parameters'>, limits: PrepReadLimits, dialect: 'duckdb' | 'postgres' | 'mysql' | 'redshift' = 'duckdb'): string {
+export function boundedPrepSql(plan: Pick<PrepPlan, 'columns' | 'sql' | 'parameters'>, limits: PrepReadLimits, dialect: 'duckdb' | 'postgres' | 'mysql' | 'redshift' | 'athena' = 'duckdb'): string {
   const quote = (name: string) => q(name, dialect);
   const checks = plan.columns.map(c => `COALESCE(${dialect === 'mysql' ? 'CHAR_LENGTH' : 'LENGTH'}(CAST(${quote(c.name)} AS ${dialect === 'mysql' ? 'CHAR' : dialect === 'redshift' ? 'VARCHAR(65535)' : 'VARCHAR'})), 0)`);
   const oversized = `(${checks.join(' + ')}) > ${limits.cellChars}`;
+  if (dialect === 'athena') {
+    // The SQL API limits statement bytes. Compute one guard even on wide projections.
+    let alias = 'opensight_guard';
+    while (plan.columns.some(c => c.name.toLowerCase() === alias)) alias += '_';
+    const guard = quote(alias);
+    const checked = `SELECT *, ${oversized} AS ${guard} FROM (${plan.sql}) AS ${quote('source_rows')}`;
+    const projection = plan.columns.map((c, i) => `CASE WHEN ${guard} THEN NULL ELSE ${quote(c.name)} END AS ${quote(`v${i}`)}`);
+    return `SELECT ${projection.join(', ')}, ${guard} AS ${quote('oversized')} FROM (${checked}) AS ${quote('bounded_prep')}`;
+  }
   return `SELECT ${plan.columns.map((c, i) => `CASE WHEN ${oversized} THEN NULL ELSE ${quote(c.name)} END AS ${quote(`v${i}`)}`).join(', ')}, ${oversized} AS ${quote('oversized')} FROM (${plan.sql}) AS ${quote('bounded_prep')}`;
 }
 function intake(plan: Pick<PrepPlan, 'columns'>, raw: readonly unknown[], sink: PrepSink): void {

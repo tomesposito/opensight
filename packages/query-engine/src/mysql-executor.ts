@@ -116,5 +116,7 @@ export async function executeConnector(id: string, config: unknown, request: Pla
   if (id === 'athena') return executeAthena(request, { config: validated, environment });
   if (id === 'redshift-manual') return executeRedshift(request, { config: validated, environment });
   if (id === 'postgresql') return executePostgres(request, { connectionString: resolveEnvironment(validated, environment).connectionEnv! });
+  if (id === 'snowflake' || c.implementation === 'discovery') throw new ConnectorError('CONNECTOR_NOT_IMPLEMENTED', '$.connector',
+    id === 'snowflake' ? 'Use a governed Snowflake source read' : 'Discovery does not execute visual queries');
   throw new ConnectorError(c.implementation === 'hosted' ? 'CONNECTOR_NOT_CONFIGURED' : 'CONNECTOR_NOT_IMPLEMENTED', '$.connector', c.implementation === 'hosted' ? 'Needs hosted API / not configured' : 'Query connection is not yet implemented; file uploads use DuckDB staging');
 }
