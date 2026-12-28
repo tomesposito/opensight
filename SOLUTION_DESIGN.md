@@ -2626,3 +2626,7 @@ Extend SR4c (D-105) and the personal connection flow (D-112) for #86 and #578.
   Keep live acceptance, backup, migration, maintenance, rollback and
   network controls unchanged. Measure local checks separately from the
   next observed deployment.
+* Verify the hosted invitation lifetime in the five-role HTTP test
+  against the same controlled clock as the authentication fixture. Require
+  exactly seven days for every role even if the host adjusts its clock
+  during the request. Keep production time and all access checks unchanged.
