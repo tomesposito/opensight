@@ -2589,3 +2589,40 @@ scanning from the app, billable probes or changes to production defaults.
 * Exercise synthetic provider and access checks, real local drivers where
   possible, full tests and browser walkthroughs. Refresh docs and screenshots.
   No live cloud tests or paid changes without explicit approval.
+
+### Phase 5 follow-up — Release verification and connector readiness (D-113)
+
+Extend SR4c (D-105) and the personal connection flow (D-112) for #86 and #578.
+
+* Run independent root `npm test` on a clean, isolated offline build. Permit
+  the operator to reuse that successful local run for up to 24 hours across
+  commits with the exact same Git tree, verified build inputs, runtime and
+  test recipe. Keep private evidence outside the checkout, check integrity
+  and completeness, reject dirty or unsafe inputs and support forced reruns.
+  Missing or invalid evidence requires a fresh run. Keep the separate TLS
+  PostgreSQL check, CI and signed master build independent.
+* For exact PR test reuse, distinguish the two generated CloudFront viewer
+  files from verification policy. Require ordinary modifications to both
+  copies alongside generator inputs, identical bytes across copies and
+  candidate revisions, and successful independent regeneration in the PR
+  audit. Repeat the check on master. All other policy changes and ambiguous
+  evidence still take the full route. Keep marketing routing unchanged.
+* Load the Data page catalog once per mounted access scope. Share it with
+  the dialog, overlap independent reads and compose once where supported.
+  Discard stale results on access or navigation changes and refresh on
+  explicit reload and source mutations. Hosted builders can start a new
+  connection while saved sources load or fail. Show status and retry,
+  preserve edits on completion and retain existing saved-source selection
+  when available. Keep demo, embedded and role restrictions and explicit
+  provider consent.
+* Bound hosted source discovery metadata work independently of source
+  count. Reuse validated records and principal and build checks only within
+  one request. Batch final revision and expiry checks, preserve publication
+  guards, ownership, visibility and embed rules, and expose no secrets.
+* Before activation, exercise the packaged hosted frontend offline in
+  Chromium with a synthetic session and deliberately delayed catalogs.
+  Require all six connection forms and logos, preserved input, recovery
+  and no duplicate discovery or provider calls. Fail the build on errors.
+  Keep live acceptance, backup, migration, maintenance, rollback and
+  network controls unchanged. Measure local checks separately from the
+  next observed deployment.
