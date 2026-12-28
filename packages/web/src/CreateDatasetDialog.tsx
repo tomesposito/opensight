@@ -1,14 +1,14 @@
 import { useState } from 'react';
-import { connectors, connectorState } from '@opensight/query-engine/browser';
+import { connectors } from '@opensight/query-engine/browser';
 import type { createApiClient } from './api-client.js';
 import { useAccess } from './access.js';
 import { DataDialog, DataTable } from './DataSectionUI.js';
 import { ConnectorDetails } from './DataSources.js';
-import { queryConnector } from './query-connectors.js';
+import { databaseOffering, queryConnector } from './query-connectors.js';
 import { rawSources, useDataCatalog } from './data-section.js';
 
 export type DatasetCreationClient = Pick<ReturnType<typeof createApiClient>, 'listPrepSources' | 'listPrepDatasets' | 'uploadFile' | 'validateConnector'>;
-export const creationConnectors = connectors.filter(connector => connector.category !== 'AWS' && (connector.implementation === 'upload' || connector.implementation === 'query'));
+export const creationConnectors = connectors.filter(connector => connector.id === 'file' || connector.implementation === 'query');
 /**
  * Shimmer table placeholder shown while the data-source catalog loads (issue
  * #108 polish). It is sized so the dialog body stays at its 320px min-height
@@ -35,6 +35,9 @@ export function CreateDatasetDialog({ client, start = 'dataset', onClose, onPrep
   const matchingSources = sources.filter(source => (source.name ?? source.id).toLowerCase().includes(search.trim().toLowerCase()));
   const source = !catalog.loading && !catalog.error ? matchingSources.find(source => source.id === selectedSource && source.available) : undefined;
   const connector = creationConnectors.find(connector => connector.id === connectorId);
+  const warehouse = connector?.id === 'athena' || connector?.id === 'snowflake';
+  const matchingConnectors = creationConnectors.filter(item =>
+    `${item.name} ${databaseOffering(item.id)}`.toLowerCase().includes(search.trim().toLowerCase()));
   const nextStage = (next: typeof stage) => { setStage(next); setSearch(''); setSelectedSource(''); };
   const upload = () => { setConnectorId('file'); nextStage('config'); };
   const title = stage === 'dataset' ? 'Create dataset' : stage === 'source' ? 'Create data source' : `${connector?.name ?? 'Data source'} setup`;
@@ -46,15 +49,19 @@ export function CreateDatasetDialog({ client, start = 'dataset', onClose, onPrep
         {catalog.loading ? <SourcePickerSkeleton /> : catalog.error ? <p role="alert">Could not load data sources. {catalog.error} <button onClick={catalog.reload}>Retry</button></p> : <DataTable headings={['Select', 'Name', 'Type']} empty={!matchingSources.length ? search ? 'No data sources match your search.' : 'No data sources yet. Upload a file or create a data source.' : undefined}>{matchingSources.map(item => <tr key={item.id}><td><input type="radio" aria-label={`Select ${item.name ?? item.id}`} name="data-source" disabled={!item.available} checked={selectedSource === item.id} onChange={() => setSelectedSource(item.id)} /></td><td>{item.name ?? item.id}{!item.available && <small> · {item.errorCode ?? 'SOURCE_UNAVAILABLE'}</small>}</td><td>{item.connectorId === 'file' ? 'File' : item.connectorId}</td></tr>)}</DataTable>}
       </> : stage === 'source' ? <>
         <div className="data-dialog-tools"><input aria-label="Search connectors" type="search" placeholder="Search data sources" value={search} onChange={event => { setSearch(event.target.value); setConnectorId(''); }} /></div>
-        <div className="data-connector-grid">{creationConnectors.filter(item => item.name.toLowerCase().includes(search.trim().toLowerCase())).map(item => <label key={item.id} className="data-connector-tile" data-selected={connectorId === item.id}>
-          <span aria-hidden="true">{item.id === 'file' ? '↑' : '▤'}</span><span><strong>{item.name}</strong><small>{item.id === 'file' ? '.csv, .tsv, .xlsx, .json, .xls' : connectorState(item.id, !!client).message}</small></span><input type="radio" name="connector" aria-label={item.name} checked={connectorId === item.id} disabled={item.implementation === 'unimplemented'} onChange={() => setConnectorId(item.id)} />
+        <p className="data-note">Databases require a hosted workspace and an operator-configured connection.</p>
+        <div className="data-connector-grid">{matchingConnectors.map(item => <label key={item.id} className="data-connector-tile" data-selected={connectorId === item.id}>
+          <span aria-hidden="true">{item.id === 'file' ? '↑' : '▤'}</span><span><strong>{item.name}</strong><small>{item.id === 'file' ? '.csv, .tsv, .xlsx, .json, .xls' : databaseOffering(item.id)}</small></span><input type="radio" name="connector" aria-label={item.name} checked={connectorId === item.id} disabled={item.implementation === 'unimplemented'} onChange={() => setConnectorId(item.id)} />
         </label>)}</div>
-        {!creationConnectors.some(item => item.name.toLowerCase().includes(search.trim().toLowerCase())) && <p role="status">No connectors match your search.</p>}
+        {!matchingConnectors.length && <p role="status">No connectors match your search.</p>}
       </> : connector && <>
-        {queryConnector(connector.id) && <><p>Database credentials are configured by the operator through environment variables. This form cannot create a database connection.</p>
-          <label>Configured source<select aria-label={`Configured ${connector.name} source`} value={selectedSource} onChange={event => setSelectedSource(event.target.value)}><option value="">Choose a source</option>{querySources.map(item => <option value={item.id} key={item.id}>{item.name ?? item.id}</option>)}</select></label>
-          {catalog.loading ? <p role="status">Loading configured sources…</p> : catalog.error ? <p role="alert">{catalog.error}</p> : !querySources.length && <p role="status">No configured {connector.name} sources. Needs hosted API and an operator-configured connection.</p>}</>}
-        <ConnectorDetails key={connector.id} id={connector.id} client={client} local={access.mode === 'local'} onUploaded={onPrep} />
+        {queryConnector(connector.id) && <>{warehouse ? <>
+          <p>Choose a table your workspace operator has approved for your account. Selecting it opens data preparation.</p>
+          <p role="note">Previewing, querying or refreshing data can incur charges from your provider.</p>
+        </> : <p>Database credentials are configured by the operator through environment variables. This form cannot create a database connection.</p>}
+          <label>Configured source<select aria-label={`Configured ${connector.name} source`} disabled={warehouse && !querySources.length} value={selectedSource} onChange={event => setSelectedSource(event.target.value)}><option value="">Choose a source</option>{querySources.map(item => <option value={item.id} key={item.id}>{item.name ?? item.id}</option>)}</select></label>
+          {catalog.loading ? <p role="status">Loading configured sources…</p> : catalog.error ? <p role="alert">{catalog.error}</p> : !querySources.length && <p role="status">No configured {connector.name} sources. {warehouse ? 'Ask your workspace operator to register a table for you.' : 'Needs hosted API and an operator-configured connection.'}</p>}</>}
+        {!warehouse && <ConnectorDetails key={connector.id} id={connector.id} client={client} local={access.mode === 'local'} onUploaded={onPrep} />}
       </>}
       {!client && <p className="data-note">Static demo · Creating datasets needs a local or hosted API.</p>}
     </div>

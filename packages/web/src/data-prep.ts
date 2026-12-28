@@ -74,14 +74,19 @@ export const prepStepLabel = (step: PrepStep): string => step.name ?? prepLabel(
 export function prepBindings(sources: readonly PrepSourceSummary[]): PrepSource[] {
   return sources.filter(s => !s.ref || typeof s.ref === 'string').map(s => ({ ...s, table: s.id, security: s.available ? 'unrestricted' : 'protected' }));
 }
+function stagedDialect(id?: string) {
+  switch (id) {
+    case 'redshift-manual': return 'redshift';
+    case 'mysql': case 'mariadb': return 'mysql';
+    case 'athena': case 'snowflake': return id;
+  }
+}
 export function prepPlan(pipeline: PrepPipeline, sources: readonly PrepSourceSummary[], through?: string | null, context: PrepSchemaContext = {}) {
   const input = sources.find(s => prepRefKey(prepSourceRef(s)) === prepRefKey(pipeline.input));
-  const sourceDialect = input?.connectorId === 'redshift-manual' ? 'redshift' : input?.connectorId === 'postgresql' ? 'postgres' : input?.connectorId === 'mysql' || input?.connectorId === 'mariadb' ? 'mysql' : 'duckdb';
-  // Hosted MySQL/MariaDB/Redshift prep reads admitted rows into DuckDB. The prep compiler
-  // has no native dialect for these sources: validate the same staged schema, keeping the
-  // source dialect separate from the SQL actually used for transformations.
-  const dialect = sourceDialect === 'mysql' || sourceDialect === 'redshift' ? 'duckdb' : sourceDialect;
-  const bindings = prepBindings(sources).map(s => s.connectorId === 'mysql' || s.connectorId === 'mariadb' || s.connectorId === 'redshift-manual' ? { ...s, connectorId: 'file' } : s);
+  const sourceDialect = input?.connectorId === 'postgresql' ? 'postgres' : stagedDialect(input?.connectorId) ?? 'duckdb';
+  // Hosted source adapters stage admitted rows locally before transformation.
+  const dialect = sourceDialect === 'postgres' ? 'postgres' : 'duckdb';
+  const bindings = prepBindings(sources).map(s => stagedDialect(s.connectorId) ? { ...s, connectorId: 'file' } : s);
   const datasets = context.datasets?.filter(d => d.opensightPrep).map(d => {
     const cached = sources.find(s => typeof s.ref === 'object' && 'dataset' in s.ref && s.ref.dataset === d.dataSetId && (s.execution?.mode === 'BLAZE' || s.execution?.mode === 'STORED'));
     const materialized: PrepSource | undefined = cached ? { id: `cached-${cached.id}`, table: `cached-${cached.id}`, connectorId: 'file', columns: cached.columns, security: cached.available ? 'unrestricted' : 'protected' } : undefined;
