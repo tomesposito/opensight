@@ -72,9 +72,9 @@ test('#511 reinstatement restores the original principal and grant, but never an
   await checkLog(f.db, f.tenant, actor.userId, userId, 'membership.reinstated', fresh.authorizationRevision);
 });
 
-async function fixture(t) {
+async function fixture(t, clock) {
   const f = await h8Fixture(t), mail = new StubMailTransport(), metadata = new TenantMetadata(f.db, f.db);
-  const provisioning = new HostedProvisioning(f.db, hostedConfig(f.env), mail);
+  const provisioning = new HostedProvisioning(f.db, hostedConfig(f.env), mail, clock);
   const context = (userId = 'admin') => metadata.authenticate(null, async () => ({ namespaceId: 'one', userId }));
   const query = (sql, values) => f.db.transaction(c => c.query(sql, values));
   await f.db.transaction(async c => {
@@ -103,6 +103,54 @@ async function failure(response, status, code) {
   assert.equal(result.status, status, JSON.stringify(result.body));
   assert.equal(result.body.errorCode, code);
 }
+
+for (const state of ['revoked', 'expired', 'pending']) {
+  test(`#566 reinstatement cannot activate a removed member whose invitation is ${state}`, async t => {
+    let now = Date.now();
+    const f = await fixture(t, () => now), admin = await f.context();
+    // This identity is already active in a different workspace.
+    const { invitation } = await f.provisioning.inviteTenantMember(admin, { ...member, email: 'two@example.test' });
+    if (state === 'revoked') await f.provisioning.revokeTenantInvitation(admin, invitation.id);
+    if (state === 'expired') now = Date.parse(invitation.expiresAt) + 1;
+    const read = async () => (await f.query(`SELECT m.user_id, m.status, m.version, i.accepted, i.expires_at
+      FROM h2_memberships m JOIN h2_invitations i ON i.subject = m.subject AND i.tenant_id = m.tenant_id
+      WHERE i.invitation_id = ?`, [invitation.id]))[0];
+    const invited = await read();
+    assert.equal(invited.status, 'invited');
+    assert.equal(invited.accepted, 0);
+    assert.equal(invited.expires_at, state === 'revoked' ? 0 : Date.parse(invitation.expiresAt));
+    await f.provisioning.removeMember(scope.tenantId, invited.user_id);
+    const actor = await f.context();
+    await failure(f.call(`/api/users/${invited.user_id}/reinstate`, {}), 409, 'MEMBERSHIP_NOT_PREVIOUSLY_ACTIVE');
+    assert.deepEqual({ ...await read() }, { ...invited, status: 'removed', version: invited.version + 1 });
+    assert.equal((await f.context()).authorizationRevision, actor.authorizationRevision);
+    assert.deepEqual(await f.query("SELECT * FROM h1_outbox WHERE event_type = 'membership.reinstated'"), []);
+    assert.ok(!(await readOperatorAudit(f.db)).some(e => e.action === 'membership.reinstated'));
+  });
+}
+
+test('#566 repeated removal preserves reinstatement for an active member without an invitation', async t => {
+  const f = await fixture(t);
+  await f.remove();
+  await f.remove();
+  await f.provisioning.reinstateMember(await f.context(), 'member');
+  const [restored] = await f.query("SELECT status, version FROM h2_memberships WHERE tenant_id = ? AND user_id = 'member'", [scope.tenantId]);
+  assert.deepEqual({ ...restored }, { status: 'active', version: 3 });
+});
+
+test('#566 older removals require proof of acceptance for this person in this workspace', async t => {
+  const f = await fixture(t);
+  // Simulate older rows with no recorded status before removal. Neither an
+  // active identity nor acceptance in another workspace proves prior access.
+  await f.query("UPDATE h2_memberships SET status = 'removed' WHERE user_id IN ('member', 'peer')");
+  await f.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('member','tenant-two','two','member','active')");
+  await f.query(`INSERT INTO h2_invitations VALUES ('elsewhere','member','tenant-two','other-hash','',1,1,1),
+    ('accepted','peer','tenant-one','peer-hash','',1,1,1)`);
+  const admin = await f.context();
+  await assert.rejects(f.provisioning.reinstateMember(admin, 'member'), { code: 'MEMBERSHIP_NOT_PREVIOUSLY_ACTIVE', status: 409 });
+  await f.provisioning.reinstateMember(admin, 'peer');
+  assert.deepEqual((await f.provisioning.listRemovedMembers(await f.context())).map(m => m.userId), ['member']);
+});
 
 test('#511 both invitation paths refuse removed emails without creating or delivering another invitation', async t => {
   const f = await fixture(t);
