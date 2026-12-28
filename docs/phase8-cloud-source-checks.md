@@ -1,16 +1,22 @@
 # Cloud database checks
 
-The fresh Linux single-file demo and the previous Help Center reference
-matched pixel for pixel on the sample chart at 1440 × 1000. This compares
-two local artifacts only. The [source picker](images/data-sources.png)
-adds Athena and Snowflake, plus engine hints for RDS, Aurora and Redshift.
-At 390, 768 and 1280 pixels the search and grid fit the dialog width.
-The [Athena](images/athena-source-setup.png) and
-[Snowflake](images/snowflake-source-setup.png) screens show the cost
-warning and keep selection disabled without a registered table.
-The capture visited both screens and the MySQL and Redshift setup
-screens without page errors or external requests. The refreshed README
-tour has 272 frames.
+The rebuilt Linux single-file demo matches the previous connector release
+pixel for pixel on the sample chart at 1440 × 1000. The [picker](images/data-sources.png)
+shows product artwork, including the Snowflake symbol and AWS service icons.
+Compared with the prior gallery, the tiles have distinct graphics and the
+[Athena setup](images/athena-source-setup.png) omits the empty selector and
+disabled action. The demo never asks for credentials. The search, grid and
+hosted Snowflake form fit at 390, 768 and 1280 pixels without horizontal
+overflow. Narrow screens stack the fields. The README tour has 272 frames.
+
+A separate local browser run used the hosted client with intercepted,
+synthetic session and API responses. The [new connection form](images/snowflake-source-setup.png)
+opens directly with no saved sources. An invalid host and a missing consent
+both blocked submission. A rejected token showed safe recovery guidance.
+A successful retry showed [example fields](images/snowflake-connected.png)
+before preparation, cleared the token and updated the source list. Reopening
+the dialog allowed both a new connection and reuse of the saved table.
+Neither browser run contacted a live warehouse.
 
 Hosted tests exercise grant registration over HTTP, direct and cached
 reads, prepared charts, denial and revocation using synthetic provider
