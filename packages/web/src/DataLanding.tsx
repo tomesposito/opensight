@@ -4,7 +4,9 @@ import { GovernedMetrics } from './GovernedMetrics.js';
 import { InputTablesPanel } from './InputTables.js';
 import { useState } from 'react';
 import type { BundleDataSet } from '@opensight/bundle-parser';
-import { useAccess } from './access.js';
+import { isDatabaseId, type ConnectionClient, type DatabaseId } from './connection-client.js';
+import { ManageConnection } from './ConnectionDetails.js';
+import { allowed, useAccess } from './access.js';
 import { DataMenu, DataTable, DataTabs } from './DataSectionUI.js';
 import { datasetBadges, datasetSource, filterDatasets, rawSources, useDataCatalog, type DataCatalogClient, type DatasetFilter } from './data-section.js';
 import type { PrepSourceSummary } from './data-prep.js';
@@ -32,6 +34,9 @@ export function DataLanding({ client, initialTab = 'Datasets', onCreate, onCreat
   onOpen: (dataset: BundleDataSet) => void; onEdit: (dataset: BundleDataSet) => void; onPrep: (source: PrepSourceSummary) => void;
 }) {
   const access = useAccess(), catalog = useDataCatalog(client);
+  const [managed, setManaged] = useState<{ source: PrepSourceSummary & { version: number }; id: DatabaseId }>();
+  const manager = access.mode === 'hosted' && !access.embed && allowed(access, 'build') &&
+    client?.updateCredentials && client.retireConnection && client.previewConnection ? client as ConnectionClient : undefined;
   const authoring = access.embed?.surface?.actions.authoring;
   const [tab, setTab] = useState<'Datasets' | 'Topics' | 'Data sources' | 'Metrics' | 'Tables' | 'Input tables'>(initialTab);
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<DatasetFilter>('all');
@@ -54,11 +59,21 @@ export function DataLanding({ client, initialTab = 'Datasets', onCreate, onCreat
             <td><DataMenu label={`Actions for ${dataset.name}`}><button onClick={() => onOpen(dataset)}>View dataset</button><SurfaceControl state={authoring}><button onClick={() => onEdit(dataset)}>Edit dataset</button></SurfaceControl></DataMenu></td>
           </tr>)}</DataTable>
           {!rows.length && <div className="data-empty"><span aria-hidden="true"><svg width="36" height="36" viewBox="0 0 24 24" focusable="false"><rect x="4" y="5" width="16" height="14" rx="1" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M4 9.5h16M4 14h16" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg></span><h2>{data.datasets.length ? 'No datasets match your filters' : 'No datasets yet'}</h2><p>{data.datasets.length ? 'Try another name or dataset type.' : 'Create a dataset to prepare data for your analyses.'}</p>{!data.datasets.length && <SurfaceControl state={authoring}><button onClick={onCreate}>Create dataset</button></SurfaceControl>}{suggestion}</div>}
-        </> : <DataTable headings={['Name', 'Type', 'Action']} empty={!sources.length ? search ? 'No data sources match your search.' : 'No data sources yet. Upload a file or configure a data source to get started.' : undefined}>{sources.map(source => <tr key={source.id}><td>{source.name ?? source.id}</td><td>{source.connectorId === 'file' ? 'File' : source.connectorId}</td><td><button disabled={!source.available} onClick={() => onPrep(source)}>Create dataset</button>{!source.available && <span>{source.errorCode ?? 'SOURCE_UNAVAILABLE'}</span>}</td></tr>)}</DataTable>}
+        </> : <DataTable headings={['Name', 'Type', 'Action']} empty={!sources.length ? search ? 'No data sources match your search.' : 'No data sources yet. Upload a file or configure a data source to get started.' : undefined}>{sources.map(source => <tr key={source.id}><td>{source.name ?? source.id}</td><td>{source.connectorId === 'file' ? 'File' : source.connectorId}</td><td><button disabled={!source.available} onClick={() => onPrep(source)}>Create dataset</button>
+            {manager && source.personal && source.available && source.version && isDatabaseId(source.connectorId) &&
+              <button className="db-manage-button" aria-label={'Manage ' + source.id} onClick={() => {
+                if (isDatabaseId(source.connectorId) && source.version) setManaged({ id: source.connectorId, source: { ...source, version: source.version } });
+              }}>Manage</button>}{!source.available && <span>{source.errorCode ?? 'SOURCE_UNAVAILABLE'}</span>}</td></tr>)}</DataTable>}
       </>}
       {tab === 'Data sources' && !catalog.loading && !catalog.error && !sources.length && <div className="data-empty">{suggestion}</div>}
       </section>
-      {!client && <p className="data-note">Static demo · Dataset storage and uploads need a local or hosted API.</p>}
+      {manager && managed && <ManageConnection id={managed.id} source={managed.source} client={manager}
+      onClose={() => setManaged(undefined)} onPrep={() => { setManaged(undefined); onPrep(managed.source); }}
+      onChanged={() => {
+        setManaged(previous => previous && { ...previous, source: { ...previous.source, version: previous.source.version + 1 } });
+        catalog.reload();
+      }} />}
+    {!client && <p className="data-note">Static demo · Dataset storage and uploads need a local or hosted API.</p>}
     </div>
   </section>;
 }
