@@ -2455,3 +2455,45 @@ static fallback, native controls without script and an equivalent written
 walkthrough. Check desktop and phone layouts, playback, keyboard access,
 failed media and the rendered data against the captured example. Product
 behavior, the offline demo and the release process stay unchanged.
+
+## Phase 8 — AWS database connectivity and scoped warehouse reads
+
+Follow [ITD D-110](docs/itd/D-110-cloud-sources.md). Distinguish finding an
+endpoint, connecting to a service, and successfully running a governed read.
+Record the evidence for each separately. No automatic provisioning, account
+scanning from the app, billable probes or changes to production defaults.
+
+* Continue using PostgreSQL, MySQL and MariaDB for their matching RDS engines,
+  including Aurora PostgreSQL/MySQL and supported Multi-AZ clusters. Keep
+  Aurora discovery scoped to that family. Add server-only, region-scoped
+  Redshift discovery for provisioned clusters and Serverless workgroups
+  through their own SDKs. Classify only usable endpoints for manual Redshift.
+  Apply the RDS deadline, pagination, cancellation, least-data, error and
+  environment-name rules. Never infer credentials or automatic permission.
+* Add source reads for Athena and Snowflake to the hosted source API, gallery
+  and preparation path. An explicit, operator-owned grant names one tenant,
+  namespace and user, connector, schema, table, typed columns, optional
+  tenant column and environment references. Enabling remote work requires
+  explicit operator cost consent. The request supplies only a grant ID,
+  connector ID and policy. Pin the approved target, reject changes, recheck
+  scope on access, and keep secrets and provider details off the wire.
+  Grant removal must deny existing bindings including cached reads.
+* Use the existing hosted work budgets and version checks for direct reads,
+  join samples and refresh. Validate policy, projection and identifiers
+  before I/O. Bind row rules and AND the immutable tenant predicate.
+  Bound time, rows, values and pages. Abort on cancellation, unexpected
+  schema, overflow or partial results. Reuse local preparation and guarded
+  cache semantics. Preserve existing file-only sharing restrictions.
+* Use Athena's workgroup scan cutoff and checked result destination with
+  the server credential chain. Allow an explicitly selected existing
+  federated catalog for simple unquoted identifiers only. No catalog setup,
+  arbitrary SQL or fallback to the default catalog on error. For Snowflake,
+  use one generated read over the SQL API with a fixed account HTTPS origin,
+  OAuth, explicit database, warehouse and role, typed binds, bounded polling,
+  partition checks and cancellation. This source adapter does not imply
+  unrestricted visual SQL support.
+* Exercise real driver boundaries offline, scope/revocation failures, prep,
+  direct/cached reads and discovery. Publish a coverage guide distinguishing
+  native, federated and unverified paths. For this phase use only previously
+  captured or no-charge control-plane evidence. Obtain explicit approval
+  before enabling or testing anything that could incur a charge.
