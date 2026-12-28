@@ -147,7 +147,10 @@ test('#566 older removals require proof of acceptance for this person in this wo
   await f.query(`INSERT INTO h2_invitations VALUES ('elsewhere','member','tenant-two','other-hash','',1,1,1),
     ('accepted','peer','tenant-one','peer-hash','',1,1,1)`);
   const admin = await f.context();
-  await assert.rejects(f.provisioning.reinstateMember(admin, 'member'), { code: 'MEMBERSHIP_NOT_PREVIOUSLY_ACTIVE', status: 409 });
+  const denied = { code: 'MEMBERSHIP_NOT_PREVIOUSLY_ACTIVE', status: 409 };
+  await assert.rejects(f.provisioning.reinstateMember(admin, 'member'), denied);
+  await f.query("INSERT INTO h2_invitations VALUES ('revoked','member','tenant-one','revoked-hash','',0,0,1)");
+  await assert.rejects(f.provisioning.reinstateMember(admin, 'member'), denied);
   await f.provisioning.reinstateMember(admin, 'peer');
   assert.deepEqual((await f.provisioning.listRemovedMembers(await f.context())).map(m => m.userId), ['member']);
 });
