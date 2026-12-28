@@ -100,7 +100,7 @@ export class HostedPrep {
     const graph = { pipeline, datasets, leaves, revisions, reason, modes, reader, tags };
     // Validate every stage, including branches outside the selected output.
     const plan = validate ? this.plan(graph, id) : undefined;
-    if (tags) checkPreparedTags(tags, storedColumns ?? (plan ?? this.plan(graph, id)).columns);
+    if (tags) graph.tags = checkPreparedTags(tags, storedColumns ?? (plan ?? this.plan(graph, id)).columns);
     await this.data.finish(context, leaves, revisions); return graph;
   }
   private readStored(context: TenantContext, id: string, consumed?: Map<string, string>) {
@@ -468,10 +468,10 @@ export class HostedPrep {
     if (!tags) return table;
     // The generation selected under the read lease may have changed since
     // admission. Bind again to the actual table before projecting any rows.
-    checkPreparedTags(tags, table.columns);
+    const { security } = checkPreparedTags(tags, table.columns);
     return this.data.readMemory(context, table, {
       source: { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'protected' },
-      security: tags.security, columns: table.columns.map(c => c.name),
+      security, columns: table.columns.map(c => c.name),
     });
   }
   async execute(context: TenantContext, id: string, path: 'rows' | 'query' | 'refresh' | 'publish', input: unknown = {}, visual?: { analysis: unknown; visualId: string; dataSetArn: string; includeContext: boolean }, dashboardId?: string) {

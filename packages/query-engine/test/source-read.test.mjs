@@ -12,6 +12,23 @@ const read = {
       predicate: { all: [{ column: 'region`?', operator: 'in', values: ['east', 'west'] }, { column: 'day', operator: 'gte', value: '2026-01-02' }] } }] } },
 };
 const limits = { maxRows: 12, cellChars: 64 };
+test('#568 numeric row rules bind numbers across dialects and never coerce raw session strings', () => {
+  const numeric = structuredClone(read);
+  numeric.source.columns.push({ name: 'account', type: 'INTEGER' }, { name: 'rate', type: 'DECIMAL' });
+  const rule = numeric.security.policy.rowRules[0];
+  for (const dialect of ['duckdb', 'postgres', 'mysql', 'redshift', 'athena']) {
+    const id = { column: 'account', operator: 'eq', value: 42 };
+    const rates = { column: 'rate', operator: 'in', values: [42.5, -0.5] };
+    rule.predicate = { all: [id, rates] };
+    assert.deepEqual(planSourceRead(numeric, limits, dialect).parameters, ['one', 42, 42.5, -0.5]);
+    for (const bad of [{ ...id, value: '42' }, { ...id, value: 42.5 }, { ...id, value: 2 ** 53 },
+      { ...rates, values: [42.5, '-0.5'] }, { ...rates, values: [42.5, Infinity] }]) {
+      rule.predicate = bad;
+      assert.throws(() => planSourceRead(numeric, limits, dialect), { code: 'INVALID_SECURITY_POLICY' });
+    }
+  }
+});
+
 test('MySQL source plans quote identifiers, preserve tenant/RLS parameter order and project UTC milliseconds', () => {
   const plan = planSourceRead(read, limits, 'mysql');
   assert.match(plan.sql, /FROM `database`\.`table``\?`/);

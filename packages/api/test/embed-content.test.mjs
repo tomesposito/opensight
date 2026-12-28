@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sessionFixture, request } from './embed-session-helpers.mjs';
 import { readerMember, seedEmbedContent, assetDefinition, interactiveDefinition, configureInteractions } from './embed-content-helpers.mjs';
-import { tagSecurity } from '../dist/embed-content.js';
+import { datasetSecurity, tagSecurity } from '../dist/embed-content.js';
 import { EmbedSessions } from '../dist/embed-sessions.js';
 import { upload } from './source-helpers.mjs';
 
@@ -172,6 +172,25 @@ test('H6 anonymous tag configuration fails closed on absent, malformed, duplicat
   const resolved = tagSecurity(base, { RowLevelPermissionTagConfiguration: { ...config, TagRules: [{ ...rule, TagMultiValueDelimiter: '|', MatchAllValue: '*' }] } }, { region: 'east|west' });
   assert.deepEqual(resolved.policy.rowRules[0].predicate, { any: [{ all: [{ column: 'region', operator: 'in', values: ['east', 'west'] }] }] });
   assert.equal(resolved.userId, 'anonymous'); assert.deepEqual(resolved.policy.columnGrants, []);
+});
+
+test('#568 registered and anonymous tag predicates use the bound schema without rewriting session claims', () => {
+  const base = { namespaceId: 'namespace', userId: 'viewer', users: [{ id: 'viewer', namespaceId: 'namespace' }], groups: [],
+    policy: { namespaceId: 'namespace', dataSetArn: 'dataset', rowLevel: false, rowRules: [] } };
+  const columns = [{ name: 'account', scalarType: 'number', type: 'INTEGER' }, { name: 'rate', scalarType: 'number', type: 'DECIMAL' }];
+  const definition = { RowLevelPermissionTagConfiguration: { Status: 'ENABLED', TagRules: [
+    { TagKey: 'id', ColumnName: 'account' }, { TagKey: 'rates', ColumnName: 'rate', TagMultiValueDelimiter: '|' },
+  ] } };
+  const tags = Object.freeze({ id: '42', rates: '42.5|-5e-1' });
+  const expected = { any: [{ all: [{ column: 'account', operator: 'eq', value: 42 }, { column: 'rate', operator: 'in', values: [42.5, -0.5] }] }] };
+  for (const anonymous of [false, true]) {
+    const security = datasetSecurity(base, columns, { definition, grant: { anonymous, tags } });
+    assert.deepEqual(security.policy.rowRules[0].predicate, anonymous ? expected : { all: [expected] });
+    for (const rates of ['42.5|', '1e-999', 'Infinity', '0x2a', '1.2.3', 42.5]) {
+      assert.throws(() => datasetSecurity(base, columns, { definition, grant: { anonymous, tags: { ...tags, rates } } }),
+        { status: 403, code: 'EMBED_TAG_CONFIGURATION_REQUIRED' });
+    }
+  }
 });
 
 test('#335 dashboard and visual controls re-plan typed state within viewer RLS and preserve stored defaults', async t => {

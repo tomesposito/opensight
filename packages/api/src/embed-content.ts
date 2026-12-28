@@ -60,8 +60,33 @@ export function tagConfiguration(raw: unknown): TagConfiguration {
   return raw as TagConfiguration;
 }
 
-/** Resolve immutable issuance tags using the dataset's configured OR-of-AND rule groups. */
-export function tagSecurity(base: SecurityContext, dataset: JsonObject, tags: Record<string, string>, viewerPolicies?: ReturnType<typeof resolveSecurity>[]): SecurityContext {
+/** Only types with a corresponding row-rule scalar can bind a tag. Boolean
+ * columns have a STRING wire type, so check the scalar type as well. */
+export function tagColumnType(columns: readonly BoundColumn[], name: string) {
+  const column = columns.find(c => c.name === name);
+  if (column?.scalarType === 'number' && (column.type === 'INTEGER' || column.type === 'DECIMAL')
+    || column?.scalarType === 'string' && column.type === 'STRING'
+    || column?.scalarType === 'datetime' && column.type === 'DATETIME') return column.type;
+  return embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+}
+
+function tagValue(type: BoundColumn['type'] | undefined, text: string): string | number {
+  // Keep strings verbatim. validateRowRule checks ISO dates and UTC timestamps.
+  if (type !== 'INTEGER' && type !== 'DECIMAL') return text;
+  // Check the whole spelling before conversion. Number alone accepts empty
+  // fields, whitespace and hex, and can round a fraction to a safe integer.
+  const pattern = type === 'INTEGER' ? /^[+-]?\d+$/ : /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+  if (!pattern.test(text)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  const value = Number(text);
+  // A nonzero mantissa must never underflow into a grant for zero.
+  const underflow = value === 0 && /[1-9]/.test(text.split(/[eE]/)[0]!);
+  if (!Number.isFinite(value) || underflow || type === 'INTEGER' && !Number.isSafeInteger(value)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  return value;
+}
+
+/** Resolve immutable issuance tags using the dataset's configured OR-of-AND rule groups.
+ * Prepared reads first check group coverage before the output schema is available. */
+export function tagSecurity(base: SecurityContext, dataset: JsonObject, tags: Record<string, string>, viewerPolicies?: ReturnType<typeof resolveSecurity>[], columns?: readonly BoundColumn[]): SecurityContext {
   const definition = object(dataset.DataSet ?? dataset), raw = definition.RowLevelPermissionTagConfiguration;
   const required = base.policy.rowLevel || Object.keys(tags).length > 0 || raw !== undefined;
   let predicate: RowPredicate | undefined;
@@ -69,11 +94,13 @@ export function tagSecurity(base: SecurityContext, dataset: JsonObject, tags: Re
     const config = tagConfiguration(raw);
     const rules = new Map<string, RowPredicate>();
     for (const r of config.TagRules) {
+      const column = r.ColumnName, type = columns && tagColumnType(columns, column);
       const name = r.TagKey, tag = Object.hasOwn(tags, name) ? tags[name] : undefined;
       if (tag === undefined) continue;
-      const column = r.ColumnName;
+      if (typeof tag !== 'string') embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
       rules.set(name, tag === r.MatchAllValue ? { any: [{ column, operator: 'is-null' }, { column, operator: 'is-not-null' }] }
-        : r.TagMultiValueDelimiter ? { column, operator: 'in', values: tag.split(String(r.TagMultiValueDelimiter)) } : { column, operator: 'eq', value: tag });
+        : r.TagMultiValueDelimiter ? { column, operator: 'in', values: tag.split(r.TagMultiValueDelimiter).map(v => tagValue(type, v)) }
+        : { column, operator: 'eq', value: tagValue(type, tag) });
     }
     if (Object.keys(tags).some(name => !rules.has(name))) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
     const combinations = config.TagRuleConfigurations ?? [config.TagRules.map(r => r.TagKey)];
@@ -102,7 +129,7 @@ export interface DatasetSecurity {
 export function datasetSecurity(base: SecurityContext, columns: BoundColumn[], { definition, policy, grant }: DatasetSecurity): SecurityContext {
   if (grant?.anonymous) {
     const protectedColumns = [...new Set([...base.policy.protectedColumns ?? [], ...(policy?.protectedColumns as string[] | undefined) ?? []])];
-    return tagSecurity({ ...base, policy: { ...base.policy, rowLevel: base.policy.rowLevel || policy?.rowLevel === true, protectedColumns } }, definition, grant.tags);
+    return tagSecurity({ ...base, policy: { ...base.policy, rowLevel: base.policy.rowLevel || policy?.rowLevel === true, protectedColumns } }, definition, grant.tags, undefined, columns);
   }
   const tags = grant?.tags, hasTags = tags !== undefined && Object.keys(tags).length > 0;
   if (!policy && !hasTags) return base;
@@ -111,7 +138,7 @@ export function datasetSecurity(base: SecurityContext, columns: BoundColumn[], {
     const { datasetId: _id, ...datasetPolicy } = policy;
     resolved.push(resolveSecurity({ ...base, policy: { ...datasetPolicy, namespaceId: base.namespaceId, dataSetArn: arn } }, columns, arn));
   }
-  return hasTags ? tagSecurity(base, definition, tags, resolved) : intersectSecurity(base, resolved, 'embed-intersection');
+  return hasTags ? tagSecurity(base, definition, tags, resolved, columns) : intersectSecurity(base, resolved, 'embed-intersection');
 }
 export class EmbedContent {
   constructor(readonly data: HostedData) {}

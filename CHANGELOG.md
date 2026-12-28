@@ -81,6 +81,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Embedded viewers now see the correct rows when a session tag filters a prepared dataset by whole numbers or decimals. Single values and lists work in direct queries, BLAZE and STORED. An invalid number still blocks access (#568).
 - Declining managed AI now sticks: the AI provider settings page shows the recorded decision, saving the settings without changes no longer reverses a decline, and granting or declining managed AI is an explicit action on the page (#567).
 - Workspace admins can now reinstate only former members. People who never joined stay removed whether their invitation is pending, expired or revoked (#566).
 - In vertical and horizontal stacked bar charts with small multiples, each panel now starts its own stack at zero. Totals from earlier panels no longer carry over (#565).
