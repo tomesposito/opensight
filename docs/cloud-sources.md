@@ -1,11 +1,11 @@
 # Connect a hosted database
 
-Choose the engine your database runs. OpenSight reads approved tables and
-uses the shared preparation engine for transformations and charts. Operator registration
-validates the configuration offline. Authors can also
-[connect a personal Snowflake table](connector-snowflake.md#connect-your-own-table)
-with a token and an explicitly authorized, potentially billable metadata query. A successful preview proves a particular
-source can return rows. Test other engines, versions and networks separately.
+Hosted authors can [connect a personal table or view](personal-connections.md)
+in PostgreSQL, MySQL, MariaDB, Redshift, Athena or Snowflake. See the
+[gallery](connector-gallery.md) to test credentials, browse and preview.
+Check provider costs before testing. Operator registration remains available
+and validates configuration offline. Verify each engine, version and network
+separately.
 
 ## Coverage and evidence
 
