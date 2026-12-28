@@ -132,7 +132,7 @@ export async function restoreServerless(db: Database, snapshot: CloudSnapshot, r
     await c.query("UPDATE sr_outbox SET state='terminal'");
     await c.query("UPDATE h1_tenants SET state='suspended', version=version+1 WHERE state IN ('active','provisioning')");
     await c.query('UPDATE h1_revisions SET "authorization"="authorization"+1, policy=policy+1, configuration=configuration+1');
-    await c.query("UPDATE h2_memberships SET status='removed', version=version+1");
+    await c.query("UPDATE h2_memberships SET status='removed', status_before_removal=NULL, version=version+1");
     await c.query('UPDATE h2_mcp_grants SET revoked=1'); await c.query('UPDATE h2_mcp_tokens SET consumed=1'); await c.query('DELETE FROM h2_mcp_interactions');
     await c.query('UPDATE h2_login_selections SET consumed=1'); await c.query('UPDATE h2_sessions SET revoked=1'); await c.query('UPDATE h2_refresh_tokens SET revoked = 1'); await c.query('UPDATE h6_sessions SET revoked=1');
     // A URL outstanding at backup time may already have been redeemed.
@@ -185,9 +185,9 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
           baseline = baseline.map(row => ({ notified_at: null, notify_claim_token: null, notify_claim_expires_at: null, ...row }));
         }
         if (table === 'analytics_events' && upgraded) baseline = baseline.map(row => ({ delivered_at: null, quarantine_reason: null, ...row }));
-        // #503 adds a nullable field. Only a pre-upgrade row lacks it, and an
-        // existing timestamp must still match the snapshot on every replay.
-        if (table === 'h2_memberships' && upgraded) baseline = baseline.map(row => ({ last_activity_at: null, ...row }));
+        // Only absent fields default to NULL. Preserve recorded activity (#503)
+        // and prior membership status (#566) on every migration and replay.
+        if (table === 'h2_memberships' && upgraded) baseline = baseline.map(row => ({ last_activity_at: null, status_before_removal: null, ...row }));
         // Issue #371: the family_id column addition backfills legacy refresh
         // rows with their subject's earliest session id (see auth-schema);
         // normalize the snapshot baseline to that same value so a populated

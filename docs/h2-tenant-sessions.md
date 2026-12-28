@@ -122,14 +122,17 @@ The API workflow remains available for operators and automation:
 See [browser enrollment (#152)](issue-152-browser-enrollment.md) and
 [the sign-in screen](issue-63-signin-screen.md) for browser behavior and errors.
 
-## Removed members and asset ownership (#511)
+## Removed members and asset ownership (#511, #566)
 
 Removal blocks sign-in to the workspace and revokes refresh tokens. The
 membership keeps its original user ID, role, direct asset grants, group
 memberships and owned resources. Both the operator and tenant invitation
 endpoints return `MEMBERSHIP_REMOVED` (409) for that email in this tenant.
-Use reinstatement to restore access. The [job disposition](tenant-automation.md)
-chosen at removal remains in effect.
+Reinstatement can restore access only if the membership was active before
+removal. A pending, expired or revoked invitation does not qualify. For
+removals that predate the status history, OpenSight requires a record of
+an accepted invitation for the same person in the same workspace. The
+[job disposition](tenant-automation.md) chosen at removal remains in effect.
 
 Tenant administrators can use these hosted API routes in their current
 workspace. Each operation rechecks active membership and administrator
@@ -138,7 +141,7 @@ authority under the tenant lock.
 | Request | Result |
 | --- | --- |
 | `GET /api/users/removed` | An array of removed members with `userId`, `namespaceId`, `name`, `role`, `ownedAssetCount`, `grantCount` and `groupCount`. Counts include each owner-scoped resource, each asset with a direct user grant and each group containing the user, respectively. |
-| `POST /api/users/{userId}/reinstate` with `{}` | Returns `{"reinstated":true}`. The same membership becomes active. After signing in again the user regains their current grants, group access and any assets they still own. Active or invited members return `MEMBERSHIP_NOT_REMOVED` (409), including a repeat after successful reinstatement. |
+| `POST /api/users/{userId}/reinstate` with `{}` | Returns `{"reinstated":true}`. The same membership becomes active. After signing in again the user regains their current grants, group access and any assets they still own. If OpenSight cannot verify prior access, the membership stays removed and the request returns `MEMBERSHIP_NOT_PREVIOUSLY_ACTIVE` (409). Active or invited members return `MEMBERSHIP_NOT_REMOVED` (409), including a repeat after successful reinstatement. |
 | `POST /api/users/{fromUserId}/transfer-assets` with `{"toUserId":"..."}` | Returns `{"moved":N}` with the number of owner-scoped resources transferred from an active or removed member. The recipient must be a different active member of the same workspace. |
 
 Transfer moves ownership and updates resource links. Direct grants and group

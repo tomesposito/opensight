@@ -28,6 +28,7 @@ test('H8 fresh install, migration, restart and encrypted held restore drill', as
   await migrateReference(f.db, referenceEnv, 'sqlite'); // maintenance rerun is safe
   await hostedReadiness(f.db, f.db);
   await f.db.transaction(c => c.query("INSERT INTO h6_reader_bookmarks VALUES ('id','tenant-one','one','reader','asset','East','{}','start','start')"));
+  await f.db.transaction(c => c.query("UPDATE h2_memberships SET status = 'removed', status_before_removal = 'active' WHERE tenant_id = 'tenant-two'"));
   const backup = await f.maintenance.backup(), data = await readFile(join(f.backups, `${backup.id}.backup`), 'utf8');
   assert.equal(data.includes('one@example.test'), false); assert.equal((await stat(join(f.backups, `${backup.id}.backup`))).mode & 0o777, 0o600);
   const target = new SqliteMetadataDatabase(join(f.dir, 'restore.sqlite'));
@@ -36,7 +37,8 @@ test('H8 fresh install, migration, restart and encrypted held restore drill', as
   await restore.restore(backup.id);
   await assert.rejects(restore.restore(backup.id), { code: 'RESTORE_TARGET_NOT_EMPTY' });
   assert.deepEqual((await target.transaction(c => c.query('SELECT state FROM h1_tenants'))).map(r => r.state), ['suspended', 'suspended']);
-  assert.ok((await target.transaction(c => c.query('SELECT status FROM h2_memberships'))).every(r => r.status === 'removed'));
+  const held = await target.transaction(c => c.query('SELECT status, status_before_removal FROM h2_memberships'));
+  assert.ok(held.every(r => r.status === 'removed' && r.status_before_removal === null));
   await target.close();
   const restart = new SqliteMetadataDatabase(join(f.dir, 'restore.sqlite')); t.after(() => restart.close());
   await hostedReadiness(restart, restart);

@@ -15,7 +15,7 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
       `CREATE TABLE IF NOT EXISTS h2_memberships (
         subject TEXT NOT NULL REFERENCES h2_identities(subject), tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, user_id TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('invited','active','removed')), version INTEGER NOT NULL DEFAULT 1,
-        last_activity_at BIGINT,
+        last_activity_at BIGINT, status_before_removal TEXT CHECK (status_before_removal IN ('active','invited')),
         PRIMARY KEY (subject, tenant_id), UNIQUE (tenant_id, namespace_id, user_id),
         FOREIGN KEY (tenant_id, namespace_id) REFERENCES h1_namespaces(tenant_id, namespace_id))`,
       `CREATE TABLE IF NOT EXISTS h2_invitations (
@@ -47,6 +47,10 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
       : 'PRAGMA table_info(h2_memberships)');
     if (!membershipColumns.some(row => row.name === 'last_activity_at')) {
       await c.query('ALTER TABLE h2_memberships ADD COLUMN last_activity_at BIGINT');
+    }
+    // Older removals do not identify the prior state. Never assume it was active.
+    if (!membershipColumns.some(row => row.name === 'status_before_removal')) {
+      await c.query("ALTER TABLE h2_memberships ADD COLUMN status_before_removal TEXT CHECK (status_before_removal IN ('active','invited'))");
     }
     // Issue #371: refresh rows minted before session families existed carry
     // a NULL family_id until the one-time backfill below groups them; any
