@@ -14,3 +14,23 @@ License verification was performed against the installed archive, including the
 map-specific Apache header. Other candidate datasets were inspected in a temporary
 directory and excluded because their data/software licenses did not meet the
 project's requirements. No dependency was added to the workspace.
+
+## Connector artwork
+
+`src/connector-artwork.ts` embeds the following assets for offline display.
+Product names and marks identify the compatible services. They belong to
+their respective owners. No affiliation or endorsement is implied.
+
+- Snowflake Inc. [Snowflake Logo.svg](https://commons.wikimedia.org/wiki/File:Snowflake_Logo.svg)
+  via Wikimedia Commons, which identifies the geometric design as public
+  domain. We use the seven paths of the symbol in the original color,
+  without the adjacent wordmark. The Snowflake trademark remains with
+  Snowflake Inc.
+- [Athena.png](https://github.com/awslabs/aws-icons-for-plantuml/blob/v23.1/dist/Analytics/Athena.png)
+  and [Redshift.png](https://github.com/awslabs/aws-icons-for-plantuml/blob/v23.1/dist/Analytics/Redshift.png)
+  from AWS Icons for PlantUML v23.1. Copyright 2020 Amazon.com, Inc. or
+  its affiliates. All Rights Reserved. Both PNGs are redistributed
+  unmodified under [Creative Commons Attribution-NoDerivs 2.0](https://creativecommons.org/licenses/by-nd/2.0/).
+
+The file, MySQL, PostgreSQL and MariaDB illustrations in `ConnectorIcon.tsx`
+are original OpenSight artwork.

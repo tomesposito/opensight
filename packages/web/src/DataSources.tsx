@@ -1,3 +1,4 @@
+import { ConnectorIcon } from './ConnectorIcon.js';
 import { useEffect, useRef, useState } from 'react';
 import { connectors, connectorDefinition, connectorState, validateConnectorConfig, type ConnectorState } from '@opensight/query-engine/browser';
 import type { createApiClient } from './api-client.js';
@@ -31,7 +32,7 @@ export function DataSources({ client, local = false, onPrep }: { client?: Client
   const matches = connectors.filter(c => `${c.name} ${c.category} ${databaseOffering(c.id)}`.toLowerCase().includes(search.toLowerCase()));
   const available = matches.filter(c => usable(c.id)), unavailable = matches.filter(c => !usable(c.id));
   const cards = (items: typeof connectors) => <div className="connector-grid">{items.map(c => <button type="button" key={c.id} className={`connector-card${c.id === 'file' ? ' connector-featured' : ''}${current === c.id ? ' selected' : ''}`} aria-pressed={current === c.id} onClick={() => setSelected(c.id)}>
-    <span className={`connector-symbol category-${c.category.toLowerCase()}`} aria-hidden="true">{c.category === 'File' ? '↑' : c.category === 'AWS' ? '☁' : c.category === 'SaaS' ? '◇' : '▤'}</span>
+    <span className={`connector-symbol category-${c.category.toLowerCase()}`} aria-hidden="true">{c.id === 'file' || queryConnector(c.id) ? <ConnectorIcon id={c.id} /> : c.category === 'AWS' ? '☁' : c.category === 'SaaS' ? '◇' : '▤'}</span>
     <span className="connector-name">{c.name}</span><span className="connector-category">{c.id === 'file' ? 'CSV, TSV, JSON and Excel' : c.category}</span>
     {c.id === 'file' && <span className="connector-description">{client ? 'Upload now, prepare your data, then build a chart.' : 'Explore the file setup. Uploads are unavailable in the static demo.'}</span>}
     <span className="connector-state">{c.id === 'file' && client ? 'Upload available' : configuredSource(c.id) ? 'Needs setup' : connectorState(c.id, !!client).message}</span>
@@ -90,7 +91,7 @@ export function ConnectorDetails({ id, client, local, querySource, onPrep, onUpl
     finally { setBusy(false); }
   };
   return <aside className="connector-details" aria-label={`${connector.name} setup`}><p className="eyebrow">SOURCE DETAILS</p><h2>{connector.name}</h2><p className="connector-availability" role="status">{status.message}</p>
-    <p>{fileSource ? 'CSV, TSV, JSON, XLS and XLSX. The API validates every row and reports the staged schema and row count.' : queryConnector(id) ? local ? `${connector.name} requires an operator-provisioned hosted source. Connection setup is unavailable in this local workspace.` : 'A hosted operator must provision the source and its credentials. This gallery cannot create a connection.' : 'Configuration is documented for future connection support. This connector has no product API connection path.'}</p>
+    <p>{fileSource ? 'CSV, TSV, JSON, XLS and XLSX. The API validates every row and reports the staged schema and row count.' : id === 'snowflake' ? 'In a hosted workspace, go to Data sources and choose Create data source to connect your Snowflake table.' : queryConnector(id) ? local ? `${connector.name} requires an operator-provisioned hosted source. Connection setup is unavailable in this local workspace.` : 'A hosted operator must provision the source and its credentials. This gallery cannot create a connection.' : 'Configuration is documented for future connection support. This connector has no product API connection path.'}</p>
     {querySource && (id === 'athena' || id === 'snowflake') && <p role="note">Previewing or refreshing data can incur charges from your provider.</p>}
     {queryConnector(id) && querySource && onPrep && <button onClick={() => onPrep(querySource)}>Prepare {connector.name} data</button>}
     <form onSubmit={event => { event.preventDefault(); if (!direct) void submit(); }}>
