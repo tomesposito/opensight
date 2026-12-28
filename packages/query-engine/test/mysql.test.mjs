@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer, Socket } from 'node:net';
+import tls from 'node:tls';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Connection } from 'mysql2';
 import { mysqlHarness } from './mysql-harness.mjs';
 import { cellPayloadFixture, expectedCellRows } from './connector-cell-fixture.mjs';
 import { mysqlSessionSql } from '../dist/mysql-session.js';
-import { planVisual, executeMySql, executeConnector, connectorDialect, connectors, ExpressionBinder, expressionSql, parseExpression } from '@opensight/query-engine';
+import { planVisual, executeMySql, streamSourceMySql, executeConnector, connectorDialect, connectors, ExpressionBinder, expressionSql, parseExpression } from '@opensight/query-engine';
 import { mysqlBindings } from '../dist/mysql-sql.js';
 import { request, calculation, wells, measure, dimension } from './helpers.mjs';
 const config = { hostEnv: 'DB_HOST', portEnv: 'DB_PORT', databaseEnv: 'DB_NAME', userEnv: 'DB_USER', passwordEnv: 'DB_PASSWORD' };
@@ -88,6 +89,41 @@ test('MySQL and MariaDB expose query implementations and variant sessions', asyn
 });
 
 for (const connectorId of ['mysql', 'mariadb']) {
+  const source = { source: { id: 'orders', connectorId, schema: 'public', table: 'orders', security: 'unrestricted',
+    columns: [{ name: 'amount', type: 'INTEGER' }] }, columns: ['amount'],
+    security: { namespaceId: 'ns', userId: 'owner', users: [{ id: 'owner', namespaceId: 'ns' }], groups: [],
+      policy: { namespaceId: 'ns', dataSetArn: 'orders', rowLevel: false, rowRules: [] } } };
+  const connection = { host: 'warehouse.example.invalid', port: 3306, database: 'public', user: environment.DB_USER, password: environment.DB_PASSWORD };
+  const limits = { maxRows: 1, cellChars: 256 };
+  test(`${connectorId} rejects remote plaintext, unsafe TLS and remote IP literals before opening sockets`, async t => {
+    const socket = t.mock.method(Socket.prototype, 'connect', () => { throw new Error('Unexpected network request'); });
+    const sink = { start: assert.fail };
+    for (const patch of [{ ssl: false }, { ssl: undefined }, { ssl: { rejectUnauthorized: false } },
+      { host: 'localhost', ssl: false }, { host: '192.0.2.1', ssl: { rejectUnauthorized: true } }])
+      await assert.rejects(streamSourceMySql(source, { ...connection, ...patch }, limits, sink), { code: 'INVALID_INPUT' });
+    for (const [host, insecure] of [[connection.host, true], ['localhost', true], ['192.0.2.1', false], ['2001:db8::1', false]])
+      await assert.rejects(executeMySql(mysqlRequest(), { config, connectorId, allowInsecureLoopback: insecure,
+        environment: { ...environment, DB_HOST: host } }), { code: 'INVALID_CONNECTOR_CONFIG' });
+    assert.equal(socket.mock.callCount(), 0);
+  });
+  test(`${connectorId} hosted and library paths enable mysql2 chain and hostname verification`, async t => {
+    // Keep the real mysql2 configuration and TLS adapter. Stop at Node's TLS boundary.
+    t.mock.method(Socket.prototype, 'connect', function () { return this; });
+    const secure = t.mock.method(tls, 'connect', () => { throw new Error('Transport intercepted'); });
+    t.mock.method(Connection.prototype, 'promise', function () { this.startTLS(); });
+    await assert.rejects(streamSourceMySql(source, { ...connection, ssl: { rejectUnauthorized: true } }, limits, { start() {} }),
+      { code: 'PREP_EXECUTION_FAILED' });
+    await assert.rejects(executeMySql(mysqlRequest(), { config: { ...config, caEnv: 'CA' }, connectorId,
+      environment: { ...environment, DB_HOST: connection.host, CA: tls.rootCertificates[0] } }), { code: 'EXECUTION_ERROR' });
+    assert.equal(secure.mock.callCount(), 2);
+    for (const { arguments: [tlsOptions] } of secure.mock.calls) {
+      assert.equal(tlsOptions.servername, connection.host);
+      assert.equal(tlsOptions.rejectUnauthorized, true);
+      assert.equal(tlsOptions.checkServerIdentity, tls.checkServerIdentity);
+      assert.equal(tlsOptions.checkServerIdentity(connection.host, { subjectaltname: 'DNS:other.example.invalid' }).code, 'ERR_TLS_CERT_ALTNAME_INVALID');
+    }
+  });
+
   for (const [name, limits, rows] of [
     ['rows', { maxRows: 1 }, [['East', '1'], ['West', '2']]],
     ['cell bytes (UTF-8)', { maxCellBytes: 3 }, [['😀', '1']]],

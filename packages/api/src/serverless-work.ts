@@ -20,6 +20,7 @@ export class ServerlessWork implements HostedWorkAdapter {
   private finished = false;
   private finishing?: Promise<void>;
   private expiresAt = Infinity;
+  private warehouseRead = false;
   constructor(readonly coordinator: DurableCoordinator, readonly manifests: ManifestStore, private readonly dispatch: DurableDispatch,
     private readonly ledger: ObjectLedger, private readonly transfer: ArtifactTransfer, private readonly budgets: TenantBudgets,
     private readonly invocation: InvocationScope, private readonly closeTransfers: () => Promise<void>) {}
@@ -38,7 +39,12 @@ export class ServerlessWork implements HostedWorkAdapter {
     this.invocation.check(); return this.handle;
   }
   sourceExpiry(): number { return this.expiresAt; }
-  resultCertificate() { return this.current().resultCertificate(); }
+  resultCertificate() {
+    // A durable result survives the process that checked the operator's environment.
+    // Keep these reads inline until every chunk can revalidate the warehouse grant.
+    if (this.warehouseRead) throw new MetadataError('WAREHOUSE_INLINE_RESULT_REQUIRED', 413);
+    return this.current().resultCertificate();
+  }
   async resultWork<T>(context: TenantContext, work: () => Promise<T>): Promise<T> {
     this.attempt(context);
     return this.budgets.run(context, false, () => this.current().verify(), work, this.invocation.signal);
@@ -46,6 +52,7 @@ export class ServerlessWork implements HostedWorkAdapter {
   async run<T>(context: TenantContext, refresh: boolean, revisions: Revisions, admissions: readonly Admission[], request: HostedWorkRequest | undefined, work: () => Promise<T>, operationId?: string): Promise<T> {
     if (this.finished) throw new MetadataError('EXECUTION_CANCELLED', 409);
     this.invocation.check();
+    if (admissions.some(a => a.source.binding.version === 5)) this.warehouseRead = true;
     for (const admission of admissions) if (admission.source.binding.expiresAt) this.expiresAt = Math.min(this.expiresAt, Date.parse(admission.source.binding.expiresAt));
     if (!this.handle) {
       if (refresh && !request) throw new MetadataError('MANIFEST_REFRESH_REQUIRED', 403);

@@ -13,6 +13,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Remote MySQL and MariaDB connections now verify the server hostname as well as its certificate chain. Use a trusted DNS endpoint for RDS and Aurora (#270).
+
 - Readers can no longer add unreviewed filters to a [verified answer](docs/verified-answers.md) by including double quotes in a question’s filter value (#564).
 - The MySQL and MariaDB connectors now use mysql2 3.25.0 to address GHSA-f763-mv98-7rv9.
 - Signed v1 dashboard and visual embed URLs now work only once, even when two requests arrive together. Request a fresh URL for each load. The SDK already does this on `refresh()` (#492).
@@ -31,6 +33,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 - The getopensight.org homepage and QuickSight alternatives page now open with the same identity statement — what OpenSight is, where it lives, its Apache-2.0 terms, and which other products named OpenSight it is not — and the homepage's "Speaks QuickSight" section and the migration guide now carry one round-trip statement that says exactly what survives a bundle round-trip and that AWS QuickSight re-import of an edited bundle is untested and not claimed (#448).
 
 ### Added
+
+- Authors can prepare approved Snowflake and Athena tables, including existing Athena federated catalogs. Operators can discover provisioned and Serverless Redshift endpoints. Search for RDS and Aurora by service name to find compatible engines (#8, #272, #274, #304).
 
 - Find illustrated task guides and dated release notes from the site or the app’s Account menu. Help search runs in your browser (#554).
 - Follow the first sign-in, sample exercise, CSV, AI, dashboard, sharing, embedding and plan guides. Administrators can open private help on Users and invitations (#555).

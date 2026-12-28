@@ -983,3 +983,4 @@ not regenerated for this documentation-only draft. No service was deployed.
 - [ITD D-107 — Canonical marketing host and missing pages](itd/D-107-marketing-edge.md) covers www, the public 404 and the approved analytics rollout.
 - [IDD D-108 — Help center](idd/D-108-help-center.md) covers public task guides, restricted member guidance and dated release notes.
 - [ITD D-109 — Help delivery](itd/D-109-help-delivery.md) covers static publication, administrator authorization and release evidence.
+- [ITD D-110 — Scoped warehouse access](itd/D-110-cloud-sources.md) separates discovery from authorized database reads.

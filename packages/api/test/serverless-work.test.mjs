@@ -83,3 +83,14 @@ test('#465 prepaid job work shares its receipt with durable admission and a reco
   assert.equal((await f.rows('sr_admission')).length, 2);
   assert.deepEqual((await f.rows('h8_usage_events')).map(r => r.outcome), ['admitted']);
 });
+
+test('warehouse grants cannot issue reusable result handles past an operator revocation', async t => {
+  const f = await uploadFixture(t), storage = objectStorage();
+  await invoke(f, storage, async ({ work, context }) => {
+    const revisions = await f.metadata.revisions(context);
+    await work.run(context, false, revisions, [{ source: { binding: { version: 5 } } }], undefined, async () => {});
+    await work.run(context, false, revisions, [], undefined, async () => {});
+    assert.throws(() => work.resultCertificate(), { code: 'WAREHOUSE_INLINE_RESULT_REQUIRED' });
+    assert.equal(storage.objects.size, 0);
+  });
+});

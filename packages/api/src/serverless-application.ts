@@ -1,3 +1,4 @@
+import { WarehouseSources } from './source-warehouse.js';
 import { hostedS3Settings } from './source-s3-config.js';
 import type { IncomingMessage } from 'node:http';
 import { mcpResultBytes, mcpResultSizeError } from './mcp/results.js';
@@ -93,8 +94,8 @@ export function serverlessAdapters(database: Database, metadata: TenantMetadata,
   const jobs = new JobStore(database, metadata, () => new Date(), dispatch);
   const work = new ServerlessWork(coordinator, manifests, dispatch, ledger, transfer, budgets, aws.scope, () => aws.close());
   const sourceArtifacts = new SourceArtifacts(coordinator, context => work.attempt(context), transfer, budgets);
-  const sources = new HostedSources(metadata, config.encryptionKey.toString('base64'), sourceEndpoints(env), Date.now, sourceArtifacts.read, hostedS3Settings(env));
-  const embedSources = new EmbedSources(metadata, config.encryptionKey.toString('base64'), sourceEndpoints(env), Date.now, sourceArtifacts.read, hostedS3Settings(env));
+  const sources = new HostedSources(metadata, config.encryptionKey.toString('base64'), sourceEndpoints(env), Date.now, sourceArtifacts.read, hostedS3Settings(env), new WarehouseSources(env));
+  const embedSources = new EmbedSources(metadata, config.encryptionKey.toString('base64'), sourceEndpoints(env), Date.now, sourceArtifacts.read, hostedS3Settings(env), new WarehouseSources(env));
   const results = new DurableResults(database, metadata, dispatch, ledger, new ResultObjects(aws, bucket), work, budgets);
   const authority = (request: Parameters<HostedAuth['resultSession']>[0]) => {
     if (!auth) throw new MetadataError('RESULT_SESSION_REQUIRED', 503); return auth.resultSession(request);

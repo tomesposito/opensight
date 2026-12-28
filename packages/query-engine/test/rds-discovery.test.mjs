@@ -34,15 +34,32 @@ test('discovery entries are registry discovery connectors with a region-name-onl
   for (const id of ['s3-analytics', 'iot-analytics']) assert.equal(connectorDefinition(id).implementation, 'hosted');
 });
 
-test('redshift auto-discovery is a hosted stub, never RDS discovery (#304)', async () => {
+test('redshift auto-discovery cannot be routed through the RDS service (#304)', async () => {
   // Redshift clusters are exposed through Redshift's own DescribeClusters API,
   // which this service does not call; the RDS API cannot discover them.
   const definition = connectorDefinition('redshift');
-  assert.equal(definition.implementation, 'hosted'); assert.equal(definition.category, 'AWS');
-  assert.equal(connectorState('redshift', true).message, 'Needs a hosted connector implementation');
+  assert.equal(definition.implementation, 'discovery'); assert.equal(definition.category, 'AWS');
   const f = fake();
   await assert.rejects(discoverDatabaseSources('redshift', config, f.options), { code: 'CONNECTOR_NOT_IMPLEMENTED' });
   assert.equal(f.calls.length, 0);
+});
+
+test('RDS includes Multi-AZ database clusters, Aurora returns only its own instances and clusters', async () => {
+  const fixtures = {
+    DescribeDBInstancesCommand: () => ({ DBInstances: [
+      instance('my', 'mysql'), instance('aur-inst', 'aurora-mysql'), instance('bogus', '__proto__'),
+    ] }),
+    DescribeDBClustersCommand: () => ({ DBClusters: [
+      cluster('az-pg', 'postgres'), cluster('az-my', 'mysql'), cluster('aur-cl', 'aurora-postgresql'),
+      cluster('unsupported', 'mariadb'), cluster('bogus', 'constructor'), cluster('graph', 'neptune'),
+    ] }),
+  };
+  const all = await discoverDatabaseSources('rds', config, fake(fixtures).options);
+  assert.deepEqual(all.map(d => [d.identifier, d.connectorId]), [
+    ['my', 'mysql'], ['aur-inst', 'mysql'], ['az-pg', 'postgresql'], ['az-my', 'mysql'], ['aur-cl', 'postgresql'],
+  ]);
+  const aurora = await discoverDatabaseSources('aurora', config, fake(fixtures).options);
+  assert.deepEqual(aurora.map(d => d.identifier), ['aur-inst', 'aur-cl']);
 });
 
 test('discovery classifies instances and clusters by engine into manual connectors', async () => {
@@ -164,6 +181,6 @@ test('source creation builds validated manual-connector configs from user-suppli
   assert.throws(() => rdsSourceConfig(my, { hostEnv: 'MY_HOST' }), { code: 'INVALID_CONNECTOR_CONFIG' });
   assert.throws(() => rdsSourceConfig(pg, { connectionEnv: 'PG_CONNECTION', passwordEnv: 'MY_PASSWORD' }), { code: 'INVALID_CONNECTOR_CONFIG' });
   assert.throws(() => rdsSourceConfig({ connectorId: 's3' }, { connectionEnv: 'X' }), { code: 'INVALID_CONNECTOR_CONFIG' });
-  // Discovery can never produce a Redshift result (#304), so it cannot create one either.
+  // The RDS service cannot produce a Redshift result (#304).
   assert.throws(() => rdsSourceConfig({ connectorId: 'redshift-manual' }, { hostEnv: 'RS_HOST', portEnv: 'RS_PORT', databaseEnv: 'RS_DB', userEnv: 'RS_USER', passwordEnv: 'RS_PASSWORD' }), { code: 'INVALID_CONNECTOR_CONFIG' });
 });

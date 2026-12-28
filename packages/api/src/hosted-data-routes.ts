@@ -51,7 +51,7 @@ export class HostedDataRoutes {
     };
     if (path === '/api/connectors') {
       method(request, response, ['GET']); await this.data.sources.capability(context, 'build');
-      await publish(200, connectors.filter(c => ['file', 'postgresql', 'mysql', 'mariadb', 'redshift-manual', 's3'].includes(c.id)).map(c => ({ id: c.id, name: c.name }))); return true;
+      await publish(200, connectors.filter(c => ['file', 'postgresql', 'mysql', 'mariadb', 'redshift-manual', 's3', 'athena', 'snowflake'].includes(c.id)).map(c => ({ id: c.id, name: c.name }))); return true;
     }
     if (path === '/api/connectors/s3/browse') {
       method(request, response, ['POST']); await publish(200, await this.data.browseS3(context, await input())); return true;

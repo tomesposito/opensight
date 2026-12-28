@@ -459,11 +459,12 @@ scrolling in dashboard and Author previews, including the offline demo.
 
 Start with CSV/TSV/JSON/Excel file uploads into DuckDB staging, then prepare
 your data and build a chart. The **Create data source** dialog lists only
-connectors OpenSight can actually use. PostgreSQL, MySQL, MariaDB and manual
-Redshift use operator-provisioned hosted sources. Database selection requires
-an available source of the matching connector. See the
-[MySQL and MariaDB configuration and verification limits](docs/connector-mysql.md)
-and [manual Redshift configuration and verification limits](docs/connector-redshift.md).
+connectors OpenSight can actually use. Search for RDS or Aurora to find the
+matching PostgreSQL, MySQL or MariaDB driver. Redshift provisioned and
+Serverless use the manual Redshift connection. Athena and Snowflake can read
+an approved table in a hosted workspace. The operator must explicitly allow
+potentially billable warehouse reads. See [cloud source setup and coverage](docs/cloud-sources.md)
+for configuration, federation and verification limits.
 The static demo shows the connector tiles with uploads disabled.
 
 ![Create data source dialog with the connector tile grid](docs/images/data-sources.png)
