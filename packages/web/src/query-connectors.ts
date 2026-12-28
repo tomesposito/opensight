@@ -10,7 +10,7 @@ export function databaseOffering(id: string): string {
     case 'mariadb': return 'RDS MariaDB';
     case 'redshift-manual': return 'Provisioned · Redshift Serverless';
     case 'athena': return 'AWS data catalogs · Federated queries';
-    case 'snowflake': return 'SQL API · OAuth';
+    case 'snowflake': return 'Programmatic token · OAuth';
     default: return '';
   }
 }

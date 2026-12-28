@@ -35,7 +35,7 @@ export class HostedDataRoutes {
   async route(request: IncomingMessage, response: ServerResponse, path: string, context: TenantContext, recheck: () => Promise<void>): Promise<boolean> {
     this.data.begin(context, undefined, recheck);
     const revisions = await this.data.sources.metadata.revisions(context);
-    const read = request.method === 'GET' || /\/(query|preview|join-diagnostics|rows|output|refresh|schema|browse|download)$/.test(path);
+    const read = request.method === 'GET' || request.method === 'POST' && /\/(query|preview|join-diagnostics|rows|output|refresh|schema|browse|download)$/.test(path);
     const input = async () => {
       const body = await readBody(request);
       // A durable write invalidates revision-bound sessions, including this one.
@@ -56,6 +56,10 @@ export class HostedDataRoutes {
     if (path === '/api/connectors/s3/browse') {
       method(request, response, ['POST']); await publish(200, await this.data.browseS3(context, await input())); return true;
     }
+    const personal = /^\/api\/connectors\/(postgresql|mysql|mariadb|redshift-manual|snowflake|athena)\/browse$/.exec(path);
+    if (personal) {
+      method(request, response, ['POST']); await publish(200, await this.data.browsePersonal(context, personal[1]!, await input())); return true;
+    }
     if (path === '/api/sources' || path === '/api/prep-sources' || path === '/api/ai/sources') {
       method(request, response, ['GET']); await publish(200, await this.data.discover(context, path === '/api/ai/sources' ? 'ai' : 'discovery')); return true;
     }
@@ -70,8 +74,10 @@ export class HostedDataRoutes {
         if (request.method === 'GET') await publish(200, await this.data.schema(context, id));
         else if (request.method === 'PUT') await publish(201, await this.data.createSource(context, id, await input()));
         else { const raw = object(await input(), ['expectedVersion']); await this.data.sources.retire(context, id, raw.expectedVersion as number); await publish(200, { retired: true }); }
-      } else if (action === 'bind' || action === 'rotate') {
-        method(request, response, ['POST']); await this.data.sources[action](context, id, await input()); await publish(200, { updated: true });
+      } else if (action === 'rotate') {
+        method(request, response, ['POST']); await publish(200, await this.data.rotateSource(context, id, await input()));
+      } else if (action === 'bind') {
+        method(request, response, ['POST']); await this.data.sources.bind(context, id, await input()); await publish(200, { updated: true });
       } else if (action === 'policy') {
         method(request, response, ['GET']); await this.data.sources.capability(context, 'build');
         const s = await this.data.sources.get(context, id); await publish(200, { version: s.version, policy: s.policy });

@@ -1,4 +1,4 @@
-import { AthenaClient, StartQueryExecutionCommand, GetQueryExecutionCommand, GetQueryResultsCommand, GetWorkGroupCommand, StopQueryExecutionCommand, type ColumnInfo, type QueryExecution } from '@aws-sdk/client-athena';
+import { AthenaClient, StartQueryExecutionCommand, GetQueryExecutionCommand, GetQueryResultsCommand, GetWorkGroupCommand, StopQueryExecutionCommand, type ColumnInfo, type QueryExecution, type WorkGroup } from '@aws-sdk/client-athena';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { validateConnectorConfig, ConnectorError } from './connectors.js';
 import { planVisual } from './planner.js';
@@ -31,6 +31,20 @@ function limit(value: number, maximum: number, path: string): number {
 const executionError = (message: string) => new QueryEngineError('EXECUTION_ERROR', '$.athena', message);
 const scanLimitError = () => executionError('Athena query exceeded the workgroup scanned-byte limit');
 const sourceEngine = 'Athena engine version 3';
+/** Apply the same execution and spend controls to setup checks and actual reads. */
+export function athenaScanLimit(group: WorkGroup | undefined, name: string, output: string, source: boolean): number {
+  const settings = group?.Configuration, cutoff = settings?.BytesScannedCutoffPerQuery;
+  if (typeof cutoff !== 'number' || !Number.isSafeInteger(cutoff) || cutoff < (source ? 10_000_000 : 1)) {
+    throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.workGroupEnv', 'Athena workgroup must enforce a per-query scanned-byte cutoff');
+  }
+  if (source && (group?.Name !== name || group.State !== 'ENABLED'
+      || settings?.EngineVersion?.EffectiveEngineVersion !== sourceEngine
+      || settings.RequesterPaysEnabled || settings.ManagedQueryResultsConfiguration?.Enabled
+      || settings.EnforceWorkGroupConfiguration && settings.ResultConfiguration?.OutputLocation !== output)) {
+    throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.workGroupEnv', 'Athena workgroup or result destination is unavailable');
+  }
+  return cutoff;
+}
 /** Pending polls can omit fields. Before retrieving rows, require evidence for the exact hosted read. */
 function verifySourceExecution(execution: QueryExecution, id: string, env: Readonly<Record<string, string>>): void {
   const complete = execution.Status?.State === 'SUCCEEDED';
@@ -130,17 +144,7 @@ export async function runAthena<T>(plan: Pick<QueryPlan, 'tableSchema' | 'sql' |
     // per-query scanned-byte cutoff, otherwise one aggregate can scan without a spend bound.
     const scanCutoff = await bounded(async signal => {
       const group = await client!.send(new GetWorkGroupCommand({ WorkGroup: env.workGroupEnv! }), { abortSignal: signal });
-      const settings = group.WorkGroup?.Configuration, cutoff = settings?.BytesScannedCutoffPerQuery;
-      if (typeof cutoff !== 'number' || !Number.isSafeInteger(cutoff) || cutoff < (consumer.source ? 10_000_000 : 1)) {
-        throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.workGroupEnv', 'Athena workgroup must enforce a per-query scanned-byte cutoff');
-      }
-      if (consumer.source && (group.WorkGroup?.Name !== env.workGroupEnv || group.WorkGroup?.State !== 'ENABLED'
-          || settings?.EngineVersion?.EffectiveEngineVersion !== sourceEngine
-          || settings?.RequesterPaysEnabled || settings?.ManagedQueryResultsConfiguration?.Enabled
-          || settings?.EnforceWorkGroupConfiguration && settings.ResultConfiguration?.OutputLocation !== env.outputLocationEnv)) {
-        throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.workGroupEnv', 'Athena workgroup or result destination is unavailable');
-      }
-      return cutoff;
+      return athenaScanLimit(group.WorkGroup, env.workGroupEnv!, env.outputLocationEnv!, !!consumer.source);
     });
     await bounded(async signal => {
       const started = await client!.send(new StartQueryExecutionCommand({

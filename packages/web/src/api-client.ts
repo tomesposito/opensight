@@ -18,6 +18,7 @@ import type { PrepPipeline } from '@opensight/bundle-parser/prep';
 import type { PrepPreview, QueryResult } from '@opensight/query-engine';
 import type { PrepSourceSummary } from './data-prep.js';
 import type { ConnectorState } from '@opensight/query-engine/browser';
+import { connectionClient } from './connection-client.js';
 import type { UploadSummary } from '@opensight/query-engine';
 import type { InterpretationResult, CalculationResult } from '@opensight/o-interpreter';
 import type { CalculatedField } from './authoring.js';
@@ -152,6 +153,11 @@ function queueRetryDelay(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export interface AvailabilityEvent { kind: 'authentication-required' | 'connection-required'; errorCode?: string }
+export interface SnowflakeConnection {
+  account: string; warehouse: string; database: string; role: string; schema: string; table: string;
+  tokenType: 'PROGRAMMATIC_ACCESS_TOKEN' | 'OAUTH'; token: string;
+}
+export type { ConnectedTable } from './connection-client.js';
 export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch = globalThis.fetch, options: { onDemand?: boolean } = {}) {
   const base = (baseUrl.trim() || DEFAULT_API_URL).replace(/\/+$/, '');
   const onDemand = options.onDemand === true, subscribers = new Set<(event: AvailabilityEvent) => void>();
@@ -446,6 +452,22 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const deleteInputTableRow = (id: string, rowId: string) => resource<{ deleted: true; version: number }>(`/api/input-tables/${encodeURIComponent(id)}/rows/${encodeURIComponent(rowId)}`, 'DELETE');
   const getInputTableAudit = (id: string) => resource<{ entries: InputAuditEntry[] }>(`/api/input-tables/${encodeURIComponent(id)}/audit`);
   const listPrepDatasets = () => resource<PrepDatasetsResponse>('/api/prep-datasets');
+  // Credential-bearing writes must never follow a redirect, retry, or surface a provider response.
+  const connections = connectionClient(async (path, method, body, status, signal) => {
+    const expected = generation;
+    const response = await authenticatedFetch(base + path, {
+      method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: controlBody(body),
+    });
+    const result = await response.json().catch(() => undefined);
+    currentSession(expected, signal);
+    if (!response.ok) throw new ApiError('Connection request failed.', response.status,
+      typeof result?.errorCode === 'string' ? result.errorCode : undefined);
+    if (response.status !== status) throw new ApiError('Unexpected response.', 502, 'API_RESPONSE_INVALID');
+    return result;
+  });
+  const connectSnowflake = (id: string, connection: SnowflakeConnection, consent: boolean, signal?: AbortSignal) =>
+    connections.saveConnection(id, 'snowflake', { ...connection }, consent, signal);
   const listPrepSources = async (saved?: PrepDatasetsResponse) => {
     const [catalog, sources] = await Promise.all([saved ?? listPrepDatasets(), resource<PrepSourceSummary[]>('/api/prep-sources')]);
     return prepSources(catalog, sources);
@@ -772,7 +794,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     checkout, requestPaidPlan, withdrawPaidRequest, exportWorkspace, closeWorkspace, enroll, acceptEnrollment, login, selectWorkspace, restoreSession, logout, clearSession, getTransportCapabilities, uploadDirectFile, getOperation, getUploadReservation, cancelOperation, cancelUploadReservation,
     listJobs, jobRecipients, jobHistory, jobDeliveries, runJob, retryJobDelivery,
     mcpInteraction, mcpAuthorize, mcpConnections, revokeMcpConnection,
-    listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, getAdminHelp, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getQueryTimeoutSettings, saveQueryTimeoutSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
+    listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, connectSnowflake, ...connections, getAdminHelp, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getQueryTimeoutSettings, saveQueryTimeoutSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
     listNotebooks, getNotebook, createNotebook, updateNotebook, deleteNotebook, runNotebook, notebookDatasets, notebookRuns, snapshotNotebookCell,
     listInputTables, getInputTable, createInputTable, updateInputTable, deleteInputTable, setInputTableEditors, addInputTableRow, updateInputTableRow, deleteInputTableRow, getInputTableAudit,
     queryDataset,

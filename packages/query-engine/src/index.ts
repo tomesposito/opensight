@@ -45,6 +45,8 @@ export type { PrepScalar, PrepSink, PrepReadLimits, PrepMemoryTable, ExecutionCo
 export { queryPrepared } from './prepared-query.js';
 export { planPreparedQuery, planPreparedVisual, queryPreparedVisual } from './prepared-query.js';
 export { streamSourceMySql } from './source-mysql.js';
+export { browsePersonalRelational, discoverPersonalRelational, streamPersonalRelational } from './personal-relational.js';
+export { RelationalError } from './relational-endpoint.js';
 export { resolveSourceRead, planSourceRead, streamSourcePostgres, streamSourceMemory } from './source-read.js';
 export type { SourceRead, SourceConnection } from './source-read.js';
 
@@ -72,4 +74,8 @@ export { diagnosePrepJoinDuckDb, diagnosePrepJoinPostgres, prepJoinSampleResult 
 export { parseKpiOptions, type KpiOptions } from './kpi-options.js';
 export * from './redshift-discovery.js';
 export { streamSourceAthena, validateAthenaConnection, type AthenaSourceConnection } from './source-athena.js';
-export { streamSourceSnowflake, validateSnowflakeConnection, type SnowflakeSourceConnection } from './source-snowflake.js';
+export { discoverSnowflakeColumns, SnowflakeDiscoveryError, streamSourceSnowflake, validateSnowflakeConnection,
+  type SnowflakeDiscoveryErrorCode, type SnowflakeSourceConnection } from './source-snowflake.js';
+export { browsePersonalSnowflake } from './source-snowflake.js';
+export { browsePersonalAthena, discoverPersonalAthena, streamPersonalAthena, PersonalAthenaError } from './athena-personal.js';
+export type { CatalogPhase, CatalogResult } from './cloud-catalog.js';

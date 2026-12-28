@@ -56,13 +56,17 @@ test('source picker skeleton reserves the loaded table height in CSS', async t =
   assert.match(css, /\.source-picker-skeleton\s+\.skeleton-rows\s*\{[^}]*min-height:\s*206px/);
   assert.match(css, /\.source-picker-skeleton\s+\.skeleton-row\s*\{[^}]*height:\s*26px/);
 });
-test('connector grid follows live registry, requires configured database sources, and omits unavailable AWS services', async t => {
+test('connector grid shows offline artwork, follows the registry and omits unavailable AWS services', async t => {
   const expected = connectors.filter(item => item.id === 'file' || item.implementation === 'query');
   assert.deepEqual(creationConnectors, expected);
   const ui = await mount(t, { start: 'source' });
   assert.deepEqual(ui.root.findAllByProps({ type: 'radio' }).map(node => node.props['aria-label']), creationConnectors.map(item => item.name));
+  const icons = ui.root.findAllByType('svg').filter(icon => icon.props['data-connector-icon']);
+  assert.deepEqual(icons.map(icon => icon.props['data-connector-icon']), expected.map(c => c.id));
+  assert.ok(icons.every(icon => icon.props['aria-hidden'] === 'true' && icon.props.focusable === 'false'));
+  assert.ok(ui.root.findAllByType('image').every(item => item.props.href.startsWith('data:image/png;base64,')));
   assert.equal(ui.root.findByProps({ 'aria-label': 'MySQL' }).props.disabled, false);
-  assert.match(ui.text(), /operator-configured connection/); assert.match(ui.text(), /Athena/); assert.match(ui.text(), /Snowflake/); assert.doesNotMatch(ui.text(), /auto-discovery|S3/);
+  assert.match(ui.text(), /operator-configured connection/); assert.match(ui.text(), /Athena/); assert.match(ui.text(), /Snowflake/); assert.doesNotMatch(ui.root.findAllByType('strong').map(node => node.children.join('')).join(' '), /auto-discovery|S3/);
   assert.equal(button(ui, 'Next').props.disabled, true);
   for (const [term, names] of [['aurora', ['MySQL', 'PostgreSQL']], ['RDS', ['MySQL', 'PostgreSQL', 'MariaDB']], ['serverless', ['Redshift (manual)']]]) {
     await change(ui.root.findByProps({ type: 'search' }), term);
@@ -70,8 +74,8 @@ test('connector grid follows live registry, requires configured database sources
   }
   await change(ui.root.findByProps({ type: 'search' }), 'post'); assert.equal(ui.root.findAllByProps({ type: 'radio' }).length, 1);
   await act(() => ui.root.findByProps({ 'aria-label': 'PostgreSQL' }).props.onChange()); await click(ui, 'Next');
-  assert.match(ui.text(), /PostgreSQL setup/); assert.match(ui.text(), /environment variables/);
-  assert.equal(button(ui, 'Select').props.disabled, true);
+  assert.match(ui.text(), /Connect to PostgreSQL/); assert.match(ui.text(), /hosted workspace with author access/);
+  assert.equal(button(ui, 'Select'), undefined);
 });
 test('cancel and Escape close dialogs; back returns to source selection', async t => {
   let closed = 0;
@@ -109,9 +113,112 @@ for (const [connectorId, name] of [['postgresql', 'PostgreSQL'], ['mysql', 'MySQ
   const select = ui.root.findByProps({ 'aria-label': `Configured ${name} source` }); assert.equal(select.findAllByType('option').length, 2);
   await change(select, pg.id); await click(ui, 'Select'); assert.deepEqual(prepared, [pg.id]);
   const local = await mount(t, props); await act(() => local.root.findByProps({ 'aria-label': name }).props.onChange()); await click(local, 'Next');
-  assert.equal(local.root.findByProps({ 'aria-label': `Configured ${name} source` }).findAllByType('option').length, 1);
+  assert.equal(local.root.findAllByProps({ 'aria-label': `Configured ${name} source` }).length, 0);
+  assert.equal(button(local, 'Select'), undefined);
 });
 test('creation and source routes survive reload and malformed source URLs fail closed', () => {
   for (const route of [{ page: 'data', createDataset: true }, { page: 'data-prep', sourceId: 'upload-1' }, { page: 'data-prep', sourceId: 'table/region' }]) assert.deepEqual(parseRoute(routeHash(route)), route);
   for (const hash of ['#/data/preparation/source/%ZZ', '#/data/preparation/source/%00', '#/data/preparation/source/']) assert.equal(parseRoute(hash), undefined);
+});
+
+const author = { mode: 'hosted', session: { role: 'author', id: 'owner' } };
+async function setup(t, name, props, access = author) {
+  const ui = await mount(t, { start: 'source', ...props }, access);
+  await act(() => ui.root.findByProps({ 'aria-label': name }).props.onChange());
+  await click(ui, 'Next');
+  return ui;
+}
+function formSubmission(ui, checked = true) {
+  const fields = { sourceName: 'orders', account: 'example-sample', database: 'initial', warehouse: 'warehouse', role: 'reader',
+    tokenType: 'OAUTH', token: 'synthetic', workGroup: 'work', catalog: 'catalog', outputLocation: 's3://sample/results/', region: 'test',
+    accessKeyId: 'synthetic', secretAccessKey: 'synthetic', sessionToken: '', username: 'owner', password: ' spaced ', host: 'db.example.com' };
+  const controls = Object.fromEntries(Object.entries(fields).map(([field, value]) => [field, { value }]));
+  controls.consent = { checked };
+  const reset = () => Object.values(controls).forEach(c => { c.value = ''; });
+  const submit = () => ui.root.findByType('form').props.onSubmit({ preventDefault() {}, currentTarget: { reset, elements: { namedItem: field => controls[field] } } });
+  return { controls, submit };
+}
+const engines = creationConnectors.filter(c => c.id !== 'file');
+for (const { id, name } of engines) test(name + ' can test, browse, save, preview and start preparation in an empty workspace', async t => {
+  const calls = [], opened = [], created = [];
+  const schema = ['postgresql','snowflake','redshift-manual'].includes(id);
+  const columns = [{ name: 'AMOUNT', type: 'DECIMAL' }];
+  const ui = await setup(t, name, { client: { ...client,
+    browseConnection: async (connector, phase, fields, consent) => {
+      assert.equal(connector, id); assert.equal(consent, true); calls.push(phase);
+      if (id === 'snowflake') { assert.equal(fields.tokenType, 'OAUTH'); assert.equal(fields.token, 'synthetic'); }
+      else if (id === 'athena') { assert.equal(fields.catalog, 'catalog'); assert.equal('sessionToken' in fields, false); }
+      else { assert.equal(fields.password, ' spaced '); assert.equal(fields.port, id === 'postgresql' ? 5432 : id === 'redshift-manual' ? 5439 : 3306); }
+      if (phase === 'tables') { assert.equal(fields.database, 'SALES'); assert.equal(fields.schema, schema ? 'PUBLIC' : undefined); }
+      const items = { test: [], databases: [{ name: 'SALES' }], schemas: [{ name: 'PUBLIC' }], tables: [{ name: 'ORDERS', kind: 'view' }] };
+      return { items: items[phase], truncated: false };
+    },
+    saveConnection: async (source, connector, settings, consent) => {
+      calls.push('save'); assert.equal(source, 'orders'); assert.equal(connector, id); assert.equal(consent, true);
+      assert.equal(settings.database, 'SALES'); assert.equal(settings.table, 'ORDERS'); assert.equal(settings.schema, schema ? 'PUBLIC' : undefined);
+      return { id: source, columns };
+    },
+    previewConnection: async source => { calls.push('preview'); assert.equal(source, 'orders'); return { columns, rows: [{AMOUNT: 123.5}], truncated: false }; },
+  }, onCreated: () => created.push(true), onPrep: source => opened.push(source) });
+  assert.equal(ui.root.findAllByType('input').filter(node => node.props.type === 'password' && node.props.autoComplete === 'new-password').length, id === 'athena' ? 3 : 1);
+  assert.ok(ui.root.findByProps({ name: 'consent' }).props.required);
+  assert.ok(button(ui, 'Test connection'));
+  await act(formSubmission(ui, false).submit); assert.deepEqual(calls, []);
+  const { submit, controls } = formSubmission(ui);
+  await act(submit); assert.equal(controls.token.value, '');
+  assert.deepEqual(calls, ['test', 'databases']);
+  await change(ui.root.findByProps({ 'aria-label': 'Database' }), 'SALES');
+  if (schema) await change(ui.root.findByProps({ 'aria-label': 'Schema' }), 'PUBLIC');
+  assert.match(ui.text(), /View/);
+  await act(() => ui.root.findByProps({ name: 'table' }).props.onChange());
+  await act(formSubmission(ui).submit);
+  assert.deepEqual(calls, ['test','databases',...(schema ? ['schemas'] : []),'tables','save']);
+  assert.equal(created.length, 1); assert.deepEqual(opened, []); assert.match(ui.text(), /AMOUNT/);
+  assert.doesNotMatch(ui.text(), /synthetic/);
+  await click(ui, 'Preview data'); assert.match(ui.text(), /123.5/); assert.equal(calls.at(-1), 'preview');
+  await click(ui, 'Create dataset'); assert.deepEqual(opened, ['orders']);
+});
+test('no personal credentials in the demo, local, reader or embedded contexts', async t => {
+  for (const { name } of engines) for (const access of [{ mode: 'demo' }, { mode: 'local' }, { mode: 'hosted', session: { role: 'reader' } }, { ...author, embed: {} }]) {
+    const ui = await setup(t, name, { client: { ...client, browseConnection: assert.fail } }, access);
+    assert.match(ui.text(), /hosted workspace with author access/);
+    assert.equal(ui.root.findAllByType('form').length, 0);
+    assert.equal(button(ui, 'Test connection'), undefined);
+  }
+});
+test('saved sources stay selectable and errors never expose Snowflake response details', async t => {
+  let attempts = 0;
+  const ui = await setup(t, 'Snowflake', { client: { ...client, listPrepSources: async () => [{ ...raw, connectorId: 'snowflake', id: 'orders' }],
+    browseConnection: async () => { attempts++; throw { errorCode: 'SNOWFLAKE_AUTH_FAILED', message: 'private detail' }; } } });
+  await click(ui, 'New connection');
+  await act(formSubmission(ui).submit); assert.equal(attempts, 1); assert.match(ui.text(), /declined the token/); assert.doesNotMatch(ui.text(), /private detail/);
+  await click(ui, 'Saved sources'); assert.equal(ui.root.findAllByProps({ type: 'password' }).length, 0);
+});
+test('a pending connection is sent once and aborted on exit', async t => {
+  const signals = [];
+  const ui = await setup(t, 'Snowflake', { client: { ...client, browseConnection: (_id, _phase, _settings, _consent, signal) => {
+    signals.push(signal); return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  } } });
+  const { submit } = formSubmission(ui);
+  await act(() => { void submit(); void submit(); });
+  assert.equal(signals.length, 1); assert.ok(button(ui, 'Test connection').props.disabled);
+  t.after(() => assert.ok(signals[0].aborted));
+});
+test('a successful test with restricted catalog permissions allows manual names and never echoes provider errors', async t => {
+  const calls = [];
+  const ui = await setup(t, 'PostgreSQL', { client: { ...client,
+    browseConnection: async (_id, phase) => {
+      if (phase === 'test') return {items:[],truncated:false};
+      throw new Error('sensitive catalog detail');
+    },
+    saveConnection: async (name, _id, connection) => { calls.push(connection); return {id:name,columns:[{name:'ID',type:'INTEGER'}]}; },
+  } });
+  await act(formSubmission(ui).submit);
+  assert.ok(ui.root.findByProps({role:'alert'})); assert.doesNotMatch(ui.text(),/sensitive catalog detail/);
+  await click(ui,'Enter names manually');
+  const inputs = ui.root.findAllByType('input').filter(node=>node.props.name!=='sourceName');
+  for(const [index,value] of ['Sales','public','Orders'].entries()) await change(inputs[index],value);
+  await act(formSubmission(ui).submit);
+  assert.equal(calls.length,1);
+  assert.deepEqual([calls[0].database,calls[0].schema,calls[0].table],['Sales','public','Orders']);
 });

@@ -1,5 +1,7 @@
 # Athena query connector — issue #272
 
+[Connect a personal table](personal-connections.md) in **Data sources**. The hosted picker uses your own AWS credentials for browsing and reads. The operator and library configuration below is separate.
+
 Athena supports **hosted table reads** and **library visual queries** using the Apache-2.0
 AWS SDK for JavaScript v3 (`@aws-sdk/client-athena` **3.1149.0**). Its installed
 `package.json` and `LICENSE` were checked before wiring it into the server export.

@@ -2,11 +2,9 @@
 
 MySQL and MariaDB are implemented query connectors in the hosted product API
 (issue #270). Both use mysql2 3.27.0 (MIT), the MySQL wire protocol and the
-`mysql` source-read dialect. A hosted operator provisions the endpoint and a
-user-owned source; the app discovers its declared table/schema, prepares a
-dataset and runs visual queries. The gallery only exposes the preparation
-action when an available source of the matching connector is discovered.
-It does not collect database credentials or create arbitrary connections.
+`mysql` source-read dialect. Hosted authors can [connect with their own login](personal-connections.md)
+or prepare an operator-approved table. In personal setup the database
+is the schema. The following settings apply to operator-managed connections.
 
 ## Hosted configuration and execution
 

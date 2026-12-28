@@ -94,3 +94,29 @@ test('warehouse grants cannot issue reusable result handles past an operator rev
     assert.equal(storage.objects.size, 0);
   });
 });
+
+test('personal Snowflake probe spends one admission and subsequent reads stay inline', async t => {
+  const f = await uploadFixture(t, { computeAttempts: 2 }), storage = objectStorage();
+  f.metadata.usage = new HostedUsage(f.db, f.entitlements);
+  const provider = t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const probe = JSON.parse(init.body).statement.endsWith('LIMIT 0');
+    const rowType = probe ? [{ name: 'REGION', type: 'text' }]
+      : [{ name: 'V0', type: 'text' }, { name: 'OVERSIZED', type: 'boolean' }];
+    return Response.json({ code: '090001', sqlState: '00000', statementHandle: '00000000-0000-0000-0000-000000000001',
+      data: [], resultSetMetaData: { format: 'jsonv2', rowType, numRows: 0, partitionInfo: [{ rowCount: 0 }] } });
+  });
+  await invoke(f, storage, async ({ data, context }) => {
+    const source = await data.createSource(context, 'personal', { connectorId: 'snowflake', allowBillableReads: true,
+      connection: { account: 'example-test', warehouse: 'WH', database: 'DB', role: 'READ_ONLY',
+        schema: 'PUBLIC', table: 'SALES', tokenType: 'OAUTH', token: 'synthetic' } });
+    assert.deepEqual(source.columns, [{ name: 'REGION', type: 'STRING' }]);
+  });
+  await invoke(f, storage, async ({ work, data, context }) => {
+    await data.execute(context, 'personal', 'preview', {});
+    assert.throws(() => work.resultCertificate(), { code: 'WAREHOUSE_INLINE_RESULT_REQUIRED' });
+  });
+  assert.equal(provider.mock.callCount(), 2);
+  assert.equal(storage.objects.size, 0);
+  assert.deepEqual((await f.rows('sr_admission')).map(r => r.state), ['released', 'released']);
+  assert.deepEqual((await f.rows('h8_usage_events')).map(r => r.outcome), ['admitted', 'admitted']);
+});
