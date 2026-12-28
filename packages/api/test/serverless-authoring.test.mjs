@@ -226,7 +226,8 @@ test('#511 the generated edge and invocation handler serve scoped member recover
   const f = await fixture(t);
   await f.db.transaction(async c => {
     await c.query("INSERT INTO h2_identities (subject,email,status) VALUES ('other','other@example.test','active')");
-    await c.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('other','tenant-one','one','other','removed')");
+    await c.query(`INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status,status_before_removal)
+      VALUES ('other','tenant-one','one','other','removed','active')`);
   });
   const path = '/api/namespaces/one/users';
   assert.equal((await f.call(path + '/removed')).body[0].userId, 'other');
