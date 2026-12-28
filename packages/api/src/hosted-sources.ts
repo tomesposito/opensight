@@ -1,3 +1,4 @@
+import { WarehouseSources } from './source-warehouse.js';
 import type { DashboardUse } from './dashboard-inputs.js';
 import { PREP_JOIN_SAMPLE_LIMIT } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
@@ -6,7 +7,7 @@ import { parseUpload, readS3Upload, listS3Objects, type UploadColumn, type Uploa
 import { TenantMetadata, type TenantContext, type Revisions } from './metadata.js';
 import { object, identifier, type MetadataResource, type Scope } from './metadata-resources.js';
 import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets.js';
-import { sourceBody, isQueryConnectorId, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
+import { sourceBody, isQueryConnectorId, isWarehouse, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
 import { hostedS3Settings, permittedS3Config, type HostedS3Settings, type S3GrantScope } from './source-s3-config.js';
 import type { JsonObject } from './mapping.js';
 import type { RetryCommit } from './retry-store.js';
@@ -40,7 +41,8 @@ export function fileUploadResources(scope: Scope & { userId: string }, encryptio
 export class HostedSources {
   readonly endpoints: readonly SourceEndpoint[];
   constructor(readonly metadata: TenantMetadata, protected readonly encryptionKey: string, endpoints: readonly SourceEndpoint[], readonly clock = Date.now,
-    protected readonly artifacts?: SourceArtifactReader, private readonly s3: HostedS3Settings = hostedS3Settings()) {
+    protected readonly artifacts?: SourceArtifactReader, private readonly s3: HostedS3Settings = hostedS3Settings(),
+    readonly warehouses = new WarehouseSources()) {
     this.endpoints = structuredClone(endpoints);
   }
   capability(context: TenantContext, capability: 'build' | 'view' | 'ai') {
@@ -60,6 +62,7 @@ export class HostedSources {
     if (source.binding.state === 'expired') sourceError('UPLOAD_EXPIRED', 403);
     if (source.binding.state !== 'active') sourceError('SOURCE_RETIRED', 403);
     if (source.binding.expiresAt && Date.parse(source.binding.expiresAt) <= this.clock()) sourceError('UPLOAD_EXPIRED', 403);
+    if (isWarehouse(source.binding.connectorId)) this.warehouses.check(context, source.binding);
     if (source.binding.connectorId === 's3') permittedS3Config(source.binding.s3Config, this.s3, context);
     if (source.binding.endpointId) this.endpoint(source.binding.endpointId, source.binding.connectorId);
   }
@@ -144,7 +147,15 @@ export class HostedSources {
   }
   async create(context: TenantContext, id: string, raw: unknown, parse: UploadParser = parseUpload, signal?: AbortSignal): Promise<ReturnType<HostedSources['summary']>> {
     await this.capability(context, 'build'); identifier(id);
-    if (object(raw).connectorId === 's3') return this.createS3(context, id, raw, parse, signal);
+    const { connectorId } = object(raw);
+    if (isWarehouse(connectorId)) {
+      const r = object(raw, ['connectorId', 'grantId', 'policy']);
+      const binding = this.warehouses.binding(context, connectorId, identifier(r.grantId));
+      const body = sourceBody({ binding, policy: r.policy });
+      await this.metadata.put(context, this.key(context, 'source', id), json(body), 0);
+      return this.summary({ ...body, id, version: 1 });
+    }
+    if (connectorId === 's3') return this.createS3(context, id, raw, parse, signal);
     const r = object(structuredClone(raw), ['connectorId', 'endpointId', 'schema', 'table', 'columns', 'credentials', 'policy']);
     if (!isQueryConnectorId(r.connectorId)) sourceError('SOURCE_CONNECTOR_UNSUPPORTED');
     this.endpoint(identifier(r.endpointId), r.connectorId);
