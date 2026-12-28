@@ -235,21 +235,20 @@ test('H2 operator invitations preprovision users, revoke stale sessions, and pre
 test('Issue 150: tenant administrator creates all five roles, lists metadata only, and enrolls Reader AI without losing the admin session', async t => {
   const f = await authFixture(t);
   f.config = { ...f.config, invitationSeconds: 604800 };
-  const { request } = await serving(t, f), session = await f.login();
+  const { request } = await serving(t, f, { clock: f.clock }), session = await f.login();
   const administrator = await f.auth.verify(session.token);
   const headers = { authorization: `Bearer ${session.token}`, origin: f.config.origin };
   assert.deepEqual((await request('/api/invitations', { headers })).body, []);
   const created = [];
   for (const role of ['administrator', 'author', 'author_ai', 'reader', 'reader_ai']) {
     const input = { email: `${role}@example.test`, name: `Invited ${role}`, role };
-    const before = Date.now();
+    const issuedAt = f.clock();
     const result = await request('/api/invitations', { method: 'POST', headers, body: input });
     assert.equal(result.status, 201); assert.equal(result.headers['cache-control'], 'no-store');
     const { invitation, token } = result.body; created.push(result.body);
     assert.deepEqual(Object.keys(result.body).sort(), ['invitation', 'token']);
     assert.deepEqual(invitation, { id: invitation.id, namespaceId: f.tenant.namespaceId, ...input, expiresAt: invitation.expiresAt });
-    assert.ok(Date.parse(invitation.expiresAt) >= before + 7 * 86400000);
-    assert.ok(Date.parse(invitation.expiresAt) <= Date.now() + 7 * 86400000);
+    assert.equal(Date.parse(invitation.expiresAt), issuedAt + 7 * 86400000);
     assert.ok(/^[A-Za-z0-9_-]{43}$/.test(token));
     const [stored] = await f.db.transaction(c => c.query('SELECT * FROM h2_invitations WHERE invitation_id = ?', [invitation.id]));
     assert.equal(stored.token_hash, digest(token)); assert.ok(!JSON.stringify(stored).includes(token));
