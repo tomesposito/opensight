@@ -2470,6 +2470,9 @@ scanning from the app, billable probes or changes to production defaults.
   through their own SDKs. Classify only usable endpoints for manual Redshift.
   Apply the RDS deadline, pagination, cancellation, least-data, error and
   environment-name rules. Never infer credentials or automatic permission.
+  Require TLS identity and chain verification for remote MySQL and MariaDB
+  source and library reads. Preserve explicit plaintext loopback test setups.
+  Document the RDS trust bundle and hostname requirement.
 * Add source reads for Athena and Snowflake to the hosted source API, gallery
   and preparation path. An explicit, operator-owned grant names one tenant,
   namespace and user, connector, schema, table, typed columns, optional
@@ -2483,7 +2486,9 @@ scanning from the app, billable probes or changes to production defaults.
   before I/O. Bind row rules and AND the immutable tenant predicate.
   Bound time, rows, values and pages. Abort on cancellation, unexpected
   schema, overflow or partial results. Reuse local preparation and guarded
-  cache semantics. Preserve existing file-only sharing restrictions.
+  cache semantics. Preserve existing file-only sharing restrictions. Keep
+  warehouse-backed serverless responses inline until chunk retrieval can
+  independently revalidate the grant. Refuse oversized responses.
 * Use Athena's workgroup scan cutoff and checked result destination with
   the server credential chain. Allow an explicitly selected existing
   federated catalog for simple unquoted identifiers only. No catalog setup,
