@@ -62,6 +62,38 @@ test('analytics toggle loads the server preference and saves the off switch; fai
   assert.match(JSON.stringify(renderer.toJSON()), /Save failed/); assert.equal(renderer.root.findByProps({ type: 'checkbox' }).props.checked, false);
 });
 
+test('#567 a declined managed decision is shown, an unchanged form cannot submit, and grant/decline are explicit actions', async t => {
+  const before = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  let renderer; const calls = [];
+  let config = { ...initial, provider: 'bedrock', model: 'managed-model', configured: false, state: 'not-configured', mode: 'managed', managedAvailable: true, keyStorage: 'encrypted-metadata', credits: { period: '2026-12', remaining: 10, limit: 10, used: 0, resetsAt: '2027-01-01T00:00:00Z' }, consent: { mode: 'managed', decision: 'declined', by: 'admin', at: '2026-12-01T00:00:00.000Z' } };
+  const client = { getQueryTimeoutSettings, async getAnalyticsConfig() { return { configured: false, defaultEnabled: false }; }, async getAIConfig() { return config; },
+    async saveAIConfig(value) { calls.push(value); if (value.consent) config = { ...config, consent: { mode: 'managed', decision: value.consent, by: 'admin', at: '2026-12-02T00:00:00.000Z' } }; return config; }, async testAIConnection() {} };
+  await act(() => { renderer = create(createElement(AccessProvider, { access: access('administrator') }, createElement(AISettings, { client }))); });
+  t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = before; });
+  assert.match(JSON.stringify(renderer.toJSON()), /declined by admin on 2026-12-01/);
+  assert.equal(renderer.root.findAllByType('button').find(b => b.props.children === 'Save mode & provider').props.disabled, true);
+  await act(() => renderer.root.findAllByType('form')[0].props.onSubmit({ preventDefault() {} }));
+  assert.deepEqual(calls, []);
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Grant managed AI').props.onClick());
+  assert.deepEqual(calls, [{ consent: 'granted' }]);
+  assert.match(JSON.stringify(renderer.toJSON()), /Managed AI is granted/);
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Decline managed AI').props.onClick());
+  assert.deepEqual(calls, [{ consent: 'granted' }, { consent: 'declined' }]);
+});
+
+test('#567 a workspace with no decision yet can grant managed AI directly from the form', async t => {
+  const before = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  let renderer; const calls = [];
+  const config = { ...initial, provider: 'bedrock', model: 'managed-model', configured: false, state: 'not-configured', mode: 'managed', managedAvailable: true, keyStorage: 'encrypted-metadata', credits: { period: '2026-12', remaining: 10, limit: 10, used: 0, resetsAt: '2027-01-01T00:00:00Z' }, consent: null };
+  const client = { getQueryTimeoutSettings, async getAnalyticsConfig() { return { configured: false, defaultEnabled: false }; }, async getAIConfig() { return config; },
+    async saveAIConfig(value) { calls.push(value); return config; }, async testAIConnection() {} };
+  await act(() => { renderer = create(createElement(AccessProvider, { access: access('administrator') }, createElement(AISettings, { client }))); });
+  t.after(async () => { await act(() => renderer.unmount()); globalThis.IS_REACT_ACT_ENVIRONMENT = before; });
+  assert.match(JSON.stringify(renderer.toJSON()), /No managed AI decision is recorded yet/);
+  await act(() => renderer.root.findAllByType('button').find(b => b.props.children === 'Grant managed AI').props.onClick());
+  assert.deepEqual(calls, [{ consent: 'granted' }]);
+});
+
 test('#190 hosted managed, BYO and off modes save explicitly; managed requires no key', async t => {
   const before = globalThis.IS_REACT_ACT_ENVIRONMENT; globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   let renderer; const calls = [];

@@ -103,10 +103,14 @@ export interface QueryTimeoutConfig {
   revision: number;
 }
 export interface AnalyticsConfig { enabled: boolean; override: boolean | null; defaultEnabled: boolean; configured: boolean }
+export type AIConsentRecord = { by: string; at: string } & (
+  { mode: 'managed'; decision: 'granted' | 'declined' } |
+  { mode: 'byo'; decision: 'granted'; provider: 'openai' | 'anthropic' | 'openai-compatible' });
 export interface AIConfig extends AIStatus {
   provider: 'openai' | 'anthropic' | 'openai-compatible' | 'bedrock' | null;
   model: string; baseUrl?: string; hasKey: boolean; configured: boolean;
   keyStorage: 'ephemeral' | 'encrypted-file' | 'encrypted-metadata'; canSaveKey: boolean; compatibleBaseUrls: string[];
+  consent?: AIConsentRecord | null;
 }
 
 export interface LoginInput { email: string; password: string; code: string }
@@ -487,7 +491,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const getAnalyticsConfig = () => resource<AnalyticsConfig>('/api/admin/analytics');
   const saveAnalyticsConfig = (enabled: boolean) => resource<AnalyticsConfig>('/api/admin/analytics', 'POST', { enabled });
   const getAIConfig = () => resource<AIConfig>('/api/admin/ai');
-  const saveAIConfig = (config: Partial<Pick<AIConfig, 'provider' | 'model' | 'baseUrl' | 'mode'>>) => resource<AIConfig>('/api/admin/ai', 'POST', config);
+  const saveAIConfig = (config: Partial<Pick<AIConfig, 'provider' | 'model' | 'baseUrl' | 'mode'>> | { consent: 'granted' | 'declined' }) => resource<AIConfig>('/api/admin/ai', 'POST', config);
   const saveAIKey = (key: string) => resource<AIConfig>('/api/admin/ai/key', 'POST', { key });
   const testAIConnection = () => resource<{ ok: true }>('/api/admin/ai/test', 'POST', {});
   const checkout = (tier: 'light' | 'regular' | 'heavy') => resource<{ url: string }>('/api/signup/checkout', 'POST', { tier });

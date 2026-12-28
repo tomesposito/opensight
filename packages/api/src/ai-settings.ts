@@ -66,13 +66,15 @@ export function aiProviderConfig(raw: unknown, allowed: readonly string[]): Prov
   if (baseUrl && !allowed.includes(baseUrl)) invalid('$.baseUrl', 'endpoint is not allowed by server configuration');
   return { provider: value.provider as AIProvider, model: value.model.trim(), ...(baseUrl ? { baseUrl } : {}) };
 }
-/** Hosted POST /api/admin/ai accepts a standalone decline. Grants require a mode or provider save. */
+/** Hosted POST /api/admin/ai accepts a standalone grant or decline (#567):
+ * flipping a recorded decision is an explicit action, never a side effect of
+ * re-saving an unchanged mode or provider. */
 export function hostedAISettingsChange(raw: unknown, allowed: readonly string[]) {
   const body = record(raw, ['mode', 'provider', 'model', 'baseUrl', 'consent']);
   if (body.consent !== undefined) {
     record(body, ['consent']);
-    if (body.consent !== 'declined') invalid('$.consent', 'expected declined');
-    return { consent: 'declined' } as const;
+    if (body.consent !== 'declined' && body.consent !== 'granted') invalid('$.consent', 'expected granted or declined');
+    return { consent: body.consent } as const;
   }
   const { mode = 'byo', ...provider } = body;
   if (mode === 'managed' || mode === 'off') return { mode } as const;

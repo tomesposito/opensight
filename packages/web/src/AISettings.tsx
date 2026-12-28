@@ -33,7 +33,7 @@ function SettingsForm({ client }: { client: Client }) {
     <h1 id="ai-settings-title">AI provider settings</h1>
     <p>Manage how the AI Assistant generates answers for this workspace. Only workspace admins see this page.</p>
     {!config && !error && <p role="status">Loading settings…</p>}
-    <form onSubmit={e => { e.preventDefault(); void run(() => client.saveAIConfig({ ...(config?.mode ? { mode } : {}), ...(byo ? { provider, model, ...(provider === 'openai-compatible' ? { baseUrl } : {}) } : {}) }), 'Provider and model saved.'); }}>
+    <form onSubmit={e => { e.preventDefault(); if (config?.mode && !dirty) return; void run(() => client.saveAIConfig({ ...(config?.mode ? { mode } : {}), ...(byo ? { provider, model, ...(provider === 'openai-compatible' ? { baseUrl } : {}) } : {}) }), 'Provider and model saved.'); }}>
       {config?.mode && <fieldset className="ai-mode-options"><legend>AI Assistant provider</legend><p>Pick one source. Switching takes effect on the next question; answers already given are not affected.</p>
         <label className="ai-mode-option"><input type="radio" name="ai-mode" value="managed" checked={mode === 'managed'} disabled={busy || !config.managedAvailable} onChange={() => setMode('managed')} /><span>Managed by OpenSight<small>Runs on OpenSight's own AI (Amazon Bedrock) and uses this workspace's monthly AI Assistant credits{config.credits?.limit != null ? ` — ${config.credits.remaining} of ${config.credits.limit} left` : ''}. No key to configure. When the credits run out, generative answers pause and the standard interpreter keeps working.</small>{!config.managedAvailable && <small>Managed AI is unavailable for this workspace.</small>}</span></label>
         <label className="ai-mode-option"><input type="radio" name="ai-mode" value="byo" checked={mode === 'byo'} disabled={busy} onChange={() => setMode('byo')} /><span>Your own AI provider<small>Connect a provider your workspace already pays for. Questions are answered by that provider and billed to your account with them — OpenSight credits are not used. Your key is stored encrypted on the server and is never shown again.</small></span></label>
@@ -45,8 +45,23 @@ function SettingsForm({ client }: { client: Client }) {
       <label>Model ID<input required maxLength={256} value={model} onChange={e => setModel(e.target.value)} disabled={busy} /></label>
       {provider === 'openai-compatible' && <label>Server-approved endpoint<select aria-label="Server-approved endpoint" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} disabled={busy} required><option value="">Choose endpoint</option>{config?.compatibleBaseUrls.map(url => <option key={url}>{url}</option>)}</select></label>}
       {provider === 'bedrock' && <p role="status">AI_BEDROCK_APPROVAL_REQUIRED: Bedrock needs explicit approval. Live AWS calls are disabled.</p>}
-      </>}<button type="submit" disabled={busy || !config}>{config?.mode ? 'Save mode & provider' : 'Save provider and model'}</button>
+      </>}<button type="submit" disabled={busy || !config || !!config?.mode && !dirty}>{config?.mode ? 'Save mode & provider' : 'Save provider and model'}</button>
     </form>
+    {config?.mode && <div className="ai-consent-decision">
+      <p role="status">{!config.consent
+        ? 'No managed AI decision is recorded yet. Managed AI stays off until an admin grants it.'
+        : config.consent.mode === 'managed'
+          ? config.consent.decision === 'granted'
+            ? `Managed AI is granted — decided by ${config.consent.by} on ${config.consent.at.slice(0, 10)}.`
+            : `Managed AI was declined by ${config.consent.by} on ${config.consent.at.slice(0, 10)}. Saving these settings unchanged will not reverse that decision.`
+          : `Your own provider (${config.consent.provider}) was approved by ${config.consent.by} on ${config.consent.at.slice(0, 10)}. No managed AI decision is in effect.`}</p>
+      {config.managedAvailable && <>
+        {!(config.consent?.mode === 'managed' && config.consent.decision === 'granted')
+          && <button type="button" disabled={busy} onClick={() => void run(() => client.saveAIConfig({ consent: 'granted' }), 'Managed AI granted.')}>Grant managed AI</button>}
+        {config.consent?.mode !== 'managed' || config.consent.decision !== 'declined'
+          ? <button type="button" disabled={busy} onClick={() => void run(() => client.saveAIConfig({ consent: 'declined' }), 'Managed AI declined.')}>Decline managed AI</button> : null}
+      </>}
+    </div>}
     {config && <>
       <p role="status">{config.state} · API key {config.hasKey ? 'stored (hidden)' : 'not configured'} · {config.keyStorage === 'ephemeral' ? 'Settings reset on server restart' : 'Encrypted server storage'}</p>
       {byo && <form onSubmit={e => { e.preventDefault(); const value = key; setKey(''); void run(() => client.saveAIKey(value), 'API key saved on the server.'); }}>

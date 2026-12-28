@@ -58,12 +58,41 @@ test('#512 each managed decision replaces the previous actor and timestamp and g
   assert.equal(adapter.mock.callCount(), 1);
   assert.equal(meter.commit.mock.callCount(), 2);
 
+  // #567: re-saving the unchanged mode must not reverse the decline; only
+  // the explicit grant action may.
   t.mock.timers.tick(1000);
   await settings.save(admin, managed);
+  assert.deepEqual((await settings.summary(other)).consent,
+    { mode: 'managed', decision: 'declined', by: 'other', at: '2026-12-01T00:00:01.000Z' });
+  await assert.rejects(settings.complete(admin, input), denied('AI_CONSENT_DECLINED'));
+  await settings.save(admin, { consent: 'granted' });
   assert.deepEqual((await settings.summary(other)).consent,
     { mode: 'managed', decision: 'granted', by: 'admin', at: '2026-12-01T00:00:02.000Z' });
   assert.equal((await settings.complete(other, input)).managed, true);
   assert.equal(adapter.mock.callCount(), 2);
+});
+
+test('#567 a recorded decline is sticky across BYO saves and a switch back to managed', async t => {
+  const { settings, admin, other } = await fixture(t);
+  await settings.save(admin, { mode: 'byo', provider: 'anthropic', model: 'test-model' });
+  const granted = (await settings.summary(admin)).consent;
+  assert.equal(granted.mode, 'byo');
+  await settings.save(other, decline);
+  const declined = (await settings.summary(admin)).consent;
+  assert.equal(declined.decision, 'declined');
+  await settings.save(admin, { mode: 'byo', provider: 'anthropic', model: 'test-model' });
+  assert.deepEqual((await settings.summary(admin)).consent, declined);
+  // Even changing the provider, then switching back to managed, keeps the
+  // decline: the configuration moves, the decision does not.
+  await settings.save(admin, { mode: 'byo', provider: 'openai', model: 'test-model' });
+  assert.equal((await settings.summary(admin)).mode, 'byo');
+  assert.deepEqual((await settings.summary(admin)).consent, declined);
+  await settings.save(admin, managed);
+  assert.equal((await settings.summary(admin)).mode, 'managed');
+  assert.deepEqual((await settings.summary(admin)).consent, declined);
+  await assert.rejects(settings.complete(admin, input), denied('AI_CONSENT_DECLINED'));
+  await settings.save(admin, { consent: 'granted' });
+  assert.equal((await settings.summary(admin)).consent.decision, 'granted');
 });
 
 test('#512 a decline during the meter check stops the provider call and any charge', async t => {
@@ -127,7 +156,7 @@ test('#512 only admins can decline via settings, without enabling AI or supplyin
     request(path, { method: body === undefined ? 'GET' : 'POST', headers: { authorization }, body });
   for (const body of [decline, managed]) assert.equal((await api(body, 'two')).body.errorCode, 'SECURITY_ADMIN_REQUIRED');
   for (const body of [{ ...decline, by: 'other' }, { ...decline, at: 'yesterday' }, { ...decline, ...managed },
-    { consent: 'granted' }, { mode: ['managed'] }]) assert.equal((await api(body)).status, 400);
+    { consent: 'maybe' }, { consent: 'granted', ...managed }, { mode: ['managed'] }]) assert.equal((await api(body)).status, 400);
   assert.equal((await api()).body.consent, null);
   const testConnection = () => api({}, 'one', '/api/admin/ai/test');
   assert.equal((await testConnection()).body.errorCode, 'AI_CONSENT_REQUIRED');
@@ -140,7 +169,11 @@ test('#512 only admins can decline via settings, without enabling AI or supplyin
   const status = (await api(undefined, 'one', '/api/o/status')).body;
   assert.equal(status.configured, false);
   assert.equal('consent' in status, false);
-  assert.equal((await api(managed)).body.configured, true);
+  // #567: an unchanged managed re-save over HTTP keeps the decline too.
+  const resaved = (await api(managed)).body;
+  assert.equal(resaved.configured, false);
+  assert.equal(resaved.consent.decision, 'declined');
+  assert.equal((await api({ consent: 'granted' })).body.configured, true);
   assert.equal((await testConnection()).status, 200);
   await api({ mode: 'off' });
   const off = (await api(decline)).body;

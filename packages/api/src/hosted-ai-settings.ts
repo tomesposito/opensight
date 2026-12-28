@@ -86,10 +86,16 @@ export class HostedAISettings {
   }
   async save(context: TenantContext, raw: unknown) {
     const change = hostedAISettingsChange(raw, this.allowed);
-    const { config: current, consentVersion } = await this.saved(context);
+    const { config: current, consent: existing, consentVersion } = await this.saved(context);
     const actor = { by: context.userId, at: new Date().toISOString() };
     if (change.consent === 'declined') {
       return this.metadata.put(context, aiConsentKey, { ...actor, decision: 'declined', mode: 'managed' }, consentVersion);
+    }
+    if (change.consent === 'granted') {
+      // The explicit re-grant action (#567): the only save that may reverse a
+      // recorded decline. A plain mode/provider re-save never does.
+      if (!this.managed) throw new AIError(503, 'AI_MANAGED_UNAVAILABLE', 'Managed AI is not enabled for this deployment');
+      return this.metadata.put(context, aiConsentKey, { ...actor, decision: 'granted', mode: 'managed' }, consentVersion);
     }
     const { mode, provider: next } = change;
     if (mode === 'managed' && !this.managed) throw new AIError(503, 'AI_MANAGED_UNAVAILABLE', 'Managed AI is not enabled for this deployment');
@@ -97,6 +103,22 @@ export class HostedAISettings {
     const retain = !next || current?.body.provider === next.provider && current.body.baseUrl === next.baseUrl;
     const savedBody = next ? { ...next, mode, ...(retain && current?.body.secretId ? { secretId: current.body.secretId } : {}) } : { ...current?.body, mode };
     if (mode === 'off') return this.metadata.put(context, configKey, savedBody, current?.version ?? 0);
+    // A recorded managed decline is sticky (#567, cold review): no mode or
+    // provider save — including a BYO detour and back — may overwrite it.
+    // The configuration itself still updates; only the explicit grant
+    // action above can reverse the decision.
+    if (existing?.mode === 'managed' && existing.decision === 'declined') {
+      return this.metadata.put(context, configKey, savedBody, current?.version ?? 0);
+    }
+    // An unchanged save keeps the recorded decision exactly as it stands
+    // (#567): re-saving the mode/provider already in effect must not grant
+    // over a decline, nor manufacture a grant where none was recorded. The
+    // first explicit save (no consent on record) still grants, as does any
+    // actual change of mode or provider.
+    const sameConfig = !!current && mode === this.mode(current.body) && (!next
+      || current.body.provider === next.provider && current.body.model === next.model && current.body.baseUrl === next.baseUrl);
+    const unchanged = existing && (sameConfig || existing.mode === 'managed' && !next && mode === 'managed');
+    if (unchanged) return this.metadata.put(context, configKey, savedBody, current?.version ?? 0);
     const consent: AIConsent = next
       ? { ...actor, decision: 'granted', mode: 'byo', provider: next.provider }
       : { ...actor, decision: 'granted', mode: 'managed' };
