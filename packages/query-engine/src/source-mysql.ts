@@ -1,9 +1,18 @@
 import { createConnection } from 'mysql2';
+import { isIP } from 'node:net';
 import { PrepError, prepFail } from '@opensight/bundle-parser/prep';
 import { planSourceRead, type SourceRead, type SourceConnection } from './source-read.js';
 import { boundedPrepSql, ExecutionCancelledError, type PrepReadLimits, type PrepSink, type ExecutionControl } from './prep-stream.js';
 import { normalizePrepScalar } from './prep-executor.js';
 import { mysqlSessionSql } from './mysql-session.js';
+import { fail } from './validation.js';
+
+/** mysql2 uses a DNS servername for identity verification and omits it on IP literals. */
+export function validMySqlHost(host: string, tls: boolean): boolean {
+  if (host === '127.0.0.1' || host === '::1') return true;
+  return tls && typeof host === 'string' && host.length <= 253 && !isIP(host)
+    && host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+}
 
 /** Text-protocol binding must honor NO_BACKSLASH_ESCAPES and skip quoted question marks.
  * mysql2's default formatter assumes backslash escaping, so use its queryFormat hook with
@@ -23,14 +32,18 @@ function queryFormat(sql: string, values: unknown): string {
   return result;
 }
 
-/** Operator-owned connection policy, including explicit ssl:false, matches hosted PostgreSQL. */
+/** Remote sources require certificate chain and DNS identity verification. */
 export async function streamSourceMySql(read: SourceRead, connection: SourceConnection, limits: PrepReadLimits, sink: PrepSink, control?: ExecutionControl): Promise<void> {
   const variant = read.source.connectorId === 'mariadb' ? 'mariadb' : 'mysql';
   const plan = planSourceRead(read, limits, 'mysql', { mysqlVariant: variant });
+  const { host, port, database, user, password, ssl } = connection;
+  if ((ssl !== false && ssl?.rejectUnauthorized !== true) || !validMySqlHost(host, ssl !== false))
+    fail('INVALID_INPUT', '$.source', 'Remote MySQL and MariaDB require verified TLS and a DNS hostname');
   if (control?.signal?.aborted) throw new ExecutionCancelledError();
   sink.start(plan.columns);
   const duration = Math.min(control?.executionMs ?? 10_000, 10_000);
-  const client = createConnection({ ...connection, ssl: connection.ssl || undefined, connectTimeout: 3000,
+  const client = createConnection({ host, port, database, user, password,
+    ssl: ssl === false ? undefined : { rejectUnauthorized: true, verifyIdentity: true }, connectTimeout: 3000,
     charset: 'utf8mb4', timezone: 'Z', dateStrings: true, supportBigNumbers: true, bigNumberStrings: true,
     rowsAsArray: true, multipleStatements: false, enableKeepAlive: false, queryFormat });
   let consumerError: unknown, cancelRead: (() => void) | undefined, cancelled = false;

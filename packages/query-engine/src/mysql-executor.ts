@@ -9,6 +9,7 @@ import { evaluateSqlPlan } from './evaluate.js';
 import { fail, QueryEngineError } from './validation.js';
 import type { PlanRequest, QueryResult, ResultRow, ResultValue } from './types.js';
 import { mysqlSessionSql, mysqlVariantSql, type MySqlVariant } from './mysql-session.js';
+import { validMySqlHost } from './source-mysql.js';
 import { boundResultCells, rejectCellOverflow, resultBudget, type ResultBudgetOptions } from './result-budget.js';
 
 export interface MySqlExecuteOptions extends ResultBudgetOptions {
@@ -47,7 +48,7 @@ export async function executeMySql(request: PlanRequest, options: MySqlExecuteOp
   if (!/^\d+$/.test(env.portEnv!) || !Number.isInteger(port) || port < 1 || port > 65535) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.portEnv', 'Expected port 1–65535');
   if (planned.tableSchema !== env.databaseEnv) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.databaseEnv', 'Planned database must match configured database');
   const insecure = options.allowInsecureLoopback === true;
-  if (insecure && !['127.0.0.1', '::1'].includes(env.hostEnv!)) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.hostEnv', 'Unencrypted connections are restricted to loopback');
+  if (!validMySqlHost(env.hostEnv!, !insecure)) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.hostEnv', 'Remote MySQL and MariaDB require verified TLS and a DNS hostname');
   const intake = resultBudget(options, 'mysql');
   const plan = boundResultCells({ ...planned, sql: mysqlVariantSql(planned.sql, variant) }, options);
   let client: Connection | undefined;
@@ -55,7 +56,7 @@ export async function executeMySql(request: PlanRequest, options: MySqlExecuteOp
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     client = createConnection({ host: env.hostEnv, port, database: env.databaseEnv, user: env.userEnv, password: env.passwordEnv,
-      ...(insecure ? {} : { ssl: { rejectUnauthorized: true, ...(env.caEnv ? { ca: env.caEnv } : {}) } }),
+      ...(insecure ? {} : { ssl: { rejectUnauthorized: true, verifyIdentity: true, ...(env.caEnv ? { ca: env.caEnv } : {}) } }),
       connectTimeout: 3000, timezone: 'Z', dateStrings: true, supportBigNumbers: true, bigNumberStrings: true, rowsAsArray: true,
       multipleStatements: false, enableKeepAlive: false,
     });
