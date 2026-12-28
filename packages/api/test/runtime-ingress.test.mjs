@@ -5,6 +5,19 @@ import { serverlessDataPath } from '../dist/serverless-application.js';
 import { createRuntime } from '../dist/runtime.js';
 import { runtimeEnv, event, context } from './runtime-helpers.mjs';
 
+test('personal connector credentials travel only through authenticated POST routes', () => {
+  for (const id of ['postgresql', 'mysql', 'mariadb', 'redshift-manual', 'athena', 'snowflake']) {
+    for (const prefix of ['/api/api/connectors/', '/api/api/namespaces/one/connectors/']) {
+      const path = prefix + id + '/browse';
+      const input = adaptGatewayRequest(event(path, 'POST', {}), runtimeEnv());
+      assert.equal(serverlessDataPath(input.path), true);
+      assert.throws(() => adaptGatewayRequest(event(path, 'GET'), runtimeEnv()));
+      assert.equal(serverlessDataPath(input.path + '/other'), false);
+    }
+    assert.equal(serverlessDataPath('/api/embed/sessions/id/app/api/connectors/' + id + '/browse'), false);
+  }
+});
+
 test('SR1 authoring and embed routing preserves authorization and trusted normalized viewer peer', () => {
   for (const path of ['/api/api/session', '/api/api/auth/login', '/api/api/auth/login/select', '/api/api/sources', '/api/api/uploads', '/api/api/datasets/example/prep', '/api/api/embedding/sessions', '/api/embed/sessions/id/status', '/embed/sessions/id', '/embed/sessions/id/assets/logo']) {
     const e = event(path, ['/api/api/auth/login', '/api/api/auth/login/select', '/api/api/uploads', '/api/api/embedding/sessions'].includes(path) ? 'POST' : 'GET'), input = adaptGatewayRequest(e, runtimeEnv());
