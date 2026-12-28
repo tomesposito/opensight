@@ -55,6 +55,8 @@ jobs:
           node-version: 24
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
+      - name: Verify generated CloudFront viewer
+        run: node ops/serverless/build-edge.mjs --check
       - name: Audit dependencies (fail on high/critical)
         run: npm run audit
   marketing:
