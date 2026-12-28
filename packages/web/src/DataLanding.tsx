@@ -8,7 +8,7 @@ import { isDatabaseId, type ConnectionClient, type DatabaseId } from './connecti
 import { ManageConnection } from './ConnectionDetails.js';
 import { allowed, useAccess } from './access.js';
 import { DataMenu, DataTable, DataTabs } from './DataSectionUI.js';
-import { datasetBadges, datasetSource, filterDatasets, rawSources, useDataCatalog, type DataCatalogClient, type DatasetFilter } from './data-section.js';
+import { datasetBadges, datasetSource, filterDatasets, rawSources, useDataCatalog, type DataCatalogClient, type DataCatalogState, type DatasetFilter } from './data-section.js';
 import type { PrepSourceSummary } from './data-prep.js';
 
 /**
@@ -29,11 +29,12 @@ export function DataCatalogSkeleton() {
   </div>;
 }
 
-export function DataLanding({ client, initialTab = 'Datasets', onCreate, onCreateSource, onOpen, onEdit, onPrep, onSuggestIdea }: {
+export function DataLanding({ client, catalog: shared, initialTab = 'Datasets', onCreate, onCreateSource, onOpen, onEdit, onPrep, onSuggestIdea }: {
+  catalog?: DataCatalogState;
   onSuggestIdea?: () => void; client?: DataCatalogClient; initialTab?: 'Datasets' | 'Data sources'; onCreate: () => void; onCreateSource: () => void;
   onOpen: (dataset: BundleDataSet) => void; onEdit: (dataset: BundleDataSet) => void; onPrep: (source: PrepSourceSummary) => void;
 }) {
-  const access = useAccess(), catalog = useDataCatalog(client);
+  const access = useAccess(), standalone = useDataCatalog(shared ? undefined : client), catalog = shared ?? standalone;
   const [managed, setManaged] = useState<{ source: PrepSourceSummary & { version: number }; id: DatabaseId }>();
   const manager = access.mode === 'hosted' && !access.embed && allowed(access, 'build') &&
     client?.updateCredentials && client.retireConnection && client.previewConnection ? client as ConnectionClient : undefined;

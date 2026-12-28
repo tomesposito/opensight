@@ -90,7 +90,9 @@ function TableBrowser({ id, formId, busy, catalog, onList, onSave, onEdit, onMis
 export function DatabaseSetup({ id, name, client, sources, loading, error, reload, onBack, onClose, onCreated, onPrep }: SetupProps) {
   const access = useAccess(), formId = useId();
   const canConnect = access.mode === 'hosted' && !access.embed && allowed(access, 'build') && !!client?.browseConnection;
-  const [create, setCreate] = useState(false), [selected, setSelected] = useState('');
+  // Start in saved mode only when a choice is already available. A late
+  // catalog response must never replace an active form or clear its inputs.
+  const [create, setCreate] = useState(loading || !!error || sources.length === 0), [selected, setSelected] = useState('');
   const [saved, setSaved] = useState<ConnectedTable>();
   const [catalog, setCatalog] = useState<Catalog>();
   // No credentials in navigation, React state, error output or persistent draft storage.
@@ -99,7 +101,7 @@ export function DatabaseSetup({ id, name, client, sources, loading, error, reloa
   const item = sources.find(source => source.id === selected);
   const ready = !loading && !error && !saved;
   const useSaved = ready && sources.length > 0 && !(canConnect && create);
-  const showForm = ready && canConnect && !useSaved;
+  const showForm = !saved && canConnect && !useSaved;
   const step = saved ? 2 : catalog ? 1 : 0;
 
   function testConnection(event: FormEvent<HTMLFormElement>) {
@@ -149,6 +151,8 @@ export function DatabaseSetup({ id, name, client, sources, loading, error, reloa
   }
   return <DataDialog title={saved ? name + ' connected' : 'Connect to ' + name} icon={<ConnectorIcon id={id} />} onClose={onClose}>
     <div className="data-dialog-body db-setup">
+      {!saved && loading && <p role="status">Checking saved sources…</p>}
+      {!saved && error && <p role="alert">Could not load your saved sources. <button type="button" disabled={busy} onClick={reload}>Retry</button></p>}
       {ready && canConnect && sources.length > 0 && !catalog && <div className="db-modes">
         <button type="button" disabled={busy} aria-pressed={useSaved} onClick={() => { setCreate(false); setProblem(''); }}>Saved sources</button>
         <button type="button" disabled={busy} aria-pressed={showForm} onClick={() => setCreate(true)}>New connection</button>
@@ -161,13 +165,12 @@ export function DatabaseSetup({ id, name, client, sources, loading, error, reloa
       {saved && client ? <>
         <p role="status" className="db-success">Data source saved. Review the fields or preview a sample before creating your dataset.</p>
         <SourcePreview source={saved} client={client} />
-      </> : loading ? <p role="status">Checking saved sources…</p> : error ? <p role="alert">Could not load your saved sources. <button onClick={reload}>Retry</button></p>
-        : useSaved ? <>
+      </> : useSaved ? <>
           <label>Configured source<select aria-label={'Configured ' + name + ' source'} value={selected} onChange={event => setSelected(event.target.value)}>
             <option value="">Choose a source</option>{sources.map(source => <option key={source.id} value={source.id}>{source.name ?? source.id}</option>)}
           </select></label>
           <p role="note">Previewing, querying or refreshing data can incur charges from your provider.</p>
-        </> : !showForm ? <>
+        </> : !showForm ? ready && <>
           <p role="status">To connect a table or view, open a hosted workspace with author access.</p>
           <p>{id === 'snowflake' ? 'Bring your account identifier, warehouse, role and a programmatic or OAuth access token.'
             : id === 'athena' ? 'Bring your AWS credentials, region, catalog, workgroup and S3 result location.'

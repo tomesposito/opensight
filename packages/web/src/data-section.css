@@ -329,6 +329,7 @@ details[open] .data-menu-items { animation: menu-open 150ms ease-out; }
 .data-dialog:has(.db-setup) footer { flex-wrap: wrap; padding: 14px 20px; }
 .db-setup { padding: 18px 20px; min-height: 0; font-size: 13px; overflow-wrap: anywhere; }
 .db-setup p { margin: 0; }
+.db-setup p + .db-steps { margin-top: 12px; }
 .db-setup p + p, .db-setup .data-table-scroll, .db-setup p:not(:first-child) { margin-top: 12px; }
 .db-setup .data-table-scroll { max-height: 36vh; }
 .db-setup fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }

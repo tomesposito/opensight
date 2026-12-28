@@ -181,7 +181,11 @@ describe('issue #108 polish: data landing loading skeleton', () => {
 
 test('Manage uses only personal sources, sends replacement credentials and confirms removal at the new version', async t => {
   const calls = [], saved = { id: 'sales', connectorId: 'postgresql', personal: true, version: 2, available: true, columns: source.columns };
-  const api = { ...client, listPrepSources: async () => [saved, { ...saved, id: 'operator', personal: undefined }],
+  let reads = 0;
+  const api = { ...client, listPrepSources: async () => {
+    reads++;
+    return calls.length === 2 ? [] : [saved, { ...saved, id: 'operator', personal: undefined }];
+  },
     previewConnection: assert.fail, updateCredentials: async (...args) => { calls.push(args); },
     retireConnection: async (...args) => { calls.push(args); } };
   const ui = await mount(t, { client: api, initialTab: 'Data sources' }, { mode: 'hosted', session: { role: 'author' } });
@@ -192,6 +196,9 @@ test('Manage uses only personal sources, sends replacement credentials and confi
   await act(() => ui.root.findByType('form').props.onSubmit({preventDefault() {}, currentTarget: form}));
   assert.deepEqual(calls[0].slice(0,4), ['sales',2,{username:'replacement',password:' private '},true]);
   assert.match(ui.text(), /Credentials verified and updated/); assert.doesNotMatch(ui.text(), / private /);
+  assert.equal(reads, 2, 'rotation refreshes the catalog');
   await click('Remove connection'); await click('Cancel'); assert.equal(calls.length,1);
   await click('Remove connection'); await click('Remove connection'); assert.deepEqual(calls[1].slice(0,2), ['sales',3]);
+  assert.equal(reads, 3, 'removal refreshes the catalog');
+  assert.equal(ui.root.findAllByProps({ 'aria-label': 'Manage sales' }).length, 0);
 });
