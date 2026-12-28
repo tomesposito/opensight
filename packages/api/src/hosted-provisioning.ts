@@ -306,10 +306,18 @@ export class HostedProvisioning {
     await this.database.transaction(async c => {
       await this.tenantAdmin(c, context);
       const member = [context.tenantId, context.namespaceId, userId];
-      const changed = await c.query(`UPDATE h2_memberships SET status = 'active', version = version + 1
-        WHERE tenant_id = ? AND namespace_id = ? AND user_id = ? AND status = 'removed' RETURNING user_id`, member);
+      // For older removals only, acceptance proves activation for this exact
+      // membership. The same identity may be active in another workspace.
+      const changed = await c.query(`UPDATE h2_memberships SET status = 'active', status_before_removal = NULL, version = version + 1
+        WHERE tenant_id = ? AND namespace_id = ? AND user_id = ? AND status = 'removed'
+          AND (status_before_removal = 'active' OR (status_before_removal IS NULL AND EXISTS (
+            SELECT 1 FROM h2_invitations i WHERE i.subject = h2_memberships.subject
+              AND i.tenant_id = h2_memberships.tenant_id AND i.accepted = 1
+          ))) RETURNING user_id`, member);
       if (!changed.length) {
-        if (!(await c.query('SELECT user_id FROM h2_memberships WHERE tenant_id = ? AND namespace_id = ? AND user_id = ?', member)).length) missing();
+        const [row] = await c.query('SELECT status FROM h2_memberships WHERE tenant_id = ? AND namespace_id = ? AND user_id = ?', member);
+        if (!row) missing();
+        if (row.status === 'removed') throw new MetadataError('MEMBERSHIP_NOT_PREVIOUSLY_ACTIVE', 409);
         throw new MetadataError('MEMBERSHIP_NOT_REMOVED', 409);
       }
       await this.recordMemberChange(c, context, 'membership.reinstated', userId);
@@ -351,7 +359,8 @@ export class HostedProvisioning {
       if (!tenant.length) throw new MetadataError('TENANT_UNAVAILABLE', 403);
       const namespace = (await c.query('SELECT namespace_id FROM h1_namespaces WHERE tenant_id = ?', [tenantId]))[0]!;
       await applyDisposition(c, { tenantId, namespaceId: String(namespace.namespace_id) }, userId, choice, new Date(this.clock()).toISOString());
-      const rows = await c.query("UPDATE h2_memberships SET status = 'removed', version = version + 1 WHERE tenant_id = ? AND user_id = ? AND status <> 'removed' RETURNING namespace_id", [tenantId, userId]);
+      const rows = await c.query(`UPDATE h2_memberships SET status_before_removal = status, status = 'removed', version = version + 1
+        WHERE tenant_id = ? AND user_id = ? AND status <> 'removed' RETURNING namespace_id`, [tenantId, userId]);
       if (!rows.length) {
         if (!(await c.query("SELECT user_id FROM h2_memberships WHERE tenant_id = ? AND user_id = ? AND status = 'removed'", [tenantId, userId])).length) missing();
         return;
