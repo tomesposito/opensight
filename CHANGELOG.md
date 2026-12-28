@@ -34,6 +34,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Authors can connect their own [Snowflake table or view](docs/connector-snowflake.md) from **Data sources** with a programmatic or OAuth token. Review possible charges before the connection test, then check the fields before opening preparation. The picker now shows distinct product icons and keeps saved sources available (#8, follow-up to #576).
 - Authors can prepare approved Snowflake and Athena tables, including existing Athena federated catalogs. Operators can discover provisioned and Serverless Redshift endpoints. Search for RDS and Aurora by service name to find compatible engines (#8, #272, #274, #304).
 
 - Find illustrated task guides and dated release notes from the site or the app’s Account menu. Help search runs in your browser (#554).

@@ -18,7 +18,7 @@ import type { PrepPipeline } from '@opensight/bundle-parser/prep';
 import type { PrepPreview, QueryResult } from '@opensight/query-engine';
 import type { PrepSourceSummary } from './data-prep.js';
 import type { ConnectorState } from '@opensight/query-engine/browser';
-import type { UploadSummary } from '@opensight/query-engine';
+import type { UploadColumn, UploadSummary } from '@opensight/query-engine';
 import type { InterpretationResult, CalculationResult } from '@opensight/o-interpreter';
 import type { CalculatedField } from './authoring.js';
 import { isRole, type Role } from '@opensight/query-engine/browser';
@@ -148,6 +148,11 @@ function queueRetryDelay(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export interface AvailabilityEvent { kind: 'authentication-required' | 'connection-required'; errorCode?: string }
+export interface SnowflakeConnection {
+  account: string; warehouse: string; database: string; role: string; schema: string; table: string;
+  tokenType: 'PROGRAMMATIC_ACCESS_TOKEN' | 'OAUTH'; token: string;
+}
+export interface ConnectedTable { id: string; columns: UploadColumn[] }
 export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch = globalThis.fetch, options: { onDemand?: boolean } = {}) {
   const base = (baseUrl.trim() || DEFAULT_API_URL).replace(/\/+$/, '');
   const onDemand = options.onDemand === true, subscribers = new Set<(event: AvailabilityEvent) => void>();
@@ -442,6 +447,27 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const deleteInputTableRow = (id: string, rowId: string) => resource<{ deleted: true; version: number }>(`/api/input-tables/${encodeURIComponent(id)}/rows/${encodeURIComponent(rowId)}`, 'DELETE');
   const getInputTableAudit = (id: string) => resource<{ entries: InputAuditEntry[] }>(`/api/input-tables/${encodeURIComponent(id)}/audit`);
   const listPrepDatasets = () => resource<PrepDatasetsResponse>('/api/prep-datasets');
+  // Credential-bearing writes must never follow a redirect, retry, or surface a provider response.
+  async function connectSnowflake(id: string, connection: SnowflakeConnection, allowBillableReads: boolean, signal?: AbortSignal): Promise<ConnectedTable> {
+    if (allowBillableReads !== true || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new ApiError('Invalid request.', 400, 'SNOWFLAKE_SETTINGS_INVALID');
+    const expected = generation;
+    const response = await authenticatedFetch(`${base}/api/sources/${id}`, {
+      method: 'PUT', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: controlBody({ connectorId: 'snowflake', connection, allowBillableReads }),
+    });
+    const result = await response.json().catch(() => undefined);
+    currentSession(expected, signal);
+    if (!response.ok) throw new ApiError('Snowflake connection failed.', response.status,
+      typeof result?.errorCode === 'string' ? result.errorCode : undefined);
+    if (response.status !== 201 || result?.id !== id || result.connectorId !== 'snowflake' || result.state !== 'active' ||
+        result.version !== 1 || !Array.isArray(result.columns) || !result.columns.length || result.columns.length > 256 ||
+        !result.columns.every((column: UploadColumn) => typeof column?.name === 'string' && column.name.trim() &&
+          ['STRING', 'INTEGER', 'DECIMAL', 'BOOLEAN', 'DATETIME'].includes(column.type))) {
+      throw new ApiError('Could not confirm the saved source.', 502, 'API_RESPONSE_INVALID');
+    }
+    return { id, columns: result.columns.map(({ name, type }: UploadColumn) => ({ name, type })) };
+  }
   const listPrepSources = async (saved?: PrepDatasetsResponse) => {
     const [catalog, sources] = await Promise.all([saved ?? listPrepDatasets(), resource<PrepSourceSummary[]>('/api/prep-sources')]);
     return prepSources(catalog, sources);
@@ -768,7 +794,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     checkout, requestPaidPlan, withdrawPaidRequest, exportWorkspace, closeWorkspace, enroll, acceptEnrollment, login, selectWorkspace, restoreSession, logout, clearSession, getTransportCapabilities, uploadDirectFile, getOperation, getUploadReservation, cancelOperation, cancelUploadReservation,
     listJobs, jobRecipients, jobHistory, jobDeliveries, runJob, retryJobDelivery,
     mcpInteraction, mcpAuthorize, mcpConnections, revokeMcpConnection,
-    listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, getAdminHelp, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getQueryTimeoutSettings, saveQueryTimeoutSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
+    listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, connectSnowflake, getAdminHelp, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getQueryTimeoutSettings, saveQueryTimeoutSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
     listNotebooks, getNotebook, createNotebook, updateNotebook, deleteNotebook, runNotebook, notebookDatasets, notebookRuns, snapshotNotebookCell,
     listInputTables, getInputTable, createInputTable, updateInputTable, deleteInputTable, setInputTableEditors, addInputTableRow, updateInputTableRow, deleteInputTableRow, getInputTableAudit,
     queryDataset,

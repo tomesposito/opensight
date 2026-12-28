@@ -461,13 +461,17 @@ Start with CSV/TSV/JSON/Excel file uploads into DuckDB staging, then prepare
 your data and build a chart. The **Create data source** dialog lists only
 connectors OpenSight can actually use. Search for RDS or Aurora to find the
 matching PostgreSQL, MySQL or MariaDB driver. Redshift provisioned and
-Serverless use the manual Redshift connection. Athena and Snowflake can read
-an approved table in a hosted workspace. The operator must explicitly allow
-potentially billable warehouse reads. See [cloud source setup and coverage](docs/cloud-sources.md)
+Serverless use the manual Redshift connection. In a hosted workspace,
+select **Snowflake → Next** to [connect your own table](docs/connector-snowflake.md)
+with a programmatic or OAuth token. Review the cost warning before you
+select **Test and connect**. Athena and Snowflake also support tables
+approved by your operator. See [cloud source setup and coverage](docs/cloud-sources.md)
 for configuration, federation and verification limits.
 The static demo shows the connector tiles with uploads disabled.
 
 ![Create data source dialog with the connector tile grid](docs/images/data-sources.png)
+
+![Hosted Snowflake connection form with example placeholders](docs/images/snowflake-source-setup.png)
 
 The local stack accepts files without hosted authentication. Upload a CSV,
 prepare its columns, save the pipeline and select **Build a chart**. See

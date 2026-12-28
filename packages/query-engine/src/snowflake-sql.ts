@@ -1,5 +1,6 @@
 import { prepFail, type PrepColumn } from '@opensight/bundle-parser/prep';
 import { validDateTime, type ParameterValue } from './parameters.js';
+import { prepColumns } from './prep.js';
 import { normalizePrepScalar } from './prep-executor.js';
 import type { PrepReadLimits, PrepScalar } from './prep-stream.js';
 import type { RowPredicate } from './security.js';
@@ -32,6 +33,15 @@ export function validateSnowflakeTarget(target: SnowflakeTarget): void {
   name(target.schema);
   name(target.table);
   for (const column of target.columns) name(column.name);
+}
+
+/** Personal connections use simple names, already normalized by the hosted API. */
+export function snowflakeDiscoveryStatement({ schema, table }: Pick<SnowflakeTarget, 'schema' | 'table'>): string {
+  for (const id of [schema, table]) {
+    if (typeof id !== 'string' || !/^[A-Z_][A-Z0-9_$]{0,254}$/.test(id))
+      fail('INVALID_INPUT', '$.source', 'Expected an uppercase Snowflake schema and table');
+  }
+  return 'SELECT * FROM ' + name(schema) + '.' + name(table) + ' LIMIT 0';
 }
 
 /** Compile only the approved table and validated security predicates. Never accept SQL from the caller. */
@@ -72,19 +82,40 @@ export function snowflakeSourcePlan(read: SourceRead, limits: PrepReadLimits) {
   return { columns, statement, bindings, maxRows };
 }
 
+/** Derive only types the row reader can decode. A missing scale is not an integer. */
+function columnType(type: string, scale: unknown, precision: unknown): PrepColumn['type'] {
+  switch (type) {
+    case 'boolean': return 'BOOLEAN';
+    case 'text': return 'STRING';
+    case 'fixed':
+      if (typeof scale !== 'number' || !Number.isInteger(scale) || scale < 0 || scale > 37 ||
+        precision !== undefined && (typeof precision !== 'number' || !Number.isInteger(precision) ||
+          precision < 1 || precision > 38 || precision < scale)) return resultError();
+      return scale === 0 ? 'INTEGER' : 'DECIMAL';
+    case 'real': return 'DECIMAL';
+    case 'date': case 'timestamp_ntz': case 'timestamp_ltz': case 'timestamp_tz': return 'DATETIME';
+    default: return resultError();
+  }
+}
+
+export function snowflakeDiscoveryColumns(raw: unknown): PrepColumn[] {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 256) return resultError();
+  return prepColumns(raw.map(field => {
+    if (typeof field?.name !== 'string' || typeof field.type !== 'string') return resultError();
+    name(field.name);
+    return { name: field.name, type: columnType(field.type.toLowerCase(), field.scale, field.precision) };
+  }), '$.columns');
+}
+
 /** Validate declared types on empty results too. The SQL API returns JSON strings or null. */
 export function snowflakeTypes(raw: unknown, columns: PrepColumn[]): string[] {
   if (!Array.isArray(raw) || raw.length !== columns.length + 1) return resultError();
   return raw.map((field, i) => {
     if (field?.name !== (i === columns.length ? 'OVERSIZED' : 'V' + i) || typeof field.type !== 'string') return resultError();
     const type = field.type.toLowerCase();
-    switch (columns[i]?.type ?? 'BOOLEAN') {
-      case 'BOOLEAN': if (type !== 'boolean') return resultError(); break;
-      case 'INTEGER': if (type !== 'fixed' || field.scale !== 0) return resultError(); break;
-      case 'DECIMAL': if (type !== 'real' && type !== 'fixed') return resultError(); break;
-      case 'STRING': if (type !== 'text') return resultError(); break;
-      case 'DATETIME': if (!['date', 'timestamp_ntz', 'timestamp_ltz', 'timestamp_tz'].includes(type)) return resultError(); break;
-    }
+    const expected = columns[i]?.type ?? 'BOOLEAN', actual = columnType(type, field.scale, field.precision);
+    // An operator can explicitly declare a scale-zero number as a decimal.
+    if (actual !== expected && !(expected === 'DECIMAL' && actual === 'INTEGER')) return resultError();
     return type;
   });
 }

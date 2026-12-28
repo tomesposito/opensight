@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { streamSourceSnowflake, validateSnowflakeConnection } from '../dist/source-snowflake.js';
+import { discoverSnowflakeColumns, SnowflakeDiscoveryError, streamSourceSnowflake, validateSnowflakeConnection } from '../dist/source-snowflake.js';
 
 const config = { accountEnv: 'ACCOUNT', databaseEnv: 'DATABASE', warehouseEnv: 'WAREHOUSE', roleEnv: 'ROLE', tokenEnv: 'ACCESS' };
 const environment = { ACCOUNT: 'example-warehouse', DATABASE: 'SALES', WAREHOUSE: 'READ_WH', ROLE: 'READER', ACCESS: 'synthetic' };
@@ -42,6 +42,122 @@ function harness(...responses) {
   const run = (input = read, bounds = limits, control) => streamSourceSnowflake(input, connection, bounds, sink, control);
   return { calls, rows, connection, sink, run };
 }
+
+const target = { schema: 'REPORTS', table: 'SALES_2026' };
+const fields = [
+  { name: 'ORDER_ID', type: 'fixed', scale: 0, precision: 38 },
+  { name: 'ITEM', type: 'text', scale: null, precision: null },
+  { name: 'SOLD', type: 'boolean' }, { name: 'AMOUNT', type: 'FIXED', precision: 9, scale: 2 },
+  { name: 'RATE', type: 'real' }, { name: 'DAY', type: 'date' },
+  { name: 'CREATED', type: 'timestamp_ntz' }, { name: 'ACCEPTED', type: 'timestamp_ltz' },
+  { name: 'CLOSED', type: 'timestamp_tz' },
+];
+function metadata(rowType = fields) {
+  const envelope = result([]);
+  envelope.resultSetMetaData.rowType = structuredClone(rowType);
+  return envelope;
+}
+const setupError = code => e => e instanceof SnowflakeDiscoveryError && e.code === code && e.message === code;
+
+test('Snowflake metadata uses the personal bearer type, one generated zero-row query and a pinned poll', async () => {
+  const h = harness(json(pending, 202), json(metadata()), json(result()));
+  h.connection.tokenType = 'PROGRAMMATIC_ACCESS_TOKEN';
+  const discovered = await discoverSnowflakeColumns(h.connection, target);
+  const types = ['INTEGER', 'STRING', 'BOOLEAN', 'DECIMAL', 'DECIMAL', 'DATETIME', 'DATETIME', 'DATETIME', 'DATETIME'];
+  assert.deepEqual(discovered, fields.map(({ name }, i) => ({ name, type: types[i] })));
+  assert.deepEqual(h.calls.map(c => [c.method, c.path]), [['POST', url + '?async=true'], ['GET', url + '/' + handle]]);
+  const body = JSON.parse(h.calls[0].body);
+  assert.equal(body.statement, 'SELECT * FROM "REPORTS"."SALES_2026" LIMIT 0');
+  assert.deepEqual([body.database, body.schema, body.warehouse, body.role, body.timeout], ['SALES', 'REPORTS', 'READ_WH', 'READER', 10]);
+  assert.equal(body.parameters.multi_statement_count, '1');
+  assert.doesNotMatch(h.calls[0].body, /synthetic|bindings|example-warehouse/);
+  await h.run(); // Subsequent reads also use the personal token type.
+  for (const call of h.calls) {
+    assert.equal(call.redirect, 'error');
+    assert.equal(call.headers.Authorization, 'Bearer ' + environment.ACCESS);
+    assert.equal(call.headers['X-Snowflake-Authorization-Token-Type'], 'PROGRAMMATIC_ACCESS_TOKEN');
+  }
+  const oauth = harness(json(metadata()));
+  await discoverSnowflakeColumns(oauth.connection, { schema: 'FINANCE', table: 'ORDERS$LIVE' });
+  assert.equal(oauth.calls[0].headers['X-Snowflake-Authorization-Token-Type'], 'OAUTH');
+});
+
+test('Snowflake discovery rejects missing personal settings, unsafe names and invalid tokens before I/O', async () => {
+  const h = harness(), check = (config, table = target, control) => discoverSnowflakeColumns({ ...h.connection, ...config }, table, control);
+  for (const change of [{ environment: undefined }, { environment: { ...environment, ACCOUNT: 'https://example.com' } },
+    { environment: { ...environment, ACCESS: 'token\r\nHeader: value' } }, { environment: { ...environment, ACCESS: '' } }])
+    await assert.rejects(check(change), { code: 'CONNECTOR_NOT_CONFIGURED' });
+  for (const tokenType of [null, 'KEYPAIR_JWT', 'OAUTH\nheader'])
+    await assert.rejects(check({ tokenType }), { code: 'INVALID_CONNECTOR_CONFIG' });
+  for (const change of [{ table: 'sales' }, { schema: '1TABLE' }, { schema: 'A.B' }, { table: 'A"; DROP TABLE "B' },
+    { table: 'EXAMPLE\n' }, { table: 'A'.repeat(256) }, { table: '' }])
+    await assert.rejects(check({}, { ...target, ...change }), { code: 'INVALID_INPUT' });
+  await assert.rejects(check({}, target, { signal: AbortSignal.abort() }), { code: 'EXECUTION_CANCELLED' });
+  assert.equal(h.calls.length, 0);
+});
+
+test('Snowflake discovery rejects unusable fields as a whole without returning column or provider details', async () => {
+  for (const rowType of [[], [null], [fields[0], fields[0]], Array.from({ length: 257 }, (_, i) => ({ name: 'C' + i, type: 'text' })),
+    ...['Mixed', 'Ä', 'X\n', ' LEADING', '', 'X'.repeat(129)].map(name => [{ name, type: 'text' }]),
+    ...[{ type: 'variant' }, { type: 'time' }, { type: 'fixed' }, { type: 'fixed', scale: null },
+      { type: 'fixed', scale: 2, precision: 1 }, { type: 'fixed', scale: -1 }, { type: 'fixed', scale: 38 },
+      { type: 'fixed', scale: 0.1 }, { type: 'fixed', scale: 0, precision: 39 }].map(bad => [fields[0], { name: 'UNSUPPORTED', ...bad }])]) {
+    const h = harness(json(metadata(rowType)));
+    await assert.rejects(discoverSnowflakeColumns(h.connection, target), setupError('SNOWFLAKE_UNSUPPORTED_COLUMNS'));
+    assert.equal(h.calls.length, 1);
+  }
+});
+
+test('Snowflake discovery refuses rows, extra partitions, bad envelopes and oversized metadata without following links', async () => {
+  for (const change of [
+    r => r.data.push(['unexpected']), r => r.data = null, r => r.resultSetMetaData.partitionInfo = [],
+    r => r.resultSetMetaData.partitionInfo.push({ rowCount: 0 }), r => r.resultSetMetaData.partitionInfo[0].rowCount = 1,
+    r => r.resultSetMetaData.numRows = 1, r => r.resultSetMetaData.format = 'invalid',
+    r => r.resultSetMetaData.partitionInfo[0].uncompressedSize = 1024 * 1024 + 1,
+    r => r.statementHandle = '../other', r => r.statementHandles = [handle], r => r.sqlState = '42000',
+    r => r.code = '333333', r => r.message = 'x'.repeat(1024 * 1024),
+  ]) {
+    const value = metadata();
+    change(value);
+    const h = harness(json(value));
+    await assert.rejects(discoverSnowflakeColumns(h.connection, target), setupError('SNOWFLAKE_CONNECTION_FAILED'));
+    assert.equal(h.calls.length, 1);
+  }
+});
+
+test('Snowflake discovery sanitizes HTTP and transport failures without replaying setup', async () => {
+  for (const [response, code] of [
+    [json({ message: 'private' }, 401), 'SNOWFLAKE_AUTH_FAILED'],
+    [json({ message: 'private' }, 403), 'SNOWFLAKE_AUTH_FAILED'],
+    [json({ message: 'private' }, 422), 'SNOWFLAKE_STATEMENT_FAILED'],
+    [json({ message: 'private' }, 429), 'SNOWFLAKE_CONNECTION_FAILED'],
+    [new Response(null, { status: 302, headers: { Location: 'https://invalid.example/' } }), 'SNOWFLAKE_CONNECTION_FAILED'],
+    [new Response('private malformed content'), 'SNOWFLAKE_CONNECTION_FAILED'],
+    [() => { throw Error('private'); }, 'SNOWFLAKE_CONNECTION_FAILED'],
+  ]) {
+    const h = harness(response);
+    await assert.rejects(discoverSnowflakeColumns(h.connection, target), setupError(code));
+    assert.equal(h.calls.length, 1);
+  }
+});
+
+test('Snowflake discovery enforces the deadline, cancels a pending handle and rechecks authority after I/O', async () => {
+  const cancelled = { code: 'EXECUTION_CANCELLED' };
+  await assert.rejects(discoverSnowflakeColumns(harness(json({}, 408)).connection, target), cancelled);
+  const stalled = harness(() => new Promise(() => {}));
+  await assert.rejects(discoverSnowflakeColumns(stalled.connection, target, { executionMs: 30 }), cancelled);
+  assert.equal(stalled.calls[0].signal.aborted, true);
+  assert.equal(JSON.parse(stalled.calls[0].body).timeout, 1);
+  const abort = new AbortController();
+  const h = harness(json(pending, 202), () => { abort.abort(); return new Promise(() => {}); }, json({}));
+  await assert.rejects(discoverSnowflakeColumns(h.connection, target, { signal: abort.signal }), cancelled);
+  assert.equal(h.calls.length, 3);
+  assert.equal(h.calls[2].path, url + '/' + handle + '/cancel');
+  const revoked = harness(json(metadata())), error = new Error('revoked');
+  await assert.rejects(discoverSnowflakeColumns(revoked.connection, target, {
+    check() { if (revoked.calls.length) throw error; },
+  }), e => e === error);
+});
 
 test('Snowflake SQL API pins OAuth, identifiers, policy, typed bindings and guarded single-statement reads', async () => {
   const h = harness(json(pending, 202), json(pending, 429), json(result([row], [1, 1])), json([[null, '2', 'false', null, null, 'false']]));

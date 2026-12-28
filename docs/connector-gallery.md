@@ -1,8 +1,16 @@
 # Data sources gallery
 
 Choose **Data → Data sources**. Choose **Create data source**.
-For a database, ask your workspace operator to register a source for your
-account before you start. A registration alone does not test a login.
+To connect your own Snowflake table in a hosted workspace, select
+**Snowflake → Next**. Choose **New connection** if saved sources appear.
+Enter the account identifier, warehouse, role, database, schema and table
+or view. Paste a programmatic or OAuth access token. After cost approval,
+choose **Test and connect**. Even the zero-row test can use Snowflake credits.
+Review the fields and choose **Open data preparation**.
+See [Snowflake setup and troubleshooting](connector-snowflake.md).
+
+To use an existing database connection, ask your workspace operator to
+register a table for your account if needed. Then follow these steps.
 
 1. Search for your database or service. Pick the connector that matches its engine.
 2. Choose **Next** and select your table under **Configured source**.
@@ -19,8 +27,8 @@ account before you start. A registration alone does not test a login.
 | Snowflake on AWS | Snowflake |
 
 If the table is missing, check the workspace and account, then ask your
-operator to check the grant. OpenSight never asks for warehouse credentials
-in the browser. The static demo lets you explore setup with connections
+operator to check the grant. Operator credentials stay on the server.
+The static demo lets you explore setup with connections
 disabled. In the standalone gallery, **Show unavailable connectors**
 reveals the full registry. Search and category matches respect that toggle.
 

@@ -6,14 +6,14 @@
   "mode": "Local workspace",
   "prerequisites": "Start a [local workspace](/docs/getting-started/#run-locally) with the local API. Use a small CSV with headings. The public demo cannot import files. Local uploads expire after 24 hours.",
   "keywords": "connect data file import upload source spreadsheet database postgres mysql mariadb RDS Aurora Redshift Serverless Athena Snowflake prepare",
-  "revision": "v2",
+  "revision": "v3",
   "related": [
     "sample",
     "ask",
     "build"
   ],
   "visibility": "public",
-  "recovery": "Using a hosted database instead? Open **Data sources** and choose **Create data source**. Search for the engine or service, including RDS, Aurora, Redshift, Snowflake or Athena. Choose **Next** and select a configured source. If the list is empty, ask your operator to [register a connection](/docs/connectors/). Check provider charges before previewing data."
+  "recovery": "Using a hosted database? Choose **Data sources → Create data source**. For Snowflake, select **Next**, then **New connection** if you see saved sources. Enter your warehouse and table details and a programmatic or OAuth token. Check costs before **Test and connect** or a preview. For other databases, choose a saved source or ask your operator to [register a connection](/docs/connectors/)."
 }
 ---
 

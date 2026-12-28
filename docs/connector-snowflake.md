@@ -1,20 +1,56 @@
 # Reading Snowflake tables
 
-OpenSight can read one approved table or view through the
+In a hosted workspace, authors can connect a personal table or view, or
+select a table approved by their operator. Both paths use the
 [Snowflake SQL API](https://docs.snowflake.com/en/developer-guide/sql-api/reference).
-This includes Snowflake accounts hosted on AWS. Authentication uses Snowflake
-OAuth. AWS credentials alone do not grant access. The server reads the
-selected columns under the source policy and hands those rows to OpenSight
-for preparation and analysis. There is no free-form SQL input.
+You need Snowflake access even when your account is hosted on AWS.
 
 ## Before enabling a read
 
-A preview, diagnostics sample, refresh or chart can start warehouse compute
+A connection test, preview, diagnostics sample, refresh or chart can start warehouse compute
 and incur charges. Get cost approval before enabling a grant or testing a
 live connection. Use a dedicated read-only role, a small warehouse with
 auto-suspend and a [resource monitor](https://docs.snowflake.com/en/user-guide/resource-monitors).
 Credit thresholds can be exceeded while a warehouse suspends. Row limits
 and timeouts cannot guarantee a free query.
+
+## Connect your own table
+
+1. In **Data → Data sources**, choose **Create data source → Snowflake → Next**.
+   If a list appears, select **New connection**. To reuse an existing table,
+   choose it under **Saved sources** and select **Select**.
+2. Enter a unique OpenSight source name using up to 128 letters, digits,
+   underscores or hyphens. Enter the public [organization-account
+   identifier](https://docs.snowflake.com/en/user-guide/admin-account-identifier)
+   without the domain. Replace underscores in the account URL with hyphens.
+3. Enter the warehouse, role, database, schema and table or view. Use ordinary
+   unquoted names. OpenSight converts them to uppercase. The role needs
+   usage on the warehouse, database and schema and select on the table.
+4. Paste a role-limited [programmatic access token](https://docs.snowflake.com/en/user-guide/programmatic-access-tokens)
+   or an [OAuth access token](https://docs.snowflake.com/en/developer-guide/sql-api/authenticating)
+   for the chosen account. For a programmatic token, check the role restriction,
+   expiration and network policy with your Snowflake administrator.
+5. Review the cost warning and authorize the test and future reads. Choose
+   **Test and connect**. The server runs one generated query with `LIMIT 0`.
+   This checks access and reads column metadata without returning data rows.
+   A failed test saves nothing. If the request was interrupted, check saved
+   sources before trying again.
+6. Check the field names and types. **Done** returns to the catalog.
+   **Open data preparation** can start a preview and incur additional charges.
+
+The hosted server receives the token over HTTPS. It encrypts the token
+and connection settings and saves them for your account only. These sources
+cannot be used in embeds or shared. When the token expires, create a new
+connection with a fresh token and a new name. To remove the old credential,
+retire the old source using the source API. Revoke the token in Snowflake
+if it should no longer work.
+
+Use a view to expose up to 256 supported fields with distinct uppercase
+names, each at most 128 characters. For connection failures, check that
+the workspace can reach the public account over HTTPS. The included
+serverless stack uses IPv6 for public requests. On AWS, ask your Snowflake
+administrator to check [dual-stack access](https://docs.snowflake.com/en/sql-reference/parameters#enable-dual-stack-load-balancer)
+and permitted network ranges. The form makes no network or account changes.
 
 ## Operator configuration
 
