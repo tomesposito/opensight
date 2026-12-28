@@ -984,3 +984,4 @@ not regenerated for this documentation-only draft. No service was deployed.
 - [IDD D-108 — Help center](idd/D-108-help-center.md) covers public task guides, restricted member guidance and dated release notes.
 - [ITD D-109 — Help delivery](itd/D-109-help-delivery.md) covers static publication, administrator authorization and release evidence.
 - [ITD D-110 — Scoped warehouse access](itd/D-110-cloud-sources.md) separates discovery from authorized database reads.
+- [ITD D-111 — Connect a personal Snowflake table](itd/D-111-personal-snowflake.md) adds owner-only setup alongside operator grants.
