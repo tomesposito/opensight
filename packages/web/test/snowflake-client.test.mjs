@@ -29,5 +29,5 @@ test('personal Snowflake setup rejects unexpected receipts and discards provider
     await assert.rejects(api.connectSnowflake('orders', connection, true), { errorCode: 'API_RESPONSE_INVALID' });
   }
   const api = createApiClient('/workspace', async () => Response.json({ errorCode: 'SNOWFLAKE_AUTH_FAILED', message: 'private detail' }, { status: 422 }));
-  await assert.rejects(api.connectSnowflake('orders', connection, true), { errorCode: 'SNOWFLAKE_AUTH_FAILED', message: 'Snowflake connection failed.' });
+  await assert.rejects(api.connectSnowflake('orders', connection, true), { errorCode: 'SNOWFLAKE_AUTH_FAILED', message: 'Connection request failed.' });
 });

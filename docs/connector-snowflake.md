@@ -19,31 +19,28 @@ and timeouts cannot guarantee a free query.
 1. In **Data → Data sources**, choose **Create data source → Snowflake → Next**.
    If a list appears, select **New connection**. To reuse an existing table,
    choose it under **Saved sources** and select **Select**.
-2. Enter a unique OpenSight source name using up to 128 letters, digits,
-   underscores or hyphens. Enter the public [organization-account
-   identifier](https://docs.snowflake.com/en/user-guide/admin-account-identifier)
+2. Enter your [organization-account identifier](https://docs.snowflake.com/en/user-guide/admin-account-identifier)
    without the domain. Replace underscores in the account URL with hyphens.
-3. Enter the warehouse, role, database, schema and table or view. Use ordinary
-   unquoted names. OpenSight converts them to uppercase. The role needs
-   usage on the warehouse, database and schema and select on the table.
-4. Paste a role-limited [programmatic access token](https://docs.snowflake.com/en/user-guide/programmatic-access-tokens)
-   or an [OAuth access token](https://docs.snowflake.com/en/developer-guide/sql-api/authenticating)
-   for the chosen account. For a programmatic token, check the role restriction,
-   expiration and network policy with your Snowflake administrator.
-5. Review the cost warning and authorize the test and future reads. Choose
-   **Test and connect**. The server runs one generated query with `LIMIT 0`.
-   This checks access and reads column metadata without returning data rows.
-   A failed test saves nothing. If the request was interrupted, check saved
-   sources before trying again.
-6. Check the field names and types. **Done** returns to the catalog.
-   **Open data preparation** can start a preview and incur additional charges.
+   Enter the warehouse and role. The role needs usage on the warehouse,
+   database and schema and select on the chosen object.
+3. Paste a role-limited [programmatic access token](https://docs.snowflake.com/en/user-guide/programmatic-access-tokens)
+   or [OAuth access token](https://docs.snowflake.com/en/developer-guide/sql-api/authenticating).
+4. Review possible charges and authorize the test and reads. Choose
+   **Test connection**. OpenSight checks warehouse and role access before
+   listing databases. Choose a database, schema and table or view. If your
+   role cannot list an object, choose **Enter names manually**. Use ordinary
+   unquoted names. OpenSight converts them to uppercase.
+5. Enter a unique source name and choose **Save source**. A generated
+   query with `LIMIT 0` checks the fields before OpenSight stores your
+   encrypted settings. If the request was interrupted, check saved sources
+   before trying again.
+6. Check the field names and types. **Preview data** requests up to ten
+   rows. **Create dataset** opens preparation and can start another read.
 
-The hosted server receives the token over HTTPS. It encrypts the token
-and connection settings and saves them for your account only. These sources
-cannot be used in embeds or shared. When the token expires, create a new
-connection with a fresh token and a new name. To remove the old credential,
-retire the old source using the source API. Revoke the token in Snowflake
-if it should no longer work.
+For an expired token, choose **Manage → Update credentials** on the saved
+source, paste a new token and choose **Test and update**. The source and
+its dependent datasets keep their IDs. Removing a connection is separate
+from revoking a token in Snowflake. See [personal connections](personal-connections.md).
 
 Use a view to expose up to 256 supported fields with distinct uppercase
 names, each at most 128 characters. For connection failures, check that

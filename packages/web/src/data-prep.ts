@@ -1,7 +1,7 @@
 import { validatePrepDateSpineConfig, validatePrepPipeline, type PrepStep, type PrepColumn, type PrepPipeline, type PrepInput, type PrepJoinInput, type PrepWindowFunction, type PrepWindowStructured } from '@opensight/bundle-parser/prep';
 import type { BundleDataSet, QsBundle } from '@opensight/bundle-parser/browser';
 import { compilePrep, type PrepSource } from '@opensight/query-engine/browser';
-export interface PrepSourceSummary { execution?: import('./api-client.js').ExecutionStatus; id: string; ref?: PrepJoinInput; name?: string; connectorId: string; columns: PrepColumn[]; available: boolean; errorCode?: string }
+export interface PrepSourceSummary { personal?: boolean; version?: number; execution?: import('./api-client.js').ExecutionStatus; id: string; ref?: PrepJoinInput; name?: string; connectorId: string; columns: PrepColumn[]; available: boolean; errorCode?: string }
 export const prepRefKey = (ref: PrepJoinInput): string => JSON.stringify(ref);
 export const prepSourceRef = (source: PrepSourceSummary): PrepJoinInput => source.ref ?? source.id;
 export const prepRefLabel = (ref: PrepJoinInput): string => typeof ref === 'string' ? ref : 'dataset' in ref ? `Dataset · ${ref.dataset}` : `Step · ${ref.step}`;

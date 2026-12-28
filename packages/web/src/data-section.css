@@ -322,31 +322,59 @@ details[open] .data-menu-items { animation: menu-open 150ms ease-out; }
 
 .data-connector-tile > svg { flex: none; }
 @media (min-width: 701px) and (max-width: 890px) { .data-connector-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.data-dialog:has(.snowflake-setup) { width: min(740px, calc(100vw - 24px)); }
-.data-dialog:has(.snowflake-setup) > header { padding: 16px 20px; }
-.data-dialog:has(.snowflake-setup) > header > div { display: flex; align-items: center; gap: 12px; }
-.data-dialog:has(.snowflake-setup) h2 { margin: 0; font-size: 18px; }
-.data-dialog:has(.snowflake-setup) footer { flex-wrap: wrap; padding: 14px 20px; }
-.snowflake-setup { padding: 18px 20px; min-height: 0; font-size: 13px; overflow-wrap: anywhere; }
-.snowflake-setup p { margin: 0; }
-.snowflake-setup p + p, .snowflake-setup .data-table-scroll, .snowflake-setup p:not(:first-child) { margin-top: 12px; }
-.snowflake-setup .data-table-scroll { max-height: 36vh; }
-.snowflake-setup fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-.snowflake-setup fieldset + fieldset { border-top: 1px solid #d9e1e5; margin-top: 16px; padding-top: 12px; }
-.snowflake-setup legend { float: left; width: 100%; margin-bottom: 10px; font-size: 14px; font-weight: 600; padding: 0; }
-.snowflake-fields { clear: both; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px; }
-.snowflake-fields + .snowflake-fields { margin-top: 10px; }
-.snowflake-setup small { display: block; margin-top: 4px; color: #506673; font-size: 12px; }
-.snowflake-setup a { color: #155cb2; }
-.data-dialog .snowflake-setup label:hover { background: transparent; }
-.snowflake-setup label > input:not([type=checkbox]), .snowflake-setup select { display: block; width: 100%; height: 34px; margin-top: 4px; }
-.data-dialog .snowflake-setup .snowflake-consent { display: flex; align-items: start; gap: 10px; margin-top: 16px; padding: 12px; border-radius: 4px; background: #eef5fc; cursor: pointer; }
-.data-dialog .snowflake-consent > input[type=checkbox] { margin: 3px 0 0; flex: none; }
-.snowflake-setup [role=alert] { color: #922123; padding: 10px; background: #fff3f2; }
-.snowflake-modes { display: flex; gap: 8px; margin-bottom: 16px; }
-.snowflake-modes button[aria-pressed=true] { border-color: #2f66d8; color: #194d98; background: #eef5fc; }
+.data-dialog:has(.db-setup) { width: min(720px, calc(100vw - 24px)); }
+.data-dialog:has(.db-setup) > header { padding: 16px 20px; }
+.data-dialog:has(.db-setup) > header > div { display: flex; align-items: center; gap: 12px; }
+.data-dialog:has(.db-setup) h2 { margin: 0; font-size: 18px; }
+.data-dialog:has(.db-setup) footer { flex-wrap: wrap; padding: 14px 20px; }
+.db-setup { padding: 18px 20px; min-height: 0; font-size: 13px; overflow-wrap: anywhere; }
+.db-setup p { margin: 0; }
+.db-setup p + p, .db-setup .data-table-scroll, .db-setup p:not(:first-child) { margin-top: 12px; }
+.db-setup .data-table-scroll { max-height: 36vh; }
+.db-setup fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.db-setup fieldset + fieldset { border-top: 1px solid #d9e1e5; margin-top: 16px; padding-top: 12px; }
+.db-setup legend { float: left; width: 100%; margin-bottom: 10px; font-size: 14px; font-weight: 600; padding: 0; }
+.db-fields { clear: both; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 16px; }
+.db-setup fieldset > :is(.db-fields, label):not(:nth-child(2)), .db-setup fieldset > :is(.db-fields, label) + label, .db-setup p + form { margin-top: 12px; }
+.db-setup fieldset > :is(.db-fields, label):first-child { margin-top: 0; }
+.db-fields.db-host { grid-template-columns: minmax(0, 1fr) 96px; }
+.db-setup input[readonly] { background: #f1f5f8; }
+.db-steps { display: flex; align-items: center; padding: 0; gap: 12px; margin: 0 0 20px; list-style: none; color: #536873; }
+.db-steps li { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.db-steps li:not(:last-child) { flex: 1; }
+.db-steps li:not(:last-child)::after { content: ""; flex: 1; height: 1px; margin-left: 4px; background: #d2dfe6; }
+.db-steps span { display: grid; place-items: center; border-radius: 50%; width: 24px; height: 24px; background: #edf2f6; font-size: 12px; }
+.db-steps [aria-current] { color: #2056bb; font-weight: 600; }
+.db-steps [aria-current] span { color: white; background: #2f66d8; }
+.db-steps [data-done=true] span, .db-setup .db-success { color: #17654b; background: #e7f7ef; }
+.db-setup .db-success { padding: 10px 12px; margin-bottom: 14px; border-radius: 4px; }
+.db-catalog-heading, .db-preview-heading, .db-manage { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.db-catalog-heading { margin-bottom: 12px; }
+.db-manage { margin-top: 16px; justify-content: start; }
+.db-manage-button { margin-left: 8px; }
+.db-objects { margin-top: 12px; border: 1px solid #c8d5df; border-radius: 4px; }
+.db-objects [role=radiogroup] { overflow: auto; max-height: min(200px, 28vh); }
+.db-objects p { padding: 12px; }
+.data-dialog .db-objects input[type=search] { margin: 8px; width: calc(100% - 16px); }
+.data-dialog .db-setup .db-object { display: flex; align-items: center; gap: 10px; border-top: 1px solid #e3ebf2; padding: 8px; cursor: pointer; }
+.db-setup .db-object small { margin: 0 0 0 auto; white-space: nowrap; }
+.data-dialog .db-setup .db-object:is(:hover,:has(input:checked)) { background: #eef5fc; }
+.db-setup .data-table th { min-width: 100px; }
+.db-setup .data-table td { max-width: 300px; white-space: normal; overflow-wrap: anywhere; }
+.db-setup small { display: block; margin-top: 4px; color: #506673; font-size: 12px; }
+.db-setup a { color: #155cb2; }
+.data-dialog .db-setup label:hover { background: transparent; }
+.db-setup label > input:not([type=checkbox]):not([type=radio]), .db-setup select { display: block; width: 100%; height: 34px; margin-top: 4px; }
+.data-dialog .db-setup .db-consent { display: flex; align-items: start; gap: 10px; margin-top: 16px; padding: 12px; border-radius: 4px; background: #eef5fc; cursor: pointer; }
+.data-dialog .db-consent > input[type=checkbox] { margin: 3px 0 0; flex: none; }
+.db-setup [role=alert] { color: #922123; padding: 10px; background: #fff3f2; }
+.db-modes { display: flex; gap: 8px; margin-bottom: 16px; }
+.db-modes button[aria-pressed=true] { border-color: #2f66d8; color: #194d98; background: #eef5fc; }
 @media (max-width: 600px) {
-  .snowflake-fields { grid-auto-flow: row; gap: 10px; }
-  .snowflake-setup { padding: 14px; }
-  .data-dialog:has(.snowflake-setup) footer { padding: 12px; }
+  .db-steps { gap: 4px; font-size: 11px; }
+  .db-steps li { gap: 4px; white-space: normal; }
+  .db-steps span { width: 18px; height: 18px; flex: none; font-size: 10px; }
+  .db-fields { grid-auto-flow: row; gap: 10px; }
+  .db-setup { padding: 14px; }
+  .data-dialog:has(.db-setup) footer { padding: 12px; }
 }

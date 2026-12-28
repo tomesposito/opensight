@@ -1,5 +1,7 @@
 # Redshift and Redshift Serverless — issues #271 and #304
 
+[Connect a personal table](personal-connections.md) in **Data sources**. Choose **Redshift (manual)** and enter a cluster or Serverless endpoint. The operator discovery API below is optional.
+
 `redshift-manual` is a Database query connector with its own `redshift` SQL
 layer over the existing `pg` 8.23.0 driver (MIT).
 Use `redshift` to find provisioned clusters or Serverless workgroups, then

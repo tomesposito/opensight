@@ -12,6 +12,7 @@ import { ObjectLedger } from './object-ledger.js';
 import { DurableDispatch } from './dispatch.js';
 import { TenantBudgets } from './budgets.js';
 import { InvocationScope } from './runtime-scope.js';
+import { isPersonalVersion } from './source-schema.js';
 
 /** One HTTP invocation owns one durable admission until its response is checked. */
 export class ServerlessWork implements HostedWorkAdapter {
@@ -52,7 +53,7 @@ export class ServerlessWork implements HostedWorkAdapter {
   async run<T>(context: TenantContext, refresh: boolean, revisions: Revisions, admissions: readonly Admission[], request: HostedWorkRequest | undefined, work: () => Promise<T>, operationId?: string): Promise<T> {
     if (this.finished) throw new MetadataError('EXECUTION_CANCELLED', 409);
     this.invocation.check();
-    if (admissions.some(a => a.source.binding.version === 5 || a.source.binding.version === 6)) this.warehouseRead = true;
+    if (admissions.some(a => a.source.binding.version === 5 || isPersonalVersion(a.source.binding.version))) this.warehouseRead = true;
     for (const admission of admissions) if (admission.source.binding.expiresAt) this.expiresAt = Math.min(this.expiresAt, Date.parse(admission.source.binding.expiresAt));
     if (!this.handle) {
       if (refresh && !request) throw new MetadataError('MANIFEST_REFRESH_REQUIRED', 403);

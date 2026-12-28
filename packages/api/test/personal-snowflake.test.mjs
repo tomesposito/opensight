@@ -45,6 +45,43 @@ test('personal Snowflake probe and save keep the session alive and deny untagged
   assert.equal((await frame.app(path, 'DELETE', { expectedVersion: 1 })).status, 403);
   assert.equal(requests.mock.callCount(), 2);
   assert.doesNotMatch(JSON.stringify([created.body, listed.body]), /secretId|target|example-src|synthetic_wh|tokenType/i);
+  const rotated = { expectedVersion: 1, allowBillableReads: true, credentials: { tokenType: 'OAUTH', token: randomBytes(30).toString('hex') } };
+  const replacing = () => f.call(path + '/rotate', 'POST', rotated, auth);
+  requests.mock.mockImplementationOnce(async () => new Response(null, { status: 403 }));
+  assert.equal((await replacing()).body.errorCode, 'SNOWFLAKE_AUTH_FAILED');
+  requests.mock.mockImplementationOnce(async () => result(false));
+  assert.equal((await f.call(path + '/preview', 'POST', { limit: 10 }, auth)).status, 200);
+  assert.equal(requests.mock.calls.at(-1).arguments[1].headers.Authorization, 'Bearer ' + input.connection.token);
+  assert.deepEqual((await replacing()).body, { updated: true, version: 2 });
+  assert.equal((await replacing()).body.errorCode, 'METADATA_CONFLICT');
+  requests.mock.mockImplementationOnce(async () => result(false));
+  assert.equal((await f.call(path + '/preview', 'POST', { limit: 10 }, auth)).status, 200);
+  const read = requests.mock.calls.at(-1).arguments[1];
+  assert.match(JSON.parse(read.body).statement, /LIMIT 11\)/);
+  assert.equal(read.headers.Authorization, 'Bearer ' + rotated.credentials.token);
+  assert.equal(read.headers['X-Snowflake-Authorization-Token-Type'], 'OAUTH');
+  const managed = (await f.call('/api/sources', 'GET', undefined, auth)).body.find(s => s.id === 'browse');
+  assert.equal(managed.personal, true);
+  assert.equal(managed.version, 2);
+  assert.equal((await f.call(path, 'DELETE', { expectedVersion: 2 }, auth)).body.retired, true);
+  assert.equal((await f.call('/api/sources', 'GET', undefined, auth)).status, 200);
+  const browse = '/api/connectors/snowflake/browse';
+  const { table: _table, ...connection } = input.connection;
+  const catalog = { phase: 'tables', allowBillableReads: true, connection };
+  const count = requests.mock.callCount();
+  assert.equal((await f.call(browse, 'POST', catalog)).status, 401);
+  assert.equal((await f.call(browse, 'POST', { ...catalog, allowBillableReads: false }, auth)).body.errorCode, 'PERSONAL_CONSENT_REQUIRED');
+  assert.equal(requests.mock.callCount(), count);
+  requests.mock.mockImplementationOnce(async () => Response.json({
+    code: '090001', sqlState: '00000', statementHandle: '00000000-0000-0000-0000-000000000001',
+    data: [['SYNTHETIC_DB', 'REPORTING', 'SALES$', 'VIEW']],
+    resultSetMetaData: { format: 'jsonv2', numRows: 1, partitionInfo: [{ rowCount: 1 }],
+      rowType: ['database_name', 'schema_name', 'name', 'kind'].map(name => ({ name, type: 'text' })) },
+  }));
+  const page = await f.call(browse, 'POST', catalog, auth);
+  assert.equal(page.status, 200);
+  assert.deepEqual(page.body, { items: [{ name: 'SALES$', kind: 'view' }], truncated: false });
+  assert.equal(requests.mock.callCount(), count + 1);
 });
 
 test('personal Snowflake uses a single bounded probe, encrypted owner settings and a pinned table on later reads', async t => {

@@ -1,22 +1,22 @@
 # Cloud database checks
 
-The rebuilt Linux single-file demo matches the previous connector release
+The rebuilt Linux single-file demo matches the preceding Snowflake phase
 pixel for pixel on the sample chart at 1440 × 1000. The [picker](images/data-sources.png)
-shows product artwork, including the Snowflake symbol and AWS service icons.
-Compared with the prior gallery, the tiles have distinct graphics and the
-[Athena setup](images/athena-source-setup.png) omits the empty selector and
-disabled action. The demo never asks for credentials. The search, grid and
-hosted Snowflake form fit at 390, 768 and 1280 pixels without horizontal
-overflow. Narrow screens stack the fields. The README tour has 272 frames.
+keeps the product icons. The demo explains hosted requirements and never
+requests credentials. The grid and all six hosted setup forms fit at 390,
+768 and 1280 pixels. The [catalog](images/database-catalog.png) keeps
+table names readable beside the selection controls and stacks fields on
+narrow screens. The rebuilt README tour has 272 frames.
 
-A separate local browser run used the hosted client with intercepted,
-synthetic session and API responses. The [new connection form](images/snowflake-source-setup.png)
-opens directly with no saved sources. An invalid host and a missing consent
-both blocked submission. A rejected token showed safe recovery guidance.
-A successful retry showed [example fields](images/snowflake-connected.png)
-before preparation, cleared the token and updated the source list. Reopening
-the dialog allowed both a new connection and reuse of the saved table.
-Neither browser run contacted a live warehouse.
+A local browser session used the authenticated hosted API with a synthetic
+Snowflake service. Consent gated the test. The author browsed databases,
+schemas and tables, saved a source, checked [fields](images/snowflake-connected.png)
+and [sample rows](images/database-preview.png), replaced credentials in
+[Manage](images/database-manage.png), canceled removal and opened the table
+in data preparation. The token stayed out of browser storage.
+Loopback TLS harnesses exercised the PostgreSQL and MySQL clients across
+the four relational connectors. Athena used synthetic SDK responses.
+No hosted cloud database was contacted.
 
 Hosted tests exercise grant registration over HTTP, direct and cached
 reads, prepared charts, denial and revocation using synthetic provider

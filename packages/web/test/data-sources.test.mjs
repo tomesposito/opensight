@@ -51,11 +51,11 @@ for (const props of [{}, { client, local: true }, { client }]) test(`toggle grou
   const group = ui.root().findByProps({ 'aria-labelledby': 'unavailable-connectors-title' });
   assert.equal(group.findAllByType('button').length, 22);
   await ui.select('MySQL');
-  assert.match(ui.text(), /operator-configured connection/);
+  assert.match(ui.text(), /Create data source to connect a table or view/);
   assert.equal(ui.root().findByProps({ type: 'submit' }).props.disabled, true);
   await ui.select('PostgreSQL');
-  assert.match(ui.text(), /operator-configured connection/);
-  if (props.local) assert.match(ui.text(), /Connection setup is unavailable in this local workspace/);
+  assert.match(ui.text(), /Create data source to connect a table or view/);
+  if (props.local) assert.match(ui.text(), /In a hosted workspace/);
   assert.doesNotMatch(ui.text(), /Needs hosted API \/ not configured/);
   await ui.toggle(false);
   assert.deepEqual(ui.cards(), ['Upload a file']);
@@ -83,7 +83,7 @@ for (const [connectorId, name] of [['postgresql', 'PostgreSQL'], ['mysql', 'MySQ
   const hosted = { ...client, listPrepSources: async () => [pg] };
   const ui = await mount(t, { client: hosted, onPrep });
   assert.deepEqual(ui.cards(), ['Upload a file', name]);
-  await ui.select(name); assert.match(ui.text(), /Needs setup/);
+  await ui.select(name); assert.match(ui.text(), /Saved source available for preparation/);
   await act(() => ui.root().findAllByType('button').find(n => n.children.join('') === `Prepare ${name} data`).props.onClick());
   assert.deepEqual(calls, [pg.id]);
   await ui.toggle(true);
@@ -138,7 +138,7 @@ test('available MySQL does not promote MariaDB or unavailable MySQL sources', as
     const ui = await mount(t, { client: { ...client, listPrepSources: async () => [{ ...pg, connectorId: 'mysql', available }] }, onPrep() {} });
     assert.deepEqual(ui.cards(), available ? ['Upload a file', 'MySQL'] : ['Upload a file']);
     await ui.toggle(true); await ui.select('MariaDB');
-    assert.match(ui.text(), /operator-configured connection/);
+    assert.match(ui.text(), /Create data source to connect a table or view/);
     assert.equal(ui.root().findAllByType('button').some(n => n.children.join('') === 'Prepare MariaDB data'), false);
   }
 });

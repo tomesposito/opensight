@@ -3,14 +3,14 @@ import type { DashboardUse } from './dashboard-inputs.js';
 import { PREP_JOIN_SAMPLE_LIMIT } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
 import { randomUUID } from 'node:crypto';
-import { parseUpload, readS3Upload, listS3Objects, type ExecutionControl, type UploadColumn, type UploadRequest } from '@opensight/query-engine';
+import { parseUpload, readS3Upload, listS3Objects, type UploadColumn, type UploadRequest } from '@opensight/query-engine';
 import { TenantMetadata, type TenantContext, type Revisions } from './metadata.js';
 import { MetadataError } from './metadata-db.js';
 import { isEmbedContext } from './embed-sessions.js';
-import { personalSettings, personalTarget, probeSnowflake } from './personal-snowflake.js';
+import { bindingTarget, connectionSettings, PersonalSources, replacementSettings, type Probe } from './personal-sources.js';
 import { object, identifier, type MetadataResource, type Scope } from './metadata-resources.js';
 import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets.js';
-import { sourceBody, isQueryConnectorId, isWarehouse, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
+import { sourceBody, isPersonalVersion, isQueryConnectorId, isWarehouse, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
 import { hostedS3Settings, permittedS3Config, type HostedS3Settings, type S3GrantScope } from './source-s3-config.js';
 import type { JsonObject } from './mapping.js';
 import type { RetryCommit } from './retry-store.js';
@@ -45,11 +45,15 @@ export class HostedSources {
   readonly endpoints: readonly SourceEndpoint[];
   constructor(readonly metadata: TenantMetadata, protected readonly encryptionKey: string, endpoints: readonly SourceEndpoint[], readonly clock = Date.now,
     protected readonly artifacts?: SourceArtifactReader, private readonly s3: HostedS3Settings = hostedS3Settings(),
-    readonly warehouses = new WarehouseSources()) {
+    readonly warehouses = new WarehouseSources(), readonly personal = new PersonalSources()) {
     this.endpoints = structuredClone(endpoints);
   }
   capability(context: TenantContext, capability: 'build' | 'view' | 'ai') {
     return this.metadata.sourceCapability(context, capability);
+  }
+  personalCapability(context: TenantContext) {
+    if (isEmbedContext(context) || context.delegated) sourceError('SOURCE_ACCESS_DENIED', 403);
+    return this.capability(context, 'build');
   }
   key(context: TenantContext, kind: 'source' | 'secret', id: string) { return { kind, id: identifier(id), ownerId: context.userId }; }
   endpoint(id: string, connectorId?: string): SourceEndpoint {
@@ -60,7 +64,10 @@ export class HostedSources {
   async stored(context: TenantContext, id: string): Promise<HostedSource> {
     const r = await this.metadata.get(context, this.key(context, 'source', id));
     const body = sourceBody(r.body);
-    if (body.binding.version === 6 && isEmbedContext(context)) sourceError('SOURCE_ENDPOINT_DENIED', 403);
+    if (isPersonalVersion(body.binding.version)) {
+      if (isEmbedContext(context) || context.delegated) sourceError('SOURCE_ENDPOINT_DENIED', 403);
+      await this.capability(context, 'build');
+    }
     return { ...body, id: r.id, version: r.version };
   }
   active(source: HostedSource, context: S3GrantScope): void {
@@ -150,13 +157,10 @@ export class HostedSources {
     try { return JSON.parse(decryptMetadataSecret(String(r.body.ciphertext), this.encryptionKey, context, key)) as unknown; }
     catch { return sourceError('SOURCE_SECRET_UNAVAILABLE', 503); }
   }
-  async connectSnowflake(context: TenantContext, id: string, raw: unknown,
-    probe: (run: (control: ExecutionControl) => Promise<UploadColumn[]>, revisions: Revisions) => Promise<UploadColumn[]>,
-    signal?: AbortSignal) {
-    if (isEmbedContext(context)) sourceError('SOURCE_ACCESS_DENIED', 403);
-    const settings = personalSettings(raw);
-    const revisions = await this.capability(context, 'build');
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) sourceError('SNOWFLAKE_SETTINGS_INVALID');
+  async connectPersonal(context: TenantContext, id: string, raw: unknown, probe: Probe, signal?: AbortSignal) {
+    const revisions = await this.personalCapability(context);
+    const settings = connectionSettings(raw);
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) sourceError('PERSONAL_SETTINGS_INVALID');
     const key = this.key(context, 'source', id);
     // Refuse known collisions before even a zero-row statement can start compute.
     try {
@@ -165,9 +169,10 @@ export class HostedSources {
     } catch (error) {
       if (!(error instanceof MetadataError && error.code === 'RESOURCE_NOT_FOUND')) throw error;
     }
-    const columns = await probe(control => probeSnowflake(settings, control), revisions);
-    const secretId = randomUUID(), target = personalTarget(context, id, secretId, settings, columns);
-    const body = sourceBody({ binding: { version: 6, connectorId: 'snowflake', state: 'active', columns, target },
+    const columns = await probe(settings, revisions);
+    const secretId = randomUUID(), target = bindingTarget(context, id, secretId, settings, columns);
+    const { connectorId } = settings;
+    const body = sourceBody({ binding: { version: connectorId === 'snowflake' ? 6 : 7, connectorId, state: 'active', columns, target },
       secretId, policy: { rowLevel: false, rowRules: [] } });
     await this.capability(context, 'build');
     if (signal?.aborted) sourceError('EXECUTION_CANCELLED', 409);
@@ -241,16 +246,39 @@ export class HostedSources {
     const r = object(structuredClone(raw), ['expectedVersion', 'endpointId', 'schema', 'table', 'columns', 'policy']), source = await this.get(context, id);
     const binding = { ...source.binding };
     for (const k of ['endpointId', 'schema', 'table', 'columns'] as const) if (r[k] !== undefined) {
-      if (!isQueryConnectorId(binding.connectorId)) sourceError('SOURCE_BINDING_IMMUTABLE');
+      if (binding.version !== 3 || !isQueryConnectorId(binding.connectorId)) sourceError('SOURCE_BINDING_IMMUTABLE');
       Object.assign(binding, { [k]: r[k] });
     }
     if (binding.endpointId) this.endpoint(binding.endpointId, binding.connectorId);
     const body = sourceBody({ binding, secretId: source.secretId, policy: r.policy === undefined ? source.policy : sourcePolicy(r.policy, binding.columns) });
     await this.metadata.put(context, this.key(context, 'source', id), json(body), r.expectedVersion as number);
   }
-  async rotate(context: TenantContext, id: string, raw: unknown): Promise<void> {
-    await this.capability(context, 'build');
-    const r = object(structuredClone(raw), ['expectedVersion', 'credentials']), source = await this.get(context, id);
+  async rotate(context: TenantContext, id: string, raw: unknown, probe?: Probe, signal?: AbortSignal): Promise<number | void> {
+    const revisions = await this.capability(context, 'build');
+    const source = await this.get(context, id);
+    if (isPersonalVersion(source.binding.version)) {
+      if (!probe || !source.secretId) sourceError('SOURCE_ROTATION_UNSUPPORTED');
+      const r = object(raw, ['expectedVersion', 'credentials', 'allowBillableReads']);
+      if (r.allowBillableReads !== true) sourceError('PERSONAL_CONSENT_REQUIRED');
+      if (r.expectedVersion !== source.version) sourceError('METADATA_CONFLICT', 409);
+      const secretId = source.secretId, key = this.key(context, 'secret', secretId);
+      const secret = await this.metadata.get(context, key);
+      const settings = replacementSettings(context, source, await this.payload(context, source), r.credentials);
+      const columns = await probe(settings, revisions);
+      if (columns.length !== source.binding.columns.length || columns.some((c, i) =>
+        c.name !== source.binding.columns[i]!.name || c.type !== source.binding.columns[i]!.type))
+        sourceError('SOURCE_BINDING_CHANGED', 409);
+      const target = bindingTarget(context, id, secretId, settings, columns);
+      const body = sourceBody({ binding: { ...source.binding, target }, policy: source.policy, secretId });
+      await this.personalCapability(context);
+      if (signal?.aborted) sourceError('EXECUTION_CANCELLED', 409);
+      await this.metadata.batch(context, [
+        { key, body: this.seal(context, secretId, settings), expectedVersion: secret.version },
+        { key: this.key(context, 'source', id), body: json(body), expectedVersion: source.version },
+      ], revisions);
+      return source.version + 1;
+    }
+    const r = object(structuredClone(raw), ['expectedVersion', 'credentials']);
     if (!isQueryConnectorId(source.binding.connectorId) || !source.secretId) sourceError('SOURCE_ROTATION_UNSUPPORTED');
     const key = this.key(context, 'secret', source.secretId), secret = await this.metadata.get(context, key);
     await this.metadata.batch(context, [
