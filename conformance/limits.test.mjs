@@ -279,12 +279,20 @@ test('Athena, S3 and RDS limits match connector result, discovery and time bound
   function discovery(file) {
     const source = read(`packages/query-engine/src/${file}.ts`);
     const [pages] = values(source, /for \(let page = 0; page < (\d+);/);
-    const [count] = values(source, /(?:result|out)\.length >= ([\d_]+)\) fail\('/);
+    const [count] = values(source, file === 'source-s3'
+      ? /result\.length >= ([\d_]+)\) fail\('S3_LIST_LIMIT_EXCEEDED'/
+      : /found\.length >= ([\d_]+)\) throw new DiscoveryError\('LIMIT_EXCEEDED'/);
     const [timeout] = values(source, /const timeout = options\.timeoutMs \?\? ([\d_]+);/);
     assert.deepEqual(values(source, /timeout > ([\d_]+)\)/), [timeout]);
     return { pages, count, timeout };
   }
-  const s3 = discovery('source-s3'), rds = discovery('rds-discovery');
+  const s3 = discovery('source-s3'), rds = discovery('database-discovery');
+  for (const name of ['rds', 'redshift']) {
+    const source = read(`packages/query-engine/src/${name}-discovery.ts`);
+    assert.match(source, /from '\.\/database-discovery\.js'/);
+    assert.match(source, /return discover<Discovered\w+>\(/);
+    assert.equal((source.match(/await list\(/g) ?? []).length, 2);
+  }
   check('S3 listing', `${number(s3.count)} objects and ${s3.pages} pages`, 'S3_LIST_LIMIT_EXCEEDED');
   check('S3 time', seconds(s3.timeout), 'S3_TIMEOUT');
   check('RDS and Aurora discovery', `${number(rds.count)} instances and clusters combined, ${rds.pages} pages per list`, 'RDS_LIMIT_EXCEEDED');
