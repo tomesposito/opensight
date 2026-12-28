@@ -42,8 +42,10 @@ function settings(raw: unknown, environment: AthenaSourceConnection['environment
   value('outputLocationEnv', /^s3:\/\/(?![0-9.]+(?:\/|$))(?![^/]*(?:\.\.|\.-|-\.))[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](?:\/[^\x00-\x20\x7f?#]{0,1024})?$/);
   const database = value('databaseEnv', /^[a-zA-Z0-9_-]{1,255}$/);
   if (target && target.schema !== database) throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.databaseEnv', 'Source must match the configured Athena database');
-  if (target && (typeof target.table !== 'string' || !target.table || Buffer.byteLength(target.table) > 255 || /[\x00-\x1f\x7f]/.test(target.table))) {
-    fail('INVALID_INPUT', '$.source.table', 'Invalid Athena table name');
+  if (target) {
+    const validName = (name: string) => typeof name === 'string' && name.trim() && Buffer.byteLength(name) <= 255 && !/[\x00-\x1f\x7f]/.test(name);
+    if (!validName(target.table)) fail('INVALID_INPUT', '$.source.table', 'Invalid Athena table name');
+    if (target.columns.some(column => !validName(column.name))) fail('INVALID_INPUT', '$.source.columns', 'Invalid Athena column name');
   }
   if (config.catalogEnv) {
     value('catalogEnv', /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,255}$/);

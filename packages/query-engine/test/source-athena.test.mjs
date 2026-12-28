@@ -7,8 +7,12 @@ import { request } from './helpers.mjs';
 const config = { regionEnv: 'REGION', databaseEnv: 'DATABASE', workGroupEnv: 'GROUP', outputLocationEnv: 'OUTPUT' };
 const environment = { REGION: 'us-east-1', DATABASE: 'public', GROUP: 'reporting', OUTPUT: 's3://example-results/queries/', CATALOG: 'report-catalog' };
 const federated = { ...config, catalogEnv: 'CATALOG' };
-const settings = { BytesScannedCutoffPerQuery: 10_000_000, EnforceWorkGroupConfiguration: true, ResultConfiguration: { OutputLocation: environment.OUTPUT } };
+const EngineVersion = { SelectedEngineVersion: 'AUTO', EffectiveEngineVersion: 'Athena engine version 3' };
+const settings = { EngineVersion, BytesScannedCutoffPerQuery: 10_000_000, EnforceWorkGroupConfiguration: true, ResultConfiguration: { OutputLocation: environment.OUTPUT } };
 const group = { State: 'ENABLED', Name: environment.GROUP, Configuration: settings };
+const success = { Status: { State: 'SUCCEEDED' }, EngineVersion, QueryExecutionId: 'test-query', WorkGroup: environment.GROUP,
+  QueryExecutionContext: { Database: environment.DATABASE, Catalog: 'awsdatacatalog' },
+  ResultConfiguration: { OutputLocation: environment.OUTPUT + 'test-query.csv' } };
 const limits = { maxRows: 2, cellChars: 120 };
 const columns = ['tenant', 'tag', 'qty', 'amount', 'day', 'paid'].map((name, i) => ({ name, type: ['STRING', 'STRING', 'INTEGER', 'DECIMAL', 'DATETIME', 'BOOLEAN'][i] }));
 const source = { id: 'input', connectorId: 'athena', table: 'items', schema: 'public', columns, security: 'protected' };
@@ -36,7 +40,10 @@ function setup(handlers = {}) {
       if (handler) return handler(command.input, abortSignal);
       if (command instanceof GetWorkGroupCommand) return { WorkGroup: group };
       if (command instanceof StartQueryExecutionCommand) return { QueryExecutionId: 'test-query' };
-      if (command instanceof GetQueryExecutionCommand) return { QueryExecution: { Status: { State: 'SUCCEEDED' } } };
+      if (command instanceof GetQueryExecutionCommand) {
+        const catalog = calls.find(c => c instanceof StartQueryExecutionCommand).input.QueryExecutionContext.Catalog;
+        return { QueryExecution: { ...success, QueryExecutionContext: { ...success.QueryExecutionContext, Catalog: catalog ?? 'awsdatacatalog' } } };
+      }
       if (command instanceof GetQueryResultsCommand) return result();
       if (command instanceof StopQueryExecutionCommand) return {};
       throw new Error('unexpected command');
@@ -99,6 +106,13 @@ test('Athena grants validate offline. Unsafe identifiers, wrong database, endpoi
   }
   const bad = { ...source, columns: [...columns, { name: 'a"; --', type: 'STRING' }] };
   assert.throws(() => validateAthenaConnection(federated, environment, bad), { code: 'UNSUPPORTED_FEATURE' });
+  const name = 'é'.repeat(127);
+  validateAthenaConnection(config, environment, { ...source, table: name + 'a', columns: [{ name: name + 'a' }] });
+  for (const extra of [{ table: name + 'é' }, { columns: [...columns, { name: name + 'é', type: 'STRING' }] }]) {
+    const target = { ...source, ...extra };
+    assert.throws(() => validateAthenaConnection(config, environment, target), { code: 'INVALID_INPUT' });
+    await assert.rejects(f.run({ ...read, source: target }), { code: 'INVALID_INPUT' });
+  }
   await assert.rejects(f.run(read, { config: { ...config, endpoint: 'ENDPOINT' } }), { code: 'INVALID_CONNECTOR_CONFIG' });
   const denied = { ...policy, protectedColumns: ['qty'] };
   await assert.rejects(f.run({ ...read, security: { ...security, policy: denied } }), { code: 'COLUMN_ACCESS_DENIED' });
@@ -110,6 +124,9 @@ test('Athena grants validate offline. Unsafe identifiers, wrong database, endpoi
 test('Athena source refuses a missing, disabled, uncapped, redirected or requester-pays workgroup before StartQueryExecution', async () => {
   const invalid = [undefined, { ...group, Name: 'other' }, { ...group, State: 'DISABLED' },
     ...[{}, { ...settings, BytesScannedCutoffPerQuery: 5 }, { ...settings, RequesterPaysEnabled: true },
+      { ...settings, EngineVersion: undefined }, { ...settings, EngineVersion: { SelectedEngineVersion: 'AUTO' } },
+      { ...settings, EngineVersion: { ...EngineVersion, EffectiveEngineVersion: 'DuckDB' } },
+      { ...settings, EngineVersion: { ...EngineVersion, EffectiveEngineVersion: 'Athena engine version 2' } },
       { ...settings, ResultConfiguration: { OutputLocation: 's3://another-bucket/' } },
       { ...settings, ManagedQueryResultsConfiguration: { Enabled: true } }].map(Configuration => ({ ...group, Configuration }))];
   for (const WorkGroup of invalid) {
@@ -122,6 +139,7 @@ test('Athena source refuses a missing, disabled, uncapped, redirected or request
 test('Athena source stops on reported execution or destination drift before fetching results', async () => {
   for (const change of [
     { WorkGroup: 'other' }, { QueryExecutionContext: { Database: 'other' } },
+    { QueryExecutionId: 'another-query' }, { EngineVersion: { EffectiveEngineVersion: 'DuckDB' } },
     { QueryExecutionContext: { Catalog: 'AwsDataCatalog' } },
     { ResultConfiguration: { OutputLocation: 's3://example-results/queries-other/results.csv' } },
   ]) {
@@ -129,6 +147,53 @@ test('Athena source stops on reported execution or destination drift before fetc
     await assert.rejects(f.run(read, { config: federated }), { code: 'EXECUTION_ERROR' });
     assert.ok(f.calls.at(-1) instanceof StopQueryExecutionCommand);
     assert.equal(f.calls.some(c => c instanceof GetQueryResultsCommand), false);
+  }
+});
+
+test('Athena allows incomplete pending evidence and the service casing of the implicit catalog', async () => {
+  let pending = true;
+  for (const Catalog of ['awsdatacatalog', 'AwsDataCatalog', undefined]) {
+    const f = setup({ GetQueryExecutionCommand() {
+      if (pending) { pending = false; return { QueryExecution: { Status: { State: 'QUEUED' } } }; }
+      return { QueryExecution: { ...success, QueryExecutionContext: { Database: environment.DATABASE, Catalog } } };
+    } });
+    await f.run();
+    assert.equal(f.sink.rows.length, 1);
+  }
+});
+
+test('Athena success must confirm the execution and target, including an explicitly requested catalog', async () => {
+  const incomplete = [
+    { QueryExecutionId: undefined }, { QueryExecutionId: 'other-query' }, { WorkGroup: undefined }, { EngineVersion: undefined },
+    { QueryExecutionContext: undefined }, { QueryExecutionContext: { Catalog: environment.CATALOG } },
+    { QueryExecutionContext: { Database: environment.DATABASE } }, { QueryExecutionContext: success.QueryExecutionContext },
+    { QueryExecutionContext: { Database: environment.DATABASE, Catalog: environment.CATALOG.toUpperCase() } },
+    { ResultConfiguration: undefined }, { ResultConfiguration: { OutputLocation: environment.OUTPUT } },
+    { ManagedQueryResultsConfiguration: { Enabled: true } },
+  ];
+  for (const change of incomplete) {
+    const f = setup({ GetQueryExecutionCommand: () => ({ QueryExecution: {
+      ...success, QueryExecutionContext: { Database: environment.DATABASE, Catalog: environment.CATALOG }, ...change,
+    } }) });
+    await assert.rejects(f.run(read, { config: federated }), { code: 'EXECUTION_ERROR' });
+    assert.equal(f.calls.some(c => c instanceof GetQueryResultsCommand), false);
+  }
+  for (const QueryExecutionId of ['bad id', 'x'.repeat(129)]) {
+    const f = setup({ StartQueryExecutionCommand: () => ({ QueryExecutionId }) });
+    await assert.rejects(f.run(), { code: 'EXECUTION_ERROR' });
+    assert.equal(f.calls.length, 2);
+  }
+});
+
+test('Athena rejects changed or disappearing decimal precision and scale before accepting the next page', async () => {
+  for (const change of [{ Precision: 9 }, { Scale: 1 }, { Precision: undefined }, { Scale: undefined }]) {
+    const fields = metadata.map((field, i) => i === 2 ? { ...field, Type: 'decimal', Precision: 8, Scale: 2 } : field);
+    const f = setup({ GetQueryResultsCommand: ({ NextToken }) => {
+      if (!NextToken) return { ...result([row], fields), NextToken: 'next' };
+      return result([row], fields.map((field, i) => i === 2 ? { ...field, ...change } : field), false);
+    } });
+    await assert.rejects(f.run(), { code: 'EXECUTION_ERROR' });
+    assert.equal(f.sink.rows.length, 1);
   }
 });
 

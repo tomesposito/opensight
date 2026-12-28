@@ -1,4 +1,4 @@
-import { AthenaClient, StartQueryExecutionCommand, GetQueryExecutionCommand, GetQueryResultsCommand, GetWorkGroupCommand, StopQueryExecutionCommand, type ColumnInfo } from '@aws-sdk/client-athena';
+import { AthenaClient, StartQueryExecutionCommand, GetQueryExecutionCommand, GetQueryResultsCommand, GetWorkGroupCommand, StopQueryExecutionCommand, type ColumnInfo, type QueryExecution } from '@aws-sdk/client-athena';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { validateConnectorConfig, ConnectorError } from './connectors.js';
 import { planVisual } from './planner.js';
@@ -30,6 +30,28 @@ function limit(value: number, maximum: number, path: string): number {
 }
 const executionError = (message: string) => new QueryEngineError('EXECUTION_ERROR', '$.athena', message);
 const scanLimitError = () => executionError('Athena query exceeded the workgroup scanned-byte limit');
+const sourceEngine = 'Athena engine version 3';
+/** Pending polls can omit fields. Before retrieving rows, require evidence for the exact hosted read. */
+function verifySourceExecution(execution: QueryExecution, id: string, env: Readonly<Record<string, string>>): void {
+  const complete = execution.Status?.State === 'SUCCEEDED';
+  const matches = (actual: string | undefined, expected: string) => actual === expected || !complete && actual === undefined;
+  const context = execution.QueryExecutionContext, catalog = context?.Catalog;
+  // AWS reports the built-in catalog as either AwsDataCatalog or awsdatacatalog.
+  // A specifically requested catalog must be echoed. No fallback to the default.
+  const catalogMatches = catalog === undefined
+    ? !complete || env.catalogEnv === undefined
+    : (env.catalogEnv ?? 'AwsDataCatalog').toLowerCase() === 'awsdatacatalog'
+      ? catalog.toLowerCase() === 'awsdatacatalog' : catalog === env.catalogEnv;
+  const output = execution.ResultConfiguration?.OutputLocation;
+  const prefix = env.outputLocationEnv!.replace(/\/$/, '') + '/';
+  const outputMatches = !complete && (output === undefined || output === env.outputLocationEnv) ||
+    output !== undefined && output.startsWith(prefix) && output.length > prefix.length;
+  if (!matches(execution.QueryExecutionId, id) || !matches(execution.WorkGroup, env.workGroupEnv!) ||
+      !matches(execution.EngineVersion?.EffectiveEngineVersion, sourceEngine) || !matches(context?.Database, env.databaseEnv!) ||
+      !catalogMatches || execution.ManagedQueryResultsConfiguration?.Enabled || !outputMatches) {
+    throw executionError('Athena execution context changed or is incomplete');
+  }
+}
 /** Generated Athena SELECT only. Security, SQL and config validation precede client creation. */
 export async function executeAthena(request: PlanRequest, options: AthenaExecuteOptions): Promise<QueryResult> {
   const plan = planVisual(request, { dialect: 'athena' });
@@ -113,6 +135,7 @@ export async function runAthena<T>(plan: Pick<QueryPlan, 'tableSchema' | 'sql' |
         throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.workGroupEnv', 'Athena workgroup must enforce a per-query scanned-byte cutoff');
       }
       if (consumer.source && (group.WorkGroup?.Name !== env.workGroupEnv || group.WorkGroup?.State !== 'ENABLED'
+          || settings?.EngineVersion?.EffectiveEngineVersion !== sourceEngine
           || settings?.RequesterPaysEnabled || settings?.ManagedQueryResultsConfiguration?.Enabled
           || settings?.EnforceWorkGroupConfiguration && settings.ResultConfiguration?.OutputLocation !== env.outputLocationEnv)) {
         throw new ConnectorError('INVALID_CONNECTOR_CONFIG', '$.config.workGroupEnv', 'Athena workgroup or result destination is unavailable');
@@ -126,7 +149,9 @@ export async function runAthena<T>(plan: Pick<QueryPlan, 'tableSchema' | 'sql' |
         WorkGroup: env.workGroupEnv!,
         ResultConfiguration: { OutputLocation: env.outputLocationEnv! },
       }), { abortSignal: signal });
-      executionId = started.QueryExecutionId;
+      const id = started.QueryExecutionId;
+      if (consumer.source && (typeof id !== 'string' || !/^\S{1,128}$/.test(id))) throw executionError('Invalid Athena query execution identifier');
+      executionId = id;
       // A start response can arrive after its transport was cancelled; stop when an ID becomes available.
       if (signal.aborted) await stop();
     });
@@ -135,16 +160,7 @@ export async function runAthena<T>(plan: Pick<QueryPlan, 'tableSchema' | 'sql' |
     for (;;) {
       const response = await bounded(signal => client!.send(new GetQueryExecutionCommand({ QueryExecutionId: executionId }), { abortSignal: signal }));
       const execution = response.QueryExecution;
-      if (consumer.source) {
-        const context = execution?.QueryExecutionContext, output = execution?.ResultConfiguration?.OutputLocation;
-        const prefix = env.outputLocationEnv!.replace(/\/$/, '') + '/';
-        if (execution?.WorkGroup !== undefined && execution.WorkGroup !== env.workGroupEnv ||
-            context?.Database !== undefined && context.Database !== env.databaseEnv ||
-            context?.Catalog !== undefined && context.Catalog !== (env.catalogEnv ?? 'AwsDataCatalog') ||
-            output !== undefined && !output.startsWith(prefix)) {
-          throw executionError('Athena execution context changed');
-        }
-      }
+      if (consumer.source && execution) verifySourceExecution(execution, executionId, env);
       // Supplement the workgroup cutoff: if reported scan statistics pass it, stop and fail
       // rather than returning results. Missing statistics are not a breach — Athena enforces
       // the verified cutoff service-side.
@@ -166,8 +182,12 @@ export async function runAthena<T>(plan: Pick<QueryPlan, 'tableSchema' | 'sql' |
       const metadata = response.ResultSet?.ResultSetMetadata?.ColumnInfo;
       if (!metadata?.length || metadata.some(c => !c.Name || !c.Type) || new Set(metadata.map(c => c.Name)).size !== metadata.length) throw executionError('Athena returned invalid column metadata');
       metadata.forEach(c => athenaType(c.Type!));
-      if (columns && (metadata.length !== columns.length || metadata.some((c, i) => c.Name !== columns![i]!.Name || c.Type !== columns![i]!.Type))) throw executionError('Athena result metadata changed between pages');
-      columns = metadata;
+      if (columns && (metadata.length !== columns.length || metadata.some((c, i) => {
+        const first = columns![i]!;
+        return c.Name !== first.Name || c.Type !== first.Type ||
+          (consumer.source && (c.Precision !== first.Precision || c.Scale !== first.Scale));
+      }))) throw executionError('Athena result metadata changed between pages');
+      columns ??= metadata.map(c => ({ ...c }));
       const wireRows = response.ResultSet?.Rows;
       if (!Array.isArray(wireRows)) throw executionError('Athena returned invalid result rows');
       if (page === 0) {

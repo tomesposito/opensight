@@ -7,19 +7,19 @@ const environment = { ACCOUNT: 'example-warehouse', DATABASE: 'SALES', WAREHOUSE
 const handle = '00000000-0000-0000-0000-000000000001';
 const url = 'https://example-warehouse.snowflakecomputing.com/api/v2/statements';
 const pending = { statementHandle: handle, statementStatusUrl: 'https://invalid.example/' };
-const columns = [{ name: 'tenant', type: 'STRING' }, { name: 'order', type: 'INTEGER' }, { name: 'sold', type: 'BOOLEAN' },
-  { name: 'amount', type: 'DECIMAL' }, { name: 'when', type: 'DATETIME' }, { name: 'private', type: 'STRING' }];
+const columns = [{ name: 'TENANT', type: 'STRING' }, { name: 'ORDER', type: 'INTEGER' }, { name: 'SOLD', type: 'BOOLEAN' },
+  { name: 'AMOUNT', type: 'DECIMAL' }, { name: 'WHEN', type: 'DATETIME' }, { name: 'PRIVATE', type: 'STRING' }];
 const security = { namespaceId: 'test', userId: 'author', users: [{ id: 'author', namespaceId: 'test' }], groups: [],
-  policy: { namespaceId: 'test', dataSetArn: 'sales', rowLevel: true, protectedColumns: ['private'],
+  policy: { namespaceId: 'test', dataSetArn: 'sales', rowLevel: true, protectedColumns: ['PRIVATE'],
     rowRules: [{ id: 'policy', principals: [{ type: 'user', id: 'author' }], predicate: { any: [
-      { column: 'order', operator: 'in', values: [1, 2] },
-      { all: [{ column: 'amount', operator: 'gt', value: 3.5 }, { column: 'when', operator: 'gte', value: '1970-01-02' }] },
+      { column: 'ORDER', operator: 'in', values: [1, 2] },
+      { all: [{ column: 'AMOUNT', operator: 'gt', value: 3.5 }, { column: 'WHEN', operator: 'gte', value: '1970-01-02' }] },
     ] } }] } };
-const read = { source: { id: 'sales', connectorId: 'snowflake', schema: 'REPORTS', table: 'Sales "2026"', columns, security: 'protected' },
-  columns: columns.slice(0, -1).map(c => c.name), security, tenantPredicate: { column: 'tenant', operator: 'eq', value: "tenant' OR TRUE --" } };
+const read = { source: { id: 'sales', connectorId: 'snowflake', schema: 'REPORTS', table: 'SALES "2026"', columns, security: 'protected' },
+  columns: columns.slice(0, -1).map(c => c.name), security, tenantPredicate: { column: 'TENANT', operator: 'eq', value: "TeNaNt' OR TRUE --" } };
 const limits = { maxRows: 2, cellChars: 200 };
-const row = ['example', '9007199254740993', 'true', '12.5', '2026-01-01T00:00:00.012-06:00', 'false'];
-const expected = ['example', '9007199254740993', true, 12.5, '2026-01-01T06:00:00.012Z'];
+const row = ['MiXeD', '9007199254740993', 'true', '12.5', '2026-01-01T00:00:00.012-06:00', 'false'];
+const expected = ['MiXeD', '9007199254740993', true, 12.5, '2026-01-01T06:00:00.012Z'];
 const rowType = ['text', 'FIXED', 'boolean', 'real', 'timestamp_tz', 'boolean'].map((type, i) =>
   ({ name: i === 5 ? 'OVERSIZED' : 'V' + i, type, scale: 0 }));
 function result(data = [row], counts = [data.length]) {
@@ -58,11 +58,11 @@ test('Snowflake SQL API pins OAuth, identifiers, policy, typed bindings and guar
   assert.deepEqual([body.database, body.schema, body.role, body.warehouse, body.timeout], ['SALES', 'REPORTS', 'READER', 'READ_WH', 10]);
   assert.equal(body.parameters.timezone, 'UTC');
   assert.equal(body.parameters.multi_statement_count, '1');
-  assert.ok(body.statement.includes('FROM "REPORTS"."Sales ""2026""" WHERE ("tenant" COLLATE \'utf8\' = ?) AND '));
-  assert.ok(body.statement.includes('"order" IN (?, ?) OR ("amount" > ? AND "when" >= ?)'));
+  assert.ok(body.statement.includes('FROM "REPORTS"."SALES ""2026""" WHERE ("TENANT" COLLATE \'utf8\' = ?) AND '));
+  assert.ok(body.statement.includes('("ORDER" = ? OR "ORDER" = ?) OR ("AMOUNT" > ? AND "WHEN" >= ?)'));
   assert.match(body.statement, /^SELECT CASE WHEN OVERSIZED THEN NULL ELSE V0 END AS V0/);
   assert.match(body.statement, / > 200 AS OVERSIZED .* LIMIT 3\)/);
-  assert.doesNotMatch(body.statement, /private|OR TRUE|synthetic/);
+  assert.doesNotMatch(body.statement, /PRIVATE|OR TRUE|synthetic/);
   assert.deepEqual(Object.values(body.bindings), [
     { type: 'TEXT', value: read.tenantPredicate.value }, { type: 'FIXED', value: '1' }, { type: 'FIXED', value: '2' },
     { type: 'REAL', value: '3.5' }, { type: 'TIMESTAMP_NTZ', value: '86400000000000' },
@@ -72,7 +72,7 @@ test('Snowflake SQL API pins OAuth, identifiers, policy, typed bindings and guar
 });
 test('Snowflake rejects arbitrary origins, secrets in saved config, missing settings and unsafe headers', () => {
   assert.equal(validateSnowflakeConnection(config, environment), undefined);
-  assert.throws(() => validateSnowflakeConnection(config, environment, { ...read.source, table: 'x'.repeat(256) }), { code: 'INVALID_INPUT' });
+  assert.throws(() => validateSnowflakeConnection(config, environment, { ...read.source, table: 'X'.repeat(256) }), { code: 'INVALID_INPUT' });
   for (const replacement of [{ ACCOUNT: 'name.invalid' }, { ACCOUNT: 'https://example.invalid' }, { ACCOUNT: 'a-b@bad' },
     { ACCOUNT: 'org-account/path' }, { ACCESS: 'invalid\nheader' }, { ROLE: '' }, { DATABASE: 'sales;drop' }, { WAREHOUSE: undefined }]) {
     assert.throws(() => validateSnowflakeConnection(config, { ...environment, ...replacement }),
@@ -81,9 +81,31 @@ test('Snowflake rejects arbitrary origins, secrets in saved config, missing sett
   for (const raw of [{ ...config, tokenEnv: 'raw secret' }, { ...config, url: 'https://invalid.example/' }, { ...config, sql: 'select 1' }])
     assert.throws(() => validateSnowflakeConnection(raw, environment), { code: 'INVALID_CONNECTOR_CONFIG' });
 });
+test('Snowflake rejects case-ambiguous grants and source reads before transport, including unprojected columns', async () => {
+  const h = harness();
+  validateSnowflakeConnection(config, environment, read.source);
+  for (const change of [{ schema: 'reports' }, { table: 'Sales' },
+    { columns: [...columns, { name: 'Unprojected', type: 'STRING' }] },
+    { columns: [...columns, { name: 'Straße', type: 'STRING' }] }]) {
+    const source = { ...read.source, ...change };
+    assert.throws(() => validateSnowflakeConnection(config, environment, source), { code: 'INVALID_INPUT' });
+    await assert.rejects(h.run({ ...read, source }), { code: 'INVALID_INPUT' });
+  }
+  assert.equal(h.calls.length, 0);
+});
+test('Snowflake list predicates preserve value case and collation in every bound equality', async () => {
+  const h = harness(json(result()));
+  const values = ['Mixed', 'MIXED'];
+  const rule = { ...security.policy.rowRules[0], predicate: { operator: 'in', column: 'TENANT', values } };
+  await h.run({ ...read, security: { ...security, policy: { ...security.policy, rowRules: [rule] } } });
+  const { statement, bindings } = JSON.parse(h.calls[0].body);
+  assert.ok(statement.includes(`("TENANT" COLLATE 'utf8' = ? OR "TENANT" COLLATE 'utf8' = ?)`));
+  assert.doesNotMatch(statement, /Mixed|MIXED| IN \(/);
+  assert.deepEqual(Object.values(bindings).map(b => b.value), [read.tenantPredicate.value, ...values]);
+});
 test('Snowflake tenant policy, RLS, CLS, limits, principals, schema and cancellation fail before transport', async () => {
   const h = harness();
-  await assert.rejects(h.run({ ...read, columns: ['private'] }), { code: 'COLUMN_ACCESS_DENIED' });
+  await assert.rejects(h.run({ ...read, columns: ['PRIVATE'] }), { code: 'COLUMN_ACCESS_DENIED' });
   await assert.rejects(h.run({ ...read, security: { ...security, policy: { ...security.policy, rowRules: [] } } }), { code: 'ROW_ACCESS_DENIED' });
   await assert.rejects(h.run({ ...read, security: { ...security, userId: 'other' } }), { code: 'UNKNOWN_PRINCIPAL' });
   await assert.rejects(h.run({ ...read, tenantPredicate: { ...read.tenantPredicate, column: 'missing' } }), { code: 'INVALID_SECURITY_POLICY' });
@@ -139,6 +161,17 @@ test('Snowflake refuses partial, malformed, oversized and unsupported responses'
   await assert.rejects(harness(json(result([row], [1, 1])), json([])).run(), invalid);
   await assert.rejects(harness(json(result([row], [1, 1])), json({ statementHandle: 'other', data: [row] })).run(), invalid);
   await assert.rejects(harness(new Response('{}', { headers: { 'Content-Length': String(64 * 1024 * 1024 + 1) } })).run(), invalid);
+});
+test('Snowflake rejects explicit partition errors even when the stated row count matches', async () => {
+  const page = { data: [row], statementHandle: handle };
+  for (const error of [{ code: '391908' }, { code: '000904', sqlState: '00000' }, { code: '090001', sqlState: '42000' }]) {
+    const h = harness(json(result([row], [1, 1])), json({ ...page, ...error }));
+    await assert.rejects(h.run(), invalid);
+    assert.equal(h.rows.length, 1);
+  }
+  const h = harness(json(result([row], [1, 1])), json({ ...page, code: '090001', sqlState: '00000' }));
+  await h.run();
+  assert.deepEqual(h.rows, [expected, expected]);
 });
 test('Snowflake hides provider details and refuses redirects and replay', async () => {
   for (const response of [new Response('private malformed content'), json({ message: 'private' }, 422),

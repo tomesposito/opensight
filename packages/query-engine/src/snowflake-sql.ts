@@ -21,8 +21,10 @@ function bound(value: ParameterValue, type: string): Binding {
   return { type: 'TEXT', value };
 }
 function name(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > 255 || /[\x00-\x1f\x7f]/.test(value))
-    fail('INVALID_INPUT', '$.source', 'Expected a Snowflake identifier');
+  // QUOTED_IDENTIFIERS_IGNORE_CASE can redirect a mixed-case quoted name to a
+  // different object. The SQL API cannot pin that session setting. Never fold a grant.
+  if (typeof value !== 'string' || !value.trim() || value.length > 255 || /[^\x20-\x7e]|[a-z]/.test(value))
+    fail('INVALID_INPUT', '$.source', 'Expected an uppercase ASCII Snowflake identifier');
   return quote(value);
 }
 export interface SnowflakeTarget { schema: string; table: string; columns: readonly { name: string }[] }
@@ -34,10 +36,11 @@ export function validateSnowflakeTarget(target: SnowflakeTarget): void {
 
 /** Compile only the approved table and validated security predicates. Never accept SQL from the caller. */
 export function snowflakeSourcePlan(read: SourceRead, limits: PrepReadLimits) {
-  if (read.source.connectorId !== 'snowflake') fail('INVALID_INPUT', '$.source', 'Expected a Snowflake source');
+  if (read.source.connectorId !== 'snowflake' || !read.source.schema) fail('INVALID_INPUT', '$.source', 'Expected a Snowflake source');
   for (const value of [limits.maxRows, limits.cellChars])
     if (!Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647) fail('INVALID_INPUT', '$.limits', 'Invalid source read limit');
   const { columns, physical, predicates } = resolveSourceRead(read);
+  validateSnowflakeTarget({ ...read.source, schema: read.source.schema });
   const bindings: Record<string, Binding> = {};
   let count = 0;
   const predicate = (p: RowPredicate): string => {
@@ -51,7 +54,8 @@ export function snowflakeSourcePlan(read: SourceRead, limits: PrepReadLimits) {
       return '?';
     };
     if (p.operator === 'is-null' || p.operator === 'is-not-null') return column + (p.operator === 'is-null' ? ' IS NULL' : ' IS NOT NULL');
-    if (p.operator === 'in') return column + ' IN (' + p.values.map(bind).join(', ') + ')';
+    // Bind each comparison separately so no server-side list binding is required.
+    if (p.operator === 'in') return '(' + p.values.map(value => column + ' = ' + bind(value)).join(' OR ') + ')';
     if ('value' in p) return column + ' ' + ({ eq: '=', ne: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' })[p.operator] + ' ' + bind(p.value);
     return fail('INVALID_SECURITY_POLICY', '$.security', 'Unexpected predicate');
   };

@@ -58,8 +58,9 @@ Review [Athena pricing](https://aws.amazon.com/athena/pricing/) and
    Add `tenantColumn` for a shared table. It must name a declared string
    column. OpenSight always ANDs it with the owner's row policy.
 3. Populate server variables referenced by the grant. Keep AWS region,
-   execution identity and account fixed. For Athena, use a workgroup with
-   an enforced per-query scan cutoff and restricted S3 result access.
+   execution identity and account fixed. For Athena, use an engine version 3
+   workgroup with an enforced per-query scan cutoff and restricted S3
+   result access.
    Match the database to the grant schema. For Snowflake, specify a dedicated
    role, database and warehouse, and keep the OAuth token on the server.
 4. After approval, set `allowBillableReads` to true on the grant and reload
@@ -93,7 +94,10 @@ Review [Athena pricing](https://aws.amazon.com/athena/pricing/) and
 
 For a federated catalog add `"catalogEnv": "REPORT_CATALOG"` to the Athena
 config. For Snowflake, use `"connectorId": "snowflake"` and replace the
-entire config object with the following. Match identifier case to the table.
+entire config object with the following. Use uppercase ASCII names for
+the schema, table and all declared columns. For the same example these
+would be `REPORTS`, `MONTHLY_TOTALS`, `REGION` and `AMOUNT`. Mixed-case
+quoted identifiers need a view with supported names.
 
 ```json
 {

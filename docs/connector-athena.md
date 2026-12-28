@@ -52,7 +52,10 @@ checks all finish before client construction or I/O.
 2. Give the server only the necessary workgroup, catalog, source and
    query-result permissions. Keep the S3 result prefix private. Direct S3
    access can [bypass the Athena results API](https://docs.aws.amazon.com/athena/latest/APIReference/API_GetQueryResults.html).
-   Protect any external connector's spill location as well.
+   Protect any external connector's spill location as well. Use
+   [Athena engine version 3](https://docs.aws.amazon.com/athena/latest/ug/engine-versions-reference-0003.html)
+   for the generated SQL and timestamp conversions. Automatic engine
+   selection is acceptable only when the effective version is 3.
 3. Register the source using `connectorId` set to `athena`, the approved
    `grantId` and a `policy`. Registration and `validateAthenaConnection` perform
    local checks. Only a successful read confirms service access.
@@ -63,6 +66,8 @@ checks all finish before client construction or I/O.
    A row-size guard and one extra row detect overflow before returning a
    dataset. Join diagnostics can consume the extra row as a truncation probe.
 
+Keep [database, table and column names](https://docs.aws.amazon.com/athena/latest/ug/tables-databases-columns-names.html)
+within 255 UTF-8 bytes. Prefer lower case because Athena folds identifiers.
 For federation, `catalogEnv` selects an existing catalog through
 [`QueryExecutionContext.Catalog`](https://docs.aws.amazon.com/athena/latest/APIReference/API_QueryExecutionContext.html).
 Use simple database, table and column names that begin with an ASCII letter
@@ -94,8 +99,7 @@ workgroup enforces a per-query cutoff:
 For hosted sources the workgroup must be enabled and meet the
 [10,000,000-byte service minimum](https://docs.aws.amazon.com/athena/latest/APIReference/API_WorkGroupConfiguration.html).
 Requester Pays and managed query-result storage are excluded. An enforced
-workgroup output must match the configured S3 destination. Reported changes
-to the workgroup, database, catalog or output prefix fail the read.
+workgroup output must match the configured S3 destination.
 The cutoff is per query. [Canceled queries can still incur charges](https://docs.aws.amazon.com/athena/latest/ug/workgroups-setting-control-limits-cloudwatch.html),
 and storage and external connectors may have separate costs.
 
@@ -111,6 +115,11 @@ and storage and external connectors may have separate costs.
 2. `GetQueryExecution` polls queued/running queries with 100, 200, 400, 800, then
    at most 1,000 ms between requests. Requeued queries remain within the same
    deadline. `FAILED`, `CANCELLED`, missing and unknown states fail closed.
+   For a hosted read, the [successful response](https://docs.aws.amazon.com/cli/latest/reference/athena/get-query-execution.html)
+   must confirm the query ID, workgroup, engine version, database and an
+   output object under the approved S3 prefix. A configured catalog must
+   match exactly. The built-in `AwsDataCatalog` accepts service casing such
+   as `awsdatacatalog` and may be omitted if it was implicit.
 3. After `SUCCEEDED`, `GetQueryResults` requests at most 1,000 rows per page and
    follows `NextToken`. Defaults and hard maxima are **100,000 data rows** and
    **1,000 pages**; callers may lower them via `maxRows` / `maxPages`. Cell text
@@ -180,9 +189,12 @@ even with no data rows or all-null values. Invalid/nonfinite scalar payloads
 throw sanitized `EXECUTION_ERROR`.
 
 Hosted reads validate the projected column names, order, types and guard on
-empty results too. They return booleans as booleans and UTC timestamps as
-ISO strings, preserving unsafe integers as exact strings. Rows flow into the
-bounded preparation sink one page at a time.
+empty results too. Changes in the [precision or scale metadata](https://docs.aws.amazon.com/athena/latest/APIReference/API_ColumnInfo.html)
+between pages fail the read. Hosted reads return booleans as booleans and
+UTC timestamps as ISO strings, preserving unsafe integers as exact strings.
+Decimal results use JavaScript numbers. Expose exact high-precision decimals
+as text in the approved source when necessary. Rows flow into the bounded
+preparation sink one page at a time.
 
 ## Verification
 

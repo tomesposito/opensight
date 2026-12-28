@@ -14,7 +14,9 @@ tour has 272 frames.
 
 Hosted tests exercise grant registration over HTTP, direct and cached
 reads, prepared charts, denial and revocation using synthetic provider
-responses. The operator-only Aurora replay classified an earlier cluster
+responses. A separate read-only PostgreSQL 16 session confirmed TLS in
+`pg_stat_ssl`. Direct and cached reads returned the same two synthetic rows
+and the chart sum was 30. The operator-only Aurora replay classified an earlier cluster
 response as PostgreSQL without printing identifiers or opening a socket.
 No claim of live cloud connectivity follows from these tests.
 See [cloud source coverage](cloud-sources.md) for remaining checks.

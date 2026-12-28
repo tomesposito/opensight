@@ -128,7 +128,8 @@ export async function streamSourceSnowflake(read: SourceRead, connection: Snowfl
       if (index && !Array.isArray(partition)) {
         const page = object(partition);
         if (page.statementHandle !== undefined && page.statementHandle !== handle || page.resultSetMetaData !== undefined ||
-          page.statementHandles !== undefined || page.sqlState !== undefined && page.sqlState !== '00000') return failed();
+          page.statementHandles !== undefined || page.sqlState !== undefined && page.sqlState !== '00000' ||
+          page.code !== undefined && page.code !== '090001') return failed();
         rows = page.data;
       }
       if (!Array.isArray(rows) || rows.length !== expected) return failed();

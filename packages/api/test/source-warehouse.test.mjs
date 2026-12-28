@@ -14,12 +14,13 @@ const configs = {
   athena: { databaseEnv: 'DB', regionEnv: 'REGION', workGroupEnv: 'GROUP', outputLocationEnv: 'OUTPUT' },
   snowflake: { databaseEnv: 'DB', accountEnv: 'ACCOUNT', warehouseEnv: 'WAREHOUSE', roleEnv: 'ROLE', tokenEnv: 'ACCESS' },
 };
-const columns = [{ name: 'tenant', type: 'STRING' }, { name: 'region', type: 'STRING' }, { name: 'amount', type: 'INTEGER' }];
-const query = { dimensions: [], measures: [{ fieldId: 'total', columnName: 'amount', aggregation: 'SUM' }], filters: [] };
+const columns = [{ name: 'TENANT', type: 'STRING' }, { name: 'REGION', type: 'STRING' }, { name: 'AMOUNT', type: 'INTEGER' }];
+const query = { dimensions: [], measures: [{ fieldId: 'total', columnName: 'AMOUNT', aggregation: 'SUM' }], filters: [] };
 const scope = { tenantId: 'tenant-one', namespaceId: 'one', userId: 'admin' };
-const grant = (connectorId, patch = {}) => ({ ...scope, connectorId, id: 'approved', table: 'sales', schema: 'reports', columns,
+const grant = (connectorId, patch = {}) => ({ ...scope, connectorId, id: 'approved', table: 'SALES', schema: connectorId === 'snowflake' ? 'REPORTS' : 'reports', columns,
   allowBillableReads: true, config: configs[connectorId], ...patch });
-const environment = (...grants) => ({ DB: 'reports', REGION: 'us-east-1', GROUP: 'reporting', OUTPUT: 's3://example-results/queries/',
+const environment = (...grants) => ({ DB: grants[0]?.connectorId === 'snowflake' ? 'REPORTS' : 'reports',
+  REGION: 'us-east-1', GROUP: 'reporting', OUTPUT: 's3://example-results/queries/',
   ACCOUNT: 'example-warehouse', WAREHOUSE: 'SYNTHETIC_WH', ROLE: 'READER', ACCESS: 'synthetic-credential',
   OPENSIGHT_WAREHOUSE_SOURCES: JSON.stringify(grants) });
 const register = (connectorId, p = policy) => ({ connectorId, grantId: 'approved', policy: p });
@@ -34,9 +35,14 @@ function transport(requests) {
     async send(command) {
       switch (command.constructor.name) {
         case 'GetWorkGroupCommand': return { WorkGroup: { Name: 'reporting', State: 'ENABLED', Configuration: {
+          EngineVersion: { EffectiveEngineVersion: 'Athena engine version 3' },
           BytesScannedCutoffPerQuery: 10_000_000, EnforceWorkGroupConfiguration: true, ResultConfiguration: { OutputLocation: output } } } };
         case 'StartQueryExecutionCommand': requests.push(command.input); return { QueryExecutionId: 'synthetic' };
-        case 'GetQueryExecutionCommand': return { QueryExecution: { Status: { State: 'SUCCEEDED' } } };
+        case 'GetQueryExecutionCommand': return { QueryExecution: {
+          QueryExecutionId: 'synthetic', Status: { State: 'SUCCEEDED' }, WorkGroup: 'reporting',
+          EngineVersion: { EffectiveEngineVersion: 'Athena engine version 3' },
+          QueryExecutionContext: { Database: 'reports', Catalog: 'awsdatacatalog' },
+          ResultConfiguration: { OutputLocation: output + 'synthetic.csv' } } };
         case 'GetQueryResultsCommand': {
           const fields = ['varchar', 'varchar', 'bigint', 'boolean'].map((Type, i) => ({ Type, Name: i === 3 ? 'oversized' : 'v' + i }));
           return { ResultSet: { ResultSetMetadata: { ColumnInfo: fields }, Rows: [wire(fields.map(c => c.Name)), wire(['tenant-one', 'east', '17', 'false'])] } };
@@ -64,7 +70,7 @@ for (const id of Object.keys(configs)) {
   test(id + ' grants pin scope, target and explicit cost consent before any provider access', async t => {
     const g = grant(id), env = environment(g);
     assert.throws(() => new WarehouseSources(environment(g, g)), invalid);
-    for (const patch of [{ tenantId: undefined }, { namespaceId: '*' }, { userId: undefined }, { tenantColumn: 'amount' },
+    for (const patch of [{ tenantId: undefined }, { namespaceId: '*' }, { userId: undefined }, { tenantColumn: 'AMOUNT' },
       { table: 'sales;DROP' }, { allowBillableReads: false }, { allowBillableReads: undefined }, { credentials: {} }, { config: {} }])
       assert.throws(() => new WarehouseSources(environment({ ...g, ...patch })), invalid);
     assert.throws(() => sourceEndpoints({ OPENSIGHT_SOURCE_ENDPOINTS: JSON.stringify([{ id: 'bypass', connectorId: id, host: 'example.invalid', database: 'reports', port: 443, tls: true }]) }), invalid);
@@ -72,7 +78,7 @@ for (const id of Object.keys(configs)) {
     const other = id === 'athena' ? 'snowflake' : 'athena';
     assert.throws(() => grants.binding(scope, other, g.id), denied);
     for (const key of Object.keys(scope)) assert.throws(() => grants.binding({ ...scope, [key]: 'other' }, id, g.id), denied);
-    for (const patch of [{ target: '' }, { schema: 'other' }, { table: 'other' }, { columns: columns.slice(1) }])
+    for (const patch of [{ target: '' }, { schema: 'other' }, { table: 'OTHER' }, { columns: columns.slice(1) }])
       assert.throws(() => grants.check(scope, { ...binding, ...patch }), denied);
     for (const patch of [{ endpointId: 'x' }, { version: 3 }, { state: 'expired' }, { credentials: {} }, { target: 'short' }])
       assert.throws(() => sourceBody({ binding: { ...binding, ...patch }, policy }));
@@ -96,7 +102,7 @@ for (const id of Object.keys(configs)) {
     const stored = await data.sources.get(c, 'sales');
     assert.equal(stored.secretId, undefined);
     assert.equal((await data.discover(c))[0].available, true);
-    await assert.rejects(data.sources.bind(c, 'sales', { expectedVersion: 1, table: 'other' }), { code: 'SOURCE_BINDING_IMMUTABLE' });
+    await assert.rejects(data.sources.bind(c, 'sales', { expectedVersion: 1, table: 'OTHER' }), { code: 'SOURCE_BINDING_IMMUTABLE' });
     await assert.rejects(data.sources.rotate(c, 'sales', { expectedVersion: 1, credentials: {} }), { code: 'SOURCE_ROTATION_UNSUPPORTED' });
     assert.equal(requests.length, 0);
     const direct = await data.execute(c, 'sales', 'query', { query });
@@ -109,7 +115,7 @@ for (const id of Object.keys(configs)) {
     await prep.save(c, 'prepared', { name: 'Report', pipeline: { version: 1, input: 'sales', steps: [] }, expectedVersion: 0 });
     assert.deepEqual((await prep.execute(c, 'prepared', 'query', query)).rows, direct.rows);
     const n = requests.length;
-    for (const next of [[], [{ ...g, table: 'other' }]]) {
+    for (const next of [[], [{ ...g, table: 'OTHER' }]]) {
       const revoked = hosted(f, next, requests, data.cache);
       assert.equal((await revoked.discover(c))[0].available, false);
       for (const mode of ['DIRECT_QUERY', 'BLAZE']) await assert.rejects(revoked.execute(c, 'sales', 'output', { mode }), denied);
@@ -123,18 +129,18 @@ for (const id of Object.keys(configs)) {
 
   test(id + ' source binds mandatory tenant and row filters and rejects protected column bypasses', async t => {
     const f = await sourceFixture(t), c = await f.login(), requests = [];
-    const data = hosted(f, [grant(id, { tenantColumn: 'tenant' })], requests);
+    const data = hosted(f, [grant(id, { tenantColumn: 'TENANT' })], requests);
     const restricted = { rowLevel: true, rowRules: [{ id: 'east', principals: [{ type: 'user', id: 'admin' }],
-      predicate: { column: 'region', operator: 'eq', value: 'east' } }] };
+      predicate: { column: 'REGION', operator: 'eq', value: 'east' } }] };
     await data.createSource(c, 'filtered', register(id, restricted));
     await data.execute(c, 'filtered', 'output', {});
     const sql = requests[0].QueryString ?? requests[0].statement;
-    assert.match(sql, /WHERE .*tenant.* AND .*region/);
+    assert.match(sql, /WHERE .*TENANT.* AND .*REGION/);
     assert.doesNotMatch(sql, /tenant-one|east/);
     const params = requests[0].ExecutionParameters ?? Object.values(requests[0].bindings).map(x => x.value);
     assert.deepEqual(params, id === 'athena' ? ["'tenant-one'", "'east'"] : ['tenant-one', 'east']);
-    await data.sources.bind(c, 'filtered', { expectedVersion: 1, policy: { ...restricted, protectedColumns: ['amount'], columnGrants: [] } });
-    await assert.rejects(data.execute(c, 'filtered', 'output', { columns: ['amount'] }), { code: 'COLUMN_ACCESS_DENIED' });
+    await data.sources.bind(c, 'filtered', { expectedVersion: 1, policy: { ...restricted, protectedColumns: ['AMOUNT'], columnGrants: [] } });
+    await assert.rejects(data.execute(c, 'filtered', 'output', { columns: ['AMOUNT'] }), { code: 'COLUMN_ACCESS_DENIED' });
     await assert.rejects(data.admit(c, 'filtered', 'prep'), { code: 'PREP_SECURITY_REJECTED' });
     assert.equal(requests.length, 1);
   });
