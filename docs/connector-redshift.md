@@ -1,10 +1,46 @@
-# Redshift (manual) connector — issue #271
+# Redshift and Redshift Serverless — issues #271 and #304
 
 `redshift-manual` is a Database query connector with its own `redshift` SQL
-layer over the existing `pg` 8.23.0 driver (MIT). No dependency was added.
-`redshift` auto-discovery remains an AWS hosted stub. This implementation has
-loopback protocol and SQL-generation coverage; live Redshift behavior has not
-been verified. Live-cluster verification in Tom's AWS account is his follow-on.
+layer over the existing `pg` 8.23.0 driver (MIT).
+Use `redshift` to find provisioned clusters or Serverless workgroups, then
+`redshift-manual` for an operator-approved connection. Discovery does not
+open the database or establish a right to query it. Even a small read can
+start compute. Obtain cost approval before running a live query.
+
+## Discover endpoints
+
+The server entry of `@opensight/query-engine` exports
+`discoverRedshiftSources(config, options?)`. Supply a single field such as
+`{ regionEnv: 'WAREHOUSE_REGION' }` and set that variable on the server.
+The AWS SDK for JavaScript v3 uses its default credential chain. The
+discovery clients ignore custom endpoint URLs and make one attempt per page.
+Use a restricted operator identity in the intended account and region.
+
+| `options.scope` | Required permission | Result |
+| --- | --- | --- |
+| `provisioned` | [`redshift:DescribeClusters`](https://docs.aws.amazon.com/redshift/latest/APIReference/API_DescribeClusters.html) | Cluster endpoint with the database name when available |
+| `serverless` | [`redshift-serverless:ListWorkgroups`](https://docs.aws.amazon.com/redshift-serverless/latest/APIReference/API_ListWorkgroups.html) | Workgroup endpoint. Choose the database separately |
+| `both` (default) | Both permissions | Both lists, or an error if either fails |
+
+Each result contains `kind` (`cluster` or `workgroup`), `identifier`, `engine`
+(`redshift`), `connectorId` (`redshift-manual`), `endpoint`, `port` and optional
+`databaseName`. Keep the results private. The service skips resources without
+an endpoint and excludes usernames, tags, security groups, ARNs and network
+details beyond the endpoint. It never infers a database from a namespace.
+Use `redshiftSourceConfig(result, envNames)` to validate the manual settings
+below. Only operator-supplied environment variable names enter the stored
+config. A discovery result cannot change the hosted endpoint allowlist.
+
+Both lists share a 1,000-result limit and a 30-second deadline, which
+`options.timeoutMs` may lower. Each list permits 20 pages of 100 resources.
+An invalid page, duplicate identifier within a list or repeated pagination
+token rejects the call. Errors use `REDSHIFT_INVALID_RESPONSE`,
+`REDSHIFT_LIMIT_EXCEEDED`, `REDSHIFT_TIMEOUT`, `REDSHIFT_ACCESS_DENIED` or
+`REDSHIFT_REQUEST_FAILED`. Aborting `options.signal` raises
+`EXECUTION_CANCELLED`. Every client closes on completion or failure.
+Offline tests cover both Apache-2.0 SDK clients at 3.1186.0,
+including XML and JSON responses decoded in memory. Live SQL compatibility
+requires separate verification on each target.
 
 ## Configuration and hosted flow
 

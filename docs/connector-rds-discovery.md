@@ -2,7 +2,7 @@
 
 The two AWS auto-discovery registry entries — **RDS (auto-discovery)** and
 **Aurora** — are implemented as a **library discovery service**, using the
-Apache-2.0 AWS SDK for JavaScript v3 (`@aws-sdk/client-rds` **3.1149.0**). Its
+Apache-2.0 AWS SDK for JavaScript v3 (`@aws-sdk/client-rds` **3.1186.0**). Its
 installed `package.json` and `LICENSE` were checked before wiring it in,
 matching the other AWS clients the project already uses. No other dependency
 or license exception was introduced.
@@ -11,17 +11,14 @@ or license exception was introduced.
 clusters in the configured region through the RDS API
 (`DescribeDBInstances` / `DescribeDBClusters`) and classifies each by engine
 into the manual connector a source created from it will use. It is exported
-from `@opensight/query-engine`, **not** its browser entry. The two registry
-entries share this one implementation and schema; the entry selects
-configuration only.
+from the server entry of `@opensight/query-engine`. The two registry entries
+share the same configuration. Select `rds` for all supported engines, or
+`aurora` to include only Aurora instances and clusters. Use an operator identity
+with `rds:DescribeDBInstances` and `rds:DescribeDBClusters` in the intended
+account and region.
 
-**Redshift auto-discovery is not part of this service** (#304). Redshift
-clusters are exposed through Redshift's own `DescribeClusters` API, never
-through the RDS API, so an RDS-backed "Redshift discovery" entry could only
-ever return nothing while claiming otherwise. The `redshift` registry entry
-is therefore a hosted stub — it reports that it needs a hosted connector
-implementation — until a bounded, operator-scoped Redshift implementation
-exists. The manual Redshift connector (`redshift-manual`) is unaffected.
+For provisioned Redshift clusters and Serverless workgroups, use the separate
+[Redshift discovery service](connector-redshift.md#discover-endpoints).
 
 ## Configuration
 
@@ -47,12 +44,15 @@ finish before client construction or I/O.
 | DB instance | `mariadb` | MariaDB |
 | DB instance | `aurora-postgresql` | PostgreSQL |
 | DB instance | `aurora-mysql` | MySQL |
+| Multi-AZ DB cluster | `postgres` | PostgreSQL |
+| Multi-AZ DB cluster | `mysql` | MySQL |
 | DB cluster | `aurora-postgresql` | PostgreSQL |
 | DB cluster | `aurora-mysql` | MySQL |
 
-Anything the API cannot classify stays **unlisted rather than guessed**, and a
-resource with no usable endpoint (for example one still being created) is
-unlisted for the same reason: it cannot become a source yet.
+The [RDS cluster engine list](https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_CreateDBCluster.html)
+includes both Aurora and Multi-AZ engines. Unsupported engines and resources
+without an endpoint stay unlisted. Metadata alone cannot establish reachability,
+verify TLS or authorize a live read.
 
 ## The no-credentials rule
 
@@ -88,10 +88,8 @@ detail and server text never leak. Every call owns and destroys its client.
 The offline fake sits at the **real SDK command boundary**. It proves engine
 classification for instances and clusters, marker pagination, the
 no-credentials rule, source-config creation against the manual connectors'
-own validation, and sanitized failure handling. It does **not** exercise IAM
-policies or prove live-account behavior. No tests call AWS. **Live
-verification in Tom's AWS account is his follow-on**, as is hosted
-provisioning: wiring discovery into the hosted source-creation API and the
-web gallery's one-click flow builds on this library contract, and the static
-demo cannot call AWS. S3 Analytics, IoT Analytics and Redshift
-auto-discovery remain hosted stubs.
+own validation, and sanitized failure handling. These tests do not exercise IAM
+policies or call AWS. Discovery stays in the server library. To register a
+hosted source, the operator must separately approve the endpoint, provision
+read-only credentials and configure access policy. Opening a connection can
+resume paused compute. Obtain cost approval before testing it.

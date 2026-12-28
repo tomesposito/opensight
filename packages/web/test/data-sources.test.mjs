@@ -77,7 +77,7 @@ test('browsing the unavailable catalog preserves the active upload form', async 
   await ui.toggle(true); await ui.toggle(false);
   assert.equal(ui.root().findAllByType('select')[0].props.value, 'tsv');
 });
-for (const [connectorId, name] of [['postgresql', 'PostgreSQL'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB'], ['redshift-manual', 'Redshift (manual)']]) test(`only a discovered available hosted ${name} source exposes its prep action`, async t => {
+for (const [connectorId, name] of [['postgresql', 'PostgreSQL'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB'], ['redshift-manual', 'Redshift (manual)'], ['athena', 'Athena'], ['snowflake', 'Snowflake']]) test(`only a discovered available hosted ${name} source exposes its prep action`, async t => {
   const pg = { id: `operator-${connectorId}`, connectorId, available: true, columns: [] };
   const calls = [], onPrep = source => calls.push(source);
   const hosted = { ...client, listPrepSources: async () => [pg] };

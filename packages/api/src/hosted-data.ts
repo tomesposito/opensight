@@ -13,10 +13,10 @@ import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { TenantBudgets, type WorkScope } from './budgets.js';
 import { HostedCache, type HostedCacheAdapter } from './hosted-cache.js';
 import { containedWork, wireTable, type TableResult, type QueryResult } from './contained-work.js';
-import { resolveSecurity, planSourceRead, planPreparedQuery, streamSourcePostgres, streamSourceMySql, streamSourceRedshift,
-  type SecurityContext, type RowPredicate, type SourceRead, type PrepSource, type InteractiveQuery } from '@opensight/query-engine';
+import { resolveSecurity, resolveSourceRead, planSourceRead, planPreparedQuery, streamSourcePostgres, streamSourceMySql, streamSourceRedshift,
+  type SecurityContext, type RowPredicate, type SourceRead, type PrepReadLimits, type PrepSink, type ExecutionControl, type PrepSource, type InteractiveQuery } from '@opensight/query-engine';
 import { HostedSources, type HostedSource, type UploadParser } from './hosted-sources.js';
-import { sourceBody, boundColumns, isQueryConnectorId, sourceCredentials, sourceError } from './source-schema.js';
+import { sourceBody, boundColumns, isQueryConnectorId, isWarehouse, sourceCredentials, sourceError } from './source-schema.js';
 import { type TenantContext, type Revisions } from './metadata.js';
 import { object } from './metadata-resources.js';
 import { BlazeTable } from './blaze.js';
@@ -145,7 +145,8 @@ export class HostedData {
     if (shared) this.sources.active(source, context);
     const b = source.binding;
     const endpoint = b.endpointId ? this.sources.endpoint(b.endpointId) : undefined;
-    const tenantPredicate: RowPredicate | undefined = endpoint?.tenantColumn ? { column: endpoint.tenantColumn, operator: 'eq', value: context.tenantId } : undefined;
+    const tenantColumn = isWarehouse(b.connectorId) ? this.sources.warehouses.check(context, b) : endpoint?.tenantColumn;
+    const tenantPredicate: RowPredicate | undefined = tenantColumn ? { column: tenantColumn, operator: 'eq', value: context.tenantId } : undefined;
     const protectedData = !!shared || source.policy.rowLevel || !!source.policy.protectedColumns?.length || !!tenantPredicate;
     if (path === 'prep' && protectedData) sourceError('PREP_SECURITY_REJECTED', 403);
     let security: SecurityContext = { namespaceId: context.namespaceId, userId: context.userId, users, groups,
@@ -184,10 +185,24 @@ export class HostedData {
   }
   private plan(context: TenantContext, read: SourceRead) {
     const id = read.source.connectorId;
+    if (isWarehouse(id)) return resolveSourceRead(read);
     return planSourceRead(read, this.limits(context), id === 'redshift-manual' ? 'redshift' : id === 'postgresql' ? 'postgres' : id === 'mysql' || id === 'mariadb' ? 'mysql' : 'duckdb',
       { mysqlVariant: id === 'mariadb' ? 'mariadb' : 'mysql' });
   }
-  private streamer(a: Admission): typeof streamSourcePostgres { return a.source.binding.connectorId === 'redshift-manual' ? this.redshift : a.source.binding.connectorId === 'postgresql' ? this.postgres : this.mysql; }
+  private async reader(context: TenantContext, a: Admission) {
+    const binding = a.source.binding, id = binding.connectorId;
+    type Reader = (read: SourceRead, limits: PrepReadLimits, sink: PrepSink, control?: ExecutionControl) => Promise<void>;
+    if (isWarehouse(id)) {
+      await this.finish(context, [a]);
+      const reader: Reader = (read, ...args) => this.sources.warehouses.stream(context, binding, read, ...args);
+      return reader;
+    }
+    if (!isQueryConnectorId(id)) sourceError('SOURCE_CONNECTOR_UNSUPPORTED');
+    const connection = await this.connection(context, a);
+    const driver = id === 'redshift-manual' ? this.redshift : id === 'postgresql' ? this.postgres : this.mysql;
+    const reader: Reader = (read, ...args) => driver(read, connection, ...args);
+    return reader;
+  }
   async discover(context: TenantContext, path: 'discovery' | 'ai' = 'discovery') {
     const revisions = await this.sources.capability(context, path === 'ai' ? 'ai' : 'view');
     const results = [];
@@ -223,10 +238,11 @@ export class HostedData {
   }
   /** Raw leaf snapshots stay internal and owner-scoped; prepared protected snapshots are forbidden. */
   private async raw(context: TenantContext, a: Admission, table: BlazeTable): Promise<void> {
-    if (isQueryConnectorId(a.source.binding.connectorId)) {
+    if (isQueryConnectorId(a.source.binding.connectorId) || isWarehouse(a.source.binding.connectorId)) {
       const raw: SourceRead = { source: a.physical, columns: a.physical.columns.map(c => c.name), security: { ...a.security,
         policy: { namespaceId: context.namespaceId, dataSetArn: a.security.policy.dataSetArn, rowLevel: false, rowRules: [] } }, ...(a.tenantPredicate ? { tenantPredicate: a.tenantPredicate } : {}) };
-      await this.streamer(a)(raw, await this.connection(context, a), this.limits(context), this.sink(context, table, true), this.scope(context));
+      const reader = await this.reader(context, a);
+      await reader(raw, this.limits(context), this.sink(context, table, true), this.scope(context));
     } else {
       const payload = object(a.promoted ? await this.sources.dashboardPayload(context, a.source, a.promoted.use, a.revisions)
         : await this.sources.payload(context, a.source), ['rows']);
@@ -262,7 +278,7 @@ export class HostedData {
     const scope = this.scope(context), read = this.read(a);
     this.plan(context, read); budget.check(); await this.finish(context, [a]);
     const table = new BlazeTable(this.limits(context)), sink = this.sink(context, table, true);
-    if (!isQueryConnectorId(a.source.binding.connectorId)) {
+    if (!isQueryConnectorId(a.source.binding.connectorId) && !isWarehouse(a.source.binding.connectorId)) {
       const payload = object(await this.sources.boundedSample(context, a.source), ['rows']); budget.check();
       if (!Array.isArray(payload.rows) || payload.rows.length !== Math.min(a.source.binding.rowCount!, PREP_JOIN_SAMPLE_LIMIT + 1)) sourceError('SOURCE_SECRET_UNAVAILABLE', 503);
       sink.start(a.source.binding.columns);
@@ -273,8 +289,8 @@ export class HostedData {
       }
       await this.finish(context, [a]); budget.check(); return table;
     }
-    const connection = await this.connection(context, a); budget.check();
-    await this.streamer(a)(read, connection, { ...this.limits(context), maxRows: PREP_JOIN_SAMPLE_LIMIT, allowProbeRow: true }, {
+    const reader = await this.reader(context, a); budget.check();
+    await reader(read, { ...this.limits(context), maxRows: PREP_JOIN_SAMPLE_LIMIT, allowProbeRow: true }, {
       ...sink, row: values => {
         budget.check();
         if (table.rowCount >= PREP_JOIN_SAMPLE_LIMIT + 1) prepFail('PREP_EXECUTION_FAILED', '$.joinDiagnostics', 'Source exceeded the bounded sample contract');
@@ -301,9 +317,10 @@ export class HostedData {
     this.plan(context, read); // CLS and schema before secret or cache access.
     await this.finish(context, [a]);
     let result: BlazeTable;
-    if (mode === 'DIRECT_QUERY' && isQueryConnectorId(a.source.binding.connectorId)) {
+    if (mode === 'DIRECT_QUERY' && (isQueryConnectorId(a.source.binding.connectorId) || isWarehouse(a.source.binding.connectorId))) {
       result = new BlazeTable(this.limits(context));
-      await this.streamer(a)(read, await this.connection(context, a), this.limits(context), this.sink(context, result, true), scope);
+      const reader = await this.reader(context, a);
+      await reader(read, this.limits(context), this.sink(context, result, true), scope);
     } else {
       let table: BlazeTable;
       if (mode === 'BLAZE') {

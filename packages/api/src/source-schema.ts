@@ -2,12 +2,14 @@ import { validateConnectorConfig, type ConnectorConfig, prepColumns, validatePol
 import { MetadataError } from './metadata-db.js';
 import { object, identifier, type ResourceKey } from './metadata-resources.js';
 
+export type WarehouseId = 'athena' | 'snowflake';
+export function isWarehouse(id: unknown): id is WarehouseId { return id === 'athena' || id === 'snowflake'; }
 export type QueryConnectorId = 'postgresql' | 'mysql' | 'mariadb' | 'redshift-manual';
 export function isQueryConnectorId(value: unknown): value is QueryConnectorId { return value === 'postgresql' || value === 'mysql' || value === 'mariadb' || value === 'redshift-manual'; }
 export type SourcePolicy = Omit<DatasetPolicy, 'namespaceId' | 'dataSetArn'>;
 export interface SourceBinding {
-  version: 3 | 4; connectorId: 'file' | 's3' | QueryConnectorId; state: 'active' | 'retired' | 'expired';
-  columns: UploadColumn[]; endpointId?: string; schema?: string; table?: string;
+  version: 3 | 4 | 5; connectorId: 'file' | 's3' | QueryConnectorId | WarehouseId; state: 'active' | 'retired' | 'expired';
+  columns: UploadColumn[]; grantId?: string; target?: string; endpointId?: string; schema?: string; table?: string;
   expiresAt?: string; rowCount?: number; objectId?: string; s3Config?: ConnectorConfig;
 }
 export interface SourceBody { binding: SourceBinding; secretId?: string; policy: SourcePolicy }
@@ -32,6 +34,15 @@ export function sourcePolicy(value: unknown, columns: readonly UploadColumn[]): 
 export function sourceBody(raw: unknown): SourceBody {
   const body = object(raw, ['binding', 'secretId', 'policy']);
   const version = object(body.binding).version;
+  if (version === 5) {
+    const b = object(body.binding, ['version', 'connectorId', 'state', 'columns', 'grantId', 'target', 'schema', 'table']);
+    if (!isWarehouse(b.connectorId) || (b.state !== 'active' && b.state !== 'retired') || body.secretId !== undefined
+        || typeof b.target !== 'string' || !/^[a-f0-9]{64}$/.test(b.target) || !Array.isArray(b.columns)) sourceError();
+    for (const column of b.columns) object(column, ['name', 'type']);
+    const columns = prepColumns(b.columns as UploadColumn[], '$.columns');
+    return { binding: { version, connectorId: b.connectorId, state: b.state, grantId: identifier(b.grantId), target: b.target,
+      schema: identifier(b.schema), table: identifier(b.table), columns }, policy: sourcePolicy(body.policy, columns) };
+  }
   if (version !== 3 && version !== 4) sourceError('SOURCE_MIGRATION_REQUIRED', 503);
   const b = object(body.binding, ['version', 'connectorId', 'state', 'columns', 'endpointId', 'schema', 'table', 'expiresAt', 'rowCount', 's3Config', ...(version === 4 ? ['objectId'] : [])]);
   if ((b.connectorId !== 'file' && b.connectorId !== 's3' && !isQueryConnectorId(b.connectorId)) || !['active', 'retired', 'expired'].includes(String(b.state))) sourceError();

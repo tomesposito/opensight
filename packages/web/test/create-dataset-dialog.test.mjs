@@ -57,13 +57,17 @@ test('source picker skeleton reserves the loaded table height in CSS', async t =
   assert.match(css, /\.source-picker-skeleton\s+\.skeleton-row\s*\{[^}]*height:\s*26px/);
 });
 test('connector grid follows live registry, requires configured database sources, and omits unavailable AWS services', async t => {
-  const expected = connectors.filter(item => item.category !== 'AWS' && ['upload', 'query'].includes(item.implementation));
+  const expected = connectors.filter(item => item.id === 'file' || item.implementation === 'query');
   assert.deepEqual(creationConnectors, expected);
   const ui = await mount(t, { start: 'source' });
   assert.deepEqual(ui.root.findAllByProps({ type: 'radio' }).map(node => node.props['aria-label']), creationConnectors.map(item => item.name));
   assert.equal(ui.root.findByProps({ 'aria-label': 'MySQL' }).props.disabled, false);
-  assert.match(ui.text(), /operator-configured connection/); assert.doesNotMatch(ui.text(), /Athena|auto-discovery|S3|Aurora/);
+  assert.match(ui.text(), /operator-configured connection/); assert.match(ui.text(), /Athena/); assert.match(ui.text(), /Snowflake/); assert.doesNotMatch(ui.text(), /auto-discovery|S3/);
   assert.equal(button(ui, 'Next').props.disabled, true);
+  for (const [term, names] of [['aurora', ['MySQL', 'PostgreSQL']], ['RDS', ['MySQL', 'PostgreSQL', 'MariaDB']], ['serverless', ['Redshift (manual)']]]) {
+    await change(ui.root.findByProps({ type: 'search' }), term);
+    assert.deepEqual(ui.root.findAllByProps({ type: 'radio' }).map(node => node.props['aria-label']), names);
+  }
   await change(ui.root.findByProps({ type: 'search' }), 'post'); assert.equal(ui.root.findAllByProps({ type: 'radio' }).length, 1);
   await act(() => ui.root.findByProps({ 'aria-label': 'PostgreSQL' }).props.onChange()); await click(ui, 'Next');
   assert.match(ui.text(), /PostgreSQL setup/); assert.match(ui.text(), /environment variables/);
@@ -94,11 +98,14 @@ test('upload failures retain form and never enter prep; static upload controls s
   assert.match(ui.text(), /UPLOAD_INVALID/); assert.equal(prepared, false);
   const offline = await mount(t, { start: 'file' }); assert.equal(offline.root.findByProps({ type: 'file' }).props.disabled, true);
 });
-for (const [connectorId, name] of [['postgresql', 'PostgreSQL'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB'], ['redshift-manual', 'Redshift (manual)']]) test(`${name} uses only matching available hosted raw sources`, async t => {
+for (const [connectorId, name] of [['postgresql', 'PostgreSQL'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB'], ['redshift-manual', 'Redshift (manual)'], ['athena', 'Athena'], ['snowflake', 'Snowflake']]) test(`${name} uses only matching available hosted raw sources`, async t => {
   const prepared = [], pg = { ...raw, id: 'postgres-table', connectorId };
   const props = { start: 'source', client: { ...client, listPrepSources: async () => [pg, { ...pg, connectorId: 'file', id: 'different-connector' }, { ...pg, id: 'blocked', available: false }, { ...pg, id: 'prepared', ref: { dataset: 'prepared' } }] }, onPrep: id => prepared.push(id) };
   const ui = await mount(t, props, { mode: 'hosted', session: { role: 'author' } });
   await act(() => ui.root.findByProps({ 'aria-label': name }).props.onChange()); await click(ui, 'Next');
+  if (connectorId === 'athena' || connectorId === 'snowflake') {
+    assert.match(ui.text(), /incur charges/); assert.equal(ui.root.findAllByType('input').length, 0);
+  }
   const select = ui.root.findByProps({ 'aria-label': `Configured ${name} source` }); assert.equal(select.findAllByType('option').length, 2);
   await change(select, pg.id); await click(ui, 'Select'); assert.deepEqual(prepared, [pg.id]);
   const local = await mount(t, props); await act(() => local.root.findByProps({ 'aria-label': name }).props.onChange()); await click(local, 'Next');

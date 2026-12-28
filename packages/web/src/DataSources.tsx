@@ -3,7 +3,7 @@ import { connectors, connectorDefinition, connectorState, validateConnectorConfi
 import type { createApiClient } from './api-client.js';
 import type { UploadSummary } from '@opensight/query-engine';
 import { DirectUpload, type DirectUploadClient } from './DirectUpload.js';
-import { queryConnector } from './query-connectors.js';
+import { databaseOffering, queryConnector } from './query-connectors.js';
 import { useToast } from './Toasts.js';
 
 type Client = Pick<ReturnType<typeof createApiClient>, 'uploadFile' | 'validateConnector' | 'listPrepSources'> & Partial<DirectUploadClient & Pick<ReturnType<typeof createApiClient>, 'getTransportCapabilities'>>;
@@ -28,7 +28,7 @@ export function DataSources({ client, local = false, onPrep }: { client?: Client
   const configuredSource = (id: string) => !local && discovery?.client === client && onPrep ? discovery?.sources?.find(s => s.connectorId === id)?.id : undefined;
   const usable = (id: string) => id === 'file' || !!configuredSource(id);
   const current = usable(selected) || showUnavailable ? selected : 'file';
-  const matches = connectors.filter(c => `${c.name} ${c.category}`.toLowerCase().includes(search.toLowerCase()));
+  const matches = connectors.filter(c => `${c.name} ${c.category} ${databaseOffering(c.id)}`.toLowerCase().includes(search.toLowerCase()));
   const available = matches.filter(c => usable(c.id)), unavailable = matches.filter(c => !usable(c.id));
   const cards = (items: typeof connectors) => <div className="connector-grid">{items.map(c => <button type="button" key={c.id} className={`connector-card${c.id === 'file' ? ' connector-featured' : ''}${current === c.id ? ' selected' : ''}`} aria-pressed={current === c.id} onClick={() => setSelected(c.id)}>
     <span className={`connector-symbol category-${c.category.toLowerCase()}`} aria-hidden="true">{c.category === 'File' ? '↑' : c.category === 'AWS' ? '☁' : c.category === 'SaaS' ? '◇' : '▤'}</span>
@@ -91,6 +91,7 @@ export function ConnectorDetails({ id, client, local, querySource, onPrep, onUpl
   };
   return <aside className="connector-details" aria-label={`${connector.name} setup`}><p className="eyebrow">SOURCE DETAILS</p><h2>{connector.name}</h2><p className="connector-availability" role="status">{status.message}</p>
     <p>{fileSource ? 'CSV, TSV, JSON, XLS and XLSX. The API validates every row and reports the staged schema and row count.' : queryConnector(id) ? local ? `${connector.name} requires an operator-provisioned hosted source. Connection setup is unavailable in this local workspace.` : 'A hosted operator must provision the source and its credentials. This gallery cannot create a connection.' : 'Configuration is documented for future connection support. This connector has no product API connection path.'}</p>
+    {querySource && (id === 'athena' || id === 'snowflake') && <p role="note">Previewing or refreshing data can incur charges from your provider.</p>}
     {queryConnector(id) && querySource && onPrep && <button onClick={() => onPrep(querySource)}>Prepare {connector.name} data</button>}
     <form onSubmit={event => { event.preventDefault(); if (!direct) void submit(); }}>
       {fileSource && <label>File<input type="file" accept=".csv,.tsv,.json,.xls,.xlsx" disabled={!enabled || busy} onChange={e => { const next = e.target.files?.[0]; setFile(next); setUpload(undefined); setError(''); if (next) { const format = next.name.split('.').at(-1)?.toLowerCase(); if (format && ['csv', 'tsv', 'json', 'xls', 'xlsx'].includes(format)) setConfig({ format }); } }} /></label>}

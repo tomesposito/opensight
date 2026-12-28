@@ -41,11 +41,11 @@ export { previewPrepDuckDb, previewPrepPostgres, prepPreviewResult } from './pre
 export type { PrepPreview, PrepPreviewOptions } from './prep-executor.js';
 export { streamPrepDuckDb, streamPrepPostgres, withPrepTables, withPrepMemory } from './prep-stream.js';
 export { artifactColumns, artifactScalar, artifactSample, decodeArtifactSample, writeArtifactParquet, readArtifactParquet, type ArtifactSample } from './artifact-parquet.js';
-export type { PrepScalar, PrepSink, PrepReadLimits, PrepMemoryTable } from './prep-stream.js';
+export type { PrepScalar, PrepSink, PrepReadLimits, PrepMemoryTable, ExecutionControl } from './prep-stream.js';
 export { queryPrepared } from './prepared-query.js';
 export { planPreparedQuery, planPreparedVisual, queryPreparedVisual } from './prepared-query.js';
 export { streamSourceMySql } from './source-mysql.js';
-export { planSourceRead, streamSourcePostgres, streamSourceMemory } from './source-read.js';
+export { resolveSourceRead, planSourceRead, streamSourcePostgres, streamSourceMemory } from './source-read.js';
 export type { SourceRead, SourceConnection } from './source-read.js';
 
 export { aggregateValue } from './aggregate.js';
@@ -70,3 +70,6 @@ export * from './prep-join-diagnostics.js';
 export { diagnosePrepJoinDuckDb, diagnosePrepJoinPostgres, prepJoinSampleResult } from './prep-executor.js';
 
 export { parseKpiOptions, type KpiOptions } from './kpi-options.js';
+export * from './redshift-discovery.js';
+export { streamSourceAthena, validateAthenaConnection, type AthenaSourceConnection } from './source-athena.js';
+export { streamSourceSnowflake, validateSnowflakeConnection, type SnowflakeSourceConnection } from './source-snowflake.js';

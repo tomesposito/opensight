@@ -1,7 +1,7 @@
 # MySQL and MariaDB connectors
 
 MySQL and MariaDB are implemented query connectors in the hosted product API
-(issue #270). Both use mysql2 3.25.0 (MIT), the MySQL wire protocol and the
+(issue #270). Both use mysql2 3.27.0 (MIT), the MySQL wire protocol and the
 `mysql` source-read dialect. A hosted operator provisions the endpoint and a
 user-owned source; the app discovers its declared table/schema, prepares a
 dataset and runs visual queries. The gallery only exposes the preparation
@@ -45,9 +45,19 @@ allocation; the sink also checks row/text/memory limits, including the
 Driver failures surface as sanitized `PREP_EXECUTION_FAILED` errors without
 host, username, password or server error text.
 
-Hosted `tls: true` uses certificate verification; `tls: false` is the operator's
-explicit plaintext choice, matching the existing PostgreSQL contract. The
-library executor below retains its separate TLS policy.
+Remote hosted endpoints require `tls: true`. Both hosted and library reads
+verify the certificate chain and server hostname. Use a DNS name covered by
+the certificate. The driver omits the TLS server name for IP addresses, so
+remote IP literals are rejected before connecting. Hosted `tls: false` is
+available only for explicit loopback fixtures on `127.0.0.1` or `::1`.
+
+For Amazon RDS for MySQL, RDS for MariaDB and Aurora MySQL, use the RDS
+instance or cluster DNS endpoint. Install the appropriate
+[RDS certificate bundle](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html)
+as a local PEM file. Set `NODE_EXTRA_CA_CERTS` to its absolute path before
+starting Node. This extends trust for the entire process. Restart after
+replacing the bundle. Library callers can instead set `caEnv` to the name
+of an environment variable containing the PEM text.
 
 Hosted dataset preparation stages admitted source rows into DuckDB for shared
 transformations. Browser schema validation mirrors this staging for MySQL and
@@ -121,9 +131,10 @@ bypass attempts, credential rotation, sanitized failures, bounds and
 cancellation for MySQL/MariaDB. The harness evaluates a narrow source-query
 subset using SQLite, so omitted predicates fail fixture assertions. It does
 **not** reproduce all live MySQL/MariaDB semantics. Library tests cover mapping,
-config validation, variant sessions and bounded connection failures.
+config validation, variant sessions and bounded connection failures. Offline
+tests for both variants exercise mysql2 through the Node TLS options, verify
+hostname mismatch rejection and check that forbidden configurations never
+open a socket.
 
 SQL has not been differentially verified against a live MySQL or MariaDB
-server. Live RDS MySQL / Aurora MySQL verification is Tom's follow-on step;
-this build made no AWS calls or deployment changes. Other AWS/SaaS connector
-entries retain their existing limitations.
+server. The offline checks do not establish live connectivity to RDS or Aurora.
