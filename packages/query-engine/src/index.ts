@@ -72,4 +72,5 @@ export { diagnosePrepJoinDuckDb, diagnosePrepJoinPostgres, prepJoinSampleResult 
 export { parseKpiOptions, type KpiOptions } from './kpi-options.js';
 export * from './redshift-discovery.js';
 export { streamSourceAthena, validateAthenaConnection, type AthenaSourceConnection } from './source-athena.js';
-export { streamSourceSnowflake, validateSnowflakeConnection, type SnowflakeSourceConnection } from './source-snowflake.js';
+export { discoverSnowflakeColumns, SnowflakeDiscoveryError, streamSourceSnowflake, validateSnowflakeConnection,
+  type SnowflakeDiscoveryErrorCode, type SnowflakeSourceConnection } from './source-snowflake.js';
