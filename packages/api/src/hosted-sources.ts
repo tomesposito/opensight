@@ -61,12 +61,27 @@ export class HostedSources {
     if (connectorId !== undefined && connectorId !== (endpoint.connectorId ?? 'postgresql')) sourceError('SOURCE_ENDPOINT_DENIED', 403);
     return endpoint;
   }
-  async stored(context: TenantContext, id: string): Promise<HostedSource> {
-    const r = await this.metadata.get(context, this.key(context, 'source', id));
+  stored(context: TenantContext, id: string): Promise<HostedSource> {
+    return this.readStored(context, id);
+  }
+  /** Only a tenant-checked owner listing may supply a row for reuse. Keep
+   * lookup on the adapter so embedded reads still require a dataset binding. */
+  async catalog(context: TenantContext) {
+    const rows = await this.metadata.list(context, 'source');
+    let build: Promise<Revisions> | undefined;
+    const checkBuild = () => build ??= this.capability(context, 'build');
+    return rows.filter(r => r.ownerId === context.userId).map(record => ({
+      id: record.id, personal: isPersonalVersion(object(record.body.binding).version),
+      load: () => this.readStored(context, record.id, { record, checkBuild }),
+    }));
+  }
+  protected async readStored(context: TenantContext, id: string, listed?: { record: MetadataResource; checkBuild: () => Promise<Revisions> }): Promise<HostedSource> {
+    const key = this.key(context, 'source', id);
+    const r = listed?.record ?? await this.metadata.get(context, key);
     const body = sourceBody(r.body);
     if (isPersonalVersion(body.binding.version)) {
       if (isEmbedContext(context) || context.delegated) sourceError('SOURCE_ENDPOINT_DENIED', 403);
-      await this.capability(context, 'build');
+      await (listed ? listed.checkBuild() : this.capability(context, 'build'));
     }
     return { ...body, id: r.id, version: r.version };
   }

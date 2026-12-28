@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sourceFixture, registration, upload, policy } from './source-helpers.mjs';
+import { EmbedSources } from '../dist/embed-sources.js';
 import { HostedData } from '../dist/hosted-data.js';
 import { HostedPrep } from '../dist/hosted-prep.js';
 const protectedPolicy = { rowLevel: true, rowRules: [{ id: 'east', principals: [{ type: 'user', id: 'admin' }], predicate: { column: 'region', operator: 'eq', value: 'east' } }], protectedColumns: ['private'], columnGrants: [] };
@@ -20,6 +21,53 @@ test('hosted previews and saves bound metadata transactions for source admission
   assert.equal(transactions.mock.callCount(), 1);
   const stale = { ...admitted, revisions: { ...admitted.revisions, policy: admitted.revisions.policy - 1 } };
   await assert.rejects(data.finish(context, [admitted, stale], admitted.revisions), { code: 'METADATA_REVISED' });
+});
+
+test('hosted discovery bounds metadata work while applying each source policy and owner scope (#578)', async t => {
+  const f = await sourceFixture(t), c = await f.login(), data = new HostedData(f.sources, undefined, f.budgets);
+  await f.sources.create(await f.login('two'), 'foreign', registration());
+  await f.sources.create(await f.login('one', 'other'), 'other', registration());
+  await f.sources.create(c, 'denied', { ...registration(), policy: { rowLevel: true, rowRules: [] } });
+  await f.sources.create(c, 'restricted', { ...registration(), policy: protectedPolicy });
+  const transactions = t.mock.method(f.db, 'transaction');
+  for (let size = 1; size <= 20; size++) {
+    await f.sources.create(c, 'source-' + size, registration());
+    if (size !== 1 && size !== 20) continue;
+    for (const path of ['discovery', 'ai']) {
+      transactions.mock.resetCalls();
+      const rows = await data.discover(c, path);
+      // One principal snapshot, one owner list and one final revision check.
+      assert.ok(transactions.mock.callCount() <= 3, `${path} used ${transactions.mock.callCount()} transactions`);
+      assert.equal(rows.length, size + 2);
+      assert.deepEqual(rows[0], { id: 'denied', available: false, columns: [], errorCode: 'ROW_ACCESS_DENIED' });
+      assert.equal(rows[1].id, 'restricted');
+      assert.deepEqual(rows[1].columns.map(column => column.name), ['region', 'amount']);
+      assert.ok(rows.slice(2).every(row => row.available && row.id.startsWith('source-') && row.columns.length === 3));
+      assert.doesNotMatch(JSON.stringify(rows), /secretId|credentials|password|endpointId/);
+    }
+  }
+  const embedded = new HostedData(new EmbedSources(f.metadata, f.key, f.endpoints), undefined, f.budgets);
+  await assert.rejects(embedded.discover(c), { code: 'EMBED_SOURCE_UNRESOLVED' });
+  await assert.rejects(data.discover({ ...c }), { code: 'TENANT_CONTEXT_REQUIRED' });
+});
+
+test('discovery rejects mid-list policy changes and rechecks expiry at publication (#578)', async t => {
+  const f = await sourceFixture(t), c = await f.login(), data = new HostedData(f.sources, undefined, f.budgets);
+  await f.sources.create(c, 'report', registration());
+  const catalog = f.sources.catalog.bind(f.sources);
+  t.mock.method(f.sources, 'catalog', async context => {
+    const rows = await catalog(context);
+    await f.sources.bind(context, 'report', { expectedVersion: 1, policy: protectedPolicy });
+    return rows;
+  }, { times: 1 });
+  await assert.rejects(data.discover(c), { code: 'METADATA_REVISED' });
+  await f.sources.upload(c, upload(policy, new Date(f.clock() + 60000).toISOString()));
+  const revisions = await f.metadata.revisions(c);
+  data.begin(c);
+  const rows = await data.discover(c);
+  assert.deepEqual(rows.find(row => row.id === 'report').columns.map(column => column.name), ['region', 'amount']);
+  f.advance(61000);
+  await assert.rejects(data.publication(c, revisions), { code: 'UPLOAD_EXPIRED' });
 });
 
 test('H3 discovery, preview, output, query and AI use the same RLS/CLS on uploads and Blaze', async t => {
