@@ -24,7 +24,7 @@ If **Admin** is hidden, select **More** in the left navigation.
 Under **Admin**, select **Users and invitations**. The invitation form appears above the **Users** list.
 
 ## Enter the email address
-In **Email address**, enter the address the person will use to sign in. They must use that address to accept the invitation.
+In **Email address**, enter an address the person can check. They can [sign in with an existing account](/help/sign-in/) even if they usually use a different address.
 
 ## Enter the display name
 Enter the person’s **Display name**. It appears in the **Name** column under **Users**.
@@ -38,7 +38,7 @@ Select **Create invitation**. OpenSight sends an invitation email and lists the 
 ![The single-use link is masked above Sam Lee’s pending invitation, expiry date and Revoke button.](invited.png)
 
 ## Share the link privately
-Send the **Single-use invitation link** only to the person you invited. The link appears when you create the invitation.
+The **Single-use invitation link** appears when you create the invitation. Share it only with the person you invited. To confirm a new address for an existing account, they need the link in the email OpenSight sent them.
 
 ## Revoke an invitation if needed
 If you entered the wrong address or chose the wrong role, select **Revoke** next to that email address under **Pending invitations**. The link stops working.

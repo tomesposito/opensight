@@ -12,6 +12,8 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
       `CREATE TABLE IF NOT EXISTS h2_identities (
         subject TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT, totp_secret TEXT,
         status TEXT NOT NULL CHECK (status IN ('invited','enrolling','active')), last_step BIGINT NOT NULL DEFAULT -1)`,
+      `CREATE TABLE IF NOT EXISTS h2_identity_aliases (
+        alias_email TEXT PRIMARY KEY, subject TEXT NOT NULL REFERENCES h2_identities(subject))`,
       `CREATE TABLE IF NOT EXISTS h2_memberships (
         subject TEXT NOT NULL REFERENCES h2_identities(subject), tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, user_id TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('invited','active','removed')), version INTEGER NOT NULL DEFAULT 1,
@@ -21,7 +23,7 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
       `CREATE TABLE IF NOT EXISTS h2_invitations (
         invitation_id TEXT PRIMARY KEY, subject TEXT NOT NULL, tenant_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
         token_secret TEXT NOT NULL, expires_at BIGINT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0,
-        FOREIGN KEY (subject, tenant_id) REFERENCES h2_memberships(subject, tenant_id))`,
+        invited_email TEXT, copy_token_hash TEXT, FOREIGN KEY (subject, tenant_id) REFERENCES h2_memberships(subject, tenant_id))`,
       `CREATE TABLE IF NOT EXISTS h2_keys (key_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, active INTEGER NOT NULL)`,
       `CREATE TABLE IF NOT EXISTS h2_sessions (
         session_id TEXT PRIMARY KEY, subject TEXT NOT NULL, tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, user_id TEXT NOT NULL,
@@ -52,6 +54,17 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
     if (!membershipColumns.some(row => row.name === 'status_before_removal')) {
       await c.query("ALTER TABLE h2_memberships ADD COLUMN status_before_removal TEXT CHECK (status_before_removal IN ('active','invited'))");
     }
+    // Before verified aliases, invitations always went to the primary address.
+    const invitationColumns = await c.query(dialect === 'postgres'
+      ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'h2_invitations'"
+      : 'PRAGMA table_info(h2_invitations)');
+    if (!invitationColumns.some(row => row.name === 'invited_email')) {
+      await c.query('ALTER TABLE h2_invitations ADD COLUMN invited_email TEXT');
+    }
+    if (!invitationColumns.some(row => row.name === 'copy_token_hash')) {
+      await c.query('ALTER TABLE h2_invitations ADD COLUMN copy_token_hash TEXT');
+    }
+    await c.query('CREATE UNIQUE INDEX IF NOT EXISTS h2_invitations_copy_token ON h2_invitations(copy_token_hash)');
     // Issue #371: refresh rows minted before session families existed carry
     // a NULL family_id until the one-time backfill below groups them; any
     // row that still reads NULL is treated as its own family

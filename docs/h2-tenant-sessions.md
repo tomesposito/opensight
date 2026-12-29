@@ -106,6 +106,21 @@ only the invited membership, and does not reset credentials or switch workspaces
 Used, expired and revoked invitations fail closed with named errors. No session
 or credential is issued by acceptance.
 
+Under [D-114](idd/D-114-deployment-person-identity.md), provisioning,
+invitations and login resolve the primary email first, then verified addresses
+in `h2_identity_aliases`. All addresses use the same password and authenticator.
+Mail and pending invitations use `h2_invitations.invited_email`, falling back
+to the primary address for older rows. Tenant admins see only the address
+used for their invitation.
+
+An invitee can link a new address by opening the emailed invitation and
+accepting with an existing MFA session. The address must belong to an
+unclaimed identity with just that invitation and membership, no credentials
+and no sessions. Acceptance preserves the tenant-local user and role. An
+existing membership in that tenant or a separate enrolled account blocks
+linking. The administrator's copyable link and pre-upgrade links cannot
+prove control of a new address.
+
 The API workflow remains available for operators and automation:
 
 1. `POST /api/auth/enroll` with `{invitationToken,password}` returns the TOTP
@@ -200,8 +215,9 @@ to prevent concurrent replay. Hash/signature/code comparisons use constant-time
 comparison. Invitation bearer tokens are hashed and their retry-delivery copy is
 encrypted with invitation-specific associated data.
 
-Durable rolling-start 15-minute buckets admit at most 10 attempts per email or
-invitation, 50 per socket peer, and 200 globally. They survive process restarts;
+Durable rolling-start 15-minute buckets admit at most 10 attempts per primary
+email (shared across its verified addresses) or invitation token, 50 per
+socket peer, and 200 globally. They survive process restarts;
 forwarded client IPs are not trusted. Deployments behind one proxy share its peer
 bucket. These conservative pilot limits trade availability for bounded guessing.
 

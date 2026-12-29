@@ -179,5 +179,15 @@
         "task": "manage-workspace"
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Improved",
+        "text": "Accept an invitation sent to another email address with your existing account. Once you confirm the address, you can use either address to sign in.",
+        "task": "sign-in"
+      }
+    ]
   }
 ]

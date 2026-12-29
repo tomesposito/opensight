@@ -4,7 +4,7 @@ export const helpTasks = Object.freeze([
   'manage-workspace',
 ]);
 export const helpImages = Object.freeze([
-  'access', 'signup', 'invite', 'signin', 'start', 'question', 'chart', 'totals', 'dataset', 'upload', 'preview', 'save',
+  'access', 'signup', 'invite', 'signin', 'picker', 'start', 'question', 'chart', 'totals', 'dataset', 'upload', 'preview', 'save',
   'generate', 'assistant', 'panel', 'answer', 'prompt', 'sheet', 'publish', 'published', 'shared', 'filtered', 'sandbox', 'plans',
   'users', 'invited',
 ]);

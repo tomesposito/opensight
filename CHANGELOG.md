@@ -34,6 +34,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Hosted members can [accept an invitation](docs/help/sign-in.md) sent to another email address with their existing account and sign in with either confirmed address (#514).
 - The [Manage a workspace guide](docs/help/manage-workspace.md) shows administrators how to invite members, choose roles and revoke pending invitations (#555).
 - Registered dashboard and visual embeds, scheduled reports and alerts now use the same [prepared data](docs/issue-468-prepared-embeds-reports.md) each viewer or recipient can see in OpenSight (#468).
 - Hosted authors can [connect their own tables and views](docs/personal-connections.md) in PostgreSQL, MySQL, MariaDB, Redshift, Athena and Snowflake. Pick a product by its icon, review costs, test access, browse or enter names, preview rows and create a dataset. **Manage** lets you replace expired credentials or remove a connection (#8, #270, #272, #304, follow-up to #576).

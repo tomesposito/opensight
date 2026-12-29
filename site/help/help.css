@@ -141,7 +141,7 @@ dialog img{display:block;max-height:none;min-width:620px}
 .quick button{min-height:28px}
 .steps img{height:auto}
 .shot{max-width:680px}
-.shot.invite,.shot.signin,.shot.signup,.shot.panel,.shot.prompt,.shot.sandbox,.shot.answer{max-width:400px}
+.shot.invite,.shot.signin,.shot.picker,.shot.signup,.shot.panel,.shot.prompt,.shot.sandbox,.shot.answer{max-width:400px}
 .shot.access{max-width:508px}
 .shot.assistant,.shot.publish,.shot.shared,.shot.filtered{max-width:460px}
 .shot.generate,.shot.published{max-width:300px}

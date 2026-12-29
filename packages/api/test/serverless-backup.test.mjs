@@ -491,3 +491,35 @@ test('#505 registered migration and restore preserve bookmarks and support pre-b
     }
   }
 });
+
+for (const legacy of [true, false]) test(`#514 registered migration and held restore preserve identity aliases (legacy=${legacy})`, async t => {
+  const f = await fixture(t);
+  const { migrateRegistered } = await import('../dist/serverless-backup.js');
+  const query = sql => f.db.transaction(c => c.query(sql));
+  const insert = "INSERT INTO h2_identity_aliases SELECT 'second@example.test', subject FROM h2_identities LIMIT 1";
+  if (legacy) {
+    await query('DROP TABLE h2_identity_aliases');
+    await query('DROP INDEX h2_invitations_copy_token');
+    await query('ALTER TABLE h2_invitations DROP COLUMN copy_token_hash');
+    await query('ALTER TABLE h2_invitations DROP COLUMN invited_email');
+    await query(`INSERT INTO h2_invitations (invitation_id,subject,tenant_id,token_hash,token_secret,expires_at)
+      SELECT 'old',subject,tenant_id,'old-hash','',0 FROM h2_memberships LIMIT 1`);
+  } else await query(insert);
+  const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+  assert.equal(Object.hasOwn(snapshot.tables, 'h2_identity_aliases'), !legacy);
+  const registry = { ...f.registry, backups: { [snapshot.id]: checksum(snapshot) } };
+  const operation = randomUUID();
+  const migrate = () => migrateRegistered(f.db, f.env, snapshot, { ...registry, epoch: 1 }, operation, 'sqlite');
+  assert.equal((await migrate()).replayed, false);
+  assert.equal((await migrate()).replayed, true);
+  if (legacy) {
+    const [upgraded] = await query("SELECT * FROM h2_invitations WHERE invitation_id = 'old'");
+    assert.deepEqual({ ...upgraded }, { ...snapshot.tables.h2_invitations[0], invited_email: null, copy_token_hash: null });
+  }
+  await restoreServerless(f.target, snapshot, registry, 'sqlite');
+  const aliases = 'SELECT * FROM h2_identity_aliases';
+  assert.deepEqual(await query(aliases), snapshot.tables.h2_identity_aliases ?? []);
+  assert.deepEqual(await f.target.transaction(c => c.query(aliases)), await query(aliases));
+  await query(legacy ? insert : 'DELETE FROM h2_identity_aliases');
+  await assert.rejects(migrate(), { code: 'MIGRATION_PRESERVATION_FAILED' });
+});

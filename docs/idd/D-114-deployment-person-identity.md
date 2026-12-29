@@ -1,5 +1,5 @@
 ---
-status: 🚧 Draft — for Tom's approval
+status: ✅ Decided — approved by Tom 2026-12-29
 owner: Tom Esposito
 date: 2026-12-29
 labels: [idd]
@@ -27,7 +27,7 @@ deployments are two separate person records — federation is a future
 decision, not this one); social/SSO sign-in providers; any cross-tenant
 directory, search, or analytics over people.
 
-### 🚧 IDD D-114 — How does one person hold memberships in several tenants under one credential, without any tenant learning about the others?
+### ✅ IDD D-114 — How does one person hold memberships in several tenants under one credential, without any tenant learning about the others?
 
 #### CONTEXT
 
@@ -61,8 +61,8 @@ merged after the fact.
 
 #### OPTIONS CONSIDERED
 
-1. 🚧 **One person record, per-tenant memberships, merge by verified
-   credential proof (proposed).** `h2_identities` stays the single
+1. ✅ **One person record, per-tenant memberships, merge by verified
+   credential proof (decided).** `h2_identities` stays the single
    person record and the only credential store. Every namespace user
    that a hosted session can act as must resolve to exactly one subject
    through `h2_memberships`. Duplicates merge only when the person
@@ -237,7 +237,7 @@ special case. The embed-specific rules:
 
 **Migration sequence (build slices proposed, in order).**
 
-1. Alias table + invitation/provisioning resolution by alias; sign-in
+1. **Shipped in this change (#514, slice 1).** Alias table + invitation/provisioning resolution by alias; sign-in
    picker copy confirms it lists own memberships only. (No behavior
    change for single-tenant people.)
 2. Self-service link/merge flow with both-credential proof, session
@@ -268,14 +268,24 @@ help-center standard.
 
 ## Open questions for Tom
 
+Tom answered all four on 2026-12-29.
+
 1. Operator merge: is the recorded-reason + forced-reset bar enough, or
    should an operator merge also require the person to confirm from a
    verified email before the suspended membership reactivates?
+   **A as proposed.** Require a recorded reason, a forced credential
+   reset and TOTP re-enrollment. The unproved membership stays
+   suspended until the reset is complete.
 2. Alias cap: any limit on verified aliases per person (proposed: no
    cap; each must be proved)?
+   **A.** No cap. The person must prove control of every address.
 3. Tenant-direct entry points during an open collision: keep both
    accounts reachable per tenant (proposed above), or suspend the
    duplicate outright until merged?
+   **A.** Both accounts stay reachable through tenant-direct entry
+   points. Only deployment-level sign-in fails closed.
 4. Should the merge record be visible to the person themselves (their
    own sign-in history on the deployment plane)? Proposed: yes, their
    own merges only.
+   **A.** The person sees only their own merge record in their own
+   sign-in history.

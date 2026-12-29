@@ -33,12 +33,13 @@ the same display-name fallback. `GET /api/session` includes `workspaceName` and
 `workspaceSlug` (a string or NULL); the browser also supports older servers
 without those fields.
 
-Sign-in asks for email, password and the existing authenticator code. It does
-not ask for a workspace ID. After the unchanged credential verification:
+Sign-in accepts the primary email or another verified address with the
+same password and authenticator code. The picker lists only that person's
+active memberships in active workspaces.
 
 - No active membership in an active tenant returns `AUTHENTICATION_FAILED` (401).
 - One admissible workspace returns the usual session immediately.
-- Multiple workspaces return a selection challenge with the authenticated email,
+- Multiple workspaces return a selection challenge with the primary email,
   each workspace's tenant ID, display label and slug, an opaque `selectionToken`,
   and `selectionExpiresAt`. No session is issued yet.
 

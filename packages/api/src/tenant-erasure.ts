@@ -38,6 +38,7 @@ export const tenantDeletionTables = [
   'h1_links', 'h1_resources',
 ] as const;
 // Shared people survive. Unrelated orphan identities are not this tenant's data.
+const identityChildren = ['h2_login_selections', 'h2_identity_aliases'] as const;
 export const exclusiveIdentities = `SELECT m.subject FROM h2_memberships m WHERE m.tenant_id = ?
   AND NOT EXISTS (SELECT 1 FROM h2_memberships other WHERE other.subject = m.subject AND other.tenant_id <> ?)`;
 export const tenantScrub = `placement IS NOT NULL OR limit_policy IS NOT NULL OR display_name IS NOT NULL OR slug IS NOT NULL OR ${answerScrub}`;
@@ -58,7 +59,7 @@ export async function tenantDeletionInventory(c: SqlConnection, tenantId: string
   }
   for (const table of optionalTenantDeletionTables) if (await hasErasureTable(c, table)) counts.push({ store: table, action: 'delete', count: await erasureCount(c, table, 'tenant_id = ?', [tenantId]) });
   if (await hasErasureTable(c, 'h10_signups')) counts.push({ store: 'h10_signups', action: 'scrub', count: await erasureCount(c, 'h10_signups', `tenant_id = ? AND (${signupScrub})`, [tenantId]) });
-  for (const table of ['h2_login_selections', 'h2_identities']) counts.push({ store: table, action: 'delete',
+  for (const table of [...identityChildren, 'h2_identities']) counts.push({ store: table, action: 'delete',
     count: await erasureCount(c, table, `subject IN (${exclusiveIdentities})`, [tenantId, tenantId]) });
   counts.push({ store: 'h2_memberships', action: 'delete', count: await erasureCount(c, 'h2_memberships', 'tenant_id = ?', [tenantId]) });
   counts.push({ store: 'h1_namespaces', action: 'scrub', count: await erasureCount(c, 'h1_namespaces', "tenant_id = ? AND name <> 'deleted'", [tenantId]) });
@@ -115,7 +116,9 @@ export async function purgeTenantRows(c: SqlConnection, tenantId: string): Promi
   // Keep only the hashed one-trial identity and lifecycle facts; erase signup PII.
   if (await hasErasureTable(c, 'h10_signups')) await c.query(`UPDATE h10_signups SET email = '', display_name = '', slug = '', admin_name = '', token_secret = '', created_ip = '',
     hear_about = NULL, hear_about_prompt = NULL WHERE tenant_id = ?`, [tenantId]);
-  for (const subject of subjects) await c.query('DELETE FROM h2_login_selections WHERE subject = ?', [subject]);
+  for (const table of identityChildren) {
+    for (const subject of subjects) await c.query(`DELETE FROM ${table} WHERE subject = ?`, [subject]);
+  }
   await c.query('DELETE FROM h2_memberships WHERE tenant_id = ?', [tenantId]);
   for (const subject of subjects) await c.query('DELETE FROM h2_identities WHERE subject = ?', [subject]);
   await c.query("UPDATE h1_namespaces SET name = 'deleted' WHERE tenant_id = ? AND name <> 'deleted'", [tenantId]);
@@ -130,7 +133,7 @@ export function assertNoTenantOrphans(remaining: ErasureCount[]): void {
 export async function verifyTenantRows(c: SqlConnection, tenantId: string, subjects: readonly string[] = []): Promise<void> {
   const remaining = (await tenantDeletionInventory(c, tenantId)).filter(entry => ['delete', 'scrub'].includes(entry.action) && entry.count > 0);
   // Membership deletion must not hide a failed deletion of its former exclusive identity.
-  for (const table of ['h2_login_selections', 'h2_identities']) {
+  for (const table of [...identityChildren, 'h2_identities']) {
     let count = 0;
     for (const subject of subjects) count += await erasureCount(c, table, 'subject = ?', [subject]);
     if (count) remaining.push({ store: table, action: 'delete', count });

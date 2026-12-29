@@ -7,22 +7,23 @@ import type { CoordinationDialect } from './coordination-schema.js';
 import { v1DurableTables } from './v1-durable-schema.js';
 
 type AuditVersion = 'legacy-audit-v0' | 'audit-v1';
-type WorkspaceInventory = AuditVersion | `${AuditVersion}-workspace-v1`;
-type WarningInventory = WorkspaceInventory | `${WorkspaceInventory}-ai-warnings-v1`;
-type AnalyticsInventory = WarningInventory | `${WarningInventory}-analytics-v1`;
-type BillingInventory = AnalyticsInventory | `${AnalyticsInventory}-billing-v1`;
-type AuthoringInventory = BillingInventory | `${BillingInventory}-authoring-v1`;
-type AccessInventory = AuthoringInventory | `${AuthoringInventory}-access-requests-v1`;
-type IdeaInventory = AccessInventory | `${AccessInventory}-ideas-v1`;
-type EgressInventory = IdeaInventory | `${IdeaInventory}-egress-reservations-v1`;
-type ReceiptInventory = EgressInventory | `${EgressInventory}-ai-receipts-v1`;
-type McpInventory = ReceiptInventory | `${ReceiptInventory}-mcp-v1`;
-type RefreshInventory = McpInventory | `${McpInventory}-refresh-v1`;
-type RetainedInventory = RefreshInventory | `${RefreshInventory}-retained-generations-v1`;
-type ComputeInventory = RetainedInventory | `${RetainedInventory}-compute-receipts-v1`;
-type UrlInventory = ComputeInventory | `${ComputeInventory}-embed-urls-v1`;
-export type AuditInventory = UrlInventory | `${UrlInventory}-reader-bookmarks-v1`;
-export const currentInventory: AuditInventory = 'audit-v1-workspace-v1-ai-warnings-v1-analytics-v1-billing-v1-authoring-v1-access-requests-v1-ideas-v1-egress-reservations-v1-ai-receipts-v1-mcp-v1-refresh-v1-retained-generations-v1-compute-receipts-v1-embed-urls-v1-reader-bookmarks-v1';
+// Preserve suffix order for old snapshots. Enumerating all combinations as
+// a template literal union would exceed TypeScript's union size limit.
+export type AuditInventory = `${AuditVersion}${string}`;
+const markerTable = 'h8_audit_schema';
+const features = [
+  ['h2_login_selections', 'workspace'], ['h8_ai_warnings', 'ai-warnings'], ['analytics_events', 'analytics'],
+  ['h8_monthly_usage', 'billing'], ['sr_v1_schema', 'authoring'], ['h8_access_requests', 'access-requests'],
+  ['h8_ideas', 'ideas'], ['h8_egress_reservations', 'egress-reservations'], ['ai_answer_receipts', 'ai-receipts'],
+  ['h2_mcp_clients', 'mcp'], ['h2_refresh_tokens', 'refresh'], ['h1_retained_generations', 'retained-generations'],
+  ['h8_compute_receipts', 'compute-receipts'], ['h6_embed_urls', 'embed-urls'], ['h6_reader_bookmarks', 'reader-bookmarks'],
+  ['h2_identity_aliases', 'identity-aliases'],
+] as const;
+function inventoryName(has: (table: string) => boolean): AuditInventory {
+  const audit: AuditVersion = has(markerTable) ? 'audit-v1' : 'legacy-audit-v0';
+  return `${audit}${features.filter(([table]) => has(table)).map(([, name]) => `-${name}-v1`).join('')}`;
+}
+export const currentInventory = inventoryName(() => true);
 const currentAudit = (inventory: AuditInventory) => inventory.startsWith('audit-v1');
 export const namedWorkspaces = (inventory: AuditInventory) => inventory.includes('-workspace-v1');
 export const aiWarnings = (inventory: AuditInventory) => inventory.includes('-ai-warnings-v1');
@@ -39,14 +40,13 @@ export const retainedGenerations = (inventory: AuditInventory) => inventory.incl
 export const computeReceipts = (inventory: AuditInventory) => inventory.includes('-compute-receipts-v1');
 export const embedUrls = (inventory: AuditInventory) => inventory.includes('-embed-urls-v1');
 export const readerBookmarks = (inventory: AuditInventory) => inventory.includes('-reader-bookmarks-v1');
-const inventoryName = (audit: boolean, names: boolean, warnings: boolean, analytics: boolean, billing: boolean, authoring: boolean, access: boolean, ideas: boolean, egress: boolean, receipts: boolean, mcp: boolean, refresh: boolean, retained: boolean, compute: boolean, urls: boolean, bookmarks: boolean): AuditInventory => `${audit ? 'audit-v1' : 'legacy-audit-v0'}${names ? '-workspace-v1' : ''}${warnings ? '-ai-warnings-v1' : ''}${analytics ? '-analytics-v1' : ''}${billing ? '-billing-v1' : ''}${authoring ? '-authoring-v1' : ''}${access ? '-access-requests-v1' : ''}${ideas ? '-ideas-v1' : ''}${egress ? '-egress-reservations-v1' : ''}${receipts ? '-ai-receipts-v1' : ''}${mcp ? '-mcp-v1' : ''}${refresh ? '-refresh-v1' : ''}${retained ? '-retained-generations-v1' : ''}${compute ? '-compute-receipts-v1' : ''}${urls ? '-embed-urls-v1' : ''}${bookmarks ? '-reader-bookmarks-v1' : ''}`;
-const markerTable = 'h8_audit_schema';
+export const identityAliases = (inventory: AuditInventory) => inventory.includes('-identity-aliases-v1');
 const legacyColumns = ['event_id', 'created_at', 'action'];
 const currentColumns = [...legacyColumns, 'actor', 'tenant_id', 'subject', 'detail'];
 const reject = (): never => { throw new MetadataError('BACKUP_SCHEMA_INVALID', 503); };
 const sameKeys = (row: object, names: readonly string[]) => Object.keys(row).sort().join() === [...names].sort().join();
 export const inventoryTables = (inventory: AuditInventory): string[] =>
-  serverlessTables.filter(t => (t !== 'h6_reader_bookmarks' || readerBookmarks(inventory)) && (t !== 'h6_embed_urls' || embedUrls(inventory)) && (t !== 'h8_compute_receipts' || computeReceipts(inventory)) && (t !== 'h1_retained_generations' || retainedGenerations(inventory)) && (t !== 'h2_refresh_tokens' || refreshSessions(inventory)) && (!(mcpTables as readonly string[]).includes(t) || connectableMcp(inventory)) && (!(aiReceiptTables as readonly string[]).includes(t) || aiReceipts(inventory)) && (t !== 'h8_egress_reservations' || egressReservations(inventory)) && (t !== 'h8_ideas' || ideaCapture(inventory)) && (t !== 'h8_access_requests' || accessRequestCapture(inventory)) && (!v1DurableTables.some(v => v === t) || durableAuthoring(inventory)) && (t !== 'h8_monthly_usage' || monthlyBilling(inventory)) && (t !== markerTable || currentAudit(inventory)) && (t !== 'h2_login_selections' || namedWorkspaces(inventory)) && (t !== 'h8_ai_warnings' || aiWarnings(inventory)) && (!['analytics_events', 'analytics_settings'].includes(t) || usageTracking(inventory)));
+  serverlessTables.filter(t => (t !== 'h2_identity_aliases' || identityAliases(inventory)) && (t !== 'h6_reader_bookmarks' || readerBookmarks(inventory)) && (t !== 'h6_embed_urls' || embedUrls(inventory)) && (t !== 'h8_compute_receipts' || computeReceipts(inventory)) && (t !== 'h1_retained_generations' || retainedGenerations(inventory)) && (t !== 'h2_refresh_tokens' || refreshSessions(inventory)) && (!(mcpTables as readonly string[]).includes(t) || connectableMcp(inventory)) && (!(aiReceiptTables as readonly string[]).includes(t) || aiReceipts(inventory)) && (t !== 'h8_egress_reservations' || egressReservations(inventory)) && (t !== 'h8_ideas' || ideaCapture(inventory)) && (t !== 'h8_access_requests' || accessRequestCapture(inventory)) && (!v1DurableTables.some(v => v === t) || durableAuthoring(inventory)) && (t !== 'h8_monthly_usage' || monthlyBilling(inventory)) && (t !== markerTable || currentAudit(inventory)) && (t !== 'h2_login_selections' || namedWorkspaces(inventory)) && (t !== 'h8_ai_warnings' || aiWarnings(inventory)) && (!['analytics_events', 'analytics_settings'].includes(t) || usageTracking(inventory)));
 
 function validMarker(rows: SqlRow[]): boolean {
   return rows.length === 1 && sameKeys(rows[0]!, ['id', 'version', 'checksum'])
@@ -56,7 +56,7 @@ function validMarker(rows: SqlRow[]): boolean {
 /** Version-1 snapshots recognize audit, workspace, AI warning, analytics and billing upgrades explicitly. Their original bytes/checksum remain the registration authority. */
 export function snapshotInventory(tables: Record<string, SqlRow[]>): AuditInventory {
   if (!tables || typeof tables !== 'object' || Array.isArray(tables)) reject();
-  const inventory = inventoryName(Object.hasOwn(tables, markerTable), Object.hasOwn(tables, 'h2_login_selections'), Object.hasOwn(tables, 'h8_ai_warnings'), Object.hasOwn(tables, 'analytics_events'), Object.hasOwn(tables, 'h8_monthly_usage'), Object.hasOwn(tables, 'sr_v1_schema'), Object.hasOwn(tables, 'h8_access_requests'), Object.hasOwn(tables, 'h8_ideas'), Object.hasOwn(tables, 'h8_egress_reservations'), Object.hasOwn(tables, 'ai_answer_receipts'), Object.hasOwn(tables, 'h2_mcp_clients'), Object.hasOwn(tables, 'h2_refresh_tokens'), Object.hasOwn(tables, 'h1_retained_generations'), Object.hasOwn(tables, 'h8_compute_receipts'), Object.hasOwn(tables, 'h6_embed_urls'), Object.hasOwn(tables, 'h6_reader_bookmarks'));
+  const inventory = inventoryName(table => Object.hasOwn(tables, table));
   if (!sameKeys(tables, inventoryTables(inventory))) reject();
   if (Object.values(tables).some(rows => !Array.isArray(rows))) reject();
   if (tables.h1_tenants!.some(row => ['display_name', 'slug'].some(key => Object.hasOwn(row, key) !== namedWorkspaces(inventory)))) reject();
@@ -76,7 +76,7 @@ export async function databaseInventory(c: SqlConnection, dialect: CoordinationD
   const relations = await c.query(dialect === 'postgres'
     ? "SELECT relname AS name, relkind AS kind, CASE WHEN relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user) THEN 1 ELSE 0 END AS owned FROM pg_class WHERE relnamespace=current_schema()::regnamespace"
     : "SELECT name, CASE WHEN type='table' THEN 'r' ELSE type END AS kind, 1 AS owned FROM sqlite_master");
-  const inventory = inventoryName(relations.some(r => r.name === markerTable), relations.some(r => r.name === 'h2_login_selections'), relations.some(r => r.name === 'h8_ai_warnings'), relations.some(r => r.name === 'analytics_events'), relations.some(r => r.name === 'h8_monthly_usage'), relations.some(r => r.name === 'sr_v1_schema'), relations.some(r => r.name === 'h8_access_requests'), relations.some(r => r.name === 'h8_ideas'), relations.some(r => r.name === 'h8_egress_reservations'), relations.some(r => r.name === 'ai_answer_receipts'), relations.some(r => r.name === 'h2_mcp_clients'), relations.some(r => r.name === 'h2_refresh_tokens'), relations.some(r => r.name === 'h1_retained_generations'), relations.some(r => r.name === 'h8_compute_receipts'), relations.some(r => r.name === 'h6_embed_urls'), relations.some(r => r.name === 'h6_reader_bookmarks'));
+  const inventory = inventoryName(table => relations.some(r => r.name === table));
   if (mcpTables.some(t => relations.some(r => r.name === t) !== connectableMcp(inventory))) reject();
   if (aiReceiptTables.some(t => relations.some(r => r.name === t) !== aiReceipts(inventory))) reject();
   if (v1DurableTables.some(t => relations.some(r => r.name === t) !== durableAuthoring(inventory))) reject();

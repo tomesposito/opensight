@@ -6,7 +6,7 @@
   "mode": "Hosted",
   "prerequisites": "You need your account password and the authenticator you connected during setup.",
   "keywords": "login workspace picker account settings switch mfa totp remember me sign out",
-  "revision": "v1",
+  "revision": "v2",
   "related": [
     "first-login",
     "shared-dashboard",
@@ -22,7 +22,7 @@ Go to [OpenSight](https://app.getopensight.org/). If your session is still activ
 ![Sign in shows Email address, Password, Remember me for this session and Continue.](signin.png)
 
 ## Enter your email
-Use the address that received the invitation.
+Use your main email address or another address you’ve already confirmed. If an invitation came to a different address, open the link in that email and select **Already have an account? Sign in**. Use your existing account. You don’t need a second one.
 
 ## Enter your password
 Fill in **Password**. Leave **Remember me for this session** unchecked on a shared computer.
@@ -37,7 +37,11 @@ Type the six-digit **Authenticator code**. A code used to confirm setup will not
 Select **Sign in**. A single workspace opens automatically.
 
 ## Choose a workspace
-If you see **Choose your workspace**, select the name you want.
+If you see **Choose your workspace**, select the name you want. You’ll see your main email address and only the workspaces you belong to.
+![Choose your workspace shows the main email address and two workspaces the member can open.](picker.png)
+
+## Accept an invitation
+If you opened an invitation email, select **Accept invitation** after signing in. This confirms the address for your account. The new workspace appears the next time you sign in.
 
 ## Check your account
 Open **Account** in the header to check the workspace name and role. Use **Sign out** when you finish on a shared computer.

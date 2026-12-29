@@ -7,6 +7,7 @@ import { DurableInvitations } from '../dist/durable-invitations.js';
 import { HostedProvisioning } from '../dist/hosted-provisioning.js';
 import { hostedConfig } from '../dist/hosted-config.js';
 import { StubMailTransport, MailError } from '../dist/mail.js';
+import { digest } from '../dist/auth-crypto.js';
 
 async function fixture(t) {
   const f = await coordinationFixture(t, { migrate: false }), env = { ...f.env, OPENSIGHT_ENTITLEMENTS: JSON.stringify(f.entitlements) };
@@ -28,7 +29,9 @@ test('D-86 invitations prearm recovery, commit with outbox, and send once from a
   const row = (await f.rows('h2_invitations'))[0]; assert.equal(row.delivered, 0); assert.notEqual(row.token_secret, invitation.token);
   assert.ok(!JSON.stringify(f.queued).includes(invitation.token)); assert.ok(!JSON.stringify(f.queued).includes('invited@example.test'));
   await f.worker.run(f.queued[0]); await f.worker.run(f.queued[0]);
-  assert.equal(f.mail.messages.length, 1); assert.deepEqual(f.mail.messages[0].to, ['invited@example.test']); assert.ok(f.mail.messages[0].html.includes(invitation.token));
+  assert.equal(f.mail.messages.length, 1); assert.deepEqual(f.mail.messages[0].to, ['invited@example.test']);
+  const mailed = f.mail.messages[0].html.match(/#invite=([\w-]+)/)[1];
+  assert.equal(digest(mailed), row.token_hash); assert.notEqual(mailed, invitation.token);
   assert.equal((await f.rows('h2_invitations'))[0].delivered, 1); assert.equal((await f.rows('sr_execution'))[0].state, 'completed');
 });
 test('D-86 recovery acknowledgement failure accepts no invitation or mail obligation', async t => {
@@ -79,4 +82,23 @@ test('D-86 SMTP acceptance followed by a failed SQL receipt never automatically 
   assert.equal((await f.rows('sr_execution'))[0].state, 'sending');
   await f.db.transaction(c => c.query('UPDATE sr_execution SET lease_until = 1'));
   await assert.rejects(f.worker.run(f.queued[0]), { code: 'DELIVERY_AMBIGUOUS' }); assert.equal(f.mail.messages.length, 1);
+});
+
+test('#514 durable delivery addresses the invited alias and rechecks it before sending', async t => {
+  const f = await fixture(t);
+  await f.db.transaction(c => c.query("INSERT INTO h2_identity_aliases VALUES ('invited@example.test','two')"));
+  const { invitation } = await f.invite();
+  const [stored] = await f.rows('h2_invitations');
+  assert.equal(stored.subject, 'two');
+  let checked = false;
+  f.mail.send = async (message, authorize) => {
+    assert.deepEqual(message.to, [invitation.email]);
+    await authorize(); checked = true;
+    await f.db.transaction(c => c.query("UPDATE h2_invitations SET invited_email = 'changed@example.test'"));
+    await authorize(); assert.fail('a revised invitation must not send');
+  };
+  await f.worker.run(f.queued[0]);
+  assert.equal(checked, true);
+  assert.equal((await f.rows('sr_execution'))[0].state, 'failed');
+  assert.equal((await f.rows('h2_invitations'))[0].delivered, 0);
 });

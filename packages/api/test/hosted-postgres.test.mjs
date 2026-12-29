@@ -52,7 +52,7 @@ test('H2 live Postgres: private credentials, concurrent onboarding/MFA/switch, c
   for (const table of metadataTables.filter(t => t !== 'migrations')) await adminPool.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON h1_${table} TO ${role}`);
   const url = new URL(process.env.DATABASE_URL); url.username = role; url.password = '';
   tenantPool = new Pool({ connectionString: url.href, max: 1, options: `-c search_path=${schema}` });
-  for (const table of ['identities', 'memberships', 'sessions', 'refresh_tokens', 'keys', 'invitations', 'attempts', 'onboarding', 'requests', 'control']) await assert.rejects(tenantPool.query(`SELECT * FROM h2_${table}`), { code: '42501' });
+  for (const table of ['identities', 'identity_aliases', 'memberships', 'sessions', 'refresh_tokens', 'keys', 'invitations', 'attempts', 'onboarding', 'requests', 'control']) await assert.rejects(tenantPool.query(`SELECT * FROM h2_${table}`), { code: '42501' });
   const config = hostedConfig(environment()), mail = new StubMailTransport(); let now = 1800000000000;
   const provisioning = new HostedProvisioning(db, config, mail, () => now), auth = await HostedAuth.create(db, config, () => now);
   const second = await HostedAuth.create(new PostgresMetadataDatabase(adminPool), config, () => now);
@@ -117,6 +117,18 @@ test('H2 live Postgres: private credentials, concurrent onboarding/MFA/switch, c
   assert.equal(replacements.find(r => r.status === 'rejected').reason.status, 412);
   assert.equal((await embedding.get(context)).revision, 1);
   now += 30000; const fresh = await auth.login(input.administrator.email, password, code(), tenant.tenantId, 'local');
+  await t.test('#514 Postgres links an invited address and resolves it across auth instances', async () => {
+    const email = 'second@example.test';
+    const other = await provisioning.provision('other', { name: 'Other', displayName: 'Other', administrator: { email, name: 'Other admin' } });
+    const token = mail.messages.at(-1).html.match(/#invite=([\w-]+)/)[1];
+    const caller = await repository.authenticate(fresh.token, value => auth.verify(value));
+    assert.deepEqual(await auth.acceptInvitation(caller, token, 'local'), { accepted: true });
+    assert.equal((await adminPool.query('SELECT subject FROM h2_identities')).rowCount, 1);
+    now += 30000;
+    const picker = await second.login(email, password, code(), undefined, 'local');
+    assert.equal(picker.email, input.administrator.email);
+    assert.deepEqual(new Set(picker.workspaces.map(w => w.tenantId)), new Set([tenant.tenantId, other.tenantId]));
+  });
   const current = await provisioning.operator.tenant(tenant.tenantId);
   await provisioning.operator.transition('suspend', tenant.tenantId, 'suspend', current.version);
   await assert.rejects(second.verify(fresh.token), { code: 'AUTHENTICATION_FAILED' });

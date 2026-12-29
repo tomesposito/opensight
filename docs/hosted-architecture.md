@@ -780,6 +780,7 @@ Hosted app session decision:
 | ID | Contract | Status / gate |
 | --- | --- | --- |
 | [D-99](idd/D-99-session-restore.md) | Hosted session restore (#282) | ✅ Silent HttpOnly refresh-cookie exchange before access gates; wake first when needed; supersedes HQ-7's no-cookie posture for hosted app sign-in only, embeds unchanged |
+| [D-114](idd/D-114-deployment-person-identity.md) | One person across tenants (#514) | ✅ Decided 2026-12-29. One credential per person and isolated tenant memberships. Slice 1 adds verified email addresses for invitations and sign-in. |
 
 Renderer decision:
 
