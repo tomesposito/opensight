@@ -169,5 +169,15 @@
         "task": "embed"
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "New",
+        "text": "Follow the new workspace guide to invite members, choose roles and revoke pending invitations.",
+        "task": "manage-workspace"
+      }
+    ]
   }
 ]
