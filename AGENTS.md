@@ -51,8 +51,15 @@ section on top, and tags the release.
 
 These principles resolve trade-offs. In order:
 
-1. **QuickSight compatibility first.** When in doubt, match QuickSight's
-   behavior, naming, and semantics — that is the product goal.
+1. **Compatibility is measured, not chased.** QuickSight compatibility
+   matters where it wins migrations: reading, preserving, mapping, and
+   exporting a measured subset of bundles and behavior, tracked in a
+   per-feature ledger (read, edit, execute, verified return). It does not
+   outrank user value for new work, parity is never claimed beyond what the
+   ledger shows, and where semantics are ours to choose, we choose for our
+   users rather than matching QuickSight by default. (Ruled 2026-12-28 on
+   the December zoom-out recommendation; supersedes the earlier
+   compatibility-first rule.)
 2. **Honest over fake.** If a feature needs a hosted backend, say so in
    the UI ("needs hosted API"). Never fake functionality in the demo.
 3. **Fail closed.** Unresolved principals, protected datasets without
