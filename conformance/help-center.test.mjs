@@ -64,3 +64,14 @@ test('#554 deployment dates are independent of edits, builds and subsequent depl
   assert.throws(() => releaseRecord({ ...record, marketing: { source: 'd'.repeat(40) } }, review));
   assert.throws(() => releaseRecord(record, { ...review, changes: [{ group: 'New', text: 'Added', private: true }] }));
 });
+
+test('#468 pending help copy is validated and cannot appear in deployment history or date an article', () => {
+  const draft = { pending: true, changes: [{ group: 'New', task: 'embed', text: 'Try a prepared dashboard.' }] };
+  assert.equal(validateHistory([draft]).size, 0);
+  assert.throws(() => validateHistory([{ ...draft, revisions: ['embed@v2'] }]));
+  assert.throws(() => validateHistory([{ ...draft, changes: [{ group: 'New', text: '<unsafe>' }] }]));
+  const published = read('site/help/releases/index.html');
+  const verified = history.filter(item => !item.pending);
+  assert.equal(published.match(/<section class="timeline"/g)?.length, verified.length);
+  for (const item of verified) assert.ok(published.includes('id="release-' + item.receipt.slice(0, 12) + '"'));
+});

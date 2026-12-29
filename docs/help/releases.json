@@ -159,5 +159,15 @@
         "text": "Links starting with **www.getopensight.org** take you directly to the right page, even if the final slash is missing."
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "New",
+        "text": "Embed a dashboard or a single chart built on a prepared dataset for registered viewers. Scheduled reports and alerts also show only the data each recipient can see in OpenSight.",
+        "task": "embed"
+      }
+    ]
   }
 ]

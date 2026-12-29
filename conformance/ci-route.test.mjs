@@ -4,13 +4,15 @@ import { readFileSync } from 'node:fs';
 import { helpHistoryOnly, marketingOnly, verifiedPR } from '../ops/serverless/ci-route.mjs';
 
 test('#554 the signed notes update can only append the immediate deployment to existing help pages', () => {
-  const records = JSON.parse(readFileSync('docs/help/releases.json', 'utf8'));
+  const history = JSON.parse(readFileSync('docs/help/releases.json', 'utf8'));
+  const records = history.filter(item => !item.pending);
   const previous = records.slice(0, -1);
   const base = records.at(-1).source;
   const paths = ['docs/help/releases.json', 'site/help/releases/index.html', 'site/help/ask/index.html'];
   const eligible = (changed, after = records, before = previous) =>
     helpHistoryOnly(changed, base, ref => ref === base ? before : after);
   assert.ok(eligible(paths));
+  assert.ok(!eligible(paths, [...previous, { pending: true, changes: records.at(-1).changes }]));
   assert.ok(eligible(paths.slice(0, 2)));
   assert.ok(!eligible(paths.slice(1)));
   assert.ok(!eligible([paths[0], paths[2]]));

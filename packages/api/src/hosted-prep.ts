@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { prepInputs as references, recipeRevision, type DashboardPins, type RecipeRevision } from './dashboard-revisions.js';
+import type { DashboardVersion } from './dashboard-model.js';
 import { inputStamp, type DashboardUse } from './dashboard-inputs.js';
 import { visualBindings } from './visual-bindings.js';
 import { compilePrepJoinSample, PrepJoinBudget, PREP_JOIN_SAMPLE_LIMIT, type PrepJoinDiagnostics } from '@opensight/query-engine';
@@ -27,6 +28,7 @@ import { startQueryTimer, validateQuery, type QueryTiming } from './query.js';
 import { recordQuery, type QueryWatch } from './query-watch.js';
 import type { JobStore } from './job-store.js';
 
+export type VisualPeriod = Parameters<typeof planPreparedVisual>[5];
 interface GraphOptions {
   recipeOwner?: string; validate?: boolean; use?: DashboardUse; pins?: DashboardPins;
   // Only read surfaces supply a saved resource. Builds and previews must
@@ -396,8 +398,22 @@ export class HostedPrep {
     else await this.data.sources.metadata.batch(context, [{ key: this.key(context, id), body: { resource: stored.resource, execution: settings }, expectedVersion: raw.expectedVersion as number }], graph.revisions);
     await this.data.cache?.invalidate(this.cacheKey(context, id)); return settings;
   }
-  async dashboardVisual(context: TenantContext, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, dashboardId?: string) {
-    return await this.execute(context, id, 'rows', {}, { analysis, visualId, dataSetArn, includeContext }, dashboardId) as QueryResult & QueryTiming & ReturnType<typeof visualBindings>;
+  /** Call only with an authorized durable version. A pinned release always
+   * recomputes, even for its owner. Only readers can use versioned input grants. */
+  publishedDashboard(context: TenantContext, dashboardId: string | undefined, v: DashboardVersion, id: string) {
+    const owner = v.bindingOwnerId, reader = owner !== context.userId;
+    const pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
+    if ((reader || pins) && !dashboardId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
+    const use = reader && dashboardId ? { dashboardId, version: v.version, ownerId: owner, datasetId: id } : undefined;
+    return {
+      columns: async () => reader || pins ? this.dashboardSchema(context, owner, id, use, pins) : (await this.describe(context, id)).columns,
+      query: (analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, period?: VisualPeriod) => reader || pins
+        ? this.readerDashboardVisual(context, owner, id, analysis, visualId, dataSetArn, includeContext, use, pins, dashboardId, period)
+        : this.dashboardVisual(context, id, analysis, visualId, dataSetArn, includeContext, dashboardId, period),
+    };
+  }
+  async dashboardVisual(context: TenantContext, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, dashboardId?: string, period?: VisualPeriod) {
+    return await this.execute(context, id, 'rows', {}, { analysis, visualId, dataSetArn, includeContext, period }, dashboardId) as QueryResult & QueryTiming & ReturnType<typeof visualBindings>;
   }
   /** Recompute all prepared stages in request-local memory, even across
    * BLAZE/STORED boundaries. Verify the complete grant before any payload I/O. */
@@ -419,17 +435,17 @@ export class HostedPrep {
     try { return this.plan(await this.dashboardGraph(context, recipeOwner, id, use, pins), id).columns; }
     catch (error) { if (recipeOwner === context.userId) throw error; return this.readerError(error); }
   }
-  async readerDashboardVisual(context: TenantContext, recipeOwner: string, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, use?: DashboardUse, pins?: DashboardPins, dashboardId = use?.dashboardId) {
+  async readerDashboardVisual(context: TenantContext, recipeOwner: string, id: string, analysis: unknown, visualId: string, dataSetArn: string, includeContext = false, use?: DashboardUse, pins?: DashboardPins, dashboardId = use?.dashboardId, period?: VisualPeriod) {
     try {
       const graph = await this.dashboardGraph(context, recipeOwner, id, use, pins);
-      const plan = planPreparedVisual(this.plan(graph, id).columns, analysis, visualId, dataSetArn, graph.tags?.security);
+      const plan = planPreparedVisual(this.plan(graph, id).columns, analysis, visualId, dataSetArn, graph.tags?.security, period);
       return await this.data.work(context, false, graph.leaves, async () => {
         const scope = this.data.scope(context), timing = startQueryTimer(scope.queueMs);
         const output = new BlazeTable(this.data.limits(context));
         await this.load(context, id, graph, output);
         const table = await this.filteredOutput(context, id, output, graph.tags);
         const result = await containedWork<QueryResult>(scope, { kind: 'visual', table: await wireTable(scope, table,
-          { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'unrestricted' }), analysis, visualId, dataSetArn,
+          { id, table: 'output', connectorId: 'file', columns: table.columns, security: 'unrestricted' }), analysis, visualId, dataSetArn, period,
           omitEmptyFilteredGroup: graph.leaves.some(a => a.promoted) }, this.data.limits(context));
         const measured = timing();
         await this.data.finish(context, graph.leaves, graph.revisions);
@@ -474,7 +490,7 @@ export class HostedPrep {
       security, columns: table.columns.map(c => c.name),
     });
   }
-  async execute(context: TenantContext, id: string, path: 'rows' | 'query' | 'refresh' | 'publish', input: unknown = {}, visual?: { analysis: unknown; visualId: string; dataSetArn: string; includeContext: boolean }, dashboardId?: string) {
+  async execute(context: TenantContext, id: string, path: 'rows' | 'query' | 'refresh' | 'publish', input: unknown = {}, visual?: { analysis: unknown; visualId: string; dataSetArn: string; includeContext: boolean; period?: VisualPeriod }, dashboardId?: string) {
     const stored = await this.stored(context, id), key = this.cacheKey(context, id);
     const graph = await this.graph(context, id, stored.resource.opensightPrep!, {
       output: path === 'rows' || path === 'query' ? stored.resource : undefined,
@@ -485,7 +501,7 @@ export class HostedPrep {
     if (!query) object(input, []);
     const columns = stored.execution.mode === 'STORED' && stored.materialization ? stored.materialization.columns : this.plan(graph, id).columns;
     if (query) planPreparedQuery(columns, query, graph.tags?.security); // Query semantics are checked before loading data.
-    const bindings = visual && visualBindings(planPreparedVisual(columns, visual.analysis, visual.visualId, visual.dataSetArn, graph.tags?.security), visual.includeContext);
+    const bindings = visual && visualBindings(planPreparedVisual(columns, visual.analysis, visual.visualId, visual.dataSetArn, graph.tags?.security, visual.period), visual.includeContext);
     const stamp = JSON.stringify([stored.version, graph.revisions]);
     if (stored.execution.mode === 'STORED' && (path === 'refresh' || path === 'publish')) {
       return this.data.storedFiles.exclusive(key, async () => {

@@ -61,21 +61,27 @@ export function validateHistory(history) {
   let previous = '';
   for (const item of history) {
     const { source, completed, receipt, changes, revisions } = item;
+    if (!Array.isArray(changes) || !changes.length) failure('deployment record');
+    for (const change of changes) {
+      const { group, text, task } = change;
+      if (!groups.includes(group) || (task !== undefined && !helpTasks.includes(task))
+        || Object.keys(change).some(k => !['group', 'text', 'task'].includes(k))) failure('release item');
+      inline(text);
+    }
+    // Draft copy has no deployment identity and cannot date a guide.
+    if (item.pending === true) {
+      if (Object.keys(item).length !== 2) failure('pending release');
+      continue;
+    }
     if (Object.keys(item).length !== 5 || !/^[0-9a-f]{40}$/.test(source) || !/^[0-9a-f]{64}$/.test(receipt)
       || receipts.has(receipt) || new Date(completed).toISOString() !== completed || completed <= previous
-      || !Array.isArray(changes) || !changes.length || !Array.isArray(revisions)) failure('deployment record');
+      || !Array.isArray(revisions)) failure('deployment record');
     receipts.add(receipt);
     previous = completed;
     for (const key of revisions) {
       const [slug, rev, ...rest] = key.split('@');
       if (rest.length || !helpTasks.includes(slug) || !rev || !/^[a-z0-9-]+$/.test(rev) || dates.has(key)) failure('duplicate or unknown revision');
       dates.set(key, completed);
-    }
-    for (const change of changes) {
-      const { group, text, task } = change;
-      if (!groups.includes(group) || (task !== undefined && !helpTasks.includes(task))
-        || Object.keys(change).some(k => !['group', 'text', 'task'].includes(k))) failure('release item');
-      inline(text);
     }
   }
   return dates;
@@ -159,7 +165,7 @@ function guidePage(g, guides, dates, images) {
 }
 function releases(history, guides) {
   const intro = 'See what changed in OpenSight and where to try it.';
-  const items = [...history].reverse();
+  const items = history.filter(item => !item.pending).reverse();
   const sections = items.map(({ changes, completed, receipt }) => {
     const list = groups.map(group => {
       const matches = changes.filter(item => item.group === group);

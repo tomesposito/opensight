@@ -18,6 +18,10 @@ Hosted reader access to published dashboards using publisher-owned prepared data
 
 Scheduled rendering, embeds, and changes to the separate local prep identity model.
 
+**Scope update, 2026-12-28.** [IDD D-113](D-113-prepared-dashboard-delivery.md)
+supersedes the exclusion below for registered fixed dashboard and visual
+embeds, reports and alerts (#468). The local prep boundary still applies.
+
 ### ✅ IDD D-85 — How should readers access a publisher's prepared dashboard?
 
 #### CONTEXT

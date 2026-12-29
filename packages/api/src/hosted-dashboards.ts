@@ -87,11 +87,7 @@ export class HostedDashboards implements DashboardBackend {
     if (entries.length !== 1) throw new MetadataError('DASHBOARD_DATASET_UNSUPPORTED', 422);
     const [identifier, binding] = entries[0]!;
     if (binding.kind === 'prepared-dataset') {
-      const reader = v.bindingOwnerId !== this.context.userId;
-      const pins = v.revisions?.mode === 'pinned' ? v.revisions : undefined;
-      const use = reader ? { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id } : undefined;
-      const columns = reader || pins ? await this.routes.prep.dashboardSchema(this.context, v.bindingOwnerId, binding.id, use, pins)
-        : (await this.routes.prep.describe(this.context, binding.id)).columns;
+      const columns = await this.routes.prep.publishedDashboard(this.context, dashboardId, v, binding.id).columns();
       return { columns, deniedColumns: [] };
     }
     return (await this.analyses.resolve({ [identifier]: binding })).get(identifier)!;
@@ -109,15 +105,10 @@ export class HostedDashboards implements DashboardBackend {
     const analysis = { ResourceType: 'Analysis', AnalysisId: 'published', Name: v.name, Definition: definition };
     const dashboardId = this.publishedVersions.get(v);
     if (binding.kind === 'prepared-dataset') {
-      if (v.bindingOwnerId !== context.userId || pins) {
-        // Accept only a version read from an authorized durable dashboard in this
-        // backend/context; a foreign or fabricated version cannot grant recipe access.
-        if (!dashboardId) throw new MetadataError('DASHBOARD_DATASET_ACCESS_DENIED', 403);
-        await this.authorize(dashboardId);
-        const use = v.bindingOwnerId === context.userId ? undefined : { dashboardId, version: v.version, ownerId: v.bindingOwnerId, datasetId: binding.id };
-        return { ...await this.routes.prep.readerDashboardVisual(context, v.bindingOwnerId, binding.id, analysis, visualId, dataSetArn, includeContext, use, pins, dashboardId), ...(metrics ? { metrics } : {}) };
-      }
-      return { ...await this.routes.prep.dashboardVisual(context, binding.id, analysis, visualId, dataSetArn, includeContext, dashboardId), ...(metrics ? { metrics } : {}) };
+      // A foreign or fabricated version cannot grant recipe access.
+      const prepared = this.routes.prep.publishedDashboard(context, dashboardId, v, binding.id);
+      if (dashboardId && (v.bindingOwnerId !== context.userId || pins)) await this.authorize(dashboardId);
+      return { ...await prepared.query(analysis, visualId, dataSetArn, includeContext), ...(metrics ? { metrics } : {}) };
     }
     // Follow the frozen binding, and admit as the reader. Never use EmbedSources' delegation.
     const dataset = await this.metadata.get(context, { kind: 'dataset', id: binding.id });

@@ -25,8 +25,9 @@ also require a fresh bearer session under the existing authentication rules.
 
 Owner prep authoring, execution settings and cache behavior are unchanged.
 `LocalDashboards` uses the separate `PrepRoutes`/`BlazeStore` identity and
-storage model, so its owner check remains intact. `job-renderer.ts` and
-`embed-content.ts` keep all existing owner/single-source denials. Legacy hosted
+storage model, so its owner check remains intact. [Issue #468](issue-468-prepared-embeds-reports.md)
+subsequently extended recipe sharing to registered fixed embeds, scheduled
+reports and alerts. Legacy hosted
 dataset bindings are unchanged. No dependencies, AWS calls, deployment,
 push, merge or changes to the solution design/architecture register are included.
 

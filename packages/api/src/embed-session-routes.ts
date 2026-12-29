@@ -92,7 +92,12 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
   const revisions = await content.metadata.revisions(context), controller = new AbortController();
   request.once('aborted', () => controller.abort()); response.once('close', () => { if (!response.writableFinished) controller.abort(); });
   const recheck = async () => { await sessions.verify(id, credential); await content.metadata.assertRevisions(context, revisions); };
-  content.data.begin(context, controller.signal, recheck);
+  const readers = new Set([content.data, content.prep.data]);
+  for (const data of readers) data.begin(context, controller.signal, recheck);
+  const publication = async () => {
+    await recheck();
+    for (const data of readers) await data.publication(context, revisions);
+  };
   let result: unknown;
   if (action === 'bookmarks') {
     if (session.experience.kind !== 'dashboard' && session.experience.kind !== 'visual') embedFailure('EMBED_SCOPE_DENIED', 403);
@@ -100,7 +105,7 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
       const input = object(await readBody(request), ['name', 'state']);
       if (!isBookmarkName(input.name)) embedFailure('EMBED_BOOKMARK_NAME_INVALID', 422);
       const name = input.name.trim(), state = await content.bookmarkState(context, session, input.state);
-      await recheck(); await content.data.publication(context, revisions);
+      await publication();
       send(response, 200, await sessions.writeBookmarks(id, credential, store => store.save(name, state, sessions.clock())));
       return true;
     }
@@ -128,7 +133,7 @@ export async function embedSessionRoute(request: IncomingMessage, response: Serv
     // acknowledged once; the frame clears protected content and requests renewal.
     send(response, 200, result); return true;
   }
-  await recheck(); await content.data.publication(context, revisions);
+  await publication();
   const output = publishResult ? await publishResult(context, session, result, recheck) : { status: 200, body: result };
   if (action === 'content' || action === 'analysis') content.data.analytics.track(context, { name: 'embed_viewed' });
   if (action === 'question') content.data.analytics.track(context, { name: 'ask_o_asked', props: { count: 1 } });

@@ -268,7 +268,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
     }
   }
   const ai = invocation?.ai ?? new HostedAI(data, config.encryptionKey.toString('base64'), options.env ?? process.env, usage?.aiMeter(), options.ai, new HostedAIReceipts(options.membershipDatabase));
-  const embedContent = invocation?.embedContent ?? new EmbedContent(new HostedData(new EmbedSources(metadata, config.encryptionKey.toString('base64'), sourceEndpoints(options.env), Date.now, undefined, hostedS3Settings(options.env), new WarehouseSources(options.env)), undefined, budgets, undefined, undefined, analytics));
+  const embedContent = invocation?.embedContent ?? new EmbedContent(new HostedData(new EmbedSources(metadata, config.encryptionKey.toString('base64'), sourceEndpoints(options.env), Date.now, undefined, hostedS3Settings(options.env), new WarehouseSources(options.env)), undefined, budgets, undefined, undefined, analytics), data.prep);
   const mail = invocation?.mail ?? options.mailTransport ?? smtpFromEnvironment(options.env);
   // Billing and waiting-list conversion compose on the single-node hosted server;
   // invocation mode keeps /api/host closed, so billing stays out of it.

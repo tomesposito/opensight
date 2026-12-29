@@ -50,6 +50,11 @@ titles, images and search terms out of the public inventory and release notes.
 Prepare public changes as **New**, **Improved** or **Fixed**. Include a task
 slug when a guide exists. Keep internal-only deployments in the private
 operator record. Do not publish planned changes or assign a merge date.
+To stage copy with a feature, append an object containing only
+`"pending": true` and `"changes": [...]`. The help build validates this copy
+and excludes it from public history. After verification, use the reviewed
+copy in the new receipt entry. Leave existing entries intact for the
+append-only check.
 
 After the operator verifies the deployed revision and normal release checks,
 review a JSON object with the same `source`, UTC `completed`, `revisions`
