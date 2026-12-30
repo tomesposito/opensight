@@ -59,6 +59,7 @@ import { hostedReadiness } from './hosted-health.js';
 import { HostedUsage, usageMonth, initializeUsage, entitlementConfig } from './hosted-usage.js';
 import { billingConfig, waitlistBillingConfig, HostedBilling, httpStripeClient, initializeBilling, parseStripeEvent, readRawBody, verifyStripeSignature, type StripeFetcher } from './hosted-billing.js';
 import { initializeTenantMail, TenantMailTransport } from './hosted-mail.js';
+import { identityCollisions } from './identity-operator.js';
 import { SignupOperator } from './hosted-signup-operator.js';
 import { exportWorkspace } from './workspace-export.js';
 import { HostedSignup, initializeSignups, signupConfig, type ChallengeVerifier } from './hosted-signup.js';
@@ -468,6 +469,10 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
           || /^\/api\/host\/tenants\/[A-Za-z0-9_-]+\/billing$/.test(path) && request.method === 'GET'
           || /^\/api\/host\/usage\/[0-9]{4}-(?:0[1-9]|1[0-2])\/tenants\/[A-Za-z0-9_-]+$/.test(path) && request.method === 'GET';
         if (request.headers.origin !== undefined && !browserMembership && !browserIdeas && !browserProvisioning || !authorization?.startsWith('Operator ') || !equal(authorization.slice(9), config.operatorKey.toString('base64url'))) throw new MetadataError('OPERATOR_REQUIRED', 403);
+        if (path === '/api/host/identity-collisions') {
+          operator(request); method(request, response, ['GET']);
+          send(response, 200, { collisions: await identityCollisions(options.membershipDatabase) }); return;
+        }
         if (path === '/api/host/signups') {
           if (!signupOperator) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
           method(request, response, ['GET', 'PATCH']);
