@@ -246,8 +246,9 @@ special case. The embed-specific rules:
    deployment sign-in, workspace-direct access, and operator merge with
    forced password reset and TOTP re-enrollment. Invitations and provisioning
    cannot create a third identity while an address is in collision.
-4. Embedded provisioning resolves to the existing subject by verified
-   email; bypass-attempt tests for every non-revelation invariant.
+4. **Shipped in this change (#514, slice 4).** Registered embedded users
+   resolve to the existing subject by primary or verified alias email.
+   Two-product tests cover all five non-revelation invariants.
 
 Each slice ships with bypass tests (a tenant credential or token trying
 to read another tenant's membership facts must fail with the same

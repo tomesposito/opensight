@@ -228,9 +228,8 @@ export async function readWorkspaceAudit(db: Database, tenantId: string, options
     } catch { throw new MetadataError('INVALID_PAGINATION', 400); }
   }
   return db.transaction(c => withoutDdl(async () => {
-    // Only a viewer verified as a directly authenticated, actively admitted
-    // tenant administrator keeps the full operator projection; readers,
-    // delegated (scoped-grant) readers and unknown viewers are member-safe.
+    // Only a directly authenticated, actively admitted tenant administrator
+    // can see invitation addresses and roles.
     let administrator = false;
     const viewer = options.viewer;
     if (viewer && !viewer.delegated && typeof viewer.namespaceId === 'string' && viewer.namespaceId.length <= 512
@@ -250,6 +249,9 @@ export async function readWorkspaceAudit(db: Database, tenantId: string, options
     [tenantId, ...(before ? [before.createdAt, before.createdAt, before.eventId] : []), limit + 1]);
     const items = rows.slice(0, limit).map(row => {
       const entry = stored(row);
+      // A revocation's subject is the deployment identity, even for legacy
+      // events. The local invitation ID in detail identifies the action.
+      if (entry.action === 'membership.invitation-revoked') return memberSafe(entry);
       // Even workspace administrators see only the local transfer. Its
       // cause belongs exclusively to the operator's view of this event.
       if (entry.action === 'identity.merge-assets-transferred') return { ...entry, action: 'membership.assets-transferred' };

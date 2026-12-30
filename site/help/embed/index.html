@@ -21,8 +21,8 @@
 <li id="step-4"><h2>Use a test token</h2><p>Enter only a development token in <strong>API token</strong> without the Bearer prefix. Never put a token in the page URL.</p></li>
 <li id="step-5"><h2>Choose the session type</h2><p>Select <strong>Registered</strong> under <strong>Mode</strong>. Dashboards built on prepared datasets require a registered viewer. Leave session tags out of these requests.</p></li>
 <li id="step-6"><h2>Choose the dashboard</h2><p>Enter the published <strong>Dashboard ID</strong>.</p></li>
-<li id="step-7"><h2>Identify the viewer</h2><p>Enter the test viewer’s <strong>User ARN</strong>.</p></li>
-<li id="step-8"><h2>Mount the dashboard</h2><p>Select <strong>Mount</strong>. Look for <strong>ready</strong> in the event log and check a value the viewer is allowed to see.</p></li>
+<li id="step-7"><h2>Identify the viewer</h2><p>Enter the test viewer’s <strong>User ARN</strong> for this workspace. If two products use the same OpenSight site, invite the viewer to each workspace with their main email address or another address they’ve confirmed. Once they accept, they can use one sign-in. Each workspace gives them its own <strong>User ARN</strong>, name and role.</p></li>
+<li id="step-8"><h2>Mount the dashboard</h2><p>Select <strong>Mount</strong>. Look for <strong>ready</strong> in the event log and check a value the viewer is allowed to see. The dashboard opens in the product’s workspace without a workspace picker.</p></li>
 <li id="step-9"><h2>Compare the result</h2><p>Open the same dashboard in OpenSight as the test viewer with the same filters. For a prepared dataset, the totals should match. Scheduled reports and alerts also use each recipient’s own access, so two people can see different totals.</p></li>
 <li id="step-10"><h2>End the test</h2><p>Select <strong>Destroy</strong> to remove the frame.</p></li>
 </ol>

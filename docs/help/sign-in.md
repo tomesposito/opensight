@@ -5,8 +5,8 @@
   "audience": "Members",
   "mode": "Hosted",
   "prerequisites": "You need your account password and the authenticator you connected during setup.",
-  "keywords": "login workspace picker account settings switch mfa totp remember me sign out link accounts two sign-ins duplicate sign-ins reset password workspace ID",
-  "revision": "v4",
+  "keywords": "login workspace picker account settings switch mfa totp remember me sign out link accounts two sign-ins duplicate sign-ins reset password workspace ID embedded dashboard",
+  "revision": "v5",
   "related": [
     "first-login",
     "shared-dashboard",
@@ -45,6 +45,9 @@ If you see **Choose your workspace**, select the name you want. You’ll see you
 
 ## Accept an invitation
 If you opened an invitation email, select **Accept invitation** after signing in. This confirms the address for your account. The new workspace appears the next time you sign in.
+
+## Open a dashboard inside another app
+Open the dashboard in the app that shared it. If two apps use the same OpenSight site, you can accept both invitations with one sign-in. Each app opens only its own workspace and keeps your name and role separate. To choose between workspaces, sign in to OpenSight directly.
 
 ## Check your account
 Open **Account** in the header to check the workspace name and role. Use **Sign out** when you finish on a shared computer.

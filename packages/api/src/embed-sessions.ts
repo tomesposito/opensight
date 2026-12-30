@@ -130,10 +130,13 @@ function signedBootstrap(key: EmbedKey, id: string, nonce: string, grantBody: st
 function claimedGrant(grant: SessionGrant): boolean {
   return Object.keys(grant.tags).length > 0 || grant.request.SessionTags !== undefined;
 }
+function claimedCredentialHash(credential: string, verifier: string): string {
+  return digest(`OpenSight:embed:claims:${verifier}:${credential}`);
+}
 function credentialHash(credential: string, grant: SessionGrant, row: SqlRow): string {
   // A pre-338 node checks only digest(credential) and would ignore registered
   // claims. Its credential check must fail even after a newer node redeems.
-  if (!grant.anonymous && claimedGrant(grant)) return digest(`OpenSight:embed:claims:${row.bootstrap_hash}:${credential}`);
+  if (!grant.anonymous && claimedGrant(grant)) return claimedCredentialHash(credential, String(row.bootstrap_hash));
   return digest(credential);
 }
 export function resourceArn(namespaceId: string, kind: string, id: string): string { return `urn:opensight:${namespaceId}:${kind}/${id}`; }
@@ -260,8 +263,15 @@ export class EmbedSessions {
     const row = (await c.query('SELECT * FROM h6_sessions WHERE session_id = ?', [identifier(id)]))[0];
     return row ?? embedFailure('INVALID_EMBED_TOKEN', 401);
   }
+  private async tenantSession(c: SqlConnection, context: TenantContext, id: string): Promise<SqlRow> {
+    const [row] = await c.query('SELECT * FROM h6_sessions WHERE session_id = ? AND tenant_id = ? AND namespace_id = ?',
+      [identifier(id), context.tenantId, context.namespaceId]);
+    return row ?? embedFailure('RESOURCE_NOT_FOUND', 404);
+  }
   private async retireSession(c: SqlConnection, id: string): Promise<boolean> {
-    const rows = await c.query('UPDATE h6_sessions SET revoked = 1, credential_hash = NULL WHERE session_id = ? AND revoked = 0 RETURNING session_id', [id]);
+    // Only the original frame may learn that its session was revoked. Retain
+    // the verifier for that denial. check() rejects revoked rows unconditionally.
+    const rows = await c.query('UPDATE h6_sessions SET revoked = 1 WHERE session_id = ? AND revoked = 0 RETURNING session_id', [id]);
     return rows.length > 0;
   }
   async issue(context: TenantContext, raw: unknown, anonymous = false) {
@@ -406,7 +416,11 @@ export class EmbedSessions {
     const r = object(raw, ['bootstrap', 'parentOrigin', 'channelId']), parentOrigin = embedOrigin(r.parentOrigin), channelId = boundedString(r.channelId, 128);
     if (!/^[A-Za-z0-9_-]{32,128}$/.test(channelId) || typeof r.bootstrap !== 'string' || r.bootstrap.length > 2048) embedFailure();
     // Check before spending a bootstrap, then serialize the final revision check and consume.
-    const grant = await this.database.transaction(async c => this.check(c, await this.load(c, id)));
+    const grant = await this.database.transaction(async c => {
+      const row = await this.load(c, id);
+      if (!equal(digest(String(r.bootstrap)), String(row.bootstrap_hash).split(':').at(-1)!)) embedFailure('INVALID_EMBED_TOKEN', 401);
+      return this.check(c, row);
+    });
     await this.authorize(await this.context(grant), grant);
     return this.database.transaction(async c => {
       const row = await this.load(c, id), g = await this.check(c, row);
@@ -449,8 +463,17 @@ export class EmbedSessions {
     }
   }
   private async activeSession(c: SqlConnection, id: string, credential: string): Promise<EmbedSession> {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(credential)) embedFailure('INVALID_EMBED_TOKEN', 401);
+    // A session ID alone must not trigger grant, tenant or membership checks.
+    // Do the same bounded work on a miss. Only the verified grant below can
+    // decide which credential format actually authorizes the request.
+    const [proof] = await c.query('SELECT credential_hash, bootstrap_hash FROM h6_sessions WHERE session_id = ?', [identifier(id)]);
+    const stored = String(proof?.credential_hash ?? '');
+    const plain = equal(digest(credential), stored);
+    const claimed = equal(claimedCredentialHash(credential, String(proof?.bootstrap_hash ?? '')), stored);
+    if (!plain && !claimed) embedFailure('INVALID_EMBED_TOKEN', 401);
     const row = await this.load(c, id), g = await this.check(c, row);
-    if (!/^[A-Za-z0-9_-]{43}$/.test(credential) || !row.credential_hash || !equal(credentialHash(credential, g, row), String(row.credential_hash))) embedFailure('INVALID_EMBED_TOKEN', 401);
+    if (!row.credential_hash || !equal(credentialHash(credential, g, row), String(row.credential_hash))) embedFailure('INVALID_EMBED_TOKEN', 401);
     if (!Number(row.redeemed) || Number(row.expires_at) <= this.clock()) embedFailure('EMBED_SESSION_EXPIRED', 401);
     return { ...g, id, expiresAt: Number(row.expires_at), parentOrigin: String(row.parent_origin), channelId: String(row.channel_id) };
   }
@@ -512,8 +535,7 @@ export class EmbedSessions {
     this.metadata.assertContext(context);
     await this.metadata.revisions(context);
     await this.database.transaction(async c => {
-      const row = await this.load(c, id);
-      if (row.tenant_id !== context.tenantId || row.namespace_id !== context.namespaceId) embedFailure('RESOURCE_NOT_FOUND', 404);
+      const row = await this.tenantSession(c, context, id);
       const issuer = await this.membership(c, context.tenantId, context.namespaceId, context.userId);
       if (row.issuer_id !== context.userId && !hasCapability(issuer.role as Parameters<typeof hasCapability>[0], 'admin')) embedFailure('EMBED_SCOPE_DENIED', 403);
       if (!await this.retireSession(c, id)) return;
@@ -526,8 +548,8 @@ export class EmbedSessions {
   }
   async renew(context: TenantContext, id: string) {
     this.metadata.assertContext(context);
-    const row = await this.database.transaction(c => this.load(c, id));
-    if (row.tenant_id !== context.tenantId || row.namespace_id !== context.namespaceId || row.issuer_id !== context.userId) embedFailure('RESOURCE_NOT_FOUND', 404);
+    const row = await this.database.transaction(c => this.tenantSession(c, context, id));
+    if (row.issuer_id !== context.userId) embedFailure('RESOURCE_NOT_FOUND', 404);
     if (Number(row.revoked)) embedFailure('EMBED_SESSION_REVOKED', 401);
     // A bare digest cannot authenticate whether the original grant carried
     // claims. The backend must issue a fresh session from a trusted request.

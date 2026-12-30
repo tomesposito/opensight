@@ -199,14 +199,16 @@ test('#382 invitation addresses and assigned roles are redacted for non-admin wo
   expectSafe((await readWorkspaceAudit(f.db, 'tenant-one', { viewer: { namespaceId: 'one', userId: 'admin', delegated: true } })).items);
   expectSafe((await readWorkspaceAudit(f.db, 'tenant-one', { viewer: { namespaceId: 'one', userId: 'goneadmin' } })).items);
   expectSafe((await readWorkspaceAudit(f.db, 'tenant-one', { viewer: { namespaceId: 'one', userId: 'pendingadmin' } })).items);
-  // A tenant administrator keeps the full projection of their own tenant's history.
+  // Administrators see their own invitation details. Only operators see
+  // the deployment subject on a revocation (#514).
   const admin = (await readWorkspaceAudit(f.db, 'tenant-one', { viewer: { namespaceId: 'one', userId: 'admin' } })).items;
   assert.equal(admin.find(e => e.action === 'membership.invited').subject, 'invitee@example.test');
   assert.equal(admin.find(e => e.action === 'membership.invited').detail.role, 'author');
-  assert.equal(admin.find(e => e.action === 'membership.invitation-revoked').subject, 'invitee-subject');
+  assert.equal(admin.find(e => e.action === 'membership.invitation-revoked').subject, AUDIT_REDACTED);
   assert.equal(admin.find(e => e.action === 'tenant.provisioned').subject, 'invitee@example.test');
   // The operator read path is unchanged.
   const operator = await readOperatorAudit(f.db, { limit: 200 });
+  assert.equal(operator.find(e => e.action === 'membership.invitation-revoked').subject, 'invitee-subject');
   assert.equal(operator.find(e => e.tenantId === 'tenant-one' && e.action === 'membership.invited').subject, 'invitee@example.test');
   // Sibling tenant: its administrator sees only its own tenant, in full; a viewer
   // from the other tenant's namespace gets no administrator view across the boundary.

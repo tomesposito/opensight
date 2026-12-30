@@ -61,3 +61,16 @@ The README tour was recaptured with the local Playwright browser and
 the current data preparation and data source routes. The dashboard,
 question, transformation pipeline and connector gallery are offline
 examples. Hosted credential screens stay out of the tour.
+
+## Slice 4 · Registered viewers in two products
+
+Local Chromium displayed the revised sign-in and embedding guides at
+390 and 1280 pixels without horizontal scrolling. The existing screenshots
+still show the same controls. This slice changes hosted access checks and
+help copy only, so the README tour and feature screenshots remain current.
+
+The rebuilt offline demo retained the two-column layout and all five
+visuals in `docs/images/sample-dashboard.png`. East revenue was 500 and
+discounted revenue was 450. Compared with `qs-autograph-empty.jpg`, the
+editor retained the Data, Visuals and sheet order, with the existing
+offline notice and dotted canvas. Visual fidelity was not measured.

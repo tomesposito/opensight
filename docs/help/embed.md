@@ -5,8 +5,8 @@
   "audience": "Developers",
   "mode": "Local development",
   "prerequisites": "You need a local hosted API with embedding enabled, a dashboard, a permitted test user and a development token. Follow the [sandbox setup](/docs/embedding/#interactive-embed-sandbox-491) to allow the parent origin first. Keep production credentials on your server.",
-  "keywords": "embed iframe sandbox developer registered viewer integration sdk dashboard test mount prepared dataset scheduled reports alerts",
-  "revision": "v2",
+  "keywords": "embed iframe sandbox developer registered viewer integration sdk dashboard test mount prepared dataset scheduled reports alerts workspace invitation email alias",
+  "revision": "v3",
   "related": [
     "shared-dashboard",
     "build",
@@ -37,10 +37,10 @@ Select **Registered** under **Mode**. Dashboards built on prepared datasets requ
 Enter the published **Dashboard ID**.
 
 ## Identify the viewer
-Enter the test viewer’s **User ARN**.
+Enter the test viewer’s **User ARN** for this workspace. If two products use the same OpenSight site, invite the viewer to each workspace with their main email address or another address they’ve confirmed. Once they accept, they can use one sign-in. Each workspace gives them its own **User ARN**, name and role.
 
 ## Mount the dashboard
-Select **Mount**. Look for **ready** in the event log and check a value the viewer is allowed to see.
+Select **Mount**. Look for **ready** in the event log and check a value the viewer is allowed to see. The dashboard opens in the product’s workspace without a workspace picker.
 
 ## Compare the result
 Open the same dashboard in OpenSight as the test viewer with the same filters. For a prepared dataset, the totals should match. Scheduled reports and alerts also use each recipient’s own access, so two people can see different totals.

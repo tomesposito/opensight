@@ -141,8 +141,8 @@ async function transferAssets(c: SqlConnection, member: SqlRow, survivor: string
     AND owner_id = '' AND resource_id = ?`, [tenantId, namespaceId, fromUserId]);
 }
 
-/** Embedded grants bind a local user, not the subject. A transferred
- * profile must not resurrect an old grant once its hold is released. */
+/** Embedded grants bind a local user. Retire the old sign-in's grants
+ * before its profile transfers, including on a self-service link. */
 async function revokeEmbeds(c: SqlConnection, member: SqlRow): Promise<void> {
   const grants = await c.query(`SELECT session_id, issuer_id, grant_body FROM h6_sessions
     WHERE tenant_id = ? AND namespace_id = ? AND revoked = 0`, [member.tenant_id!, member.namespace_id!]);
@@ -175,7 +175,7 @@ export async function mergeIdentities(c: SqlConnection, person: SqlRow, duplicat
     await c.query('DELETE FROM h2_login_selections WHERE subject = ?', [survivor]);
     await c.query('UPDATE h2_identities SET reset_id = ? WHERE subject = ?', [randomUUID(), survivor]);
   }
-  const embeds = operator && await hasErasureTable(c, 'h6_sessions');
+  const embeds = await hasErasureTable(c, 'h6_sessions');
   for (const member of members) {
     if (embeds) await revokeEmbeds(c, member);
     const collision = member.kept_user !== null;

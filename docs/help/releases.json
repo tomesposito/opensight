@@ -209,5 +209,15 @@
         "task": "sign-in"
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Improved",
+        "text": "Use one OpenSight sign-in for dashboards in two apps on the same site. Accept each invitation with your main email address or another confirmed address. Each app shows only its own workspace.",
+        "task": "embed"
+      }
+    ]
   }
 ]

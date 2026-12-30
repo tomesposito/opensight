@@ -140,6 +140,20 @@ on the product backend. An active user can issue for themself; only a tenant
 administrator can delegate to another active registered membership or issue an
 anonymous session. No external subject mapping, JIT user or service identity is
 inferred from browser input.</p>
+<h3 id="register-a-viewer-in-two-products">Register a viewer in two products</h3>
+<p>For two products on one hosted deployment, invite the viewer to each
+workspace using their primary email or a verified alias. Operators use
+<code>POST /api/host/tenants/{tenantId}/invitations</code> with an idempotency key.
+Workspace administrators use <code>POST /api/invitations</code>. Both attach the
+new membership to the existing sign-in. The viewer must accept the
+invitation before a session can be issued. Duplicate sign-ins at the
+same address require resolution first.</p>
+<p>Use the target workspace’s namespace and local user ID for <code>UserArn</code>.
+Each product sets its own name, role and access. The frame stays in
+that workspace. Only a direct sign-in to OpenSight offers the viewer a
+choice of active workspaces. After linking accounts, issue fresh embed
+sessions for the retired account’s transferred memberships.</p>
+<h3 id="issue-a-registered-session">Issue a registered session</h3>
 <p><code>POST /api/embedding/GenerateEmbedUrlForRegisteredUser</code> (also
 <code>POST /api/embedding/sessions</code>) accepts:</p>
 <pre><code class="language-json">{

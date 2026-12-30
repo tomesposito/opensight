@@ -111,7 +111,8 @@ invitations and login resolve the primary email first, then verified addresses
 in `h2_identity_aliases`. All addresses use the same password and authenticator.
 Mail and pending invitations use `h2_invitations.invited_email`, falling back
 to the primary address for older rows. Tenant admins see only the address
-used for their invitation.
+used for their invitation. A revocation in workspace history identifies
+the invitation and hides the deployment subject, including on older events.
 
 An invitee can link a new address by opening the emailed invitation and
 accepting with an existing MFA session. The address must belong to an
@@ -128,6 +129,9 @@ an authenticator. A successful link returns `{merged:true,mergeId}`. The
 current sign-in keeps its credentials and sessions. The other account’s
 addresses become aliases, its credentials are destroyed, and its sessions,
 refresh tokens, workspace choices and MCP grants are invalidated.
+This includes [embedded sessions](embed-sessions.md#register-a-viewer-in-two-products)
+that the retired account issued or received. Workspace history keeps the
+original local issuer and viewer IDs.
 
 Memberships keep their workspace-local users. When two memberships coincide,
 the current account keeps its local profile and receives the other local
