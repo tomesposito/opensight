@@ -521,7 +521,7 @@ export class HostedBilling {
   private async currentPaidRequestAdmin(c: SqlConnection, tenantId: string, namespaceId: string, userId: string) {
     const row = (await c.query(`SELECT m.subject, i.email, u.body AS user_body FROM h2_memberships m JOIN h2_identities i ON i.subject = m.subject
       LEFT JOIN h1_resources u ON u.tenant_id = m.tenant_id AND u.namespace_id = m.namespace_id AND u.resource_id = m.user_id AND u.kind = 'user' AND u.owner_id = ''
-      WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active' AND i.status = 'active'`, [tenantId, namespaceId, userId]))[0];
+      WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active' AND m.reset_pending = 0 AND i.status = 'active'`, [tenantId, namespaceId, userId]))[0];
     if (!row) throw new MetadataError('BILLING_REQUESTER_UNRESOLVED', 403);
     let role: unknown;
     try { role = row.user_body ? (JSON.parse(String(row.user_body)) as { role?: unknown }).role : undefined; } catch { role = undefined; }

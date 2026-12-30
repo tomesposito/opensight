@@ -4,7 +4,8 @@ import { moveOwnedResources } from './member-assets.js';
 import { MetadataError, type SqlConnection, type SqlRow } from './metadata-db.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
 import { insertLinks, object, resourceLinks, type MetadataKind, type Scope } from './metadata-resources.js';
-import { appendOperatorAudit } from './operator-audit.js';
+import { hasErasureTable } from './tenant-erasure.js';
+import { appendOperatorAudit, OPERATOR_ACTOR } from './operator-audit.js';
 
 /** With the tenant and h2_control locked, preserve invitation IDs, including
  * onboarding references and the original delivery address on legacy rows. */
@@ -140,9 +141,22 @@ async function transferAssets(c: SqlConnection, member: SqlRow, survivor: string
     AND owner_id = '' AND resource_id = ?`, [tenantId, namespaceId, fromUserId]);
 }
 
-/** Called only after both proofs, under the tenant and address allocation locks. */
+/** Embedded grants bind a local user, not the subject. A transferred
+ * profile must not resurrect an old grant once its hold is released. */
+async function revokeEmbeds(c: SqlConnection, member: SqlRow): Promise<void> {
+  const grants = await c.query(`SELECT session_id, issuer_id, grant_body FROM h6_sessions
+    WHERE tenant_id = ? AND namespace_id = ? AND revoked = 0`, [member.tenant_id!, member.namespace_id!]);
+  for (const grant of grants) {
+    if (grant.issuer_id === member.user_id || object(JSON.parse(String(grant.grant_body))).userId === member.user_id) {
+      await c.query('UPDATE h6_sessions SET revoked = 1, credential_hash = NULL WHERE session_id = ?', [grant.session_id!]);
+    }
+  }
+}
+
+/** Called under the tenant and address locks after both proofs or an
+ * authenticated operator decision. Both paths share the same transaction. */
 export async function mergeIdentities(c: SqlConnection, person: SqlRow, duplicate: SqlRow, locked: Set<string>,
-  encryptionKey: string, now: number): Promise<string> {
+  encryptionKey: string, now: number, operatorReason?: string): Promise<string> {
   const survivor = String(person.subject), retired = String(duplicate.subject);
   const members = await c.query(`SELECT m.*, kept.user_id AS kept_user, kept.namespace_id AS kept_namespace
     FROM h2_memberships m LEFT JOIN h2_memberships kept ON kept.tenant_id = m.tenant_id AND kept.subject = ?
@@ -156,24 +170,34 @@ export async function mergeIdentities(c: SqlConnection, person: SqlRow, duplicat
   await c.query('DELETE FROM h2_sessions WHERE subject = ?', [retired]);
   await c.query('DELETE FROM h2_login_selections WHERE subject = ?', [retired]);
   await c.query('DELETE FROM h2_mcp_grants WHERE subject = ?', [retired]);
+  const operator = operatorReason !== undefined;
+  if (operator) {
+    await c.query('DELETE FROM h2_login_selections WHERE subject = ?', [survivor]);
+    await c.query('UPDATE h2_identities SET reset_id = ? WHERE subject = ?', [randomUUID(), survivor]);
+  }
+  const embeds = operator && await hasErasureTable(c, 'h6_sessions');
   for (const member of members) {
+    if (embeds) await revokeEmbeds(c, member);
     const collision = member.kept_user !== null;
     if (collision) await transferAssets(c, member, survivor, encryptionKey, now);
     await moveMembership(c, member, survivor, String(duplicate.email), collision);
+    if (operator && !collision) {
+      await c.query('UPDATE h2_memberships SET reset_pending = 1 WHERE subject = ? AND tenant_id = ?', [survivor, member.tenant_id!]);
+    }
   }
 
   await c.query('DELETE FROM h2_identity_aliases WHERE subject = ? AND alias_email = ?', [retired, String(person.email)]);
   await c.query('UPDATE h2_identity_aliases SET subject = ? WHERE subject = ?', [survivor, retired]);
   await c.query('DELETE FROM h2_identities WHERE subject = ?', [retired]);
-  if (duplicate.email !== person.email) {
+  if (String(duplicate.email).toLowerCase() !== String(person.email).toLowerCase()) {
     await c.query(`INSERT INTO h2_identity_aliases (alias_email, subject) SELECT ?, ?
       WHERE NOT EXISTS (SELECT 1 FROM h2_identity_aliases WHERE alias_email = ? AND subject = ?)`,
     [String(duplicate.email), survivor, String(duplicate.email), survivor]);
   }
 
-  const mergeId = randomUUID();
+  const mergeId = randomUUID(), actor = operator ? OPERATOR_ACTOR : survivor;
   await c.query(`INSERT INTO h2_identity_merges (merge_id, surviving_subject, retired_subject, actor, reason, created_at)
-    VALUES (?,?,?,?,NULL,?)`, [mergeId, survivor, retired, survivor, now]);
-  await appendOperatorAudit(c, { actor: survivor, action: 'identity.merged', subject: survivor, detail: { mergeId } }, now);
+    VALUES (?,?,?,?,?,?)`, [mergeId, survivor, retired, actor, operatorReason ?? null, now]);
+  await appendOperatorAudit(c, { actor, action: 'identity.merged', subject: survivor, detail: { mergeId } }, now);
   return mergeId;
 }

@@ -180,7 +180,7 @@ export class EmbedSessions {
   private async membership(c: SqlConnection, tenantId: string, namespaceId: string, userId: string) {
     const row = (await c.query(`SELECT u.body FROM h2_memberships m JOIN h1_resources u
       ON u.tenant_id = m.tenant_id AND u.namespace_id = m.namespace_id AND u.resource_id = m.user_id AND u.kind = 'user' AND u.owner_id = ''
-      WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active'`, [tenantId, namespaceId, userId]))[0];
+      WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active' AND m.reset_pending = 0`, [tenantId, namespaceId, userId]))[0];
     if (!row) embedFailure('EMBED_SUBJECT_UNRESOLVED', 403);
     return object(JSON.parse(String(row.body)));
   }

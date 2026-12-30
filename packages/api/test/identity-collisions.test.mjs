@@ -1,3 +1,6 @@
+import { insertResource } from '../dist/metadata-resources.js';
+import { OPERATOR_ACTOR, readWorkspaceAudit } from '../dist/operator-audit.js';
+import { digest } from '../dist/auth-crypto.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -138,4 +141,96 @@ test('#514 invitation and onboarding reject ambiguous addresses without minting 
   const link = email => request('/api/auth/link', { token, method: 'POST', body: { email, password, code: code() } });
   assert.deepEqual(response(await link(f.email)), response(await link('missing@example.test')));
   assert.deepEqual((await request('/api/auth/merges', { token })).body, { merges: [] });
+});
+
+const mergePath = '/api/host/identity-merges';
+const input = f => ({ survivingSubject: f.survivor, retiredSubject: f.other.subject, reason: 'Lost the second sign-in' });
+const merge = (request, f, body = input(f)) => request(mergePath, { method: 'POST', headers: operator(f), body });
+const authDenied = { code: 'AUTHENTICATION_FAILED', status: 401 };
+
+test('#514 an operator decision requires a valid reason and a current collision, with no tenant or delegated route', async t => {
+  const f = await collision(t), request = await send(t, f);
+  const { token } = await f.login(), body = input(f);
+  for (const reason of [undefined, ' ', null, 42, 'note\nnext', 'a'.repeat(1025)]) {
+    assert.equal((await merge(request, f, { ...body, reason })).status, 400);
+  }
+  await query(f, "INSERT INTO h2_identities(subject,email,status) VALUES ('different','another@example.test','active')");
+  for (const retiredSubject of ['different', 'absent']) {
+    assert.deepEqual(response(await merge(request, f, { ...body, retiredSubject })), denied);
+  }
+  for (const bearer of [token, 'mcp_a_' + 'a'.repeat(43), '']) {
+    for (const path of [report, mergePath]) {
+      const attempt = target => request(target, { token: bearer, ...(path === mergePath ? { method: 'POST', body } : {}) });
+      const refused = response(await attempt(path));
+      assert.deepEqual(refused, { status: 403, body: { errorCode: 'OPERATOR_REQUIRED' } });
+      assert.deepEqual(refused, response(await attempt('/api/host/missing')));
+    }
+  }
+  for (const suffix of ['auth/merges', 'host/identity-collisions', 'host/identity-merges']) {
+    const scoped = id => request('/api/namespaces/' + id + '/' + suffix, { token });
+    const result = response(await scoped(f.other.tenant.namespaceId));
+    assert.ok([403, 404].includes(result.status));
+    assert.deepEqual(result, response(await scoped('missing')));
+  }
+  assert.equal((await request('/api/auth/merges', { token, method: 'POST', body })).status, 405);
+  assert.equal((await request('/api/auth/link', { token, method: 'POST', body })).status, 400);
+  assert.deepEqual(await query(f, 'SELECT * FROM h2_identity_merges'), []);
+  assert.equal((await identityCollisions(f.db)).length, 1);
+});
+
+test('#514 operator merge retires authority, keeps the surviving profile and session, and suspends only moved memberships', async t => {
+  const f = await collision(t, true), request = await send(t, f), current = await f.login();
+  const old = await f.auth.login(f.email, f.other.password, f.other.code(), f.other.tenant.tenantId, 'peer'); f.advance();
+  const local = await f.auth.verify(current.token);
+  const [from] = await query(f, 'SELECT user_id FROM h2_memberships WHERE tenant_id = ? AND subject = ?', [f.tenant.tenantId, f.other.subject]);
+  await f.db.transaction(c => insertResource(c, f.tenant, { kind: 'source', ownerId: from.user_id, id: 'owned' }, { binding: {} }));
+  const selection = randomBytes(32).toString('base64url');
+  await query(f, 'INSERT INTO h2_login_selections (selection_id,subject,expires_at) VALUES (?,?,?)', [digest(selection), f.survivor, old.expiresAt]);
+  const before = await query(f, 'SELECT * FROM h2_identities WHERE subject = ?', [f.survivor]);
+  const result = await merge(request, f);
+  assert.equal(result.status, 200);
+  const { mergeId } = result.body;
+  assert.deepEqual(result.body, { merged: true, mergeId });
+  assert.deepEqual((await query(f, 'SELECT * FROM h2_identity_merges')).map(r => ({ ...r })), [{
+    merge_id: mergeId, surviving_subject: f.survivor, retired_subject: f.other.subject, actor: OPERATOR_ACTOR,
+    reason: input(f).reason, created_at: f.clock(),
+  }]);
+  const identities = await query(f, 'SELECT * FROM h2_identities');
+  assert.ok(identities[0].reset_id);
+  assert.deepEqual(identities.map(r => ({ ...r, reset_id: null })), before.map(r => ({ ...r })));
+  assert.deepEqual(await identityCollisions(f.db), []);
+  assert.deepEqual((await query(f, 'SELECT * FROM h2_identity_aliases')).map(r => ({ ...r })), [{ alias_email: alias, subject: f.survivor }]);
+  await assert.rejects(f.auth.verify(old.token), authDenied);
+  await assert.rejects(f.auth.restore(old.refreshToken), authDenied);
+  await assert.rejects(f.auth.completeLogin(selection, f.other.tenant.tenantId, 'peer'), authDenied);
+  assert.deepEqual(await f.auth.verify(current.token), local);
+  assert.equal((await query(f, "SELECT owner_id FROM h1_resources WHERE resource_id = 'owned'"))[0].owner_id, local.userId);
+  const members = await query(f, 'SELECT * FROM h2_memberships');
+  assert.equal(members.length, 2);
+  assert.ok(members.every(m => m.subject === f.survivor && m.reset_pending === Number(m.tenant_id !== f.tenant.tenantId)));
+  await assert.rejects(f.auth.switchTenant(current.token, f.other.tenant.tenantId), authDenied);
+  await assert.rejects(f.auth.login(alias, f.other.password, f.other.code(), undefined, 'peer'), authDenied);
+  await assert.rejects(f.auth.login(f.email, f.password, f.code(), f.other.tenant.tenantId, 'peer'), authDenied);
+  const visible = await Promise.all(['/api/users', '/api/session', '/api/invitations'].map(path => request(path, { token: current.token }).then(r => r.body)));
+  const { items } = await readWorkspaceAudit(f.db, f.tenant.tenantId, { viewer: local });
+  assert.ok(items.some(item => item.action === 'membership.assets-transferred'));
+  for (const value of [mergeId, f.other.subject, f.other.tenant.tenantId, f.survivor, input(f).reason, 'identity.merge', 'reset_pending']) {
+    assert.ok(!JSON.stringify([visible, items]).includes(value));
+  }
+  assert.deepEqual(await f.auth.listOwnMerges(current.token), [{ mergeId, actor: OPERATOR_ACTOR, createdAt: f.clock(), reason: null }]);
+  assert.equal((await f.auth.restore(current.refreshToken)).tenantId, f.tenant.tenantId);
+});
+
+test('#514 a failed audit rolls back an operator merge, and simultaneous attempts commit at most once', async t => {
+  const f = await collision(t), request = await send(t, f), session = await f.login();
+  const state = () => Promise.all(['h2_identities', 'h2_memberships', 'h2_identity_aliases', 'h2_sessions', 'h2_identity_merges'].map(table => query(f, 'SELECT * FROM ' + table)));
+  const before = await state();
+  await query(f, `CREATE TRIGGER fail_audit BEFORE INSERT ON h8_audit WHEN NEW.action = 'identity.merged'
+    BEGIN SELECT RAISE(ABORT, 'audit offline'); END`);
+  assert.equal((await merge(request, f)).status, 500);
+  assert.deepEqual(await state(), before);
+  await query(f, 'DROP TRIGGER fail_audit');
+  const results = await Promise.all([merge(request, f), merge(request, f)]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 401]);
+  assert.equal((await f.auth.listOwnMerges(session.token)).length, 1);
 });

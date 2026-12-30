@@ -315,7 +315,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
     try {
       const identity = mcpIdentity ?? await authenticate(req);
       if (!identity) return undefined;
-      const rows = await options.membershipDatabase.transaction(c => c.query("SELECT subject FROM h2_memberships WHERE namespace_id = ? AND user_id = ? AND status = 'active'", [identity.namespaceId, identity.userId]));
+      const rows = await options.membershipDatabase.transaction(c => c.query("SELECT subject FROM h2_memberships WHERE namespace_id = ? AND user_id = ? AND status = 'active' AND reset_pending = 0", [identity.namespaceId, identity.userId]));
       if (!rows.length) throw new MetadataError('AUTHENTICATION_FAILED', 401);
       return identity;
     }
@@ -469,6 +469,12 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
           || /^\/api\/host\/tenants\/[A-Za-z0-9_-]+\/billing$/.test(path) && request.method === 'GET'
           || /^\/api\/host\/usage\/[0-9]{4}-(?:0[1-9]|1[0-2])\/tenants\/[A-Za-z0-9_-]+$/.test(path) && request.method === 'GET';
         if (request.headers.origin !== undefined && !browserMembership && !browserIdeas && !browserProvisioning || !authorization?.startsWith('Operator ') || !equal(authorization.slice(9), config.operatorKey.toString('base64url'))) throw new MetadataError('OPERATOR_REQUIRED', 403);
+        if (path === '/api/host/identity-merges') {
+          operator(request); method(request, response, ['POST']);
+          if (!options.builtinAuth) throw new MetadataError('BUILTIN_AUTH_UNAVAILABLE', 503);
+          const input = await body(request, ['survivingSubject', 'retiredSubject', 'reason']);
+          send(response, 200, await options.builtinAuth.mergeCollision(input.survivingSubject, input.retiredSubject, input.reason)); return;
+        }
         if (path === '/api/host/identity-collisions') {
           operator(request); method(request, response, ['GET']);
           send(response, 200, { collisions: await identityCollisions(options.membershipDatabase) }); return;
@@ -707,7 +713,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
               const input = await body(request, ['tier']);
               await billingService.requestPaidPlan(context.tenantId, input.tier, context.userId, context.namespaceId);
             } else {
-              const member = (await options.membershipDatabase.transaction(c => c.query("SELECT subject FROM h2_memberships WHERE tenant_id = ? AND namespace_id = ? AND user_id = ? AND status = 'active'", [context.tenantId, context.namespaceId, context.userId])))[0];
+              const member = (await options.membershipDatabase.transaction(c => c.query("SELECT subject FROM h2_memberships WHERE tenant_id = ? AND namespace_id = ? AND user_id = ? AND status = 'active' AND reset_pending = 0", [context.tenantId, context.namespaceId, context.userId])))[0];
               if (!member) throw new MetadataError('BILLING_REQUESTER_UNRESOLVED', 403);
               // The mutation rechecks current admin authority inside its own
               // locking boundary (#254); this read only names the audit actor.

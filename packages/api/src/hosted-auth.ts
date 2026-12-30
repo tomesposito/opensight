@@ -172,7 +172,7 @@ export class HostedAuth {
     const lock = await c.query(sql, [tenantId]);
     if (!lock.length) denied();
     const row = (await c.query(`${membershipSelect} WHERE m.subject = ? AND m.tenant_id = ?`, [subject, tenantId]))[0];
-    if (!row || row.state !== 'active' || row.status !== 'active' && !(invited && row.status === 'invited')) denied();
+    if (!row || Number(row.reset_pending) !== 0 || row.state !== 'active' || row.status !== 'active' && !(invited && row.status === 'invited')) denied();
     return row;
   }
   private async findInvitation(c: SqlConnection, token: string): Promise<SqlRow | undefined> {
@@ -223,8 +223,9 @@ export class HostedAuth {
     const step = verifyTotp(secret, code, this.clock(), replay ? -1 : Number(credentials.last_step));
     if (step === undefined) denied();
     if (replay) return;
-    const rows = await c.query(`UPDATE h2_identities SET last_step = ? WHERE subject = ? AND last_step < ? AND password_hash = ? AND totp_secret = ? RETURNING subject`,
-      [step, subject, step, String(credentials.password_hash), encrypted]);
+    const rows = await c.query(`UPDATE h2_identities SET last_step = ? WHERE subject = ? AND last_step < ? AND password_hash = ? AND totp_secret = ?
+        AND COALESCE(reset_id, '') = ? RETURNING subject`,
+      [step, subject, step, String(credentials.password_hash), encrypted, String(credentials.reset_id ?? '')]);
     if (!rows.length) denied();
   }
   async accept(tokenValue: unknown, passwordValue: unknown, code: string, peer: string): Promise<{ accepted: true }> {
@@ -234,7 +235,7 @@ export class HostedAuth {
     const credentials = await this.credentials(String(invite.subject), password);
     const activated = await this.database.transaction(async c => {
       const current = await this.invitation(c, token);
-      if (current.subject !== credentials.subject) denied();
+      if (current.subject !== credentials.subject || credentials.reset_id !== null) denied();
       // Accepted replays only acknowledge completion. They never issue credentials or reset MFA.
       await this.consumeTotp(c, credentials, code, Number(current.accepted) === 1);
       if (Number(current.accepted) !== 1) {
@@ -259,7 +260,7 @@ export class HostedAuth {
     const placeholder = String(invite.subject), tenantId = String(invite.tenant_id);
     const [eligible] = await c.query(`SELECT p.email FROM h2_identities p
       JOIN h2_memberships m ON m.subject = p.subject AND m.tenant_id = ? AND m.status = 'invited'
-      JOIN h2_identities person ON person.subject = ? AND person.status = 'active'
+      JOIN h2_identities person ON person.subject = ? AND person.status = 'active' AND person.reset_id IS NULL
         AND person.password_hash IS NOT NULL AND person.totp_secret IS NOT NULL
       WHERE p.subject = ? AND p.email = ? AND p.status = 'invited'
         AND p.password_hash IS NULL AND p.totp_secret IS NULL
@@ -324,6 +325,34 @@ export class HostedAuth {
       throw error;
     }
   }
+  /** Match admission's key -> ordered tenants -> allocation lock order. */
+  private async lockMerge(c: SqlConnection, retired: string, sessionTenant?: string): Promise<Set<string>> {
+    await this.key(c);
+    const tenants = await c.query('SELECT tenant_id FROM h2_memberships WHERE subject = ?', [retired]);
+    const locked = new Set(tenants.map(row => String(row.tenant_id)));
+    if (sessionTenant) locked.add(sessionTenant);
+    for (const tenant of [...locked].sort()) {
+      await c.query('UPDATE h1_tenants SET version = version WHERE tenant_id = ?', [tenant]);
+    }
+    if (!(await c.query('UPDATE h2_control SET id = id WHERE id = 1 RETURNING id')).length) denied();
+    return locked;
+  }
+  /** Trusted operator action. Never select a pair by address or infer the
+   * survivor from query order. Recheck the collision under the write locks. */
+  async mergeCollision(survivingSubject: unknown, retiredSubject: unknown, reason: unknown): Promise<{ merged: true; mergeId: string }> {
+    const survivor = identifier(survivingSubject), retired = identifier(retiredSubject);
+    if (survivor === retired || typeof reason !== 'string' || !reason.trim() || reason.length > 1024
+      || /[\x00-\x1f\x7f-\x9f]/.test(reason)) throw new MetadataError('METADATA_INVALID', 400);
+    return this.database.transaction(async c => {
+      const locked = await this.lockMerge(c, retired);
+      const pair = await c.query('SELECT * FROM h2_identities WHERE subject IN (?,?)', [survivor, retired]);
+      const person = pair.find(row => row.subject === survivor), duplicate = pair.find(row => row.subject === retired);
+      if (!person || !duplicate || person.status !== 'active' || !person.password_hash || !person.totp_secret
+        || String(person.email).toLowerCase() !== String(duplicate.email).toLowerCase()) denied();
+      const mergeId = await mergeIdentities(c, person, duplicate, locked, this.config.encryptionKey.toString('base64'), this.clock(), reason.trim());
+      return { merged: true, mergeId };
+    });
+  }
   /** A person signed in through a workspace can prove the other credential
    * at the same address. A third party cannot select between those rows. */
   private async linkTarget(c: SqlConnection, email: string, survivor: string, code: unknown): Promise<SqlRow | undefined> {
@@ -352,19 +381,11 @@ export class HostedAuth {
       const proof = await this.credentials(retired, password);
       if (proof.status !== 'active' || survivor === retired) denied();
       return await this.database.transaction(async c => {
-        // Use the same key -> ordered tenants -> h2_control lock order as
-        // admission and invitation linking, including inactive memberships.
-        await this.key(c);
-        const tenants = await c.query('SELECT tenant_id FROM h2_memberships WHERE subject = ?', [retired]);
-        const locked = new Set([String(session.tenant_id), ...tenants.map(row => String(row.tenant_id))]);
-        for (const tenant of [...locked].sort()) {
-          await c.query('UPDATE h1_tenants SET version = version WHERE tenant_id = ?', [tenant]);
-        }
-        if (!(await c.query('UPDATE h2_control SET id = id WHERE id = 1 RETURNING id')).length) denied();
+        const locked = await this.lockMerge(c, retired, String(session.tenant_id));
         const current = await this.linkSession(c, token);
-        const [person] = await c.query("SELECT subject, email FROM h2_identities WHERE subject = ? AND status = 'active'", [survivor]);
+        const [person] = await c.query("SELECT subject, email FROM h2_identities WHERE subject = ? AND status = 'active' AND reset_id IS NULL", [survivor]);
         const duplicate = await this.linkTarget(c, email, survivor, code);
-        if (!person || current.subject !== survivor || duplicate?.status !== 'active' || duplicate.subject !== retired
+        if (!person || current.subject !== survivor || duplicate?.status !== 'active' || duplicate.reset_id !== null || duplicate.subject !== retired
           || duplicate.subject === person.subject || duplicate.password_hash !== proof.password_hash
           || duplicate.totp_secret !== proof.totp_secret) denied();
         if (duplicate.totp_secret !== null) {
@@ -383,10 +404,10 @@ export class HostedAuth {
   async listOwnMerges(token: string): Promise<{ mergeId: string; createdAt: number; actor: string; reason: string | null }[]> {
     return this.database.transaction(async c => {
       const session = await this.linkSession(c, token);
-      const rows = await c.query(`SELECT merge_id, created_at, actor, reason FROM h2_identity_merges
+      const rows = await c.query(`SELECT merge_id, created_at, actor FROM h2_identity_merges
         WHERE surviving_subject = ? ORDER BY created_at DESC, merge_id`, [String(session.subject)]);
       return rows.map(row => ({ mergeId: String(row.merge_id), createdAt: Number(row.created_at),
-        actor: String(row.actor), reason: row.reason === null ? null : String(row.reason) }));
+        actor: String(row.actor), reason: null }));
     });
   }
   private matchesCode(row: SqlRow, code: string): boolean {
@@ -416,7 +437,7 @@ export class HostedAuth {
     // Unknown/uninitialized accounts still pay the same scrypt cost and return the same error.
     if (!identity?.password_hash) { await hashPassword(password); denied(); }
     const credentials = await this.credentials(String(identity.subject), password);
-    if (credentials.status !== 'active') denied();
+    if (credentials.status !== 'active' || credentials.reset_id !== null) denied();
     if (tenantId === undefined && matches.length > 1) {
       if (!this.matchesCode(credentials, code)) denied();
       throw new DuplicateSignIn();
@@ -438,7 +459,7 @@ export class HostedAuth {
   private async challenge(subject: string, email: string, credentials: SqlRow, code: string, remember: boolean): Promise<BrowserSession | LoginSelection> {
     return this.database.transaction(async c => {
       await this.key(c);
-      const candidates = await c.query("SELECT tenant_id FROM h2_memberships WHERE subject = ? AND status = 'active' ORDER BY tenant_id", [subject]);
+      const candidates = await c.query("SELECT tenant_id FROM h2_memberships WHERE subject = ? AND status = 'active' AND reset_pending = 0 ORDER BY tenant_id", [subject]);
       const admissible: SqlRow[] = [];
       for (const candidate of candidates) {
         // Admission semantics identical to membership(): tenant state
@@ -490,7 +511,7 @@ export class HostedAuth {
       try { await this.key(c); }
       catch (error) { if (error instanceof MetadataError && error.code === 'AUTH_KEY_REVOKED') denied(); throw error; }
       const membership = await this.membership(c, subject, tenantId);
-      if (!(await c.query("SELECT subject FROM h2_identities WHERE subject = ? AND status = 'active'", [subject])).length) denied();
+      if (!(await c.query("SELECT subject FROM h2_identities WHERE subject = ? AND status = 'active' AND reset_id IS NULL", [subject])).length) denied();
       const consumed = await c.query('UPDATE h2_login_selections SET consumed = 1 WHERE selection_id = ? AND consumed = 0 AND expires_at > ? RETURNING selection_id',
         [digest(selectionToken), this.clock()]);
       if (!consumed.length) denied();

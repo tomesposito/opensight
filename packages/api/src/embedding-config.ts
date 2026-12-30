@@ -181,7 +181,7 @@ export class HostedEmbedding {
       const rows = await c.query(`SELECT u.body, r."authorization" FROM h1_resources u
         JOIN h1_revisions r ON r.tenant_id = u.tenant_id AND r.namespace_id = u.namespace_id
         JOIN h2_memberships m ON m.tenant_id = u.tenant_id AND m.namespace_id = u.namespace_id AND m.user_id = u.resource_id
-        WHERE u.tenant_id = ? AND u.namespace_id = ? AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = ? AND m.status = 'active'`,
+        WHERE u.tenant_id = ? AND u.namespace_id = ? AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = ? AND m.status = 'active' AND m.reset_pending = 0`,
       [context.tenantId, context.namespaceId, context.userId]);
       if (!rows[0] || Number(rows[0].authorization) !== context.authorizationRevision) fail('AUTHORIZATION_REVISED', 403);
       const user = object(JSON.parse(String(rows[0].body)));
