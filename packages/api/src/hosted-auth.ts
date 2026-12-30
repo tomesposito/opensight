@@ -263,6 +263,7 @@ export class HostedAuth {
         AND person.password_hash IS NOT NULL AND person.totp_secret IS NOT NULL
       WHERE p.subject = ? AND p.email = ? AND p.status = 'invited'
         AND p.password_hash IS NULL AND p.totp_secret IS NULL
+        AND NOT EXISTS (SELECT 1 FROM h2_identities other WHERE lower(other.email) = lower(p.email) AND other.subject <> p.subject)
         AND NOT EXISTS (SELECT 1 FROM h2_memberships WHERE subject = p.subject AND tenant_id <> m.tenant_id)
         AND NOT EXISTS (SELECT 1 FROM h2_memberships WHERE subject = person.subject AND tenant_id = m.tenant_id)
         AND NOT EXISTS (SELECT 1 FROM h2_invitations WHERE subject = p.subject AND invitation_id <> ?)

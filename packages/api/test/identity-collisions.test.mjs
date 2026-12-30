@@ -110,3 +110,32 @@ test('#514 ambiguous attempts charge neither credential, direct logins and alias
   await assert.rejects(f.auth.login(f.email, f.other.password, f.other.code(), f.other.tenant.tenantId, 'peer'), { code: 'AUTH_RATE_LIMITED' });
   assert.equal((await f.login()).tenantId, f.tenant.tenantId);
 });
+
+test('#514 invitation and onboarding reject ambiguous addresses without minting a third identity or exposing a collision', async t => {
+  const f = await collision(t), request = await send(t, f);
+  const outsider = 'unrelated@example.test', password = randomBytes(24).toString('base64');
+  await f.provisioning.provision('outside', { name: 'Outside', displayName: 'Outside', administrator: { email: outsider, name: 'Outside' } });
+  const invitation = mailed(f), { secret } = await f.auth.enroll(invitation, password, 'local');
+  const code = () => totp(decode32(secret), Math.floor(f.clock() / 30000));
+  await f.auth.accept(invitation, password, code(), 'local'); f.advance();
+  const { token, tenantId } = await f.auth.login(outsider, password, code(), undefined, 'local');
+  await f.auth.verify(token); // Record the caller’s normal session activity before the snapshot.
+  const invitationBody = { email: f.email.toUpperCase(), name: 'Reader', role: 'reader' };
+  const snapshot = async () => Promise.all(['h2_identities', 'h2_identity_aliases', 'h2_memberships', 'h2_invitations',
+    'h2_requests', 'h2_onboarding', 'h1_tenants', 'h1_resources', 'h1_operations', 'h1_outbox'].map(table => query(f, 'SELECT * FROM ' + table)));
+  const before = await snapshot(), messages = f.mail.messages.length;
+  const headers = { ...operator(f), 'idempotency-key': 'collision' };
+  for (const [url, body] of [
+    ['/api/host/tenants', { ...f.input, displayName: 'Third' }],
+    [`/api/host/tenants/${tenantId}/invitations`, invitationBody],
+  ]) assert.deepEqual(response(await request(url, { method: 'POST', headers, body })), denied);
+  const invite = body => request('/api/invitations', { token, method: 'POST', body });
+  const refused = response(await invite(invitationBody));
+  assert.deepEqual(refused, { status: 400, body: { errorCode: 'METADATA_INVALID' } });
+  assert.deepEqual(refused, response(await invite({ ...invitationBody, email: 'unused@example.test', name: '' })));
+  assert.deepEqual(await snapshot(), before);
+  assert.equal(f.mail.messages.length, messages);
+  const link = email => request('/api/auth/link', { token, method: 'POST', body: { email, password, code: code() } });
+  assert.deepEqual(response(await link(f.email)), response(await link('missing@example.test')));
+  assert.deepEqual((await request('/api/auth/merges', { token })).body, { merges: [] });
+});
