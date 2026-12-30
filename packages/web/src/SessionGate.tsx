@@ -1,7 +1,7 @@
 import { BillingPanel, TrialBanner } from './TrialBilling.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccessProvider, demoAccess, type Session, type Access } from './access.js';
-import { ApiError, type createApiClient, type LoginInput, type LoginResult, type SignInLink, type SignedIn } from './api-client.js';
+import { ApiError, type createApiClient, type LoginInput, type LoginResult, type SignInLink, type SignInReset, type SignedIn } from './api-client.js';
 import { FirstRun, type StartupIssue } from './FirstRun.js';
 import { WorkspaceLoading, type WorkspaceStage } from './WorkspaceLoading.js';
 import { SignIn } from './SignIn.js';
@@ -10,7 +10,7 @@ import { StartupError } from './workspace-startup.js';
 import { InvitationEnrollment, type EnrollmentCredentials } from './InvitationEnrollment.js';
 import { AcceptInvitation } from './UserManagement.js';
 
-type Client = Pick<ReturnType<typeof createApiClient>, 'getSession'> & Partial<Pick<ReturnType<typeof createApiClient>, 'checkout' | 'requestPaidPlan' | 'withdrawPaidRequest' | 'exportWorkspace' | 'closeWorkspace' | 'getLocalData' | 'enroll' | 'acceptEnrollment' | 'acceptInvitation' | 'login' | 'selectWorkspace' | 'restoreSession' | 'linkIdentity' | 'listOwnMerges' | 'logout' | 'clearSession' | 'onDemand' | 'connect' | 'subscribeAvailability'>> & Access['aiClient'];
+type Client = Pick<ReturnType<typeof createApiClient>, 'getSession'> & Partial<Pick<ReturnType<typeof createApiClient>, 'checkout' | 'requestPaidPlan' | 'withdrawPaidRequest' | 'exportWorkspace' | 'closeWorkspace' | 'getLocalData' | 'enroll' | 'acceptEnrollment' | 'completeReset' | 'acceptInvitation' | 'login' | 'selectWorkspace' | 'restoreSession' | 'linkIdentity' | 'listOwnMerges' | 'logout' | 'clearSession' | 'onDemand' | 'connect' | 'subscribeAvailability'>> & Access['aiClient'];
 export const SESSION_TIMEOUT_MS = 10_000;
 
 function startupIssue(error: unknown): StartupIssue {
@@ -37,6 +37,8 @@ type Recovery = { action: 'restore' | 'reconnect'; error: StartupError };
 /** Samples are an explicit UI choice, never a credential or auth fallback. */
 export function SessionGate({ client, offline, children, invitation }: { client: Client; offline: boolean; children: ReactNode; invitation?: { token: string; onAccepted(): void } }) {
   const [invitationSignIn, setInvitationSignIn] = useState<string>();
+  const [reset, setReset] = useState<SignInReset>();
+  useEffect(() => { setReset(undefined); }, [client]);
   const [enrolledCredentials, setEnrolledCredentials] = useState<EnrollmentCredentials>();
   const [demo, setDemo] = useState(false);
   const [session, setSession] = useState<Session>();
@@ -230,6 +232,7 @@ export function SessionGate({ client, offline, children, invitation }: { client:
     if (!client.login) throw new ApiError('Unavailable', 503, 'BUILTIN_AUTH_UNAVAILABLE');
     cancelRefresh();
     const value = await sessionRequest(new AbortController(), undefined, (signal, verified) => client.login!(input, remember, signal, verified));
+    if ('kind' in value && value.kind === 'reset') { setReset(value); return; }
     if (!('session' in value)) return value;
     admit(value);
   }
@@ -287,6 +290,12 @@ export function SessionGate({ client, offline, children, invitation }: { client:
   if (local) return <AccessProvider access={{ mode: 'local' }}>{children}</AccessProvider>;
   if (signingOut) return <div className="sign-in-page"><main className="sign-in-main"><p className="sign-in-status" role="status">Signing out…</p></main></div>;
   if (!session && (issue === 'sign-in' || client.onDemand)) {
+    if (reset) return <InvitationEnrollment token={reset.resetToken} reset={reset} client={client}
+      onEnrolled={credentials => {
+        setReset(undefined); setEnrolledCredentials(credentials); requireSignIn.current = true;
+        setNotice({ kind: 'info', message: 'Password and authenticator updated. Sign in with a fresh code from your new authenticator.' });
+      }}
+      onSignIn={() => { setReset(undefined); setNotice(undefined); }} />;
     if (invitation && invitationSignIn !== invitation.token) return <InvitationEnrollment key={invitation.token} token={invitation.token} client={client}
       onEnrolled={credentials => {
         setEnrolledCredentials(credentials); requireSignIn.current = true;
@@ -365,7 +374,7 @@ function LinkSignIn({ linkIdentity, listOwnMerges, close }: Required<Pick<Client
       </form>}
     {historyError && <p role="alert">We couldn’t load your past links.</p>}
     {history.length > 0 && <ul aria-label="Past links">{history.map(row => <li key={row.mergeId}>
-      {new Date(row.createdAt).toLocaleDateString()} · You linked another sign-in
+      {new Date(row.createdAt).toLocaleDateString()} · {row.actor === 'deployment-operator' ? 'Support linked your sign-ins' : 'You linked another sign-in'}
     </li>)}</ul>}
     <button type="button" className="sign-in-secondary" onClick={close}>Close</button>
   </dialog>;
