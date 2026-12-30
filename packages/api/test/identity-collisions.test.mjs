@@ -2,13 +2,12 @@ import { adaptGatewayRequest } from '../dist/runtime-ingress.js';
 import { event, runtimeEnv } from './runtime-helpers.mjs';
 import { insertResource } from '../dist/metadata-resources.js';
 import { OPERATOR_ACTOR, readWorkspaceAudit } from '../dist/operator-audit.js';
-import { digest } from '../dist/auth-crypto.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { serving } from './v1-helpers.mjs';
 import { authFixture, decode32 } from './hosted-helpers.mjs';
-import { totp } from '../dist/auth-crypto.js';
+import { digest, totp } from '../dist/auth-crypto.js';
 import { identityCollisions } from '../dist/identity-operator.js';
 
 const query = (f, sql, params) => f.db.transaction(c => c.query(sql, params));
@@ -142,7 +141,15 @@ test('#514 invitation and onboarding reject ambiguous addresses without minting 
   assert.equal(f.mail.messages.length, messages);
   const link = email => request('/api/auth/link', { token, method: 'POST', body: { email, password, code: code() } });
   assert.deepEqual(response(await link(f.email)), response(await link('missing@example.test')));
-  assert.deepEqual((await request('/api/auth/merges', { token })).body, { merges: [] });
+  const history = async () => response(await request('/api/auth/merges', { token }));
+  const empty = await history();
+  assert.deepEqual(empty, { status: 200, body: { merges: [] } });
+  assert.equal((await merge(request, f)).status, 200);
+  assert.deepEqual(await history(), empty);
+  // The outsider cannot absorb a pending reset by proving the old password,
+  // even through a transferred alias.
+  await assert.rejects(f.auth.linkIdentity(token, alias, f.password, f.code(), 'local'), authDenied);
+  assert.equal((await query(f, 'SELECT * FROM h2_identity_merges')).length, 1);
 });
 
 const mergePath = '/api/host/identity-merges';
@@ -186,6 +193,12 @@ test('#514 operator merge retires authority, keeps the surviving profile and ses
   const local = await f.auth.verify(current.token);
   const [from] = await query(f, 'SELECT user_id FROM h2_memberships WHERE tenant_id = ? AND subject = ?', [f.tenant.tenantId, f.other.subject]);
   await f.db.transaction(c => insertResource(c, f.tenant, { kind: 'source', ownerId: from.user_id, id: 'owned' }, { binding: {} }));
+  const retiredLocal = await f.auth.verify(old.token);
+  await query(f, "INSERT INTO h6_keys VALUES ('key','test',1)");
+  for (const [id, issuer, viewer] of [['issued', retiredLocal.userId, 'viewer'], ['received', 'issuer', retiredLocal.userId], ['other', 'issuer', 'viewer']]) {
+    await query(f, `INSERT INTO h6_sessions (session_id,tenant_id,namespace_id,issuer_id,key_id,grant_body,bootstrap_hash,bootstrap_expires_at,credential_hash)
+      VALUES (?,?,?,?,'key',?,'bootstrap',?,'credential')`, [id, f.other.tenant.tenantId, retiredLocal.namespaceId, issuer, JSON.stringify({ userId: viewer }), old.expiresAt]);
+  }
   const selection = randomBytes(32).toString('base64url');
   await query(f, 'INSERT INTO h2_login_selections (selection_id,subject,expires_at) VALUES (?,?,?)', [digest(selection), f.survivor, old.expiresAt]);
   const before = await query(f, 'SELECT * FROM h2_identities WHERE subject = ?', [f.survivor]);
@@ -202,6 +215,8 @@ test('#514 operator merge retires authority, keeps the surviving profile and ses
   assert.deepEqual(identities.map(r => ({ ...r, reset_id: null })), before.map(r => ({ ...r })));
   assert.deepEqual(await identityCollisions(f.db), []);
   assert.deepEqual((await query(f, 'SELECT * FROM h2_identity_aliases')).map(r => ({ ...r })), [{ alias_email: alias, subject: f.survivor }]);
+  assert.deepEqual((await query(f, 'SELECT session_id, revoked, credential_hash FROM h6_sessions ORDER BY session_id'))
+    .map(row => [row.session_id, row.revoked, row.credential_hash]), [['issued', 1, null], ['other', 0, 'credential'], ['received', 1, null]]);
   await assert.rejects(f.auth.verify(old.token), authDenied);
   await assert.rejects(f.auth.restore(old.refreshToken), authDenied);
   await assert.rejects(f.auth.completeLogin(selection, f.other.tenant.tenantId, 'peer'), authDenied);
