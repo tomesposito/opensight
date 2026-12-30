@@ -219,5 +219,15 @@
         "task": "embed"
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Fixed",
+        "text": "In an embedded dashboard, you can now use the mouse or keyboard to select a point on a radar chart or an increase or decrease on a waterfall chart. Actions use the data you selected.",
+        "task": "embed"
+      }
+    ]
   }
 ]
