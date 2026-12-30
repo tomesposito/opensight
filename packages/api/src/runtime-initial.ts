@@ -266,7 +266,7 @@ export async function prepareInitial(database: Database, env: NodeJS.ProcessEnv,
     const nested: Database = { durable: true, transaction: work => work(c), close: async () => {} };
     await migrateServerless(nested, env, dialect);
     await ownedSchema(c, dialect);
-  await checkResetColumns(c);
+    await checkResetColumns(c);
     const control = (await c.query('SELECT deployment, epoch, state FROM sr_control'))[0];
     if (control?.deployment !== deploymentId(env) || Number(control.epoch) !== 1 || control.state !== 'maintenance'
       || await receipt(c, checksum(['initial-bootstrap-selection', deploymentId(env)])) || await receipt(c, checksum(['activate-initial', deploymentId(env)]))) fail('INITIAL_MAINTENANCE_REQUIRED');

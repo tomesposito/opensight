@@ -317,6 +317,25 @@ test('#514 both direct and deployment login require a new password and fresh aut
   assert.equal((await query(f, 'SELECT status FROM h2_memberships WHERE tenant_id = ?', [pending.tenantId]))[0].status, 'active');
 });
 
+test('#514 deployment recovery still works when only the transferred workspace is available', async t => {
+  const f = await collision(t);
+  await f.auth.mergeCollision(f.survivor, f.other.subject, input(f).reason);
+  await query(f, "UPDATE h1_tenants SET state = 'suspended' WHERE tenant_id = ?", [f.tenant.tenantId]);
+  const login = tenantId => f.auth.login(f.email, f.password, f.code(), tenantId, 'peer');
+  for (const tenant of [f.tenant, f.other.tenant]) await assert.rejects(login(tenant.tenantId), authDenied);
+  const setup = await login();
+  assert.equal(setup.resetRequired, true);
+  assert.equal(setup.workspaces, undefined);
+  assert.equal(setup.token, undefined);
+  const password = randomBytes(24).toString('base64');
+  await f.auth.completeReset(setup.resetToken, password, resetCode(f, setup), 'peer');
+  for (const table of ['h2_sessions', 'h2_login_selections']) assert.deepEqual(await query(f, 'SELECT * FROM ' + table), []);
+  f.advance();
+  const signIn = tenantId => f.auth.login(f.email, password, resetCode(f, setup), tenantId, 'peer');
+  await assert.rejects(signIn(f.tenant.tenantId), authDenied);
+  assert.equal((await signIn()).tenantId, f.other.tenant.tenantId);
+});
+
 test('#514 reset expiry and audit failure cannot release access to an existing session', async t => {
   const f = await collision(t), request = await send(t, f), current = await f.login();
   await merge(request, f);

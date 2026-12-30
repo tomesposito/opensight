@@ -501,13 +501,16 @@ export class HostedAuth {
   }
   /**
    * Identity is already verified (rate limit, password, active status) and
-   * the TOTP is consumed exactly once, in the same transaction that either
-   * issues the session (single membership) or mints the picker challenge.
+   * the TOTP is consumed exactly once, in the same transaction that issues
+   * the reset challenge, session or picker challenge.
    * A rollback leaves neither a session nor a reusable challenge.
    */
   private async challenge(subject: string, email: string, credentials: SqlRow, code: string, remember: boolean): Promise<BrowserSession | LoginSelection | LoginReset> {
     return this.database.transaction(async c => {
       await this.key(c);
+      // Recovery grants no session. Requiring an admissible workspace here
+      // would lock out a survivor whose only available workspace is on hold.
+      if (credentials.reset_id !== null) return this.resetChallenge(credentials, await this.consumeTotp(c, credentials, code));
       const candidates = await c.query("SELECT tenant_id FROM h2_memberships WHERE subject = ? AND status = 'active' AND reset_pending = 0 ORDER BY tenant_id", [subject]);
       const admissible: SqlRow[] = [];
       for (const candidate of candidates) {
@@ -520,8 +523,7 @@ export class HostedAuth {
       // Zero admissible memberships look exactly like a bad tenant (401, no
       // new enumeration signal); one membership never sees a picker.
       if (!admissible.length) denied();
-      const step = await this.consumeTotp(c, credentials, code);
-      if (credentials.reset_id !== null) return this.resetChallenge(credentials, step);
+      await this.consumeTotp(c, credentials, code);
       if (admissible.length === 1) return this.issueBrowserSession(c, admissible[0]!, this.clock() + (remember ? 36000 : 900) * 1000);
       const ids = admissible.map(m => String(m.tenant_id));
       const labels = await c.query(`SELECT tenant_id, display_name, slug FROM h1_tenants WHERE tenant_id IN (${ids.map(() => '?').join(',')})`, ids);

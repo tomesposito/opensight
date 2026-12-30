@@ -200,6 +200,10 @@ means both credentials have changed and the holds have cleared. Removed
 memberships stay removed and invitations still need acceptance. Sign in
 again with a fresh code to choose a workspace.
 
+If the original workspace is unavailable, start the reset from deployment
+sign-in without a workspace ID. The reset itself opens no workspace. A
+suspended workspace stays unavailable after the reset.
+
 ## Removed members and asset ownership (#511, #566)
 
 Removal blocks sign-in to the workspace and revokes refresh tokens. The
