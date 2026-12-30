@@ -14,6 +14,7 @@ export function SignIn({ onSignIn, onSelectWorkspace, progress, notice, onRetry,
   const [email, setEmail] = useState(initialCredentials?.email ?? ''), [password, setPassword] = useState(initialCredentials?.password ?? '');
   const [freshCodeRequired] = useState(!!initialCredentials);
   const [code, setCode] = useState(''), [remember, setRemember] = useState(false), [showPassword, setShowPassword] = useState(false);
+  const [workspace, setWorkspace] = useState<string>();
   const [challenge, setChallenge] = useState<WorkspaceSelection>();
   const [error, setError] = useState<AuthNotice>(), [busy, setBusy] = useState(false);
   const active = useRef(true), submitting = useRef(false);
@@ -23,7 +24,7 @@ export function SignIn({ onSignIn, onSelectWorkspace, progress, notice, onRetry,
   useEffect(() => { if (step !== 'picker') (step === 'totp' ? codeField : emailField).current?.focus(); }, [step]);
   useEffect(() => { if (step === 'picker') pickerList.current?.querySelector('button')?.focus(); }, [step]);
   useEffect(() => { if (error || notice) alert.current?.focus(); }, [error, notice]);
-  const back = () => { setCode(''); setPassword(''); setChallenge(undefined); setError(undefined); setStep('credentials'); };
+  const back = () => { setWorkspace(undefined); setCode(''); setPassword(''); setChallenge(undefined); setError(undefined); setStep('credentials'); };
   const backWithError = (failure: unknown) => { setCode(''); setPassword(''); setChallenge(undefined); setStep('credentials'); setError(authNotice(failure)); };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -33,12 +34,17 @@ export function SignIn({ onSignIn, onSelectWorkspace, progress, notice, onRetry,
     if (!/^\d{6}$/.test(code)) { setError({ message: 'Enter the 6-digit code from your authenticator app.' }); return; }
     submitting.current = true; setBusy(true);
     try {
-      const result = await onSignIn({ email: email.trim(), password, code }, remember);
+      const result = await onSignIn({ email: email.trim(), password, code, ...(workspace ? { tenantId: workspace.trim() } : {}) }, remember);
       if (!active.current) return;
       if (result && isWorkspaceSelection(result)) { setPassword(''); setCode(''); setChallenge(result); setStep('picker'); }
       else { setPassword(''); setCode(''); }
     } catch (failure: unknown) {
-      if (active.current) { if (!(failure instanceof StartupError)) setCode(''); setError(authNotice(failure)); }
+      if (active.current) {
+        if (!(failure instanceof StartupError)) setCode('');
+        const notice = authNotice(failure);
+        if (notice.code === 'DUPLICATE_SIGN_INS') setWorkspace('');
+        setError(notice);
+      }
     } finally { submitting.current = false; if (active.current) setBusy(false); }
   };
   const choose = async (tenantId: string) => {
@@ -88,6 +94,10 @@ export function SignIn({ onSignIn, onSelectWorkspace, progress, notice, onRetry,
           </> : <>
             <p className="sign-in-identity">{email}</p>
             <p className="sign-in-description">Enter the 6-digit code from your authenticator app. Your sign-in details will be checked together.</p>
+            {workspace !== undefined && <>
+              <label className="sign-in-field" htmlFor="signin-workspace">Workspace ID<input id="signin-workspace" required maxLength={512} pattern="[A-Za-z0-9_\-]+" value={workspace} onChange={event => setWorkspace(event.target.value)} disabled={busy} /></label>
+              <p className="sign-in-help">Ask your workspace administrator for the ID if you need it.</p>
+            </>}
             {freshCodeRequired && <p className="sign-in-help">Wait for a fresh code after the one used to confirm setup. Each code can be used only once.</p>}
             <label className="sign-in-field" htmlFor="signin-code">Authenticator code<input ref={codeField} id="signin-code" className="sign-in-code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} disabled={busy} onChange={event => setCode(event.target.value)} /></label>
           </>}

@@ -33,7 +33,7 @@ import { BlazeError } from './blaze.js';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { hasCapability } from '@opensight/query-engine';
 import { readRefreshCookie, sessionCookieHeaders } from './session-cookie.js';
-import { HostedAuth, verifiedScopeActor, type BrowserSession } from './hosted-auth.js';
+import { DuplicateSignIn, HostedAuth, verifiedScopeActor, type BrowserSession } from './hosted-auth.js';
 import { initializeAuth } from './auth-schema.js';
 import { equal } from './auth-crypto.js';
 import { hostedConfig } from './hosted-config.js';
@@ -872,7 +872,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       const dataError = error instanceof ConnectorError || error instanceof S3SourceError || error instanceof QueryEngineError || error instanceof PrepError || error instanceof UploadError || error instanceof BlazeError;
       const status = dataError ? 422 : error instanceof MetadataError || error instanceof RequestError || error instanceof SecurityError ? error.status : 500;
       const errorCode = dataError ? error.code : error instanceof MetadataError || error instanceof SecurityError ? error.code : error instanceof RequestError ? 'HOSTED_REQUEST_INVALID' : 'HOSTED_INTERNAL_ERROR';
-      const quotaMessage = error instanceof AIError ? error.message : publicQuotaMessage(error);
+      const quotaMessage = error instanceof DuplicateSignIn ? error.detail : error instanceof AIError ? error.message : publicQuotaMessage(error);
       const field = error instanceof MetadataError && error.code === 'METADATA_INVALID' && error.detail && typeof error.detail === 'object' && 'field' in error.detail
         && typeof error.detail.field === 'string' && ['name', 'displayName', 'slug', 'administrator.name', 'administrator.email', 'hearAbout', 'hearAboutPrompt'].includes(error.detail.field) ? error.detail.field : undefined;
       send(response, status, { errorCode, ...(field ? { field } : {}), ...(quotaMessage === undefined ? {} : { Message: quotaMessage }) });

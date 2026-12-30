@@ -54,12 +54,32 @@ export function normalizedEmail(value: unknown): string {
   if (!emailAddress(value)) throw new MetadataError('EMAIL_INVALID', 400);
   return value.toLowerCase();
 }
-/** Primary addresses take precedence. Both lookups share one database snapshot. */
-export async function resolveIdentityByEmail(c: SqlConnection, email: string): Promise<SqlRow | undefined> {
+/** Never let a scalar subquery choose an arbitrary legacy primary. An alias
+ * is eligible only when there are no primary matches anywhere. */
+async function identitiesByEmail(c: SqlConnection, email: string, tenantId?: string): Promise<SqlRow[]> {
   const address = normalizedEmail(email);
-  return (await c.query(`SELECT * FROM h2_identities WHERE subject = COALESCE(
-    (SELECT subject FROM h2_identities WHERE email = ?),
-    (SELECT subject FROM h2_identity_aliases WHERE alias_email = ?))`, [address, address]))[0];
+  return c.query(`WITH primaries AS (SELECT subject FROM h2_identities WHERE lower(email) = ?)
+    SELECT i.*, CASE WHEN EXISTS (SELECT 1 FROM h2_identities peer
+      WHERE lower(peer.email) = lower(i.email) AND peer.subject <> i.subject) THEN 1 ELSE 0 END AS shared_email
+    FROM h2_identities i WHERE i.subject IN (
+      SELECT subject FROM primaries UNION ALL SELECT subject FROM h2_identity_aliases
+      WHERE alias_email = ? AND NOT EXISTS (SELECT 1 FROM primaries))
+    ${tenantId ? "AND ((SELECT COUNT(*) FROM primaries) < 2 OR EXISTS (SELECT 1 FROM h2_memberships m WHERE m.subject = i.subject AND m.tenant_id = ? AND m.status = 'active'))" : ''}`,
+  [address, address, ...(tenantId ? [tenantId] : [])]);
+}
+function principal(row: SqlRow | undefined, email: string): string {
+  if (!row) return email;
+  return Number(row.shared_email) ? `subject:${row.subject}` : String(row.email).toLowerCase();
+}
+export async function resolveIdentityByEmail(c: SqlConnection, email: string): Promise<SqlRow | undefined> {
+  const rows = await identitiesByEmail(c, email);
+  if (rows.length > 1) denied();
+  return rows[0];
+}
+export class DuplicateSignIn extends MetadataError {
+  constructor() {
+    super('AUTHENTICATION_FAILED', 401, 'Duplicate sign-ins exist for your email address. Sign in with a workspace ID, then choose Link another sign-in in Account and prove both sign-ins.');
+  }
 }
 export function tokenInput(value: unknown): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value)) denied();
@@ -303,16 +323,27 @@ export class HostedAuth {
       throw error;
     }
   }
+  /** A person signed in through a workspace can prove the other credential
+   * at the same address. A third party cannot select between those rows. */
+  private async linkTarget(c: SqlConnection, email: string, survivor: string, code: unknown): Promise<SqlRow | undefined> {
+    const rows = await identitiesByEmail(c, email);
+    if (rows.length <= 1) return rows[0];
+    if (!rows.some(row => row.subject === survivor)) return;
+    const others = rows.filter(row => row.subject !== survivor);
+    if (others.length === 1) return others[0];
+    const matches = others.filter(row => typeof code === 'string' && this.matchesCode(row, code));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
   async linkIdentity(token: string, emailValue: unknown, passwordValue: unknown, code: unknown, peer: string): Promise<{ merged: true; mergeId: string }> {
     const session = await this.database.transaction(c => this.linkSession(c, token));
     const survivor = String(session.subject);
     let email: string, password: string;
     try { email = normalizedEmail(emailValue); password = passwordInput(passwordValue); }
     catch { denied(); }
-    const target = await this.database.transaction(c => resolveIdentityByEmail(c, email));
+    const target = await this.database.transaction(c => this.linkTarget(c, email, survivor, code));
     // Charge the caller and the other credential (including all its aliases)
     // together, charging the peer and global budgets just once.
-    await this.limit(`link:${survivor}`, peer, `link-email:${target?.email ?? email}`);
+    await this.limit(`link:${survivor}`, peer, `link-email:${principal(target, email)}`);
     if (!target?.password_hash) { await hashPassword(password); denied(); }
     const retired = String(target.subject);
     try {
@@ -331,7 +362,7 @@ export class HostedAuth {
         if (!(await c.query('UPDATE h2_control SET id = id WHERE id = 1 RETURNING id')).length) denied();
         const current = await this.linkSession(c, token);
         const [person] = await c.query("SELECT subject, email FROM h2_identities WHERE subject = ? AND status = 'active'", [survivor]);
-        const duplicate = await resolveIdentityByEmail(c, email);
+        const duplicate = await this.linkTarget(c, email, survivor, code);
         if (!person || current.subject !== survivor || duplicate?.status !== 'active' || duplicate.subject !== retired
           || duplicate.subject === person.subject || duplicate.password_hash !== proof.password_hash
           || duplicate.totp_secret !== proof.totp_secret) denied();
@@ -357,19 +388,38 @@ export class HostedAuth {
         actor: String(row.actor), reason: row.reason === null ? null : String(row.reason) }));
     });
   }
+  private matchesCode(row: SqlRow, code: string): boolean {
+    if (row.status !== 'active' || !row.totp_secret || !row.password_hash) return false;
+    try {
+      const secret = unseal(String(row.totp_secret), this.config.encryptionKey, `totp:${row.subject}`);
+      return verifyTotp(Buffer.from(secret, 'base64'), code, this.clock(), Number(row.last_step)) !== undefined;
+    } catch { return false; }
+  }
   async login(emailValue: unknown, passwordValue: unknown, code: string, tenantValue: unknown, peer: string, remember = false): Promise<BrowserSession | LoginSelection> {
     const email = normalizedEmail(emailValue), password = passwordInput(passwordValue);
     // An omitted workspace selects the picker flow below; an explicitly
     // supplied workspace keeps the exact historical behavior, including
     // validation order (identifier before the rate-limit reserve).
     const tenantId = tenantValue === undefined || tenantValue === null || tenantValue === '' ? undefined : identifier(tenantValue);
-    const identity = await this.database.transaction(c => resolveIdentityByEmail(c, email));
-    // One credential gets one attempt budget across all verified addresses.
-    await this.limit(String(identity?.email ?? email), peer);
+    const matches = await this.database.transaction(c => identitiesByEmail(c, email, tenantId));
+    let identity = matches.length === 1 ? matches[0] : undefined;
+    // An ambiguous deployment login has no resolved principal. In particular
+    // it cannot exhaust either person's workspace-direct or alias budget.
+    if (matches.length > 1) {
+      // Check a single password even on a miss. Only a proved credential
+      // gets guidance, never an address probe. Do not consume either code.
+      const candidates = matches.filter(row => this.matchesCode(row, code));
+      if (candidates.length === 1) identity = candidates[0];
+    }
+    await this.limit(principal(tenantId === undefined && matches.length > 1 ? undefined : identity, email), peer);
     // Unknown/uninitialized accounts still pay the same scrypt cost and return the same error.
     if (!identity?.password_hash) { await hashPassword(password); denied(); }
     const credentials = await this.credentials(String(identity.subject), password);
     if (credentials.status !== 'active') denied();
+    if (tenantId === undefined && matches.length > 1) {
+      if (!this.matchesCode(credentials, code)) denied();
+      throw new DuplicateSignIn();
+    }
     if (tenantId === undefined) return this.challenge(String(identity.subject), String(credentials.email), credentials, code, remember);
     return this.database.transaction(async c => {
       await this.key(c);

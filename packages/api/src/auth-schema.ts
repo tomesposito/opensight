@@ -12,6 +12,7 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
       `CREATE TABLE IF NOT EXISTS h2_identities (
         subject TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT, totp_secret TEXT,
         status TEXT NOT NULL CHECK (status IN ('invited','enrolling','active')), last_step BIGINT NOT NULL DEFAULT -1)`,
+      `CREATE INDEX IF NOT EXISTS h2_identity_email_lookup ON h2_identities(lower(email))`,
       `CREATE TABLE IF NOT EXISTS h2_identity_aliases (
         alias_email TEXT PRIMARY KEY, subject TEXT NOT NULL REFERENCES h2_identities(subject))`,
       // Retired credentials are destroyed in the same transaction. Keep history independent of their rows.

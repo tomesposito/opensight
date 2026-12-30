@@ -56,3 +56,57 @@ test('#514 only the operator can inventory duplicate primaries, including import
   await query(f, "UPDATE h2_identities SET email = subject || '@example.test'");
   assert.deepEqual(await identityCollisions(f.db), []);
 });
+
+const denied = { status: 401, body: { errorCode: 'AUTHENTICATION_FAILED' } };
+const login = (request, f, who, tenantId) => request('/api/auth/login', {
+  method: 'POST', body: { email: f.email.toUpperCase(), password: who.password, code: who.code(), tenantId },
+});
+
+test('#514 deployment login explains duplicates only after proof, gives no authority and leaves both direct sign-ins usable', async t => {
+  const f = await collision(t), request = await send(t, f);
+  const before = await query(f, 'SELECT * FROM h2_identities');
+  const result = await login(request, f, f);
+  assert.equal(result.status, 401);
+  assert.equal(result.headers['set-cookie'], undefined);
+  assert.deepEqual(Object.keys(result.body).sort(), ['Message', 'errorCode']);
+  assert.equal(result.body.errorCode, denied.body.errorCode);
+  assert.match(result.body.Message, /Duplicate sign-ins.*Link another sign-in/);
+  for (const hidden of [f.email, f.survivor, f.other.subject, f.tenant.tenantId, f.other.tenant.tenantId]) assert.ok(!result.body.Message.includes(hidden));
+  assert.deepEqual(response(await login(request, f, f.other)), response(result));
+  assert.deepEqual(response(await login(request, f, { ...f, password: f.password + 'x' })), denied);
+  assert.deepEqual(response(await login(request, f, { ...f, code: f.other.code })), denied);
+  assert.deepEqual(response(await login(request, f, f, f.other.tenant.tenantId)), denied);
+  assert.deepEqual(response(await login(request, f, f, 'missing')), denied);
+  assert.deepEqual(await query(f, 'SELECT * FROM h2_identities'), before);
+  for (const table of ['h2_sessions', 'h2_refresh_tokens', 'h2_login_selections', 'h2_identity_merges']) assert.deepEqual(await query(f, 'SELECT * FROM ' + table), []);
+  for (const who of [f, f.other]) {
+    const direct = await login(request, f, who, who.tenant.tenantId);
+    assert.equal(direct.status, 200);
+    assert.equal((await f.auth.verify(direct.body.token)).namespaceId, who.tenant.namespaceId);
+  }
+});
+
+for (const reverse of [true, false]) test(`#514 either direct sign-in can link the other at the same address (reverse=${reverse})`, async t => {
+  const f = await collision(t, true), request = await send(t, f);
+  // Even overlapping workspaces require the particular member's two proofs.
+  const keep = reverse ? f.other : f, retire = reverse ? f : f.other;
+  const current = await login(request, f, keep, f.tenant.tenantId); f.advance();
+  assert.equal(current.status, 200);
+  const link = who => request('/api/auth/link', { token: current.body.token, method: 'POST',
+    body: { email: f.email, password: who.password, code: who.code() } });
+  assert.deepEqual(response(await link(keep)), denied);
+  assert.equal((await link(retire)).body.merged, true);
+  assert.deepEqual(await identityCollisions(f.db), []);
+  assert.deepEqual((await query(f, 'SELECT subject FROM h2_identities')).map(r => r.subject), [reverse ? f.other.subject : f.survivor]);
+  assert.equal((await login(request, f, keep)).body.selectionRequired, true);
+});
+
+test('#514 ambiguous attempts charge neither credential, direct logins and aliases share only their own budget', async t => {
+  const f = await collision(t);
+  for (let i = 0; i < 10; i++) await f.auth.limit(f.email, 'peer');
+  await assert.rejects(f.auth.login(f.email, f.password, f.code(), undefined, 'peer'), { code: 'AUTH_RATE_LIMITED' });
+  for (let i = 0; i < 9; i++) await f.auth.limit('subject:' + f.other.subject, 'peer');
+  await f.auth.login(alias, f.other.password, f.other.code(), undefined, 'peer'); f.advance();
+  await assert.rejects(f.auth.login(f.email, f.other.password, f.other.code(), f.other.tenant.tenantId, 'peer'), { code: 'AUTH_RATE_LIMITED' });
+  assert.equal((await f.login()).tenantId, f.tenant.tenantId);
+});

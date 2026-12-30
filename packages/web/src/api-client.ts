@@ -114,7 +114,7 @@ export interface AIConfig extends AIStatus {
   consent?: AIConsentRecord | null;
 }
 
-export interface LoginInput { email: string; password: string; code: string }
+export interface LoginInput { email: string; password: string; code: string; tenantId?: string }
 export interface SignInLink { mergeId: string; createdAt: number; actor: string; reason: string | null }
 export interface SignedIn { session: Session; expiresAt: number }
 export interface WorkspaceSelectionInfo { tenantId: string; name: string; slug: string | null }
@@ -214,6 +214,10 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   async function authResponse(response: Response, enrollment = false): Promise<Record<string, unknown>> {
     const value: unknown = await response.json().catch(() => undefined);
     const body = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+    if (response.status === 401 && body?.errorCode === 'AUTHENTICATION_FAILED'
+      && typeof body.Message === 'string' && body.Message.startsWith('Duplicate sign-ins ')) {
+      throw new ApiError('Authentication request failed.', 401, 'DUPLICATE_SIGN_INS');
+    }
     if (!response.ok) throw new ApiError(enrollment && typeof body?.Message === 'string' ? body.Message : 'Authentication request failed.', response.status, typeof body?.errorCode === 'string' ? body.errorCode : undefined);
     if (!body) throw new ApiError('Invalid authentication response.', response.status, 'AUTH_RESPONSE_INVALID');
     return body;
@@ -274,11 +278,11 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     const current = generation, started = Date.now();
     try {
       // Credentials establish identity; same-origin accepts the HttpOnly refresh
-      // cookie. No existing bearer or workspace selects the login identity.
+      // cookie. A workspace is supplied only on an explicit direct retry.
       const body = await authResponse(await fetcher(`${base}/api/auth/login`, {
         method: 'POST', credentials: 'same-origin', signal,
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: input.email, password: input.password, code: input.code, remember }),
+        body: JSON.stringify({ email: input.email, password: input.password, code: input.code, tenantId: input.tenantId, remember }),
       }));
       if (body.selectionRequired === true) {
         if (current !== generation || signal?.aborted) throw new ApiError('Sign-in cancelled.', undefined, 'AUTH_REQUEST_SUPERSEDED');

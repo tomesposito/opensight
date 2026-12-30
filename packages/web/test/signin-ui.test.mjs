@@ -249,3 +249,23 @@ test('Issue #146: single-membership sign-in never renders a picker and old-serve
   assert.equal(ui.renderer.root.findByProps({className:'account-workspace'}).props.children,'workspace');
   assert.equal(ui.calls.some(c=>c.url.endsWith('/select')),false);
 });
+
+test('#514 only duplicate guidance offers a direct sign-in, without listing other workspaces or echoing backend details', async t => {
+  const calls = [];
+  const client = createApiClient('/', async (url, options) => {
+    if (url.endsWith('/login')) {
+      calls.push(JSON.parse(options.body));
+      if (calls.length === 1) return Response.json({ errorCode: 'AUTHENTICATION_FAILED', Message: 'Duplicate sign-ins exist. Private text.' }, { status: 401 });
+      return Response.json({ token: randomBytes(32).toString('base64url'), tenantId: 'workspace', expiresAt: Date.now() + SHORT_SESSION_MS });
+    }
+    return options.headers.Authorization ? Response.json(identity) : Response.json({ errorCode: 'AUTHENTICATION_FAILED' }, { status: 401 });
+  });
+  const ui = await mount(t, createElement(SessionGate, { client, offline: false }, createElement(Probe)));
+  await credentials(ui); await field(ui, 'signin-code', '123456'); await submit(ui);
+  const text = JSON.stringify(ui.renderer.toJSON());
+  assert.match(text, /duplicate sign-ins.*Link another sign-in/);
+  assert.doesNotMatch(text, /Private text|Choose your workspace/);
+  await field(ui, 'signin-workspace', 'workspace'); await field(ui, 'signin-code', '111111'); await submit(ui);
+  assert.deepEqual(calls.map(c => c.tenantId), [undefined, 'workspace']);
+  assert.equal(ui.renderer.root.findByType('output').props['data-access'].session.tenantId, 'workspace');
+});
