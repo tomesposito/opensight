@@ -13,6 +13,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- Hosted sign-in now stops when multiple accounts use the same email address. Members can [sign in by workspace ID and link their accounts](docs/help/sign-in.md). When an operator helps recover a lost sign-in, access to its workspaces requires a new password and authenticator (#514).
 - Remote MySQL and MariaDB connections now verify the server hostname as well as its certificate chain. Use a trusted DNS endpoint for RDS and Aurora (#270).
 
 - Readers can no longer add unreviewed filters to a [verified answer](docs/verified-answers.md) by including double quotes in a question’s filter value (#564).

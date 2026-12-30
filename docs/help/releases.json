@@ -199,5 +199,15 @@
         "task": "sign-in"
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Improved",
+        "text": "If two sign-ins use the same email address, you can open your workspace by ID and link them from **Account**. If you’ve lost one sign-in, support can help you recover access with a new password and authenticator.",
+        "task": "sign-in"
+      }
+    ]
   }
 ]
