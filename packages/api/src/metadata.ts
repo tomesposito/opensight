@@ -788,10 +788,20 @@ export class TenantMetadata {
       for (const r of changed) {
         const key: ResourceKey = { kind: r.kind, id: r.id, ...(r.ownerId ? { ownerId: r.ownerId } : {}) };
         const links = resourceLinks(key, r.body);
-        if (!old.has(assetKey(r))) await insertResource(c, context, key, r.body, r.version);
+        const prior = old.get(assetKey(r));
+        if (!prior) await insertResource(c, context, key, r.body, r.version);
         else {
+          // A local user may have retired since an earlier version. Keep
+          // that actor in immutable history without recreating a live FK.
+          // New authors and current owners still require a real user.
+          const historical = new Set<string>();
+          if (r.kind === 'metric' || r.kind === 'prep-template') {
+            for (const version of prior.body.versions as { actor: string }[]) {
+              if (version.actor !== r.body.owner && !old.has(assetKey({ kind: 'user', id: version.actor }))) historical.add(version.actor);
+            }
+          }
           await c.query(`UPDATE h1_resources SET body = ?, version = ? WHERE ${predicates}`, [JSON.stringify(r.body), r.version, ...keyValues(context, r)]);
-          await insertLinks(c, context, key, links);
+          await insertLinks(c, context, key, links.filter(ref => ref.kind !== 'user' || !historical.has(ref.id)));
         }
       }
       for (const r of removed) {

@@ -121,6 +121,31 @@ existing membership in that tenant or a separate enrolled account blocks
 linking. The administrator's copyable link and pre-upgrade links cannot
 prove control of a new address.
 
+For two enrolled accounts, **Account → Link another sign-in** uses
+`POST /api/auth/link` with the current browser bearer and the other account’s
+`{email,password,code}`. The code is required when the other account has
+an authenticator. A successful link returns `{merged:true,mergeId}`. The
+current sign-in keeps its credentials and sessions. The other account’s
+addresses become aliases, its credentials are destroyed, and its sessions,
+refresh tokens, workspace choices and MCP grants are invalidated.
+
+Memberships keep their workspace-local users. When two memberships coincide,
+the current account keeps its local profile and receives the other local
+user’s owned resources. The retired user’s group memberships, direct shares
+and data permissions end. Empty access lists and protected columns stay
+restricted. Workspace history shows a local asset transfer and retains the
+original actors, including past metric and template authors.
+In a workspace only the other account belonged to, schedules and job history
+keep the same local user. In a shared workspace, schedules owned by the
+retired user move to the surviving user in a stopped state. Pending work
+started by the retired user and pending deliveries to that user are cancelled.
+Completed runs keep the original owner, initiator and recipient IDs.
+
+Only the signed-in person can read their own
+links via `GET /api/auth/merges`, which returns `merges` with `mergeId`,
+`createdAt` (milliseconds since epoch), `actor` and `reason`. The full
+`h2_identity_merges` record stays on the operator plane.
+
 The API workflow remains available for operators and automation:
 
 1. `POST /api/auth/enroll` with `{invitationToken,password}` returns the TOTP

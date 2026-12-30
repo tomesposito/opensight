@@ -17,7 +17,7 @@ const features = [
   ['h8_ideas', 'ideas'], ['h8_egress_reservations', 'egress-reservations'], ['ai_answer_receipts', 'ai-receipts'],
   ['h2_mcp_clients', 'mcp'], ['h2_refresh_tokens', 'refresh'], ['h1_retained_generations', 'retained-generations'],
   ['h8_compute_receipts', 'compute-receipts'], ['h6_embed_urls', 'embed-urls'], ['h6_reader_bookmarks', 'reader-bookmarks'],
-  ['h2_identity_aliases', 'identity-aliases'],
+  ['h2_identity_aliases', 'identity-aliases'], ['h2_identity_merges', 'identity-merges'],
 ] as const;
 function inventoryName(has: (table: string) => boolean): AuditInventory {
   const audit: AuditVersion = has(markerTable) ? 'audit-v1' : 'legacy-audit-v0';
@@ -41,12 +41,13 @@ export const computeReceipts = (inventory: AuditInventory) => inventory.includes
 export const embedUrls = (inventory: AuditInventory) => inventory.includes('-embed-urls-v1');
 export const readerBookmarks = (inventory: AuditInventory) => inventory.includes('-reader-bookmarks-v1');
 export const identityAliases = (inventory: AuditInventory) => inventory.includes('-identity-aliases-v1');
+export const identityMerges = (inventory: AuditInventory) => inventory.includes('-identity-merges-v1');
 const legacyColumns = ['event_id', 'created_at', 'action'];
 const currentColumns = [...legacyColumns, 'actor', 'tenant_id', 'subject', 'detail'];
 const reject = (): never => { throw new MetadataError('BACKUP_SCHEMA_INVALID', 503); };
 const sameKeys = (row: object, names: readonly string[]) => Object.keys(row).sort().join() === [...names].sort().join();
 export const inventoryTables = (inventory: AuditInventory): string[] =>
-  serverlessTables.filter(t => (t !== 'h2_identity_aliases' || identityAliases(inventory)) && (t !== 'h6_reader_bookmarks' || readerBookmarks(inventory)) && (t !== 'h6_embed_urls' || embedUrls(inventory)) && (t !== 'h8_compute_receipts' || computeReceipts(inventory)) && (t !== 'h1_retained_generations' || retainedGenerations(inventory)) && (t !== 'h2_refresh_tokens' || refreshSessions(inventory)) && (!(mcpTables as readonly string[]).includes(t) || connectableMcp(inventory)) && (!(aiReceiptTables as readonly string[]).includes(t) || aiReceipts(inventory)) && (t !== 'h8_egress_reservations' || egressReservations(inventory)) && (t !== 'h8_ideas' || ideaCapture(inventory)) && (t !== 'h8_access_requests' || accessRequestCapture(inventory)) && (!v1DurableTables.some(v => v === t) || durableAuthoring(inventory)) && (t !== 'h8_monthly_usage' || monthlyBilling(inventory)) && (t !== markerTable || currentAudit(inventory)) && (t !== 'h2_login_selections' || namedWorkspaces(inventory)) && (t !== 'h8_ai_warnings' || aiWarnings(inventory)) && (!['analytics_events', 'analytics_settings'].includes(t) || usageTracking(inventory)));
+  serverlessTables.filter(t => (t !== 'h2_identity_merges' || identityMerges(inventory)) && (t !== 'h2_identity_aliases' || identityAliases(inventory)) && (t !== 'h6_reader_bookmarks' || readerBookmarks(inventory)) && (t !== 'h6_embed_urls' || embedUrls(inventory)) && (t !== 'h8_compute_receipts' || computeReceipts(inventory)) && (t !== 'h1_retained_generations' || retainedGenerations(inventory)) && (t !== 'h2_refresh_tokens' || refreshSessions(inventory)) && (!(mcpTables as readonly string[]).includes(t) || connectableMcp(inventory)) && (!(aiReceiptTables as readonly string[]).includes(t) || aiReceipts(inventory)) && (t !== 'h8_egress_reservations' || egressReservations(inventory)) && (t !== 'h8_ideas' || ideaCapture(inventory)) && (t !== 'h8_access_requests' || accessRequestCapture(inventory)) && (!v1DurableTables.some(v => v === t) || durableAuthoring(inventory)) && (t !== 'h8_monthly_usage' || monthlyBilling(inventory)) && (t !== markerTable || currentAudit(inventory)) && (t !== 'h2_login_selections' || namedWorkspaces(inventory)) && (t !== 'h8_ai_warnings' || aiWarnings(inventory)) && (!['analytics_events', 'analytics_settings'].includes(t) || usageTracking(inventory)));
 
 function validMarker(rows: SqlRow[]): boolean {
   return rows.length === 1 && sameKeys(rows[0]!, ['id', 'version', 'checksum'])

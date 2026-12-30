@@ -27,6 +27,16 @@ test('H8 fresh install, migration, restart and encrypted held restore drill', as
   const f = await fixture(t), start = performance.now();
   await migrateReference(f.db, referenceEnv, 'sqlite'); // maintenance rerun is safe
   await hostedReadiness(f.db, f.db);
+  await f.db.transaction(c => c.query("INSERT INTO h2_identity_merges VALUES ('link','one','prior','one',NULL,1)"));
+  await f.db.transaction(async c => {
+    await c.query(`INSERT INTO h7_jobs (tenant_id, namespace_id, job_id, owner_id, version, spec, stopped)
+      VALUES ('tenant-one','one','history','admin',2,'{}',1)`);
+    await c.query(`INSERT INTO h7_occurrences (tenant_id, namespace_id, occurrence_id, job_id, owner_id, initiated_by,
+      job_version, due, spec, revisions, state, created_at)
+      VALUES ('tenant-one','one','past','history','retired','retired',1,'then','{}','{}','succeeded','then')`);
+    await c.query(`INSERT INTO h7_deliveries (tenant_id, namespace_id, delivery_id, job_id, occurrence_id, recipient_id, state, next_attempt)
+      VALUES ('tenant-one','one','mail','history','past','retired','sent','then')`);
+  });
   await f.db.transaction(c => c.query("INSERT INTO h2_identity_aliases VALUES ('second@example.test','one')"));
   await f.db.transaction(c => c.query("INSERT INTO h6_reader_bookmarks VALUES ('id','tenant-one','one','reader','asset','East','{}','start','start')"));
   await f.db.transaction(c => c.query("UPDATE h2_memberships SET status = 'removed', status_before_removal = 'active' WHERE tenant_id = 'tenant-two'"));
@@ -43,6 +53,10 @@ test('H8 fresh install, migration, restart and encrypted held restore drill', as
   await target.close();
   const restart = new SqliteMetadataDatabase(join(f.dir, 'restore.sqlite')); t.after(() => restart.close());
   await hostedReadiness(restart, restart);
+  assert.deepEqual(await restart.transaction(c => c.query('SELECT * FROM h2_identity_merges')), await f.db.transaction(c => c.query('SELECT * FROM h2_identity_merges')));
+  for (const table of ['h7_occurrences', 'h7_deliveries']) {
+    assert.deepEqual(await restart.transaction(c => c.query('SELECT * FROM ' + table)), await f.db.transaction(c => c.query('SELECT * FROM ' + table)));
+  }
   assert.deepEqual(await restart.transaction(c => c.query('SELECT * FROM h2_identity_aliases')), await f.db.transaction(c => c.query('SELECT * FROM h2_identity_aliases')));
   assert.deepEqual(await restart.transaction(c => c.query('SELECT * FROM h6_reader_bookmarks')), await f.db.transaction(c => c.query('SELECT * FROM h6_reader_bookmarks')));
   const reopened = await ReferenceMaintenance.open(restart, f.backups, f.key, 'frozen');

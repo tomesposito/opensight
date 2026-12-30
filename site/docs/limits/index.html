@@ -101,13 +101,14 @@
 <tr><td>Trial starts from one address</td><td>3 per 24 hours</td><td>IP address</td><td>Signup waits in the queue</td></tr>
 <tr><td>Trial starts overall</td><td>25 per 24 hours (default)</td><td>Entire service</td><td>Signup waits in the queue</td></tr>
 <tr><td>Sign-in and invitation attempts</td><td>10 per 15 minutes</td><td>Email address or invitation</td><td><code>AUTH_RATE_LIMITED</code></td></tr>
+<tr><td>Attempts to link sign-ins</td><td>10 per 15 minutes</td><td>Each sign-in, across all its email addresses</td><td><code>AUTH_RATE_LIMITED</code></td></tr>
 <tr><td>Sign-in and invitation attempts from one address</td><td>50 per 15 minutes</td><td>IP address</td><td><code>AUTH_RATE_LIMITED</code></td></tr>
 <tr><td>Sign-in and invitation attempts overall</td><td>200 per 15 minutes</td><td>Entire service</td><td><code>AUTH_RATE_LIMITED</code></td></tr>
 <tr><td>Password checks or creation</td><td>2 at once</td><td>Server process</td><td><code>AUTH_BUSY</code></td></tr>
 </tbody>
 </table>
 </div>
-<p>Sign-in limits count attempts, including successful ones. Workspace selection also checks these limits and returns <code>AUTHENTICATION_FAILED</code> on refusal. The signup window can end early when sign-in or OAuth activity clears counters older than 15 minutes.</p>
+<p>Sign-in limits count attempts, including successful ones. Linking has separate limits for the account you’re using and the sign-in you want to link. Each request counts once toward the shared IP address and service limits. Workspace selection also checks these limits and returns <code>AUTHENTICATION_FAILED</code> on refusal. The signup window can end early when sign-in or OAuth activity clears counters older than 15 minutes.</p>
 <p>An AI provider can also set its own request rate. If it refuses a connection at that limit, OpenSight reports <code>AI_RATE_LIMITED</code> (HTTP 502).</p>
 <h3 id="connecting-an-mcp-client">Connecting an MCP client</h3>
 <p>OAuth request limits apply separately to each endpoint. A 429 response includes <code>Retry-After</code> of 900 seconds. If the service has reached its client capacity, contact the operator.</p>

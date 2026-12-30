@@ -10,3 +10,33 @@ The rebuilt offline demo has no hosted picker. Its sample dashboard retained
 the layout and totals in `docs/images/sample-dashboard.png`. The editor
 kept the Data, Visuals and sheet order of `qs-autograph-empty.jpg` and the
 existing offline notices and dotted canvas. Visual fidelity was not measured.
+
+## Slice 2 · Link another sign-in
+
+In local Chromium, the hosted SQLite fixture and stub mail exercised the
+Account menu and link dialog at 1280 and 390 pixels. Both widths fit the
+form without horizontal scrolling. A rejected proof left the current
+session open. A successful retry cleared the fields and showed the dated
+link again after closing and reopening the dialog.
+
+The control appears only inside the signed-in Account menu. The existing
+help screenshots show sign-in, the picker and other screens with the menu
+closed. None of those views changed, so no help captures needed replacing.
+
+The rebuilt offline demo offered no link action. Compared with
+`docs/images/sample-dashboard.png`, the sales overview retained its
+two-column layout and the East revenue and discounted revenue values of
+500 and 450. Compared with `qs-autograph-empty.jpg`, the editor kept the
+Data, Visuals and sheet order, with the existing offline notices and
+dotted canvas. Visual fidelity was not measured.
+
+The refreshed README tour uses the rebuilt demo's synthetic sales data.
+It shows the dashboard, a revenue question, data preparation and the
+connector gallery. The hosted link dialog stays out of the offline tour.
+
+During verification, a stopped schedule reproduced a failed link because
+job history still referenced the local member. A workspace with a single
+profile now keeps its membership in place. In a shared workspace, the
+surviving profile receives stopped schedules, and previous runs and
+deliveries keep their original local IDs. SQLite and local PostgreSQL 16
+checks covered both cases. This change affects no screenshot surface.

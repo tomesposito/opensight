@@ -1,11 +1,12 @@
 import { mcpTables } from './mcp/schema.js';
+import { writableSnapshotFields } from './job-schema.js';
 import { aiReceiptTables } from './hosted-ai-receipts.js';
 import { randomUUID } from 'node:crypto';
 import { MetadataError, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
 import { checksum } from './metadata-operator.js';
 import { coordinationNow, type CoordinationDialect } from './coordination-schema.js';
 import { appendOperatorAudit } from './operator-audit.js';
-import { databaseInventory, inventoryTables, snapshotInventory, upgradedAudit, currentInventory, namedWorkspaces, aiWarnings, usageTracking, monthlyBilling, durableAuthoring, accessRequestCapture, ideaCapture, egressReservations, aiReceipts, connectableMcp, refreshSessions, retainedGenerations, computeReceipts, embedUrls, readerBookmarks, identityAliases } from './serverless-backup-schema.js';
+import { databaseInventory, inventoryTables, snapshotInventory, upgradedAudit, currentInventory, namedWorkspaces, aiWarnings, usageTracking, monthlyBilling, durableAuthoring, accessRequestCapture, ideaCapture, egressReservations, aiReceipts, connectableMcp, refreshSessions, retainedGenerations, computeReceipts, embedUrls, readerBookmarks, identityAliases, identityMerges } from './serverless-backup-schema.js';
 
 export interface CloudSnapshot {
   version: 1; id: string; deployment: string; epoch: number; createdAt: number; expiresAt: number;
@@ -92,7 +93,7 @@ export async function restoreServerless(db: Database, snapshot: CloudSnapshot, r
   return db.transaction(async c => {
     if (await locked(c, dialect) !== currentInventory) denied('BACKUP_SCHEMA_INVALID');
     if ((await c.query('SELECT 1 FROM h8_ideas LIMIT 1')).length || (await c.query('SELECT 1 FROM h8_access_requests LIMIT 1')).length || (await c.query('SELECT 1 FROM h1_tenants LIMIT 1')).length || (await c.query('SELECT 1 FROM h8_ai_warnings LIMIT 1')).length) denied('RESTORE_TARGET_NOT_EMPTY');
-    for (const table of ['h2_refresh_tokens', 'h2_identity_aliases', 'h6_embed_urls', ...mcpTables]) if ((await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) denied('RESTORE_TARGET_NOT_EMPTY');
+    for (const table of ['h2_refresh_tokens', 'h2_identity_aliases', 'h2_identity_merges', 'h6_embed_urls', ...mcpTables]) if ((await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) denied('RESTORE_TARGET_NOT_EMPTY');
     const control = await c.query('SELECT * FROM sr_control');
     if (control.length !== 1 || control[0]?.state !== 'maintenance' || control[0]?.deployment !== snapshot.deployment) denied('RESTORE_TARGET_INVALID');
     for (const table of sourceTables.filter(t => t.endsWith('_schema'))) {
@@ -114,8 +115,8 @@ export async function restoreServerless(db: Database, snapshot: CloudSnapshot, r
     for (const table of [...addedAuthoring].reverse()) await c.query(`DELETE FROM ${table}`);
     for (const table of [...sourceTables].reverse()) await c.query(`DELETE FROM ${table}`);
     for (const table of sourceTables) for (const row of snapshot.tables[table]!) {
-      const keys = Object.keys(row);
-      await c.query(`INSERT INTO ${table} (${keys.map(k => `"${k}"`).join(',')}) VALUES (${keys.map(() => '?').join(',')})`, Object.values(row));
+      const keys = writableSnapshotFields(table, row);
+      await c.query(`INSERT INTO ${table} (${keys.map(k => `"${k}"`).join(',')}) VALUES (${keys.map(() => '?').join(',')})`, keys.map(key => row[key]!));
     }
     for (const [table, rows] of defaults) for (const row of rows) {
       const keys = Object.keys(row);
@@ -203,6 +204,10 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
           baseline = baseline.map(row => ({ family_id: familyOf.get(subjectOf.get(String(row.session_id)) ?? '') ?? null, ...row }));
         }
         if (table === 'h7_deliveries' && upgraded) baseline = baseline.map(row => ({ total_attempts: row.attempts!, retry_sequences: 0, ...row }));
+        if (upgraded && (table === 'h7_deliveries' || table === 'h7_occurrences')) {
+          const active = table === 'h7_deliveries' ? ['pending', 'sending'] : ['queued', 'running', 'delivering'];
+          baseline = baseline.map(row => ({ live_namespace_id: active.includes(String(row.state)) ? row.namespace_id! : null, ...row }));
+        }
         // Issue #380: the remember column addition defaults legacy picker
         // challenges to 0 (short lifetime only); normalize the snapshot
         // baseline to that same value so a populated pre-#380 database is
@@ -224,6 +229,7 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
         }
         if (fingerprint(await c.query(`SELECT * FROM ${table} LIMIT 100001`)) !== fingerprint(baseline)) denied('MIGRATION_PRESERVATION_FAILED');
       }
+      if (upgraded && !identityMerges(sourceInventory) && (await c.query('SELECT 1 FROM h2_identity_merges LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');
       if (upgraded && !identityAliases(sourceInventory) && (await c.query('SELECT 1 FROM h2_identity_aliases LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');
       if (upgraded && !namedWorkspaces(sourceInventory) && (await c.query('SELECT 1 FROM h2_login_selections LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');
       if (upgraded && !computeReceipts(sourceInventory) && (await c.query('SELECT 1 FROM h8_compute_receipts LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');

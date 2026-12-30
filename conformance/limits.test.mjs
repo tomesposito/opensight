@@ -191,8 +191,10 @@ test('request counts, windows and concurrent admissions match the API', () => {
 
   const auth = api('hosted-auth');
   const [window] = values(auth, /window = ([^;]+);/);
-  const [peer, principal, global] = values(auth, /peer:\$\{peer\}`, (\d+)\], \[`principal:\$\{principal\}`, (\d+)\], \['global', (\d+)\]/);
+  const [peer, principal, target, global] = values(auth, /peer:\$\{peer\}`, (\d+)\], \[`principal:\$\{principal\}`, (\d+)\], \.\.\.\(target \? \[\[`principal:\$\{target\}`, (\d+)\] as const\] : \[\]\), \['global', (\d+)\]/);
+  assert.equal(target, principal, 'Linking checks both sign-ins at the same per-principal limit');
   rate('Sign-in and invitation attempts', principal, window, 'AUTH_RATE_LIMITED');
+  rate('Attempts to link sign-ins', target, window, 'AUTH_RATE_LIMITED');
   rate('Sign-in and invitation attempts from one address', peer, window, 'AUTH_RATE_LIMITED');
   rate('Sign-in and invitation attempts overall', global, window, 'AUTH_RATE_LIMITED');
   const [busy] = values(api('auth-crypto'), /activeDerivations >= (\d+)\)/);

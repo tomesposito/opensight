@@ -14,6 +14,11 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
         status TEXT NOT NULL CHECK (status IN ('invited','enrolling','active')), last_step BIGINT NOT NULL DEFAULT -1)`,
       `CREATE TABLE IF NOT EXISTS h2_identity_aliases (
         alias_email TEXT PRIMARY KEY, subject TEXT NOT NULL REFERENCES h2_identities(subject))`,
+      // Retired credentials are destroyed in the same transaction. Keep history independent of their rows.
+      `CREATE TABLE IF NOT EXISTS h2_identity_merges (
+        merge_id TEXT PRIMARY KEY, surviving_subject TEXT NOT NULL, retired_subject TEXT NOT NULL,
+        actor TEXT NOT NULL, reason TEXT, created_at BIGINT NOT NULL)`,
+      `CREATE INDEX IF NOT EXISTS h2_identity_merges_survivor ON h2_identity_merges(surviving_subject, created_at)`,
       `CREATE TABLE IF NOT EXISTS h2_memberships (
         subject TEXT NOT NULL REFERENCES h2_identities(subject), tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, user_id TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('invited','active','removed')), version INTEGER NOT NULL DEFAULT 1,

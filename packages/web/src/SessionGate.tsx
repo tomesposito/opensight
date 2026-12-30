@@ -1,7 +1,7 @@
 import { BillingPanel, TrialBanner } from './TrialBilling.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccessProvider, demoAccess, type Session, type Access } from './access.js';
-import { ApiError, type createApiClient, type LoginInput, type LoginResult, type SignedIn } from './api-client.js';
+import { ApiError, type createApiClient, type LoginInput, type LoginResult, type SignInLink, type SignedIn } from './api-client.js';
 import { FirstRun, type StartupIssue } from './FirstRun.js';
 import { WorkspaceLoading, type WorkspaceStage } from './WorkspaceLoading.js';
 import { SignIn } from './SignIn.js';
@@ -10,7 +10,7 @@ import { StartupError } from './workspace-startup.js';
 import { InvitationEnrollment, type EnrollmentCredentials } from './InvitationEnrollment.js';
 import { AcceptInvitation } from './UserManagement.js';
 
-type Client = Pick<ReturnType<typeof createApiClient>, 'getSession'> & Partial<Pick<ReturnType<typeof createApiClient>, 'checkout' | 'requestPaidPlan' | 'withdrawPaidRequest' | 'exportWorkspace' | 'closeWorkspace' | 'getLocalData' | 'enroll' | 'acceptEnrollment' | 'acceptInvitation' | 'login' | 'selectWorkspace' | 'restoreSession' | 'logout' | 'clearSession' | 'onDemand' | 'connect' | 'subscribeAvailability'>> & Access['aiClient'];
+type Client = Pick<ReturnType<typeof createApiClient>, 'getSession'> & Partial<Pick<ReturnType<typeof createApiClient>, 'checkout' | 'requestPaidPlan' | 'withdrawPaidRequest' | 'exportWorkspace' | 'closeWorkspace' | 'getLocalData' | 'enroll' | 'acceptEnrollment' | 'acceptInvitation' | 'login' | 'selectWorkspace' | 'restoreSession' | 'linkIdentity' | 'listOwnMerges' | 'logout' | 'clearSession' | 'onDemand' | 'connect' | 'subscribeAvailability'>> & Access['aiClient'];
 export const SESSION_TIMEOUT_MS = 10_000;
 
 function startupIssue(error: unknown): StartupIssue {
@@ -52,6 +52,8 @@ export function SessionGate({ client, offline, children, invitation }: { client:
   const [attempt, setAttempt] = useState(0);
   const [expiresAt, setExpiresAt] = useState<number>();
   const [notice, setNotice] = useState<AuthNotice>();
+  const [linkOpen, setLinkOpen] = useState(false);
+  useEffect(() => { setLinkOpen(false); }, [client, session?.id, session?.namespaceId]);
   const [signingOut, setSigningOut] = useState(false);
   const currentSession = useRef(session); currentSession.current = session;
   const currentExpiry = useRef(expiresAt); currentExpiry.current = expiresAt;
@@ -306,8 +308,65 @@ export function SessionGate({ client, offline, children, invitation }: { client:
   if (!session) return <FirstRun issue={issue} checking={checking} onRetry={retry} onDemo={explore} />;
   const paused = session.billingPaused === true || session.trial?.daysRemaining === 0;
   if (paused) return <div className="trial-page"><header className="trial-appbar">{session.workspaceName ?? 'OpenSight'}</header><BillingPanel session={session} client={client} paused /></div>;
-  return <AccessProvider access={{ mode: 'hosted', session, aiClient: client, ...(client.logout ? { signOut } : {}) }}>
+  const links = expiresAt !== undefined && client.linkIdentity && client.listOwnMerges
+    ? { linkIdentity: client.linkIdentity, listOwnMerges: client.listOwnMerges } : undefined;
+  return <AccessProvider access={{ mode: 'hosted', session, aiClient: client, ...(client.logout ? { signOut } : {}),
+    ...(links ? { linkSignIn: () => setLinkOpen(true) } : {}) }}>
+    {links && linkOpen && <LinkSignIn {...links} close={() => setLinkOpen(false)} />}
     {client.onDemand && <span className="sr-only" role="status">Workspace session ready.</span>}
     {invitation && client.acceptInvitation
     ? <AcceptInvitation key={invitation.token} token={invitation.token} client={{ acceptInvitation: client.acceptInvitation }} onAccepted={invitation.onAccepted} /> : <><TrialBanner key={session.tenantId} session={session} />{children}</>}</AccessProvider>;
+}
+
+function LinkSignIn({ linkIdentity, listOwnMerges, close }: Required<Pick<Client, 'linkIdentity' | 'listOwnMerges'>> & { close(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null), request = useRef<AbortController | undefined>(undefined);
+  const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false), [linked, setLinked] = useState(false), [error, setError] = useState('');
+  const [history, setHistory] = useState<SignInLink[]>([]), [historyError, setHistoryError] = useState(false);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => { request.current?.abort(); element?.close(); };
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController(), { signal } = controller;
+    setHistoryError(false);
+    void listOwnMerges(signal).then(rows => { if (!signal.aborted) setHistory(rows); })
+      .catch(() => { if (!signal.aborted) setHistoryError(true); });
+    return () => controller.abort();
+  }, [listOwnMerges, linked]);
+  async function submit() {
+    if (request.current || linked) return;
+    const controller = new AbortController();
+    request.current = controller; setBusy(true); setError('');
+    try {
+      await linkIdentity({ email: email.trim(), password, code }, controller.signal);
+      if (!controller.signal.aborted) { setLinked(true); setEmail(''); setHistory([]); }
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(failure instanceof ApiError && failure.status === 429
+        ? 'Please wait a few minutes before trying again.' : 'We couldn’t link these sign-ins. Check the details and try again.');
+    } finally {
+      request.current = undefined;
+      if (!controller.signal.aborted) { setBusy(false); setPassword(''); setCode(''); }
+    }
+  }
+  return <dialog ref={dialog} className="sign-in-card link-sign-in" aria-labelledby="link-title"
+    onCancel={event => { event.preventDefault(); close(); }}>
+    <h2 id="link-title">Link another sign-in</h2>
+    {linked ? <p role="status" className="sign-in-alert" data-kind="info">Sign-ins linked. Use your current password and authenticator with either email address.</p>
+      : <form onSubmit={event => { event.preventDefault(); void submit(); }} aria-busy={busy}>
+        <p>Keep your current sign-in and the work from both accounts. The other password and authenticator will stop working.</p>
+        <label className="sign-in-field">Other email address<input type="email" autoComplete="username" required maxLength={320} disabled={busy} value={email} onChange={event => setEmail(event.target.value)} /></label>
+        <label className="sign-in-field">Other password<input type="password" autoComplete="current-password" required maxLength={1024} disabled={busy} value={password} onChange={event => setPassword(event.target.value)} /></label>
+        <label className="sign-in-field">Verification code<input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} disabled={busy} value={code} onChange={event => setCode(event.target.value)} aria-describedby="link-code-help" /></label>
+        <p className="sign-in-help" id="link-code-help">Use a fresh code if the other sign-in has an authenticator.</p>
+        {error && <p role="alert" className="sign-in-alert">{error}</p>}
+        <button type="submit" className="sign-in-primary" disabled={busy}>{busy ? 'Linking…' : 'Link sign-ins'}</button>
+      </form>}
+    {historyError && <p role="alert">We couldn’t load your past links.</p>}
+    {history.length > 0 && <ul aria-label="Past links">{history.map(row => <li key={row.mergeId}>
+      {new Date(row.createdAt).toLocaleDateString()} · You linked another sign-in
+    </li>)}</ul>}
+    <button type="button" className="sign-in-secondary" onClick={close}>Close</button>
+  </dialog>;
 }

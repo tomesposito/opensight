@@ -44,11 +44,12 @@ Limits marked “default” are operator-configured. The operator can set the v1
 | Trial starts from one address | 3 per 24 hours | IP address | Signup waits in the queue |
 | Trial starts overall | 25 per 24 hours (default) | Entire service | Signup waits in the queue |
 | Sign-in and invitation attempts | 10 per 15 minutes | Email address or invitation | `AUTH_RATE_LIMITED` |
+| Attempts to link sign-ins | 10 per 15 minutes | Each sign-in, across all its email addresses | `AUTH_RATE_LIMITED` |
 | Sign-in and invitation attempts from one address | 50 per 15 minutes | IP address | `AUTH_RATE_LIMITED` |
 | Sign-in and invitation attempts overall | 200 per 15 minutes | Entire service | `AUTH_RATE_LIMITED` |
 | Password checks or creation | 2 at once | Server process | `AUTH_BUSY` |
 
-Sign-in limits count attempts, including successful ones. Workspace selection also checks these limits and returns `AUTHENTICATION_FAILED` on refusal. The signup window can end early when sign-in or OAuth activity clears counters older than 15 minutes.
+Sign-in limits count attempts, including successful ones. Linking has separate limits for the account you’re using and the sign-in you want to link. Each request counts once toward the shared IP address and service limits. Workspace selection also checks these limits and returns `AUTHENTICATION_FAILED` on refusal. The signup window can end early when sign-in or OAuth activity clears counters older than 15 minutes.
 
 An AI provider can also set its own request rate. If it refuses a connection at that limit, OpenSight reports `AI_RATE_LIMITED` (HTTP 502).
 

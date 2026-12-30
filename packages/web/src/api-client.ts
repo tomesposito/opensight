@@ -115,6 +115,7 @@ export interface AIConfig extends AIStatus {
 }
 
 export interface LoginInput { email: string; password: string; code: string }
+export interface SignInLink { mergeId: string; createdAt: number; actor: string; reason: string | null }
 export interface SignedIn { session: Session; expiresAt: number }
 export interface WorkspaceSelectionInfo { tenantId: string; name: string; slug: string | null }
 export interface WorkspaceSelection {
@@ -321,6 +322,38 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
       if (current === generation) clearSession();
       throw error;
     }
+  }
+  async function linkIdentity({ email, password, code }: LoginInput, signal?: AbortSignal): Promise<{ merged: true; mergeId: string }> {
+    const expected = generation;
+    currentSession(expected, signal);
+    if (!credential) throw new ApiError('Sign in to continue.', 401, 'AUTHENTICATION_FAILED');
+    // A 401 can be the other sign-in's failed proof. The usual on-demand
+    // resource handler would clear this still-valid session on that response.
+    const body = await authResponse(await fetcher(`${base}/api/auth/link`, {
+      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${credential.token}` },
+      body: controlBody({ email, password, code }),
+    }));
+    currentSession(expected, signal);
+    if (body.merged !== true || typeof body.mergeId !== 'string' || !body.mergeId) throw new ApiError('Invalid link response.', undefined, 'AUTH_RESPONSE_INVALID');
+    return { merged: true, mergeId: body.mergeId };
+  }
+  async function listOwnMerges(signal?: AbortSignal): Promise<SignInLink[]> {
+    const expected = generation;
+    if (!credential) throw new ApiError('Sign in to continue.', 401, 'AUTHENTICATION_FAILED');
+    const body = await authResponse(await authenticatedFetch(`${base}/api/auth/merges`, {
+      method: 'GET', signal, cache: 'no-store', redirect: 'error', headers: { Accept: 'application/json' },
+    }));
+    currentSession(expected, signal);
+    const invalid = () => new ApiError('Invalid link history.', undefined, 'AUTH_RESPONSE_INVALID');
+    if (!Array.isArray(body.merges)) throw invalid();
+    return body.merges.map((value: unknown) => {
+      if (!value || typeof value !== 'object') throw invalid();
+      const { mergeId, createdAt, actor, reason } = value as Record<string, unknown>;
+      if (typeof mergeId !== 'string' || !mergeId || typeof createdAt !== 'number' || !Number.isSafeInteger(createdAt)
+        || typeof actor !== 'string' || (reason !== null && typeof reason !== 'string')) throw invalid();
+      return { mergeId, createdAt, actor, reason };
+    });
   }
   async function logout(signal?: AbortSignal): Promise<void> {
     const current = generation;
@@ -791,7 +824,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     listHostedAnalyses, getHostedAnalysis,
     saveHostedAnalysis, publishAnalysis,
     onDemand, connect, subscribeAvailability,
-    checkout, requestPaidPlan, withdrawPaidRequest, exportWorkspace, closeWorkspace, enroll, acceptEnrollment, login, selectWorkspace, restoreSession, logout, clearSession, getTransportCapabilities, uploadDirectFile, getOperation, getUploadReservation, cancelOperation, cancelUploadReservation,
+    checkout, requestPaidPlan, withdrawPaidRequest, exportWorkspace, closeWorkspace, enroll, acceptEnrollment, login, selectWorkspace, restoreSession, linkIdentity, listOwnMerges, logout, clearSession, getTransportCapabilities, uploadDirectFile, getOperation, getUploadReservation, cancelOperation, cancelUploadReservation,
     listJobs, jobRecipients, jobHistory, jobDeliveries, runJob, retryJobDelivery,
     mcpInteraction, mcpAuthorize, mcpConnections, revokeMcpConnection,
     listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, connectSnowflake, ...connections, getAdminHelp, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getQueryTimeoutSettings, saveQueryTimeoutSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,

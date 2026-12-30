@@ -34,6 +34,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Hosted members can [link two sign-ins](docs/help/sign-in.md) from Account, keep their workspaces and work under one password and authenticator, and review their past links (#514).
 - Hosted members can [accept an invitation](docs/help/sign-in.md) sent to another email address with their existing account and sign in with either confirmed address (#514).
 - The [Manage a workspace guide](docs/help/manage-workspace.md) shows administrators how to invite members, choose roles and revoke pending invitations (#555).
 - Registered dashboard and visual embeds, scheduled reports and alerts now use the same [prepared data](docs/issue-468-prepared-embeds-reports.md) each viewer or recipient can see in OpenSight (#468).

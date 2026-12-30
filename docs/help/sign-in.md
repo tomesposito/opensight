@@ -5,8 +5,8 @@
   "audience": "Members",
   "mode": "Hosted",
   "prerequisites": "You need your account password and the authenticator you connected during setup.",
-  "keywords": "login workspace picker account settings switch mfa totp remember me sign out",
-  "revision": "v2",
+  "keywords": "login workspace picker account settings switch mfa totp remember me sign out link accounts two sign-ins",
+  "revision": "v3",
   "related": [
     "first-login",
     "shared-dashboard",
@@ -18,7 +18,7 @@
 ---
 
 ## Open the app
-Go to [OpenSight](https://app.getopensight.org/). If your session is still active, skip to the last step.
+Go to [OpenSight](https://app.getopensight.org/). If your session is still active, skip to **Check your account**.
 ![Sign in shows Email address, Password, Remember me for this session and Continue.](signin.png)
 
 ## Enter your email
@@ -45,3 +45,15 @@ If you opened an invitation email, select **Accept invitation** after signing in
 
 ## Check your account
 Open **Account** in the header to check the workspace name and role. Use **Sign out** when you finish on a shared computer.
+
+## Link two sign-ins into one
+If you set up two sign-ins on the same OpenSight site, sign in with the one you want to keep. Open **Account** and select **Link another sign-in**. Enter the other email address and password. If that sign-in uses an authenticator, enter a fresh verification code from it. Select **Link sign-ins**.
+
+## After linking
+Use either email address with the password and authenticator you kept. The other password and authenticator stop working, and their sessions end. You keep your workspaces and work. Open **Link another sign-in** again to see your past links.
+
+## Check shared workspaces
+In a workspace both accounts shared, you keep the name, role and groups of the sign-in you chose. If someone shared an item only with the other account, ask them to share it again.
+
+## Review schedules
+In shared workspaces, schedules owned by the other account stop. Review them before you run them again. Schedules in workspaces that only one account belonged to keep running.

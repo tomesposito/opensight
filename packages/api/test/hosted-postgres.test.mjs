@@ -52,7 +52,7 @@ test('H2 live Postgres: private credentials, concurrent onboarding/MFA/switch, c
   for (const table of metadataTables.filter(t => t !== 'migrations')) await adminPool.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON h1_${table} TO ${role}`);
   const url = new URL(process.env.DATABASE_URL); url.username = role; url.password = '';
   tenantPool = new Pool({ connectionString: url.href, max: 1, options: `-c search_path=${schema}` });
-  for (const table of ['identities', 'identity_aliases', 'memberships', 'sessions', 'refresh_tokens', 'keys', 'invitations', 'attempts', 'onboarding', 'requests', 'control']) await assert.rejects(tenantPool.query(`SELECT * FROM h2_${table}`), { code: '42501' });
+  for (const table of ['identities', 'identity_aliases', 'identity_merges', 'memberships', 'sessions', 'refresh_tokens', 'keys', 'invitations', 'attempts', 'onboarding', 'requests', 'control']) await assert.rejects(tenantPool.query(`SELECT * FROM h2_${table}`), { code: '42501' });
   const config = hostedConfig(environment()), mail = new StubMailTransport(); let now = 1800000000000;
   const provisioning = new HostedProvisioning(db, config, mail, () => now), auth = await HostedAuth.create(db, config, () => now);
   const second = await HostedAuth.create(new PostgresMetadataDatabase(adminPool), config, () => now);
@@ -128,6 +128,35 @@ test('H2 live Postgres: private credentials, concurrent onboarding/MFA/switch, c
     const picker = await second.login(email, password, code(), undefined, 'local');
     assert.equal(picker.email, input.administrator.email);
     assert.deepEqual(new Set(picker.workspaces.map(w => w.tenantId)), new Set([tenant.tenantId, other.tenantId]));
+  });
+  await t.test('#514 Postgres serializes duplicate proofs, retains local history and revokes the old bearer across pools', async () => {
+    const email = 'duplicate@example.test', otherPassword = randomBytes(24).toString('base64');
+    const duplicate = await provisioning.provision('duplicate', { name: 'Duplicate', displayName: 'Duplicate', administrator: { email, name: 'Admin' } });
+    const mailed = () => mail.messages.at(-1).html.match(/#invite=([\w-]+)/)[1];
+    const enrolled = await auth.enroll(mailed(), otherPassword, 'local');
+    const otherCode = () => totp(decode32(enrolled.secret), Math.floor(now / 30000));
+    await auth.accept(mailed(), otherPassword, otherCode(), 'local'); now += 30000;
+    const caller = await repository.authenticate(fresh.token, value => auth.verify(value));
+    await provisioning.inviteTenantMember(caller, { email, name: 'Second', role: 'author' });
+    await auth.accept(mailed(), otherPassword, otherCode(), 'local'); now += 30000;
+    const old = await second.login(email, otherPassword, otherCode(), tenant.tenantId, 'local'); now += 30000;
+    const { userId } = await second.verify(old.token);
+    await db.transaction(async c => {
+      await c.query(`INSERT INTO h7_jobs (tenant_id, namespace_id, job_id, owner_id, version, spec, stopped)
+        SELECT tenant_id, namespace_id, 'prior', user_id, 1, '{}', 1 FROM h2_memberships
+        WHERE subject = (SELECT subject FROM h2_identities WHERE email = ?)`, [email]);
+      await c.query(`INSERT INTO h7_occurrences (tenant_id,namespace_id,occurrence_id,job_id,owner_id,initiated_by,job_version,due,spec,revisions,state,created_at)
+        SELECT tenant_id,namespace_id,'run',job_id,owner_id,owner_id,1,'due','{}','{}','succeeded','then' FROM h7_jobs`);
+    });
+    const results = await Promise.allSettled([auth, second].map(a => a.linkIdentity(fresh.token, email, otherPassword, otherCode(), 'local')));
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+    assert.equal(results.find(r => r.status === 'rejected').reason.code, 'AUTHENTICATION_FAILED');
+    assert.equal((await second.listOwnMerges(fresh.token)).length, 1);
+    await assert.rejects(auth.verify(old.token), { code: 'AUTHENTICATION_FAILED' });
+    const history = await adminPool.query('SELECT owner_id FROM h7_occurrences WHERE tenant_id = $1', [tenant.tenantId]);
+    assert.equal(history.rows[0].owner_id, userId);
+    const picker = await auth.login(email, password, code(), undefined, 'local');
+    assert.ok(picker.workspaces.some(w => w.tenantId === duplicate.tenantId));
   });
   const current = await provisioning.operator.tenant(tenant.tenantId);
   await provisioning.operator.transition('suspend', tenant.tenantId, 'suspend', current.version);

@@ -41,6 +41,13 @@ export const tenantDeletionTables = [
 const identityChildren = ['h2_login_selections', 'h2_identity_aliases'] as const;
 export const exclusiveIdentities = `SELECT m.subject FROM h2_memberships m WHERE m.tenant_id = ?
   AND NOT EXISTS (SELECT 1 FROM h2_memberships other WHERE other.subject = m.subject AND other.tenant_id <> ?)`;
+// A survivor can later retire into another identity. Follow that person's
+// history back to earlier links without rewriting those records at merge time.
+const exclusiveMerges = `merge_id IN (WITH RECURSIVE person(subject) AS (
+  ${exclusiveIdentities}
+  UNION SELECT links.retired_subject FROM h2_identity_merges links JOIN person ON links.surviving_subject = person.subject
+) SELECT merge_id FROM h2_identity_merges WHERE surviving_subject IN (SELECT subject FROM person)
+  OR retired_subject IN (SELECT subject FROM person))`;
 export const tenantScrub = `placement IS NOT NULL OR limit_policy IS NOT NULL OR display_name IS NOT NULL OR slug IS NOT NULL OR ${answerScrub}`;
 export async function erasureCount(c: SqlConnection, table: string, predicate: string, args: readonly string[]): Promise<number> {
   const count = Number((await c.query(`SELECT COUNT(*) AS count FROM ${table} WHERE ${predicate}`, args))[0]?.count);
@@ -61,6 +68,8 @@ export async function tenantDeletionInventory(c: SqlConnection, tenantId: string
   if (await hasErasureTable(c, 'h10_signups')) counts.push({ store: 'h10_signups', action: 'scrub', count: await erasureCount(c, 'h10_signups', `tenant_id = ? AND (${signupScrub})`, [tenantId]) });
   for (const table of [...identityChildren, 'h2_identities']) counts.push({ store: table, action: 'delete',
     count: await erasureCount(c, table, `subject IN (${exclusiveIdentities})`, [tenantId, tenantId]) });
+  counts.push({ store: 'h2_identity_merges', action: 'delete',
+    count: await erasureCount(c, 'h2_identity_merges', exclusiveMerges, [tenantId, tenantId]) });
   counts.push({ store: 'h2_memberships', action: 'delete', count: await erasureCount(c, 'h2_memberships', 'tenant_id = ?', [tenantId]) });
   counts.push({ store: 'h1_namespaces', action: 'scrub', count: await erasureCount(c, 'h1_namespaces', "tenant_id = ? AND name <> 'deleted'", [tenantId]) });
   counts.push({ store: 'h1_tenants', action: 'scrub', count: await erasureCount(c, 'h1_tenants', `tenant_id = ? AND (${tenantScrub})`, [tenantId]) });
@@ -119,6 +128,9 @@ export async function purgeTenantRows(c: SqlConnection, tenantId: string): Promi
   for (const table of identityChildren) {
     for (const subject of subjects) await c.query(`DELETE FROM ${table} WHERE subject = ?`, [subject]);
   }
+  const history = await erasureCount(c, 'h2_identity_merges', exclusiveMerges, [tenantId, tenantId]);
+  const deleted = await c.query(`DELETE FROM h2_identity_merges WHERE ${exclusiveMerges} RETURNING merge_id`, [tenantId, tenantId]);
+  if (deleted.length !== history) throw new MetadataError('TENANT_ERASURE_ORPHANS_REMAIN', 503);
   await c.query('DELETE FROM h2_memberships WHERE tenant_id = ?', [tenantId]);
   for (const subject of subjects) await c.query('DELETE FROM h2_identities WHERE subject = ?', [subject]);
   await c.query("UPDATE h1_namespaces SET name = 'deleted' WHERE tenant_id = ? AND name <> 'deleted'", [tenantId]);
@@ -137,6 +149,10 @@ export async function verifyTenantRows(c: SqlConnection, tenantId: string, subje
     let count = 0;
     for (const subject of subjects) count += await erasureCount(c, table, 'subject = ?', [subject]);
     if (count) remaining.push({ store: table, action: 'delete', count });
+  }
+  for (const subject of subjects) {
+    const count = await erasureCount(c, 'h2_identity_merges', 'surviving_subject = ? OR retired_subject = ?', [subject, subject]);
+    if (count) remaining.push({ store: 'h2_identity_merges', action: 'delete', count });
   }
   assertNoTenantOrphans(remaining);
 }

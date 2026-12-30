@@ -100,11 +100,12 @@ test('SR2d live Postgres composed owner migration grants runtime DML without own
     await assert.rejects(client.query("UPDATE sr_control SET state = 'open'"), { code: '42501' });
     await assert.rejects(client.query('CREATE TABLE forbidden (value TEXT)'), { code: '42501' });
     await client.query('UPDATE h7_jobs SET version = version WHERE false');
+    await client.query('INSERT INTO h2_identity_merges SELECT * FROM h2_identity_merges WHERE false');
     await client.query('INSERT INTO h2_identity_aliases (alias_email, subject) SELECT email, subject FROM h2_identities WHERE false');
     await client.query('RESET ROLE'); await client.query(`SET ROLE ${tenant}`);
     assert.deepEqual((await client.query('SELECT * FROM sr_storage_usage')).rows, []);
     await assert.rejects(client.query('UPDATE sr_storage_usage SET live_bytes = 0'), { code: '42501' });
-    for (const table of ['sr_object', 'sr_outbox', 'sr_operation', 'sr_dispatch_intent', 'sr_result_chunk', 'h2_sessions', 'h2_identity_aliases', 'sr_execution', 'sr_job_due']) await assert.rejects(client.query(`SELECT * FROM ${table}`), { code: '42501' });
+    for (const table of ['sr_object', 'sr_outbox', 'sr_operation', 'sr_dispatch_intent', 'sr_result_chunk', 'h2_sessions', 'h2_identity_aliases', 'h2_identity_merges', 'sr_execution', 'sr_job_due']) await assert.rejects(client.query(`SELECT * FROM ${table}`), { code: '42501' });
 
     } finally { await client.query('RESET ROLE'); client.release(); }
   });

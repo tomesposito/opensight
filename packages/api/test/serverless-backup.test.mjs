@@ -364,6 +364,37 @@ async function retainedLegacyDelivery(f) {
  });
  return snapshotServerless(f.db,'test',randomUUID(),Date.now()+3600000,['a'.repeat(32)],'sqlite');
 }
+test('#514 job history upgrades and restores without requiring a retired local user', async t => {
+  const f = await fixture(t);
+  const { migrateRegistered } = await import('../dist/serverless-backup.js');
+  // Model the old immediate membership references, including the old
+  // counter order in databases upgraded from pre-retry-budget releases.
+  await f.db.transaction(async c => {
+    for (const table of ['h7_deliveries', 'h7_occurrences']) {
+      const [row] = await c.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", [table]);
+      await c.query('DROP TABLE ' + table);
+      await c.query(row.sql.replace(/live_namespace_id TEXT GENERATED ALWAYS AS .*? STORED, /, '')
+        .replaceAll('live_namespace_id', 'namespace_id'));
+    }
+  });
+  const old = await retainedLegacyDelivery(f);
+  assert.equal('live_namespace_id' in old.tables.h7_occurrences[0], false);
+  const registry = { ...f.registry, epoch: old.epoch, backups: { [old.id]: checksum(old) } }, operation = randomUUID();
+  await migrateRegistered(f.db, f.env, old, registry, operation, 'sqlite');
+  assert.equal((await migrateRegistered(f.db, f.env, old, registry, operation, 'sqlite')).replayed, true);
+  await f.db.transaction(async c => {
+    await c.query("UPDATE h7_occurrences SET initiated_by = 'former'");
+    await c.query("UPDATE h7_deliveries SET recipient_id = 'former'");
+  });
+  const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+  await restoreServerless(f.target, snapshot, { ...f.registry, backups: { [snapshot.id]: checksum(snapshot) } }, 'sqlite');
+  for (const table of ['h7_occurrences', 'h7_deliveries']) {
+    assert.deepEqual(await f.target.transaction(c => c.query('SELECT * FROM ' + table)), snapshot.tables[table]);
+  }
+  assert.equal(snapshot.tables.h7_deliveries[0].total_attempts, 3);
+  assert.deepEqual(await f.target.transaction(c => c.query('PRAGMA foreign_key_check')), []);
+});
+
 test('D-96 registered retry migration backfills exact retained attempts and replays without changing counters',async t=>{
  const f=await fixture(t),snapshot=await retainedLegacyDelivery(f),{migrateRegistered}=await import('../dist/serverless-backup.js');
  assert.equal(snapshot.tables.h7_deliveries.length,1);
@@ -521,5 +552,25 @@ for (const legacy of [true, false]) test(`#514 registered migration and held res
   assert.deepEqual(await query(aliases), snapshot.tables.h2_identity_aliases ?? []);
   assert.deepEqual(await f.target.transaction(c => c.query(aliases)), await query(aliases));
   await query(legacy ? insert : 'DELETE FROM h2_identity_aliases');
+  await assert.rejects(migrate(), { code: 'MIGRATION_PRESERVATION_FAILED' });
+});
+
+for (const legacy of [true, false]) test(`#514 registered migration and held restore preserve merge history (legacy=${legacy})`, async t => {
+  const f = await fixture(t);
+  const { migrateRegistered } = await import('../dist/serverless-backup.js');
+  const query = sql => f.db.transaction(c => c.query(sql));
+  const insert = "INSERT INTO h2_identity_merges VALUES ('link','one','retired','one',NULL,1)";
+  await query(legacy ? 'DROP TABLE h2_identity_merges' : insert);
+  const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+  assert.equal(snapshot.tables.h2_identity_merges?.length, legacy ? undefined : 1);
+  const registry = { ...f.registry, backups: { [snapshot.id]: checksum(snapshot) } }, operation = randomUUID();
+  const migrate = () => migrateRegistered(f.db, f.env, snapshot, { ...registry, epoch: 1 }, operation, 'sqlite');
+  assert.equal((await migrate()).replayed, false);
+  assert.equal((await migrate()).replayed, true);
+  await restoreServerless(f.target, snapshot, registry, 'sqlite');
+  for (const db of [f.db, f.target]) {
+    assert.deepEqual(await db.transaction(c => c.query('SELECT * FROM h2_identity_merges')), snapshot.tables.h2_identity_merges ?? []);
+  }
+  await query(legacy ? insert : 'DELETE FROM h2_identity_merges');
   await assert.rejects(migrate(), { code: 'MIGRATION_PRESERVATION_FAILED' });
 });

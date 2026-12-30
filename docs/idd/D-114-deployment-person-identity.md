@@ -240,7 +240,7 @@ special case. The embed-specific rules:
 1. **Shipped in this change (#514, slice 1).** Alias table + invitation/provisioning resolution by alias; sign-in
    picker copy confirms it lists own memberships only. (No behavior
    change for single-tenant people.)
-2. Self-service link/merge flow with both-credential proof, session
+2. **Shipped in this change (#514, slice 2).** Self-service link/merge flow with both-credential proof, session
    revocation, same-tenant collision handling, and the merge record.
 3. Collision report + fail-closed deployment sign-in for colliding
    addresses; operator merge path with forced reset.

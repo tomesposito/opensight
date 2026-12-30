@@ -64,3 +64,11 @@
 .workspace-loading nav { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
 .workspace-loading nav button { padding: 6px 12px; background: #fff; color: #1b2740; border: 1px solid #c3cfe0; border-radius: 4px; }
 .workspace-loading nav button:hover { background: #eef3fd; }
+
+dialog.link-sign-in { width: min(392px, calc(100vw - 24px)); padding: 24px; color: #1b2740; font: 14px/1.45 Arial, sans-serif; }
+.link-sign-in::backdrop { background: #101d36a6; }
+.link-sign-in h2 { margin: 0 0 12px; font-size: 20px; }
+.link-sign-in .sign-in-primary { margin-top: 0; background: #2352ab; }
+.link-sign-in .sign-in-primary:hover:not(:disabled) { background: #173d87; }
+.link-sign-in ul { padding: 12px 0 0; margin: 12px 0 0; list-style: none; border-top: 1px solid #e2e8f2; font-size: 13px; }
+.link-sign-in li + li { margin-top: 6px; }

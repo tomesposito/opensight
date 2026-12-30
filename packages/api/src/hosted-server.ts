@@ -617,6 +617,17 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         }
         return;
       }
+      if (path === '/api/auth/link' || path === '/api/auth/merges') {
+        const auth = options.builtinAuth;
+        if (!auth) throw new MetadataError('BUILTIN_AUTH_UNAVAILABLE', 503);
+        method(request, response, [path === '/api/auth/link' ? 'POST' : 'GET']);
+        const token = auth.bearer(request);
+        if (path === '/api/auth/link') {
+          const input = await body(request, ['email', 'password', 'code']);
+          send(response, 200, await auth.linkIdentity(token, input.email, input.password, input.code, peer));
+        } else send(response, 200, { merges: await auth.listOwnMerges(token) });
+        return;
+      }
       if (path === '/api/auth/logout') {
         if (!options.builtinAuth) throw new MetadataError('BUILTIN_AUTH_UNAVAILABLE', 503);
         method(request, response, ['POST']);
@@ -630,7 +641,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       // the single-node data/job/embedding plane just because Lambda can invoke it.
       const invitationPath = /^\/api\/(?:namespaces\/[^/]+\/)?invitations(?:\/[A-Za-z0-9_-]+)?$/;
       const memberAction = /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?users\/([A-Za-z0-9_-]+)\/(reinstate|transfer-assets)$/.exec(path);
-      if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/namespaces', '/api/users', '/api/groups'].includes(path)
+      if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/auth/link', '/api/auth/merges', '/api/namespaces', '/api/users', '/api/groups'].includes(path)
         && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config|admin\/(?:query-watch|help)|users\/removed)$/.test(path)
         && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
       if (await unsubscribeRoute(request, response, path, digests)) return;
@@ -678,7 +689,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       // billing from their existing API/egress limits. Preserve Stripe's
       // established resolution boundary and exempt actual trial/paid records.
       const resolutionPath = !!billingService && (!!billingCfg || billingService.hasRecord(context.tenantId))
-        && ['/api/session', '/api/auth/logout', '/api/auth/switch', '/api/billing', '/api/billing/paid-request', '/api/signup/checkout', '/api/workspace/export', '/api/workspace/close'].includes(path);
+        && ['/api/session', '/api/auth/logout', '/api/auth/switch', '/api/auth/link', '/api/auth/merges', '/api/billing', '/api/billing/paid-request', '/api/signup/checkout', '/api/workspace/export', '/api/workspace/close'].includes(path);
       if (billingService && resolutionPath) {
         const user = await metadata.get(context, { kind: 'user', id: context.userId });
         if (['/api/billing', '/api/billing/paid-request', '/api/signup/checkout', '/api/workspace/export', '/api/workspace/close'].includes(path)) {

@@ -86,7 +86,7 @@ export function publicPath(path: unknown): string {
     && !/^\/api\/invitations(?:\/[A-Za-z0-9_-]+)?$/.test(unscoped)
     && !/^\/api\/users\/(?:removed|[A-Za-z0-9_-]+\/(?:reinstate|transfer-assets))$/.test(unscoped)
     && !/^\/api\/(?:startup|session|ideas|namespaces|users|groups|connectors|sources|prep-sources|uploads|prep-datasets|automation-status|job-recipients|jobs)$/.test(unscoped)
-    && !/^\/api\/auth\/(?:enroll|accept|login(?:\/select)?|switch|logout|restore)$/.test(unscoped)
+    && !/^\/api\/auth\/(?:enroll|accept|login(?:\/select)?|switch|logout|restore|link|merges)$/.test(unscoped)
     && !/^\/api\/connectors\/(?:s3|postgresql|mysql|mariadb|redshift-manual|snowflake|athena)\/browse$/.test(unscoped)
     && !/^\/api\/sources\/[A-Za-z0-9_-]+(?:\/(?:bind|rotate|preview|rows|output|query|refresh|policy))?$/.test(unscoped)
     && !/^\/api\/(?:uploads\/[A-Za-z0-9_-]+|ai\/sources(?:\/[A-Za-z0-9_-]+\/schema)?|prep-datasets\/import)$/.test(unscoped)
@@ -114,6 +114,7 @@ function routeMethod(path: string, method: string): void {
   else if (p === '/api/invitations') allowed = ['GET', 'POST'];
   else if (/^\/api\/users\/[A-Za-z0-9_-]+\/(?:reinstate|transfer-assets)$/.test(p)) allowed = ['POST'];
   else if (/^\/api\/invitations\/[A-Za-z0-9_-]+$/.test(p)) allowed = ['DELETE'];
+  else if (p === '/api/auth/merges') allowed = ['GET'];
   else if (p === '/api/startup' || p.startsWith('/api/auth/') || /^\/api\/embedding\/(?:sessions$|Generate)/.test(p) || p.endsWith('/renew')) allowed = ['POST'];
   else if (p === '/api/embedding/config') allowed = ['GET', 'PUT'];
   else if (/^\/api\/embedding\/sessions\//.test(p)) allowed = ['DELETE'];

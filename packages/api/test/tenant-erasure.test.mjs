@@ -89,6 +89,8 @@ test('115 purges every asset kind, uploads, embedding state, AI warnings, and te
       await c.query('INSERT INTO h8_ai_warnings VALUES (?,?,?,?,?,NULL)', [scope.tenantId, ns, '2026-10-28', '{}', '2026-10-28T00:00:00.000Z']);
       await c.query('INSERT INTO h2_login_selections (selection_id, subject, expires_at, consumed) VALUES (?,?,1000000,0)', [`selection-${ns}`, ns]);
       await c.query('INSERT INTO h2_identity_aliases VALUES (?,?)', [`second-${ns}@example.test`, ns]);
+      await c.query('INSERT INTO h2_identity_merges VALUES (?,?,?,?,NULL,1), (?,?,?,?,NULL,2)',
+        [`old-${ns}`, `prior-${ns}`, `original-${ns}`, `prior-${ns}`, ns, ns, `prior-${ns}`, ns]);
       await c.query('UPDATE h1_tenants SET display_name = ?, slug = ?, placement = ?, limit_policy = ? WHERE tenant_id = ?', [ns, ns, '{}', '{}', scope.tenantId]);
     }
     await c.query("INSERT INTO h6_keys VALUES ('embedding-key','synthetic',1)");
@@ -99,6 +101,7 @@ test('115 purges every asset kind, uploads, embedding state, AI warnings, and te
   for (const kind of ['dataset', 'prepared-dataset', 'analysis', 'dashboard', 'source', 'secret']) assert.equal(count(plan, `h1_resources.${kind}`), 1);
   assert.equal(count(plan, 'h6_reader_bookmarks'), 1);
   assert.equal(count(plan, 'h2_identity_aliases'), 1);
+  assert.equal(count(plan, 'h2_identity_merges'), 2);
   assert.equal(count(plan, 'h8_ai_warnings'), 1); assert.equal(count(plan, 'h6_sessions'), 1); assert.equal(count(plan, 'h2_login_selections'), 1);
   const result = await f.maintenance.deleteTenant('erase-one', 'none', execute);
   assert.equal(result.status, 'deleted');
@@ -114,25 +117,29 @@ test('115 purges every asset kind, uploads, embedding state, AI warnings, and te
   assert.equal(after.h8_audit.filter(r => r.action === 'tenant.deletion-completed').length, 1);
   assert.ok(after.h2_identities.some(r => r.subject === 'unrelated'));
   assert.deepEqual(after.h2_identity_aliases, before.h2_identity_aliases.filter(r => r.subject === 'two'));
+  assert.deepEqual(after.h2_identity_merges, before.h2_identity_merges.filter(r => r.merge_id.endsWith('two')));
   const tenant = after.h1_tenants.find(r => r.tenant_id === 'tenant-one');
   for (const key of ['display_name', 'slug', 'placement', 'limit_policy']) assert.equal(tenant[key], null);
 });
 
-test('115 / #514 retains identities, aliases and login selections shared with another tenant', async t => {
+test('115 / #514 retains identities, aliases, merge history and login selections shared with another tenant', async t => {
   const f = await fixture(t);
   await f.db.transaction(async c => {
     await c.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('one','tenant-two','two','other','active')");
     await c.query("INSERT INTO h2_login_selections (selection_id, subject, expires_at, consumed) VALUES ('shared','one',1000000,0)");
+    await c.query("INSERT INTO h2_identity_merges VALUES ('link','one','prior','one',NULL,1)");
     await c.query("INSERT INTO h2_identity_aliases VALUES ('shared@example.test','one'), ('another@example.test','one')");
   });
   const before = await snapshot(f.db);
   const plan = await f.maintenance.deleteTenant('erase-one');
   assert.equal(count(plan, 'h2_identity_aliases'), 0);
+  assert.equal(count(plan, 'h2_identity_merges'), 0);
   assert.equal(count(plan, 'h2_identities'), 0); assert.equal(count(plan, 'h2_login_selections'), 0);
   await f.maintenance.deleteTenant('erase-one', 'none', execute);
   const after = await snapshot(f.db);
   assert.ok(after.h2_identities.some(r => r.subject === 'one')); assert.equal(after.h2_login_selections.length, 1);
   assert.deepEqual(after.h2_identity_aliases, before.h2_identity_aliases);
+  assert.deepEqual(after.h2_identity_merges, before.h2_identity_merges);
 });
 
 test('115 refuses unsupported tenant stores and external upload references before any writes', async t => {

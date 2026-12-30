@@ -76,29 +76,76 @@ export async function initializeJobs(db: Database, dialect: 'sqlite' | 'postgres
       alert_state TEXT NOT NULL DEFAULT 'ok' CHECK (alert_state IN ('ok','triggered')),
       PRIMARY KEY (tenant_id, namespace_id, job_id), FOREIGN KEY (tenant_id, namespace_id) REFERENCES h1_namespaces(tenant_id, namespace_id),
       FOREIGN KEY (tenant_id, namespace_id, owner_id) REFERENCES h2_memberships(tenant_id, namespace_id, user_id))`);
-    await c.query(`CREATE TABLE IF NOT EXISTS h7_occurrences (
-      tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, occurrence_id TEXT NOT NULL, job_id TEXT NOT NULL,
-      owner_id TEXT NOT NULL, initiated_by TEXT NOT NULL, job_version INTEGER NOT NULL, due TEXT NOT NULL, spec TEXT NOT NULL, revisions TEXT NOT NULL,
-      state TEXT NOT NULL CHECK (state IN ('queued','running','delivering','succeeded','failed','cancelled')), error_code TEXT,
-      created_at TEXT NOT NULL, finished_at TEXT, PRIMARY KEY (tenant_id, namespace_id, occurrence_id),
-      UNIQUE (tenant_id, namespace_id, job_id, job_version, due),
-      FOREIGN KEY (tenant_id, namespace_id, job_id) REFERENCES h7_jobs(tenant_id, namespace_id, job_id),
-      FOREIGN KEY (tenant_id, namespace_id, owner_id) REFERENCES h2_memberships(tenant_id, namespace_id, user_id),
-      FOREIGN KEY (tenant_id, namespace_id, initiated_by) REFERENCES h2_memberships(tenant_id, namespace_id, user_id))`);
-    await c.query(`CREATE TABLE IF NOT EXISTS h7_deliveries (
-      tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, delivery_id TEXT NOT NULL, job_id TEXT NOT NULL, occurrence_id TEXT NOT NULL, recipient_id TEXT NOT NULL,
-      state TEXT NOT NULL CHECK (state IN ('pending','sending','sent','cancelled','dead')), attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-      total_attempts INTEGER NOT NULL DEFAULT 0 CHECK (total_attempts >= 0), retry_sequences INTEGER NOT NULL DEFAULT 0 CHECK (retry_sequences >= 0), next_attempt TEXT NOT NULL,
-      error_code TEXT, message TEXT, sent_at TEXT, PRIMARY KEY (tenant_id, namespace_id, delivery_id),
-      UNIQUE (tenant_id, namespace_id, occurrence_id, recipient_id),
-      FOREIGN KEY (tenant_id, namespace_id, occurrence_id) REFERENCES h7_occurrences(tenant_id, namespace_id, occurrence_id),
-      FOREIGN KEY (tenant_id, namespace_id, job_id) REFERENCES h7_jobs(tenant_id, namespace_id, job_id),
-      FOREIGN KEY (tenant_id, namespace_id, recipient_id) REFERENCES h2_memberships(tenant_id, namespace_id, user_id))`);
+    await c.query(`CREATE TABLE IF NOT EXISTS h7_occurrences (${occurrenceColumns})`);
+    await c.query(`CREATE TABLE IF NOT EXISTS h7_deliveries (${currentDeliveryColumns})`);
     await c.query(`CREATE TABLE IF NOT EXISTS h7_migrations (tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, checksum TEXT NOT NULL,
       PRIMARY KEY (tenant_id, namespace_id), FOREIGN KEY (tenant_id, namespace_id) REFERENCES h1_namespaces(tenant_id, namespace_id))`);
     await ensureDeliveryDeadState(c, dialect);
     await ensureDeliveryCumulativeColumns(c, dialect);
+    await ensureHistoricalJobActors(c, dialect);
   });
+}
+
+// A completed run is historical evidence, not a live membership. Scope all
+// runs and deliveries to their job as before, but require the original local
+// principals only while work can still execute. A retry restores the FK.
+type HistoryTable = 'h7_occurrences' | 'h7_deliveries';
+// Generated membership keys are computed by the target database on restore.
+export function writableSnapshotFields(table: string, row: SqlRow): string[] {
+  return Object.keys(row).filter(key => key !== 'live_namespace_id' || table !== 'h7_occurrences' && table !== 'h7_deliveries');
+}
+function liveScope(table: HistoryTable): string {
+  const states = table === 'h7_occurrences' ? "'queued','running','delivering'" : "'pending','sending'";
+  return `live_namespace_id TEXT GENERATED ALWAYS AS (CASE WHEN state IN (${states}) THEN namespace_id END) STORED`;
+}
+const occurrenceColumns = `tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, occurrence_id TEXT NOT NULL, job_id TEXT NOT NULL,
+      owner_id TEXT NOT NULL, initiated_by TEXT NOT NULL, job_version INTEGER NOT NULL, due TEXT NOT NULL, spec TEXT NOT NULL, revisions TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('queued','running','delivering','succeeded','failed','cancelled')), error_code TEXT,
+      created_at TEXT NOT NULL, finished_at TEXT, ${liveScope('h7_occurrences')}, PRIMARY KEY (tenant_id, namespace_id, occurrence_id),
+      UNIQUE (tenant_id, namespace_id, job_id, job_version, due),
+      FOREIGN KEY (tenant_id, namespace_id, job_id) REFERENCES h7_jobs(tenant_id, namespace_id, job_id),
+      FOREIGN KEY (tenant_id, live_namespace_id, owner_id) REFERENCES h2_memberships(tenant_id, namespace_id, user_id),
+      FOREIGN KEY (tenant_id, live_namespace_id, initiated_by) REFERENCES h2_memberships(tenant_id, namespace_id, user_id)`;
+const currentDeliveryColumns = `tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, delivery_id TEXT NOT NULL, job_id TEXT NOT NULL, occurrence_id TEXT NOT NULL, recipient_id TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('pending','sending','sent','cancelled','dead')), attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+      total_attempts INTEGER NOT NULL DEFAULT 0 CHECK (total_attempts >= 0), retry_sequences INTEGER NOT NULL DEFAULT 0 CHECK (retry_sequences >= 0), next_attempt TEXT NOT NULL,
+      error_code TEXT, message TEXT, sent_at TEXT, ${liveScope('h7_deliveries')}, PRIMARY KEY (tenant_id, namespace_id, delivery_id),
+      UNIQUE (tenant_id, namespace_id, occurrence_id, recipient_id),
+      FOREIGN KEY (tenant_id, namespace_id, occurrence_id) REFERENCES h7_occurrences(tenant_id, namespace_id, occurrence_id),
+      FOREIGN KEY (tenant_id, namespace_id, job_id) REFERENCES h7_jobs(tenant_id, namespace_id, job_id),
+      FOREIGN KEY (tenant_id, live_namespace_id, recipient_id) REFERENCES h2_memberships(tenant_id, namespace_id, user_id)`;
+
+async function ensureHistoricalJobActors(c: SqlConnection, dialect: 'sqlite' | 'postgres'): Promise<void> {
+  if (dialect === 'postgres') {
+    for (const table of ['h7_occurrences', 'h7_deliveries'] as const) {
+      if ((await c.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+        AND table_name = ? AND column_name = 'live_namespace_id'`, [table])).length) continue;
+      const keys = await c.query(`SELECT conname FROM pg_constraint WHERE conrelid = '${table}'::regclass
+        AND confrelid = 'h2_memberships'::regclass AND contype = 'f'`);
+      await c.query(`ALTER TABLE ${table} ADD COLUMN ${liveScope(table)}`);
+      for (const key of keys) {
+        if (!/^[a-zA-Z0-9_]+$/.test(String(key.conname))) throw new MetadataError('METADATA_REFERENCE_INVALID');
+        await c.query(`ALTER TABLE ${table} DROP CONSTRAINT "${key.conname}"`);
+      }
+      for (const column of table === 'h7_occurrences' ? ['owner_id', 'initiated_by'] : ['recipient_id']) {
+        await c.query(`ALTER TABLE ${table} ADD FOREIGN KEY (tenant_id, live_namespace_id, ${column})
+          REFERENCES h2_memberships(tenant_id, namespace_id, user_id)`);
+      }
+    }
+    return;
+  }
+  if ((await c.query('PRAGMA table_xinfo(h7_occurrences)')).some(row => row.name === 'live_namespace_id')) return;
+  // SQLite must rebuild the child tables together. Name every delivery
+  // column as earlier upgrades appended the retry counters in a different order.
+  const deliveryFields = 'tenant_id, namespace_id, delivery_id, job_id, occurrence_id, recipient_id, state, attempts, total_attempts, retry_sequences, next_attempt, error_code, message, sent_at';
+  await c.query(`CREATE TABLE h7_occurrences_new (${occurrenceColumns})`);
+  await c.query('INSERT INTO h7_occurrences_new SELECT * FROM h7_occurrences');
+  await c.query(`CREATE TABLE h7_deliveries_new (${currentDeliveryColumns.replace('REFERENCES h7_occurrences(', 'REFERENCES h7_occurrences_new(')})`);
+  await c.query(`INSERT INTO h7_deliveries_new SELECT ${deliveryFields} FROM h7_deliveries`);
+  await c.query('DROP TABLE h7_deliveries');
+  await c.query('DROP TABLE h7_occurrences');
+  await c.query('ALTER TABLE h7_occurrences_new RENAME TO h7_occurrences');
+  await c.query('ALTER TABLE h7_deliveries_new RENAME TO h7_deliveries');
 }
 
 const deliveryColumns = `tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, delivery_id TEXT NOT NULL, job_id TEXT NOT NULL, occurrence_id TEXT NOT NULL, recipient_id TEXT NOT NULL,

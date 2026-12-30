@@ -248,7 +248,13 @@ export async function readWorkspaceAudit(db: Database, tenantId: string, options
       WHERE tenant_id = ?${before ? ' AND (created_at < ? OR (created_at = ? AND event_id < ?))' : ''}
       ORDER BY created_at DESC, event_id DESC LIMIT ?`,
     [tenantId, ...(before ? [before.createdAt, before.createdAt, before.eventId] : []), limit + 1]);
-    const items = rows.slice(0, limit).map(row => { const entry = stored(row); return administrator ? entry : memberSafe(entry); }), last = items.at(-1);
+    const items = rows.slice(0, limit).map(row => {
+      const entry = stored(row);
+      // Even workspace administrators see only the local transfer. Its
+      // cause belongs exclusively to the operator's view of this event.
+      if (entry.action === 'identity.merge-assets-transferred') return { ...entry, action: 'membership.assets-transferred' };
+      return administrator ? entry : memberSafe(entry);
+    }), last = items.at(-1);
     return { items, nextCursor: rows.length > limit && last
       ? Buffer.from(JSON.stringify({ createdAt: last.createdAt, eventId: last.eventId })).toString('base64url') : null };
   }));

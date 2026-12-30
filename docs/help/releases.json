@@ -189,5 +189,15 @@
         "task": "sign-in"
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "New",
+        "text": "Link two sign-ins from **Account**. Keep your work and use one password and authenticator across your workspaces.",
+        "task": "sign-in"
+      }
+    ]
   }
 ]
