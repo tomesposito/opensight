@@ -1,6 +1,24 @@
 import { initializeMcp } from './mcp/schema.js';
-import { MetadataError, type Database } from './metadata-db.js';
+import { MetadataError, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
 import { initializeJobs } from './job-schema.js';
+
+/** A pending reset leaves the survivor's existing sessions intact. The hold
+ * is separate from tenant-managed status so removal and reinstatement cannot
+ * undo it, and completing a reset never activates an invitation or removal. */
+export async function checkResetColumns(c: SqlConnection): Promise<void> {
+  await c.query('SELECT reset_id FROM h2_identities WHERE 1 = 0');
+  await c.query('SELECT reset_pending FROM h2_memberships WHERE 1 = 0');
+}
+
+/** Both fields are absent in pre-upgrade snapshots. Losing just one could
+ * release access early or leave a membership permanently inaccessible. */
+export function validResetSnapshot(identities: SqlRow[], members: SqlRow[]): boolean {
+  const current = identities.some(i => Object.hasOwn(i, 'reset_id')) || members.some(m => Object.hasOwn(m, 'reset_pending'));
+  if (!current) return true;
+  const resetting = new Set(identities.filter(i => i.reset_id).map(i => i.subject));
+  return identities.every(i => i.reset_id === null || typeof i.reset_id === 'string' && i.reset_id.length > 0)
+    && members.every(m => m.reset_pending === 0 || m.reset_pending === 1 && resetting.has(m.subject));
+}
 
 /** Operator/membership database only. Never grant tenant SQL roles access to h2_* tables. */
 export async function initializeAuth(database: Database, dialect: 'sqlite' | 'postgres' = database.dialect ?? 'sqlite'): Promise<void> {
@@ -11,7 +29,7 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
       `INSERT INTO h2_control VALUES (1) ON CONFLICT (id) DO NOTHING`,
       `CREATE TABLE IF NOT EXISTS h2_identities (
         subject TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT, totp_secret TEXT,
-        status TEXT NOT NULL CHECK (status IN ('invited','enrolling','active')), last_step BIGINT NOT NULL DEFAULT -1)`,
+        status TEXT NOT NULL CHECK (status IN ('invited','enrolling','active')), last_step BIGINT NOT NULL DEFAULT -1, reset_id TEXT)`,
       `CREATE INDEX IF NOT EXISTS h2_identity_email_lookup ON h2_identities(lower(email))`,
       `CREATE TABLE IF NOT EXISTS h2_identity_aliases (
         alias_email TEXT PRIMARY KEY, subject TEXT NOT NULL REFERENCES h2_identities(subject))`,
@@ -24,6 +42,7 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
         subject TEXT NOT NULL REFERENCES h2_identities(subject), tenant_id TEXT NOT NULL, namespace_id TEXT NOT NULL, user_id TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('invited','active','removed')), version INTEGER NOT NULL DEFAULT 1,
         last_activity_at BIGINT, status_before_removal TEXT CHECK (status_before_removal IN ('active','invited')),
+        reset_pending INTEGER NOT NULL DEFAULT 0 CHECK (reset_pending IN (0,1)),
         PRIMARY KEY (subject, tenant_id), UNIQUE (tenant_id, namespace_id, user_id),
         FOREIGN KEY (tenant_id, namespace_id) REFERENCES h1_namespaces(tenant_id, namespace_id))`,
       `CREATE TABLE IF NOT EXISTS h2_invitations (
@@ -49,6 +68,12 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
         remember INTEGER NOT NULL DEFAULT 0)`,
       `CREATE TABLE IF NOT EXISTS h2_requests (operation_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL)`
     ]) await c.query(sql);
+    const identityColumns = await c.query(dialect === 'postgres'
+      ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'h2_identities'"
+      : 'PRAGMA table_info(h2_identities)');
+    if (!identityColumns.some(row => row.name === 'reset_id')) {
+      await c.query('ALTER TABLE h2_identities ADD COLUMN reset_id TEXT');
+    }
     // No pre-upgrade activity was recorded. Leave existing memberships at NULL.
     const membershipColumns = await c.query(dialect === 'postgres'
       ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'h2_memberships'"
@@ -59,6 +84,9 @@ export async function initializeAuth(database: Database, dialect: 'sqlite' | 'po
     // Older removals do not identify the prior state. Never assume it was active.
     if (!membershipColumns.some(row => row.name === 'status_before_removal')) {
       await c.query("ALTER TABLE h2_memberships ADD COLUMN status_before_removal TEXT CHECK (status_before_removal IN ('active','invited'))");
+    }
+    if (!membershipColumns.some(row => row.name === 'reset_pending')) {
+      await c.query('ALTER TABLE h2_memberships ADD COLUMN reset_pending INTEGER NOT NULL DEFAULT 0 CHECK (reset_pending IN (0,1))');
     }
     // Before verified aliases, invitations always went to the primary address.
     const invitationColumns = await c.query(dialect === 'postgres'

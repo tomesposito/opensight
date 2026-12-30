@@ -134,6 +134,7 @@ export async function restoreServerless(db: Database, snapshot: CloudSnapshot, r
     await c.query("UPDATE h1_tenants SET state='suspended', version=version+1 WHERE state IN ('active','provisioning')");
     await c.query('UPDATE h1_revisions SET "authorization"="authorization"+1, policy=policy+1, configuration=configuration+1');
     await c.query("UPDATE h2_memberships SET status='removed', status_before_removal=NULL, version=version+1");
+    await c.query('UPDATE h2_identities SET reset_id = ? WHERE reset_id IS NOT NULL', [randomUUID()]);
     await c.query('UPDATE h2_mcp_grants SET revoked=1'); await c.query('UPDATE h2_mcp_tokens SET consumed=1'); await c.query('DELETE FROM h2_mcp_interactions');
     await c.query('UPDATE h2_login_selections SET consumed=1'); await c.query('UPDATE h2_sessions SET revoked=1'); await c.query('UPDATE h2_refresh_tokens SET revoked = 1'); await c.query('UPDATE h6_sessions SET revoked=1');
     // A URL outstanding at backup time may already have been redeemed.
@@ -188,7 +189,8 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
         if (table === 'analytics_events' && upgraded) baseline = baseline.map(row => ({ delivered_at: null, quarantine_reason: null, ...row }));
         // Only absent fields default to NULL. Preserve recorded activity (#503)
         // and prior membership status (#566) on every migration and replay.
-        if (table === 'h2_memberships' && upgraded) baseline = baseline.map(row => ({ last_activity_at: null, status_before_removal: null, ...row }));
+        if (table === 'h2_identities' && upgraded) baseline = baseline.map(row => ({ reset_id: null, ...row }));
+        if (table === 'h2_memberships' && upgraded) baseline = baseline.map(row => ({ reset_pending: 0, last_activity_at: null, status_before_removal: null, ...row }));
         if (table === 'h2_invitations' && upgraded) baseline = baseline.map(row => ({ invited_email: null, copy_token_hash: null, ...row }));
         // Issue #371: the family_id column addition backfills legacy refresh
         // rows with their subject's earliest session id (see auth-schema);

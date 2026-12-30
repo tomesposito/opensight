@@ -214,3 +214,24 @@ test('#465 short retention keeps the monthly compute ledger and receipts survive
   await f.maintenance.deleteTenant('compute-delete', 'none', { dryRun: false, confirmTenantId: context.tenantId });
   assert.deepEqual(await rows(f.db), []);
 });
+
+test('#514 readiness, backup and restore preserve the reset hold independently of membership review', async t => {
+  const f = await fixture(t);
+  await f.db.transaction(async c => {
+    await c.query("UPDATE h2_identities SET reset_id = 'before' WHERE subject = 'one'");
+    await c.query("UPDATE h2_memberships SET reset_pending = 1 WHERE subject = 'one'");
+  });
+  const backup = await f.maintenance.backup();
+  const target = new SqliteMetadataDatabase(join(f.dir, 'reset.sqlite'));
+  t.after(() => target.close());
+  await migrateReference(target, referenceEnv, 'sqlite');
+  const restore = await ReferenceMaintenance.open(target, f.backups, f.key, 'frozen');
+  await restore.restore(backup.id);
+  await restore.review('tenant-one', ['admin']);
+  const [row] = await target.transaction(c => c.query("SELECT reset_id, reset_pending FROM h2_identities JOIN h2_memberships USING(subject) WHERE subject = 'one'"));
+  assert.ok(row.reset_id && row.reset_id !== 'before');
+  assert.equal(row.reset_pending, 1);
+  await target.transaction(c => c.query('ALTER TABLE h2_memberships DROP COLUMN reset_pending'));
+  await assert.rejects(hostedReadiness(target, target), { code: 'MIGRATIONS_REQUIRED' });
+  await assert.rejects(restore.backup(), { code: 'BACKUP_INVALID' });
+});

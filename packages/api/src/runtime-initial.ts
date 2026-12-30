@@ -1,3 +1,4 @@
+import { checkResetColumns } from './auth-schema.js';
 import { mcpTables } from './mcp/schema.js';
 import { aiReceiptTables } from './hosted-ai-receipts.js';
 import { createHmac } from 'node:crypto';
@@ -96,6 +97,7 @@ async function ownedSchema(c: SqlConnection, dialect: CoordinationDialect): Prom
 async function inspect(c: SqlConnection, env: NodeJS.ProcessEnv, dialect: CoordinationDialect, changingBudgets = false): Promise<string> {
   const deployment = deploymentId(env), lock = dialect === 'postgres' ? ' FOR UPDATE' : '';
   await ownedSchema(c, dialect);
+  await checkResetColumns(c);
   if (dialect === 'postgres') {
     // Empty-database checks must see every tenant, even under FORCE RLS. Schema
     // ownership alone does not imply bypass on managed PostgreSQL.
@@ -137,7 +139,7 @@ async function verifyTesters(c: SqlConnection, deployment: string, operationId: 
   if (allowBusinessResources && Number((await c.query("SELECT COUNT(*) AS count FROM h1_resources WHERE kind = 'user'"))[0]?.count) !== 2) fail('INITIAL_TESTERS_CHANGED');
   for (let index = 0; index < 2; index++) {
     const rows = await c.query(`SELECT o.request_hash, o.action, o.status AS operation_status, o.step, t.state,
-      m.status AS membership_status, i.status AS identity_status, i.password_hash, i.totp_secret, u.body
+      m.status AS membership_status, m.reset_pending, i.reset_id, i.status AS identity_status, i.password_hash, i.totp_secret, u.body
       FROM h1_operations o JOIN h1_tenants t ON t.tenant_id = o.tenant_id
       JOIN h2_memberships m ON m.tenant_id = o.tenant_id AND m.namespace_id = o.namespace_id
       JOIN h2_identities i ON i.subject = m.subject
@@ -145,7 +147,7 @@ async function verifyTesters(c: SqlConnection, deployment: string, operationId: 
       WHERE o.operation_id = ?`, [tenantOperation(deployment, operationId, index)]);
     const t = rows[0];
     if (rows.length !== 1 || t?.request_hash !== requestHash || t.action !== 'provision' || t.operation_status !== 'complete' || t.step !== 'active' || t.state !== 'active'
-      || t.membership_status !== 'active' || t.identity_status !== 'active' || !t.password_hash || !t.totp_secret || JSON.parse(String(t.body)).role !== 'administrator') fail('INITIAL_TESTERS_CHANGED');
+      || t.reset_id !== null || Number(t.reset_pending) !== 0 || t.membership_status !== 'active' || t.identity_status !== 'active' || !t.password_hash || !t.totp_secret || JSON.parse(String(t.body)).role !== 'administrator') fail('INITIAL_TESTERS_CHANGED');
   }
 }
 
@@ -264,6 +266,7 @@ export async function prepareInitial(database: Database, env: NodeJS.ProcessEnv,
     const nested: Database = { durable: true, transaction: work => work(c), close: async () => {} };
     await migrateServerless(nested, env, dialect);
     await ownedSchema(c, dialect);
+  await checkResetColumns(c);
     const control = (await c.query('SELECT deployment, epoch, state FROM sr_control'))[0];
     if (control?.deployment !== deploymentId(env) || Number(control.epoch) !== 1 || control.state !== 'maintenance'
       || await receipt(c, checksum(['initial-bootstrap-selection', deploymentId(env)])) || await receipt(c, checksum(['activate-initial', deploymentId(env)]))) fail('INITIAL_MAINTENANCE_REQUIRED');
