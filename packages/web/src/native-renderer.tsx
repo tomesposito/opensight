@@ -574,12 +574,16 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
     // be anywhere in the full table, including after interleaved facets.
     const source = item ? { ...compiled, table: { ...compiled.table, rows: item.rows } } : compiled;
     function select(index: number, series: number) {
+      const rowIndex = plot.waterfall ? plot.waterfall[index]?.sourceRowIndex : index;
+      if (typeof rowIndex !== 'number') return;
       if (onResultSelect) {
-        const row = compiled.resultRow?.(index, panelIndex * model.measures.length + series);
+        // Native vertices and deltas identify ordered table rows directly.
+        // Their compiled series describe polygons and stacked bars instead.
+        const row = plot.radar || plot.waterfall
+          ? compiled.resultRow?.(rowIndex)
+          : compiled.resultRow?.(rowIndex, panelIndex * model.measures.length + series);
         if (row) onResultSelect(row, compiled);
       } else if (interaction) {
-        const rowIndex = plot.waterfall ? plot.waterfall[index]?.sourceRowIndex : index;
-        if (typeof rowIndex !== 'number') return;
         const value = rowSelection(source, rowIndex);
         if (value) interaction.onSelect(value);
       }
