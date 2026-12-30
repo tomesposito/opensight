@@ -236,7 +236,7 @@ export async function readWorkspaceAudit(db: Database, tenantId: string, options
     if (viewer && !viewer.delegated && typeof viewer.namespaceId === 'string' && viewer.namespaceId.length <= 512
       && typeof viewer.userId === 'string' && viewer.userId.length <= 512) {
       const rows = await c.query(`SELECT u.body FROM h1_resources u
-        JOIN h2_memberships m ON m.tenant_id = u.tenant_id AND m.namespace_id = u.namespace_id AND m.user_id = u.resource_id AND m.status = 'active'
+        JOIN h2_memberships m ON m.tenant_id = u.tenant_id AND m.namespace_id = u.namespace_id AND m.user_id = u.resource_id AND m.status = 'active' AND m.reset_pending = 0
         WHERE u.tenant_id = ? AND u.namespace_id = ? AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = ?`,
       [tenantId, viewer.namespaceId, viewer.userId]);
       if (rows[0]) {

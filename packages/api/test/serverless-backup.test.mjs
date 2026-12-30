@@ -574,3 +574,31 @@ for (const legacy of [true, false]) test(`#514 registered migration and held res
   await query(legacy ? insert : 'DELETE FROM h2_identity_merges');
   await assert.rejects(migrate(), { code: 'MIGRATION_PRESERVATION_FAILED' });
 });
+
+for (const legacy of [true, false]) test(`#514 reset requirements survive migration, replay and held restore (legacy=${legacy})`, async t => {
+  const f = await fixture(t), operation = randomUUID();
+  const { migrateRegistered } = await import('../dist/serverless-backup.js');
+  const query = sql => f.db.transaction(c => c.query(sql));
+  const capture = () => snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+  if (legacy) {
+    await query('ALTER TABLE h2_memberships DROP COLUMN reset_pending');
+    await assert.rejects(capture(), { code: 'BACKUP_SCHEMA_INVALID' });
+    await query('ALTER TABLE h2_identities DROP COLUMN reset_id');
+  } else {
+    await query("UPDATE h2_identities SET reset_id = 'pending'");
+    await query('UPDATE h2_memberships SET reset_pending = 1');
+  }
+  const snapshot = await capture(), registry = { ...f.registry, backups: { [snapshot.id]: checksum(snapshot) } };
+  const run = () => migrateRegistered(f.db, f.env, snapshot, { ...registry, epoch: 1 }, operation, 'sqlite');
+  assert.equal((await run()).replayed, false);
+  assert.equal((await run()).replayed, true);
+  await restoreServerless(f.target, snapshot, registry, 'sqlite');
+  for (const db of [f.db, f.target]) {
+    const rows = await db.transaction(c => c.query('SELECT reset_id, reset_pending FROM h2_identities JOIN h2_memberships USING(subject)'));
+    assert.ok(rows.length > 0);
+    assert.ok(rows.every(r => legacy ? r.reset_id === null && r.reset_pending === 0 : r.reset_id && r.reset_pending === 1));
+    if (!legacy) assert.equal(rows[0].reset_id === 'pending', db === f.db);
+  }
+  await query('UPDATE h2_memberships SET reset_pending = 1 - reset_pending');
+  await assert.rejects(run(), { code: 'MIGRATION_PRESERVATION_FAILED' });
+});

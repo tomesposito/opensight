@@ -249,3 +249,69 @@ test('Issue #146: single-membership sign-in never renders a picker and old-serve
   assert.equal(ui.renderer.root.findByProps({className:'account-workspace'}).props.children,'workspace');
   assert.equal(ui.calls.some(c=>c.url.endsWith('/select')),false);
 });
+
+test('#514 only duplicate guidance offers a direct sign-in, without listing other workspaces or echoing backend details', async t => {
+  const calls = [];
+  const client = createApiClient('/', async (url, options) => {
+    if (url.endsWith('/login')) {
+      calls.push(JSON.parse(options.body));
+      if (calls.length === 1) return Response.json({ errorCode: 'AUTHENTICATION_FAILED', Message: 'Duplicate sign-ins exist. Private text.' }, { status: 401 });
+      return Response.json({ token: randomBytes(32).toString('base64url'), tenantId: 'workspace', expiresAt: Date.now() + SHORT_SESSION_MS });
+    }
+    return options.headers.Authorization ? Response.json(identity) : Response.json({ errorCode: 'AUTHENTICATION_FAILED' }, { status: 401 });
+  });
+  const ui = await mount(t, createElement(SessionGate, { client, offline: false }, createElement(Probe)));
+  await credentials(ui); await field(ui, 'signin-code', '123456'); await submit(ui);
+  const text = JSON.stringify(ui.renderer.toJSON());
+  assert.match(text, /duplicate sign-ins.*Link another sign-in/);
+  assert.doesNotMatch(text, /Private text|Choose your workspace/);
+  await field(ui, 'signin-workspace', 'workspace'); await field(ui, 'signin-code', '111111'); await submit(ui);
+  assert.deepEqual(calls.map(c => c.tenantId), [undefined, 'workspace']);
+  assert.equal(ui.renderer.root.findByType('output').props['data-access'].session.tenantId, 'workspace');
+});
+
+for (const success of [true, false]) test(`#514 a forced reset gates the app behind a different password and new authenticator (success=${success})`, async t => {
+  const secret = 'A'.repeat(32), resetToken = randomBytes(32).toString('base64url'), changes = [];
+  const uri = 'otpauth://totp/OpenSight%3Ainvited%40example.test?secret=' + secret + '&issuer=OpenSight&algorithm=SHA1&digits=6&period=30';
+  let complete = false;
+  const client = createApiClient('/', async (url, options) => {
+    assert.ok(!url.includes(resetToken));
+    if (url.endsWith('/login/reset')) {
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.redirect, 'error');
+      assert.equal(new Headers(options.headers).has('authorization'), false);
+      changes.push(JSON.parse(options.body)); complete = success;
+      return success ? Response.json({ reset: true }) : Response.json({ errorCode: 'AUTHENTICATION_FAILED', Message: 'private detail' }, { status: 401 });
+    }
+    if (url.endsWith('/login')) {
+      if (!complete) return Response.json({ resetRequired: true, resetToken, secret, uri });
+      assert.equal(JSON.parse(options.body).password, changes[0].password);
+      return Response.json({ token: 'fresh', tenantId: 'workspace', expiresAt: Date.now() + SHORT_SESSION_MS });
+    }
+    return options.headers.Authorization ? Response.json(identity) : Response.json({ errorCode: 'AUTHENTICATION_FAILED' }, { status: 401 });
+  });
+  const ui = await mount(t, createElement(SessionGate, { client, offline: false }, createElement(Probe)));
+  const screen = () => JSON.stringify(ui.renderer.toJSON());
+  const old = await credentials(ui); await field(ui, 'signin-code', '123456'); await submit(ui);
+  assert.match(screen(), /Reset your sign-in/);
+  assert.ok(!screen().includes(resetToken) && !screen().includes(old));
+  const password = randomBytes(24).toString('base64');
+  await field(ui, 'enrollment-password', password); await field(ui, 'enrollment-confirmation', password); await submit(ui);
+  assert.equal(ui.renderer.root.findByProps({ id: 'enrollment-secret' }).props.value, secret);
+  assert.match(screen(), /Authenticator setup QR code/);
+  assert.equal(changes.length, 0);
+  await field(ui, 'enrollment-code', '987654'); await submit(ui);
+  assert.deepEqual(changes, [{ resetToken, password, code: '987654' }]);
+  assert.equal(ui.renderer.root.findAllByType(Probe).length, 0);
+  assert.ok(!screen().includes(secret) && !screen().includes(resetToken));
+  if (success) {
+    assert.match(screen(), /fresh code from your new authenticator/);
+    await submit(ui); await field(ui, 'signin-code', '555555'); await submit(ui);
+    assert.equal(ui.renderer.root.findAllByType(Probe).length, 1);
+  } else {
+    assert.match(screen(), /Reset could not be verified/);
+    assert.doesNotMatch(screen(), /private detail|invitation may be used/);
+    await act(() => button(ui, 'Back to sign in').props.onClick());
+    assert.equal(ui.renderer.root.findByProps({ id: 'signin-password' }).props.value, '');
+  }
+});

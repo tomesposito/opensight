@@ -114,7 +114,7 @@ export interface AIConfig extends AIStatus {
   consent?: AIConsentRecord | null;
 }
 
-export interface LoginInput { email: string; password: string; code: string }
+export interface LoginInput { email: string; password: string; code: string; tenantId?: string }
 export interface SignInLink { mergeId: string; createdAt: number; actor: string; reason: string | null }
 export interface SignedIn { session: Session; expiresAt: number }
 export interface WorkspaceSelectionInfo { tenantId: string; name: string; slug: string | null }
@@ -122,7 +122,8 @@ export interface WorkspaceSelection {
   kind: 'selection'; email: string; workspaces: WorkspaceSelectionInfo[];
   selectionToken: string; selectionExpiresAt: number;
 }
-export type LoginResult = SignedIn | WorkspaceSelection;
+export interface SignInReset { kind: 'reset'; resetToken: string; secret: string; uri: string }
+export type LoginResult = SignedIn | WorkspaceSelection | SignInReset;
 export type Enrollment = { enrollmentRequired: false } | { enrollmentRequired: true; secret: string; uri: string };
 export function isWorkspaceSelection(value: LoginResult | undefined): value is WorkspaceSelection {
   return !!value && 'kind' in value && value.kind === 'selection';
@@ -214,6 +215,10 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   async function authResponse(response: Response, enrollment = false): Promise<Record<string, unknown>> {
     const value: unknown = await response.json().catch(() => undefined);
     const body = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+    if (response.status === 401 && body?.errorCode === 'AUTHENTICATION_FAILED'
+      && typeof body.Message === 'string' && body.Message.startsWith('Duplicate sign-ins ')) {
+      throw new ApiError('Authentication request failed.', 401, 'DUPLICATE_SIGN_INS');
+    }
     if (!response.ok) throw new ApiError(enrollment && typeof body?.Message === 'string' ? body.Message : 'Authentication request failed.', response.status, typeof body?.errorCode === 'string' ? body.errorCode : undefined);
     if (!body) throw new ApiError('Invalid authentication response.', response.status, 'AUTH_RESPONSE_INVALID');
     return body;
@@ -274,12 +279,19 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     const current = generation, started = Date.now();
     try {
       // Credentials establish identity; same-origin accepts the HttpOnly refresh
-      // cookie. No existing bearer or workspace selects the login identity.
+      // cookie. A workspace is supplied only on an explicit direct retry.
       const body = await authResponse(await fetcher(`${base}/api/auth/login`, {
         method: 'POST', credentials: 'same-origin', signal,
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: input.email, password: input.password, code: input.code, remember }),
+        body: JSON.stringify({ email: input.email, password: input.password, code: input.code, tenantId: input.tenantId, remember }),
       }));
+      if (body.resetRequired === true) {
+        currentSession(current, signal);
+        if (typeof body.resetToken !== 'string' || !body.resetToken || body.resetToken.length > 4096
+          || typeof body.secret !== 'string' || !/^[A-Z2-7]{32}$/.test(body.secret) || typeof body.uri !== 'string'
+          || 'token' in body || 'selectionToken' in body) throw new ApiError('Invalid reset response.', undefined, 'AUTH_RESPONSE_INVALID');
+        return { kind: 'reset', resetToken: body.resetToken, secret: body.secret, uri: body.uri };
+      }
       if (body.selectionRequired === true) {
         if (current !== generation || signal?.aborted) throw new ApiError('Sign-in cancelled.', undefined, 'AUTH_REQUEST_SUPERSEDED');
         return workspaceSelection(body);
@@ -289,6 +301,14 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
       if (current === generation) clearSession();
       throw error;
     }
+  }
+  async function completeReset(resetToken: string, password: string, code: string, signal?: AbortSignal): Promise<void> {
+    const body = await authResponse(await fetcher(`${base}/api/auth/login/reset`, {
+      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resetToken, password, code }),
+    }));
+    if (body.reset !== true) throw new ApiError('Invalid reset response.', undefined, 'AUTH_RESPONSE_INVALID');
   }
   async function selectWorkspace(selectionToken: string, tenantId: string, remember: boolean, signal?: AbortSignal, onAuthenticated?: () => void): Promise<SignedIn> {
     clearSession();
@@ -824,7 +844,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     listHostedAnalyses, getHostedAnalysis,
     saveHostedAnalysis, publishAnalysis,
     onDemand, connect, subscribeAvailability,
-    checkout, requestPaidPlan, withdrawPaidRequest, exportWorkspace, closeWorkspace, enroll, acceptEnrollment, login, selectWorkspace, restoreSession, linkIdentity, listOwnMerges, logout, clearSession, getTransportCapabilities, uploadDirectFile, getOperation, getUploadReservation, cancelOperation, cancelUploadReservation,
+    checkout, requestPaidPlan, withdrawPaidRequest, exportWorkspace, closeWorkspace, enroll, acceptEnrollment, login, completeReset, selectWorkspace, restoreSession, linkIdentity, listOwnMerges, logout, clearSession, getTransportCapabilities, uploadDirectFile, getOperation, getUploadReservation, cancelOperation, cancelUploadReservation,
     listJobs, jobRecipients, jobHistory, jobDeliveries, runJob, retryJobDelivery,
     mcpInteraction, mcpAuthorize, mcpConnections, revokeMcpConnection,
     listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, connectSnowflake, ...connections, getAdminHelp, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getQueryTimeoutSettings, saveQueryTimeoutSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,

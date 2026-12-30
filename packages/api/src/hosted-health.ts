@@ -1,3 +1,4 @@
+import { checkResetColumns } from './auth-schema.js';
 import type { Database } from './metadata-db.js';
 import { MetadataError } from './metadata-db.js';
 import { readBudgets } from './budget-store.js';
@@ -10,6 +11,7 @@ export async function hostedReadiness(membership: Database, tenant: Database): P
   try {
     await membership.transaction(async c => {
       await c.query('SELECT subject FROM h2_memberships WHERE 1 = 0');
+      await checkResetColumns(c);
       for (const table of ['h1_tenants', 'h1_namespaces', 'h1_revisions', 'h1_resources', 'h1_links', 'h1_operations', 'h1_outbox',
         'h2_control', 'h2_identities', 'h2_identity_aliases', 'h2_identity_merges', 'h2_invitations', 'h2_keys', 'h2_sessions', 'h2_refresh_tokens', 'h2_attempts', 'h2_onboarding', 'h2_requests',
         'h5_embedding_config', 'h6_keys', 'h6_sessions', 'h6_reader_bookmarks', 'h7_jobs', 'h7_occurrences', 'h7_deliveries', 'h7_migrations']) await c.query(`SELECT 1 FROM ${table} WHERE 1 = 0`);

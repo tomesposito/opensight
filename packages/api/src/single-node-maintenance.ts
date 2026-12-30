@@ -1,3 +1,4 @@
+import { validResetSnapshot } from './auth-schema.js';
 import { initializeReaderBookmarks } from './embed-bookmarks.js';
 import { writableSnapshotFields } from './job-schema.js';
 import { initializeComputeReceipts } from './hosted-usage.js';
@@ -101,6 +102,7 @@ export class ReferenceMaintenance {
         snapshot.tables[table] = records;
       }
     });
+    if (!validResetSnapshot(snapshot.tables.h2_identities!, snapshot.tables.h2_memberships!)) failure('BACKUP_INVALID');
     const data = seal(JSON.stringify(snapshot), this.key, `h8-backup:${id}`);
     await privateWrite(join(this.directory, `${id}.backup`), data); await syncDirectory(this.directory);
     registry.backups[id] = digest(data); await this.saveRegistry(registry);
@@ -123,6 +125,7 @@ export class ReferenceMaintenance {
       .flatMap(tables => [tables, tables.filter(t => t !== 'h2_identity_merges'),
         tables.filter(t => t !== 'h2_identity_merges' && t !== 'h2_identity_aliases')]);
     if (snapshot.version !== 1 || !compatibleTables.some(tables => JSON.stringify(sourceTables) === JSON.stringify([...tables].sort()))) failure('BACKUP_INVALID');
+    if (!validResetSnapshot(snapshot.tables.h2_identities!, snapshot.tables.h2_memberships!)) failure('BACKUP_INVALID');
     if (snapshot.tables.h1_tenants!.some(t => registry.deleted.includes(String(t.tenant_id)) && t.state !== 'deleted')) failure('BACKUP_DELETED_TENANT');
     if (snapshot.tables.ai_answer_receipts) await initializeAiAnswerReceipts(this.db);
     if (snapshot.tables.h9_billing) await initializeBilling(this.db);
@@ -154,6 +157,8 @@ export class ReferenceMaintenance {
       await c.query("UPDATE h1_tenants SET state = 'suspended', version = version + 1 WHERE state IN ('active','provisioning')");
       await c.query('UPDATE h1_revisions SET "authorization" = "authorization" + 1, policy = policy + 1, configuration = configuration + 1');
       await c.query("UPDATE h2_memberships SET status = 'removed', status_before_removal = NULL, version = version + 1");
+      // A pre-backup reset challenge must not complete against a restored copy.
+      await c.query('UPDATE h2_identities SET reset_id = ? WHERE reset_id IS NOT NULL', [randomUUID()]);
       await c.query('UPDATE h2_sessions SET revoked = 1'); if (await hasErasureTable(c, 'h2_refresh_tokens')) await c.query('UPDATE h2_refresh_tokens SET revoked = 1'); await c.query('UPDATE h6_sessions SET revoked = 1');
       // Mirror the serverless restore fence for connectable MCP (#387): client
       // registrations and connection history survive, restored authority does not.

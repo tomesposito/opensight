@@ -3,7 +3,7 @@ import { aiReceiptTables, initializeAiAnswerReceipts } from './hosted-ai-receipt
 import { initializeIdeas } from './ideas.js';
 import { initializeAnalytics } from './analytics-store.js';
 import { MetadataError, type Database, type SqlConnection } from './metadata-db.js';
-import { initializeAuth } from './auth-schema.js';
+import { initializeAuth, checkResetColumns } from './auth-schema.js';
 import { initializeReaderBookmarks } from './embed-bookmarks.js';
 import { initializeEmbedUrls } from './embedding.js';
 import { ensureMetricKind, ensureTenantNaming, ensureRetainedGenerations } from './metadata-schema.js';
@@ -93,6 +93,7 @@ export async function migrateServerless(database: Database, env: NodeJS.ProcessE
     await ensureTenantNaming(c, dialect);
     await ensureRetainedGenerations(c, dialect);
     await initializeAuth(nested, dialect);
+    await checkResetColumns(c);
     await initializeEmbedUrls(c);
     await initializeReaderBookmarks(c);
     await migrateCoordination(nested, deployment, entitlements, 'frozen', dialect);

@@ -242,8 +242,10 @@ special case. The embed-specific rules:
    change for single-tenant people.)
 2. **Shipped in this change (#514, slice 2).** Self-service link/merge flow with both-credential proof, session
    revocation, same-tenant collision handling, and the merge record.
-3. Collision report + fail-closed deployment sign-in for colliding
-   addresses; operator merge path with forced reset.
+3. **Shipped in this change (#514, slice 3).** Collision report, fail-closed
+   deployment sign-in, workspace-direct access, and operator merge with
+   forced password reset and TOTP re-enrollment. Invitations and provisioning
+   cannot create a third identity while an address is in collision.
 4. Embedded provisioning resolves to the existing subject by verified
    email; bypass-attempt tests for every non-revelation invariant.
 

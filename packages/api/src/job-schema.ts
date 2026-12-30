@@ -53,7 +53,7 @@ export async function lockTenant(c: SqlConnection, s: Scope): Promise<void> {
 export async function member(c: SqlConnection, s: Scope, userId: string) {
   const rows = await c.query(`SELECT u.body, i.email FROM h2_memberships m JOIN h2_identities i ON i.subject = m.subject
     JOIN h1_resources u ON u.tenant_id = m.tenant_id AND u.namespace_id = m.namespace_id AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = m.user_id
-    WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active' AND i.status = 'active'`, [...scopeArgs(s), identifier(userId)]);
+    WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active' AND m.reset_pending = 0 AND i.status = 'active'`, [...scopeArgs(s), identifier(userId)]);
   if (!rows[0]) throw new MetadataError('JOB_PRINCIPAL_UNAVAILABLE', 403);
   const body = object(JSON.parse(String(rows[0].body)));
   return { role: String(body.role), name: String(body.name), email: String(rows[0].email) };

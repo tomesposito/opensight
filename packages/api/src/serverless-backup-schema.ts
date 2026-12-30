@@ -1,3 +1,4 @@
+import { validResetSnapshot } from './auth-schema.js';
 import { mcpTables } from './mcp/schema.js';
 import { aiReceiptTables } from './hosted-ai-receipts.js';
 import { MetadataError, type SqlConnection, type SqlRow } from './metadata-db.js';
@@ -60,6 +61,7 @@ export function snapshotInventory(tables: Record<string, SqlRow[]>): AuditInvent
   const inventory = inventoryName(table => Object.hasOwn(tables, table));
   if (!sameKeys(tables, inventoryTables(inventory))) reject();
   if (Object.values(tables).some(rows => !Array.isArray(rows))) reject();
+  if (!validResetSnapshot(tables.h2_identities!, tables.h2_memberships!)) reject();
   if (tables.h1_tenants!.some(row => ['display_name', 'slug'].some(key => Object.hasOwn(row, key) !== namedWorkspaces(inventory)))) reject();
   const columns = currentAudit(inventory) ? currentColumns : legacyColumns;
   if (tables.h8_audit!.some(row => !row || !sameKeys(row, columns)
@@ -86,6 +88,12 @@ export async function databaseInventory(c: SqlConnection, dialect: CoordinationD
     if (!relations.some(r => r.name === table && ['r', 'p'].includes(String(r.kind)) && Number(r.owned) === 1))
       throw new MetadataError('BACKUP_FOREIGN_DATABASE', 503);
   }
+  const resetColumns = await c.query(dialect === 'postgres'
+    ? `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema()
+      AND ((table_name = 'h2_identities' AND column_name = 'reset_id') OR (table_name = 'h2_memberships' AND column_name = 'reset_pending'))`
+    : `SELECT name FROM pragma_table_info('h2_identities') WHERE name = 'reset_id'
+      UNION ALL SELECT name FROM pragma_table_info('h2_memberships') WHERE name = 'reset_pending'`);
+  if (resetColumns.length === 1) reject();
   const tenantColumns = await c.query(dialect === 'postgres'
     ? "SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'h1_tenants'"
     : 'PRAGMA table_info(h1_tenants)');

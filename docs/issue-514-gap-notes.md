@@ -40,3 +40,24 @@ profile now keeps its membership in place. In a shared workspace, the
 surviving profile receives stopped schedules, and previous runs and
 deliveries keep their original local IDs. SQLite and local PostgreSQL 16
 checks covered both cases. This change affects no screenshot surface.
+
+## Slice 3 · Duplicate sign-ins and recovery
+
+The hosted browser build used a local SQLite fixture with two sign-ins
+at one address and stub mail. At 390 and 1280 pixels the duplicate message,
+workspace ID field, password replacement and authenticator setup fit without
+horizontal scrolling. The duplicate message showed no workspace names.
+Providing the workspace ID opened the intended account. After an operator
+merge, setup returned to sign-in and a fresh code opened the two-workspace
+picker. The ordinary sign-in and picker captures in Help remain current.
+
+The rebuilt offline demo retained the two-column sales layout from
+`docs/images/sample-dashboard.png` and the East revenue and discounted
+revenue figures of 500 and 450. Compared with `qs-autograph-empty.jpg`,
+the editor kept the Data, Visuals and sheet order, the offline notices
+and dotted canvas. Visual fidelity was not measured.
+
+The README tour was recaptured with the local Playwright browser and
+the current data preparation and data source routes. The dashboard,
+question, transformation pipeline and connector gallery are offline
+examples. Hosted credential screens stay out of the tour.

@@ -197,14 +197,21 @@ export class HostedProvisioning {
     const hash = checksum({ action: 'invite', tenantId, input });
     const delivery = context ? this.invitationDispatch : undefined;
     if (!(delivery?.configured ?? this.mail.configured)) throw new MetadataError('SMTP_NOT_CONFIGURED', 503);
-    await this.reserve(operationId, hash);
     const work = async (c: SqlConnection) => {
+      // A refused address must leave neither a placeholder nor a reservation.
+      await this.reserveIn(c, operationId, hash);
       const rows = await c.query("UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING tenant_id", [tenantId]);
       if (!rows.length) throw new MetadataError('TENANT_UNAVAILABLE', 403);
       if (context) await this.tenantAdmin(c, context);
       // As in onboarding, serialize address allocation with placeholder conversion.
       await c.query('UPDATE h2_control SET id = id WHERE id = 1');
-      const identity = await resolveIdentityByEmail(c, input.email);
+      const identity = await resolveIdentityByEmail(c, input.email).catch((error: unknown) => {
+        // No sign-in guidance or authentication state on an admin surface.
+        if (context && error instanceof MetadataError && error.code === 'AUTHENTICATION_FAILED') {
+          throw new MetadataError('METADATA_INVALID', 400);
+        }
+        throw error;
+      });
       const existing = identity && (await c.query('SELECT status FROM h2_memberships WHERE tenant_id = ? AND subject = ?',
         [tenantId, String(identity.subject)]))[0];
       // Even an operator retry must not deliver a pending invitation after removal.
@@ -236,7 +243,7 @@ export class HostedProvisioning {
     const row = (await c.query(`SELECT u.body, r."authorization" FROM h2_memberships m
       JOIN h1_resources u ON u.tenant_id = m.tenant_id AND u.namespace_id = m.namespace_id AND u.resource_id = m.user_id AND u.kind = 'user' AND u.owner_id = ''
       JOIN h1_revisions r ON r.tenant_id = m.tenant_id AND r.namespace_id = m.namespace_id
-      WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active'`, [context.tenantId, context.namespaceId, context.userId]))[0];
+      WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active' AND m.reset_pending = 0`, [context.tenantId, context.namespaceId, context.userId]))[0];
     if (!row || !hasCapability((JSON.parse(String(row.body)) as { role: Role }).role, 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
     if (Number(row.authorization) !== context.authorizationRevision) throw new MetadataError('AUTHORIZATION_REVISED', 403);
   }
