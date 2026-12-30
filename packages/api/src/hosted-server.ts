@@ -580,15 +580,18 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         throw new MetadataError('RESOURCE_NOT_FOUND', 404);
       }
       const peer = request.socket.remoteAddress ?? 'unknown';
-      if (['/api/auth/enroll', '/api/auth/accept', '/api/auth/login', '/api/auth/login/select'].includes(path)) {
+      if (['/api/auth/enroll', '/api/auth/accept', '/api/auth/login', '/api/auth/login/select', '/api/auth/login/reset'].includes(path)) {
         if (!options.builtinAuth) throw new MetadataError('BUILTIN_AUTH_UNAVAILABLE', 503);
         method(request, response, ['POST']);
-        if (request.headers.authorization || !path.startsWith('/api/auth/login') && request.headers.cookie) throw new MetadataError('HOSTED_REQUEST_INVALID', 400);
+        if (request.headers.authorization || !['/api/auth/login', '/api/auth/login/select'].includes(path) && request.headers.cookie) throw new MetadataError('HOSTED_REQUEST_INVALID', 400);
         if (path === '/api/auth/login') {
           const input = await body(request, ['email', 'password', 'code', 'tenantId', 'remember']);
           const result = await options.builtinAuth.login(input.email, input.password, code(input.code), input.tenantId, peer, rememberMe(input.remember));
           if ('refreshToken' in result) sendBrowserSession(response, result, config.origin, clock());
           else send(response, 200, result);
+        } else if (path === '/api/auth/login/reset') {
+          const input = await body(request, ['resetToken', 'password', 'code']);
+          send(response, 200, await options.builtinAuth.completeReset(input.resetToken, input.password, code(input.code), peer));
         } else if (path === '/api/auth/login/select') {
           const input = await body(request, ['selectionToken', 'tenantId', 'remember']);
           sendBrowserSession(response, await options.builtinAuth.completeLogin(input.selectionToken, input.tenantId, peer, rememberMe(input.remember)), config.origin, clock());

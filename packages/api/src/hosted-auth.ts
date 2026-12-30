@@ -21,6 +21,15 @@ export interface MemberDelegation {
 /** A workspace picker challenge lives at most five minutes and is single-use. */
 export const LOGIN_SELECTION_MS = 5 * 60 * 1000;
 const ACTIVITY_THROTTLE_MS = 5 * 60 * 1000;
+export interface LoginReset {
+  resetRequired: true; resetToken: string; secret: string; uri: string;
+}
+
+function authenticatorSetup(secret: string, email: string) {
+  const encoded = base32(Buffer.from(secret, 'base64'));
+  return { secret: encoded, uri: `otpauth://totp/${encodeURIComponent(`OpenSight:${email}`)}?secret=${encoded}&issuer=OpenSight&algorithm=SHA1&digits=6&period=30` };
+}
+
 export interface LoginSession { token: string; expiresAt: number; tenantId: string }
 export interface BrowserSession extends LoginSession { refreshToken: string }
 export interface LoginWorkspace { tenantId: string; name: string; slug: string | null }
@@ -208,8 +217,7 @@ export class HostedAuth {
         WHERE subject = ? AND status = ? AND COALESCE(password_hash, '') = ? RETURNING subject`,
         [passwordHash, seal(secret, this.config.encryptionKey, `totp:${subject}`), subject, String(existing.status), String(existing.password_hash ?? '')]);
       if (!changed.length) throw new MetadataError('AUTH_ENROLLMENT_CONFLICT', 409);
-      const encoded = base32(Buffer.from(secret, 'base64'));
-      return { enrollmentRequired: true, secret: encoded, uri: `otpauth://totp/${encodeURIComponent(`OpenSight:${existing.email}`)}?secret=${encoded}&issuer=OpenSight&algorithm=SHA1&digits=6&period=30` };
+      return { enrollmentRequired: true, ...authenticatorSetup(secret, String(existing.email)) };
     });
   }
   private async credentials(subject: string, password: string): Promise<SqlRow> {
@@ -217,16 +225,17 @@ export class HostedAuth {
     if (!row?.password_hash || !await verifyPassword(password, String(row.password_hash))) denied();
     return row;
   }
-  private async consumeTotp(c: SqlConnection, credentials: SqlRow, code: string, replay = false): Promise<void> {
+  private async consumeTotp(c: SqlConnection, credentials: SqlRow, code: string, replay = false): Promise<number> {
     const subject = String(credentials.subject), encrypted = String(credentials.totp_secret);
     const secret = Buffer.from(unseal(encrypted, this.config.encryptionKey, `totp:${subject}`), 'base64');
     const step = verifyTotp(secret, code, this.clock(), replay ? -1 : Number(credentials.last_step));
     if (step === undefined) denied();
-    if (replay) return;
+    if (replay) return step;
     const rows = await c.query(`UPDATE h2_identities SET last_step = ? WHERE subject = ? AND last_step < ? AND password_hash = ? AND totp_secret = ?
         AND COALESCE(reset_id, '') = ? RETURNING subject`,
       [step, subject, step, String(credentials.password_hash), encrypted, String(credentials.reset_id ?? '')]);
     if (!rows.length) denied();
+    return step;
   }
   async accept(tokenValue: unknown, passwordValue: unknown, code: string, peer: string): Promise<{ accepted: true }> {
     const token = tokenInput(tokenValue), password = passwordInput(passwordValue);
@@ -417,7 +426,7 @@ export class HostedAuth {
       return verifyTotp(Buffer.from(secret, 'base64'), code, this.clock(), Number(row.last_step)) !== undefined;
     } catch { return false; }
   }
-  async login(emailValue: unknown, passwordValue: unknown, code: string, tenantValue: unknown, peer: string, remember = false): Promise<BrowserSession | LoginSelection> {
+  async login(emailValue: unknown, passwordValue: unknown, code: string, tenantValue: unknown, peer: string, remember = false): Promise<BrowserSession | LoginSelection | LoginReset> {
     const email = normalizedEmail(emailValue), password = passwordInput(passwordValue);
     // An omitted workspace selects the picker flow below; an explicitly
     // supplied workspace keeps the exact historical behavior, including
@@ -437,7 +446,7 @@ export class HostedAuth {
     // Unknown/uninitialized accounts still pay the same scrypt cost and return the same error.
     if (!identity?.password_hash) { await hashPassword(password); denied(); }
     const credentials = await this.credentials(String(identity.subject), password);
-    if (credentials.status !== 'active' || credentials.reset_id !== null) denied();
+    if (credentials.status !== 'active') denied();
     if (tenantId === undefined && matches.length > 1) {
       if (!this.matchesCode(credentials, code)) denied();
       throw new DuplicateSignIn();
@@ -446,8 +455,48 @@ export class HostedAuth {
     return this.database.transaction(async c => {
       await this.key(c);
       const membership = await this.membership(c, String(identity.subject), tenantId);
-      await this.consumeTotp(c, credentials, code);
+      const step = await this.consumeTotp(c, credentials, code);
+      if (credentials.reset_id !== null) return this.resetChallenge(credentials, step);
       return this.issueBrowserSession(c, membership, this.clock() + (remember ? 36000 : 900) * 1000);
+    });
+  }
+  /** Issued only after the survivor's existing password and TOTP. The sealed
+   * setup expires like a picker and is bound to this reset and proof. A
+   * newer proof, another merge or an already completed reset invalidates it. */
+  private resetChallenge(person: SqlRow, step: number): LoginReset {
+    const secret = randomBytes(20).toString('base64');
+    const resetToken = seal(JSON.stringify({ subject: person.subject, resetId: person.reset_id, step, secret,
+      expiresAt: this.clock() + LOGIN_SELECTION_MS }), this.config.encryptionKey, `login-reset:${this.config.keyId}`);
+    return { resetRequired: true, resetToken, ...authenticatorSetup(secret, String(person.email)) };
+  }
+  async completeReset(token: unknown, passwordValue: unknown, code: string, peer: string): Promise<{ reset: true }> {
+    if (typeof token !== 'string' || token.length > 4096) denied();
+    let proof: { subject: string; resetId: string; step: number; secret: string; expiresAt: number };
+    try {
+      proof = JSON.parse(unseal(token, this.config.encryptionKey, `login-reset:${this.config.keyId}`));
+    } catch { denied(); }
+    const { subject, resetId, step, secret, expiresAt } = proof;
+    await this.limit(`reset:${subject}`, peer);
+    let password: string;
+    try { password = passwordInput(passwordValue); } catch { denied(); }
+    const now = this.clock();
+    if (expiresAt <= now || verifyTotp(Buffer.from(secret, 'base64'), code, now, -1) === undefined) denied();
+    const [person] = await this.database.transaction(c => c.query(`SELECT password_hash FROM h2_identities
+      WHERE subject = ? AND reset_id = ? AND last_step = ? AND status = 'active'`, [subject, resetId, step]));
+    // As for enrollment, do memory-hard work outside the transaction.
+    if (!person?.password_hash || await verifyPassword(password, String(person.password_hash))) denied();
+    const hash = await hashPassword(password);
+    return this.database.transaction(async c => {
+      await this.key(c);
+      const confirmed = verifyTotp(Buffer.from(secret, 'base64'), code, this.clock(), -1);
+      if (confirmed === undefined || expiresAt <= this.clock()) denied();
+      const updated = await c.query(`UPDATE h2_identities SET password_hash = ?, totp_secret = ?, last_step = ?, reset_id = NULL
+        WHERE subject = ? AND reset_id = ? AND last_step = ? AND password_hash = ? AND status = 'active' RETURNING subject`,
+      [hash, seal(secret, this.config.encryptionKey, `totp:${subject}`), confirmed, subject, resetId, step, person.password_hash!]);
+      if (updated.length !== 1) denied();
+      await c.query('UPDATE h2_memberships SET reset_pending = 0 WHERE subject = ? AND reset_pending = 1', [subject]);
+      await appendOperatorAudit(c, { actor: subject, action: 'identity.credentials-reset', subject }, this.clock());
+      return { reset: true };
     });
   }
   /**
@@ -456,7 +505,7 @@ export class HostedAuth {
    * issues the session (single membership) or mints the picker challenge.
    * A rollback leaves neither a session nor a reusable challenge.
    */
-  private async challenge(subject: string, email: string, credentials: SqlRow, code: string, remember: boolean): Promise<BrowserSession | LoginSelection> {
+  private async challenge(subject: string, email: string, credentials: SqlRow, code: string, remember: boolean): Promise<BrowserSession | LoginSelection | LoginReset> {
     return this.database.transaction(async c => {
       await this.key(c);
       const candidates = await c.query("SELECT tenant_id FROM h2_memberships WHERE subject = ? AND status = 'active' AND reset_pending = 0 ORDER BY tenant_id", [subject]);
@@ -471,7 +520,8 @@ export class HostedAuth {
       // Zero admissible memberships look exactly like a bad tenant (401, no
       // new enumeration signal); one membership never sees a picker.
       if (!admissible.length) denied();
-      await this.consumeTotp(c, credentials, code);
+      const step = await this.consumeTotp(c, credentials, code);
+      if (credentials.reset_id !== null) return this.resetChallenge(credentials, step);
       if (admissible.length === 1) return this.issueBrowserSession(c, admissible[0]!, this.clock() + (remember ? 36000 : 900) * 1000);
       const ids = admissible.map(m => String(m.tenant_id));
       const labels = await c.query(`SELECT tenant_id, display_name, slug FROM h1_tenants WHERE tenant_id IN (${ids.map(() => '?').join(',')})`, ids);

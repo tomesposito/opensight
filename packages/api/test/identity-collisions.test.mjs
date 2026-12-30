@@ -1,3 +1,5 @@
+import { adaptGatewayRequest } from '../dist/runtime-ingress.js';
+import { event, runtimeEnv } from './runtime-helpers.mjs';
 import { insertResource } from '../dist/metadata-resources.js';
 import { OPERATOR_ACTOR, readWorkspaceAudit } from '../dist/operator-audit.js';
 import { digest } from '../dist/auth-crypto.js';
@@ -233,4 +235,97 @@ test('#514 a failed audit rolls back an operator merge, and simultaneous attempt
   const results = await Promise.all([merge(request, f), merge(request, f)]);
   assert.deepEqual(results.map(r => r.status).sort(), [200, 401]);
   assert.equal((await f.auth.listOwnMerges(session.token)).length, 1);
+});
+
+const resetPath = '/api/auth/login/reset';
+const resetCode = (f, setup, offset = 0) => totp(decode32(setup.secret), Math.floor(f.clock() / 30000) + offset);
+test('#514 both direct and deployment login require a new password and fresh authenticator before any transferred session', async t => {
+  const f = await collision(t), request = await send(t, f), current = await f.login();
+  const pending = await f.provisioning.provision('pending', { name: 'Pending', displayName: 'Pending', administrator: { email: alias, name: 'Pending' } });
+  const pendingToken = mailed(f);
+  const removed = await f.provisioning.provision('removed', { name: 'Removed', displayName: 'Removed', administrator: { email: alias, name: 'Removed' } });
+  await query(f, "UPDATE h2_memberships SET status = 'removed' WHERE tenant_id = ?", [removed.tenantId]);
+  assert.equal((await merge(request, f)).status, 200);
+  const password = randomBytes(24).toString('base64'), held = async () => {
+    assert.deepEqual((await query(f, 'SELECT tenant_id FROM h2_memberships WHERE reset_pending = 1')).map(r => r.tenant_id).sort(),
+      [f.other.tenant.tenantId, pending.tenantId, removed.tenantId].sort());
+    assert.equal((await query(f, 'SELECT * FROM h2_sessions')).length, 1);
+    assert.deepEqual(await query(f, 'SELECT * FROM h2_login_selections'), []);
+    await assert.rejects(f.auth.switchTenant(current.token, f.other.tenant.tenantId), authDenied);
+    assert.equal((await f.auth.verify(current.token)).namespaceId, f.tenant.namespaceId);
+  };
+  const challenge = async tenant => {
+    const result = await login(request, f, f, tenant);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers['set-cookie'], undefined);
+    assert.deepEqual(Object.keys(result.body).sort(), ['resetRequired', 'resetToken', 'secret', 'uri']);
+    assert.equal(result.body.resetRequired, true);
+    assert.notDeepEqual(decode32(result.body.secret), f.secret);
+    assert.equal(new URL(result.body.uri).searchParams.get('secret'), result.body.secret);
+    return result.body;
+  };
+  await held();
+  await assert.rejects(f.auth.enroll(pendingToken, password, 'peer'), authDenied);
+  await assert.rejects(f.auth.accept(pendingToken, f.password, f.code(), 'peer'), authDenied);
+  assert.deepEqual(response(await login(request, f, f, f.other.tenant.tenantId)), denied);
+  const first = await challenge(f.tenant.tenantId);
+  assert.deepEqual(response(await login(request, f, f)), denied); // replaying the old proof
+  f.advance();
+  const second = await challenge();
+  const post = (patch = {}, token) => request(resetPath, { method: 'POST', token,
+    body: { resetToken: second.resetToken, password, code: resetCode(f, second), ...patch } });
+  const invalidCode = ['000000', '000001', '000002', '000003'].find(value => ![-1, 0, 1].map(i => resetCode(f, second, i)).includes(value));
+  for (const patch of [{ resetToken: 'invalid' }, { resetToken: first.resetToken, code: resetCode(f, first) },
+    { password: f.password }, { password: 'short' }, { code: undefined }, { code: invalidCode }]) {
+    assert.deepEqual(response(await post(patch)), denied);
+  }
+  assert.equal((await post({}, current.token)).status, 400);
+  await held();
+  const results = await Promise.all([post(), post()]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 401]);
+  const success = results.find(r => r.status === 200);
+  assert.deepEqual(success.body, { reset: true });
+  assert.equal(success.headers['set-cookie'], undefined);
+  assert.deepEqual(response(await post()), denied);
+  assert.deepEqual(await query(f, 'SELECT * FROM h2_memberships WHERE reset_pending = 1'), []);
+  await assert.rejects(f.auth.login(f.email, password, resetCode(f, second), undefined, 'peer'), authDenied);
+  f.advance();
+  await assert.rejects(f.auth.login(f.email, f.password, f.code(), undefined, 'peer'), authDenied);
+  const picker = await f.auth.login(alias, password, resetCode(f, second), undefined, 'peer');
+  assert.deepEqual(picker.workspaces.map(w => w.tenantId).sort(), [f.tenant.tenantId, f.other.tenant.tenantId].sort());
+  const session = await f.auth.completeLogin(picker.selectionToken, f.other.tenant.tenantId, 'peer');
+  assert.equal((await f.auth.verify(session.token)).namespaceId, f.other.tenant.namespaceId);
+  assert.equal((await f.auth.verify(current.token)).namespaceId, f.tenant.namespaceId);
+  assert.equal((await query(f, 'SELECT status FROM h2_memberships WHERE tenant_id = ?', [removed.tenantId]))[0].status, 'removed');
+  f.advance();
+  await f.auth.accept(pendingToken, password, resetCode(f, second), 'peer');
+  assert.equal((await query(f, 'SELECT status FROM h2_memberships WHERE tenant_id = ?', [pending.tenantId]))[0].status, 'active');
+});
+
+test('#514 reset expiry and audit failure cannot release access to an existing session', async t => {
+  const f = await collision(t), request = await send(t, f), current = await f.login();
+  await merge(request, f);
+  const start = () => f.auth.login(alias, f.password, f.code(), undefined, 'peer');
+  const expired = await start(), password = randomBytes(24).toString('base64');
+  f.advance(300000);
+  const finish = setup => f.auth.completeReset(setup.resetToken, password, resetCode(f, setup), 'peer');
+  await assert.rejects(finish(expired), authDenied);
+  const next = await start();
+  await query(f, `CREATE TRIGGER fail_reset BEFORE INSERT ON h8_audit WHEN NEW.action = 'identity.credentials-reset'
+    BEGIN SELECT RAISE(ABORT, 'audit offline'); END`);
+  await assert.rejects(finish(next), /audit offline/);
+  assert.equal((await query(f, 'SELECT * FROM h2_memberships WHERE reset_pending = 1')).length, 1);
+  await assert.rejects(f.auth.switchTenant(current.token, f.other.tenant.tenantId), authDenied);
+  await query(f, 'DROP TRIGGER fail_reset');
+  await finish(next);
+  assert.equal((await f.auth.switchTenant(current.token, f.other.tenant.tenantId)).tenantId, f.other.tenant.tenantId);
+});
+
+test('#514 the gateway accepts only unscoped reset POSTs and never exposes the operator plane', () => {
+  const adapt = (path, method) => adaptGatewayRequest(event('/api' + path, method, method === 'POST' ? {} : undefined), runtimeEnv());
+  assert.equal(adapt(resetPath, 'POST').path, resetPath);
+  assert.throws(() => adapt(resetPath, 'GET'));
+  for (const path of [report, mergePath, '/api/namespaces/one/auth/login/reset']) {
+    for (const method of ['GET', 'POST']) assert.throws(() => adapt(path, method), { code: 'RESOURCE_NOT_FOUND' });
+  }
 });
