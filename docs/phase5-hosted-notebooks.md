@@ -10,3 +10,11 @@ Publish both generated viewer copies with the release. While an older
 viewer is active, the on-demand client also recognizes an unreadable
 403 on the list probe. A structured denial, a sign-in error or an outage
 still shows an error. Local and organization API notebooks are unchanged.
+
+## Browser comparison
+
+The packaged hosted app showed one availability notice, no error banner
+and no list card for both the previous empty 403 and the JSON 404. The
+two screenshots were identical at 1440 × 960. The rebuilt static demo
+matched the reference at 1440 × 1000. Its local notebook screen and the
+README tour are unchanged.
