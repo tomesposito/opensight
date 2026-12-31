@@ -24,6 +24,21 @@ test('Issue #176: generated edge admits marketing capture and preflight without 
     assert.equal(context.handler(e).statusCode, 403);
   }
 });
+test('#581 notebook probes never admit changes, queries or unrelated routes', () => {
+  for (const base of ['/api/api/notebooks', '/api/api/namespaces/one/notebooks']) {
+    for (const [path, method, querystring = {}] of [
+      ['', 'POST'], ['/example', 'PUT'], ['/example', 'DELETE'], ['/example/run', 'POST'],
+      ['/example/runs', 'POST'], ['/example/runs/extra', 'GET'], ['/example/edit', 'GET'],
+      ['-other', 'GET'], ['', 'GET', { limit: { value: '1' } }],
+    ]) {
+      const e = frame();
+      Object.assign(e.request, { method, uri: base + path, querystring });
+      assert.throws(() => validateViewerRequest({ ...e.request, protocol: 'https' }, origin));
+      assert.equal(context.handler(e).statusCode, 403);
+    }
+  }
+});
+
 test('#573 reject off-contract query admin requests in the viewer and shared boundary', () => {
   for (const base of ['/api/api/', '/api/api/namespaces/one/']) {
     for (const [path, method, querystring] of [
