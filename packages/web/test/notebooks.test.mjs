@@ -67,6 +67,27 @@ test('notebook UI: a server without notebook routes shows the unavailable notice
   assert.match(rendered, /Notebooks are not available on this server/);
   assert.doesNotMatch(rendered, /notebook-error|Failed to execute/);
 });
+test('#581 an empty hosted list denial shows the notice without a banner or list', async t => {
+  const api = createApiClient('', async () => new Response(null, { status: 403 }), { onDemand: true });
+  const ui = await mount(t, { client: api });
+  const rendered = JSON.stringify(ui.toJSON());
+  assert.match(rendered, /Notebooks are not available on this server/);
+  assert.doesNotMatch(rendered, /notebook-error|notebook-list|unreadable response/);
+});
+for (const [name, status, body, onDemand, id] of [
+  ['organization list', 403, '', false],
+  ['hosted detail', 403, '', true, 'example'],
+  ['sign-in failure', 401, '', true],
+  ['workspace outage', 503, '', true],
+  ['structured denial', 403, JSON.stringify({ errorCode: 'ACCESS_DENIED' }), true],
+]) test('#581 preserve errors for ' + name, async t => {
+  const api = createApiClient('', async () => new Response(body, { status }), { onDemand });
+  const ui = await mount(t, { client: api, id });
+  const rendered = JSON.stringify(ui.toJSON());
+  assert.match(rendered, /notebook-error/);
+  assert.doesNotMatch(rendered, /Notebooks are not available on this server/);
+});
+
 test('notebook UI: a missing notebook on a detail load is an item error, not the unavailable notice', async t => {
   const ui = await mount(t, { id: 'gone', client: client({ getNotebook: async () => { throw new ApiError('NOTEBOOK_NOT_FOUND: Notebook not found.', 404, 'NOTEBOOK_NOT_FOUND'); } }) });
   const rendered = JSON.stringify(ui.toJSON());

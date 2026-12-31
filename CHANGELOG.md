@@ -87,6 +87,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Hosted Notebooks shows the availability notice instead of an unreadable-response banner and an empty list (#581).
+
 - In embedded Native SVG charts, clicking or using the keyboard to select a radar point or a waterfall change now sends the correct row to custom actions. Waterfall totals, subtotals and grouped “Other” bars stay unselectable (#569).
 - Embedded viewers now see the correct rows when a session tag filters a prepared dataset by whole numbers or decimals. Single values and lists work in direct queries, BLAZE and STORED. An invalid number still blocks access (#568).
 - Declining managed AI now sticks: the AI provider settings page shows the recorded decision, saving the settings without changes no longer reverses a decline, and granting or declining managed AI is an explicit action on the page (#567).
