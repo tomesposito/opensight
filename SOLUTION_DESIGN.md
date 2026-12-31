@@ -2595,7 +2595,7 @@ scanning from the app, billable probes or changes to production defaults.
   possible, full tests and browser walkthroughs. Refresh docs and screenshots.
   No live cloud tests or paid changes without explicit approval.
 
-### Phase 5 follow-up — Release verification and connector readiness (D-113)
+### Phase 5 follow-up — Release verification and connector readiness (D-116)
 
 Extend SR4c (D-105) and the personal connection flow (D-112) for #86 and #578.
 

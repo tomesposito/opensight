@@ -4,7 +4,7 @@ date: 2026-12-28
 labels: [itd]
 ---
 
-# ITD D-113 — Release verification and connector readiness
+# ITD D-116 — Release verification and connector readiness
 
 ## CONTEXT
 

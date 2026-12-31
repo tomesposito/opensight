@@ -41,7 +41,7 @@ a policy change or a different tree runs the suites again. PR caches are
 isolated by run. Only master writes the trusted cache. Master always builds
 and attests its own artifacts.
 
-Under [D-113](itd/D-113-release-verification.md), both generated CloudFront
+Under [D-116](itd/D-116-release-verification.md), both generated CloudFront
 viewer copies may accompany changes to the route inputs. The planner checks
 the old and new blobs and file modes on both branches, then requires a
 successful regeneration step in the PR audit. The master audit regenerates

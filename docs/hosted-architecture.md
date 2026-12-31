@@ -987,4 +987,4 @@ not regenerated for this documentation-only draft. No service was deployed.
 - [ITD D-110 — Scoped warehouse access](itd/D-110-cloud-sources.md) separates discovery from authorized database reads.
 - [ITD D-111 — Connect a personal Snowflake table](itd/D-111-personal-snowflake.md) adds owner-only setup alongside operator grants.
 - [ITD D-112 — Personal database connections](itd/D-112-personal-connections.md) extends owner-only setup, browsing and credential updates to all supported database engines.
-- [ITD D-113 — Release verification and connector readiness](itd/D-113-release-verification.md) scopes test reuse and checks the packaged connector flow before activation.
+- [ITD D-116 — Release verification and connector readiness](itd/D-116-release-verification.md) scopes test reuse and checks the packaged connector flow before activation.
