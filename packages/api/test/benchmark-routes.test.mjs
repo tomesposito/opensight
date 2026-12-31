@@ -55,7 +55,7 @@ test('#520 hosted CRUD, executed pass and mismatch, replay, before/after history
   assert.equal(before.accuracy, 1);
   assert.equal(before.setVersion, 1);
   assert.deepEqual(before.configuration, { mode: 'managed', provider: 'stub', model: 'persona-grounded', version: 1 });
-  assert.deepEqual(before.outcomes, [{ question: question.question, passed: true }]);
+  assert.deepEqual(before.outcomes, [{ question: question.question, passed: true, provenance: { kind: 'provider' } }]);
   const edited = good(await api(item, 'PUT', { ...spec, questions: [{ ...question, orderSignificant: true }, question] }, at(1)));
   assert.equal(edited.version, 2);
   error(await api(item, 'DELETE', undefined, at(1)), 409, 'BENCHMARK_VERSION_CONFLICT');
