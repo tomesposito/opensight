@@ -1426,6 +1426,12 @@ probe also shows the unavailable notice. Keep authentication failures,
 structured denials, item errors, outages and local or organization API
 behavior unchanged.
 
+**Notebook cell timing (local verification of #581).** On the local
+and organization API, keep wall-clock timestamps for display. Measure
+cell durations with a monotonic clock in whole milliseconds. A backward
+clock adjustment must preserve successful and denied runs, with no
+negative duration and no change to validation or data permissions.
+
 **SR4c serverless admin routes (#573).** Apply the same route grammar at
 the viewer and gateway, with or without the authenticated namespace prefix.
 Allow GET and PUT on `/api/query-timeout/config` and GET on
