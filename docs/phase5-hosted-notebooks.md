@@ -18,3 +18,11 @@ and no list card for both the previous empty 403 and the JSON 404. The
 two screenshots were identical at 1440 × 960. The rebuilt static demo
 matched the reference at 1440 × 1000. Its local notebook screen and the
 README tour are unchanged.
+
+## Local clock adjustments
+
+Local and organization runs use a monotonic timer for whole-millisecond
+cell durations. The displayed execution timestamp still uses wall time.
+This keeps a clock adjustment during a cell from producing a negative
+duration that fails notebook storage validation. Access checks and
+stored record validation stay in place.
