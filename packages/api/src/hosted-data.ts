@@ -26,6 +26,7 @@ import { MetadataError } from './metadata-db.js';
 import type { ManifestDefinition } from './manifests.js';
 
 export type DataPath = 'discovery' | 'query' | 'preview' | 'output' | 'ai' | 'prep';
+type SourcePrincipals = Awaited<ReturnType<HostedSources['metadata']['sourcePrincipals']>>;
 export interface Admission {
   promoted?: { use: DashboardUse; stamp: string };
   source: HostedSource; security: SecurityContext; physical: PrepSource;
@@ -166,7 +167,14 @@ export class HostedData {
     return result;
   }
   async admit(context: TenantContext, id: string, path: DataPath, binding?: DatasetSecurity | PreparedTags, use?: DashboardUse): Promise<Admission> {
-    const { users, groups, revisions } = await this.sources.metadata.sourcePrincipals(context, path === 'ai' ? 'ai' : path === 'prep' ? 'build' : 'view');
+    const principals = await this.sources.metadata.sourcePrincipals(context, path === 'ai' ? 'ai' : path === 'prep' ? 'build' : 'view');
+    const admission = await this.resolveAdmission(context, id, path, principals, () => this.sources.stored(context, id), binding, use);
+    await this.finish(context, [admission]);
+    this.admitted.get(context)?.add(admission);
+    return admission;
+  }
+  private async resolveAdmission(context: TenantContext, id: string, path: DataPath, { users, groups, revisions }: SourcePrincipals,
+    load: () => Promise<HostedSource>, binding?: DatasetSecurity | PreparedTags, use?: DashboardUse): Promise<Admission> {
     const session = claimedAppSession(context);
     // A prepared rule binds the output schema, which may rename or derive
     // columns. Never substitute it for any of the source's own policies.
@@ -175,8 +183,8 @@ export class HostedData {
       && (path === 'prep' || path === 'query'))) sourceError('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
     if (use && (path !== 'query' || dataset)) sourceError('SOURCE_ACCESS_DENIED', 403);
     const shared = use && await this.sources.metadata.dashboardInput(context, use, id);
-    const source = shared ? { ...sourceBody(shared.source.body), id, version: shared.source.version } : await this.sources.get(context, id);
-    if (shared) this.sources.active(source, context);
+    const source = shared ? { ...sourceBody(shared.source.body), id, version: shared.source.version } : await load();
+    this.sources.active(source, context);
     const b = source.binding;
     const endpoint = b.endpointId ? this.sources.endpoint(b.endpointId) : undefined;
     const tenantColumn = b.version === 5 ? this.sources.warehouses.check(context, b) : endpoint?.tenantColumn;
@@ -203,8 +211,6 @@ export class HostedData {
       ...(shared && use ? { promoted: { use, stamp: shared.grants[0]!.stamp } } : {}), ...(tenantPredicate ? { tenantPredicate } : {}), deniedColumns: resolved.deniedColumns, revisions };
     // Validate the immutable predicate even on schema/discovery paths.
     this.plan(context, this.read(admission));
-    await this.finish(context, [admission]);
-    this.admitted.get(context)?.add(admission);
     return admission;
   }
   async finish(context: TenantContext, admissions: readonly Admission[], expected?: Revisions): Promise<void> {
@@ -243,25 +249,27 @@ export class HostedData {
     return reader;
   }
   async discover(context: TenantContext, path: 'discovery' | 'ai' = 'discovery') {
-    const revisions = await this.sources.capability(context, path === 'ai' ? 'ai' : 'view');
+    const principals = await this.sources.metadata.sourcePrincipals(context, path === 'ai' ? 'ai' : 'view');
+    const admissions: Admission[] = [];
     const results = [];
-    for (const r of await this.sources.metadata.list(context, 'source')) {
-      if (r.ownerId !== context.userId) continue;
-      const personal = isPersonalVersion(object(r.body.binding).version);
+    for (const { id, personal, load } of await this.sources.catalog(context)) {
       if (personal && (isEmbedContext(context) || context.delegated)) continue;
       try {
-        const a = await this.admit(context, r.id, path);
-        results.push({ id: r.id, version: r.version, connectorId: a.source.binding.connectorId, available: true, ...(personal ? { personal: true } : {}),
+        const a = await this.resolveAdmission(context, id, path, principals, load);
+        admissions.push(a);
+        results.push({ id, version: a.source.version, connectorId: a.source.binding.connectorId, available: true, ...(personal ? { personal: true } : {}),
           columns: a.physical.columns.filter(c => !a.deniedColumns.includes(c.name)), ...(a.source.binding.expiresAt ? { expiresAt: a.source.binding.expiresAt } : {}) });
       } catch (error) {
         if (!(error instanceof MetadataError) && !(error instanceof Error && 'code' in error)) throw error;
         const code = String((error as { code: unknown }).code);
         if (personal && code === 'SOURCE_ACCESS_DENIED') continue;
         if (!['SOURCE_RETIRED', 'UPLOAD_EXPIRED', 'ROW_ACCESS_DENIED', 'SOURCE_POLICY_REQUIRED', 'EMBED_TAG_CONFIGURATION_REQUIRED', 'SOURCE_ENDPOINT_DENIED', 'SOURCE_MIGRATION_REQUIRED'].includes(code)) throw error;
-        results.push({ id: r.id, available: false, columns: [], errorCode: code });
+        results.push({ id, available: false, columns: [], errorCode: code });
       }
     }
-    await this.sources.metadata.assertRevisions(context, revisions);
+    // Recheck the snapshot even when every source was hidden or unavailable.
+    await this.finish(context, admissions, principals.revisions);
+    for (const a of admissions) this.admitted.get(context)?.add(a);
     return results;
   }
   async schema(context: TenantContext, id: string, path: 'discovery' | 'ai' = 'discovery') {

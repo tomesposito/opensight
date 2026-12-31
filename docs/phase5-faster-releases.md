@@ -29,7 +29,8 @@ The fifth worker runs the other workspaces and conformance checks. It also
 runs Python explicitly on the runner. The application build runs alongside
 them, including isolated PostgreSQL, infrastructure checks, runtime startup,
 the license inventory, demo and frontend. Standalone builds test by default.
-Run `npm test` from the repository root for an independent verification.
+For application releases, use the [independent verification procedure](#independent-verification)
+to run root `npm test` once on the final reviewed tree.
 Changes to workspace recipes must remain covered by the CI plan.
 
 A master merge may reuse the five successful test results for 24 hours.
@@ -39,6 +40,74 @@ identifies the tested synthetic merge commit. A missing or ambiguous record,
 a policy change or a different tree runs the suites again. PR caches are
 isolated by run. Only master writes the trusted cache. Master always builds
 and attests its own artifacts.
+
+Under [D-116](itd/D-116-release-verification.md), both generated CloudFront
+viewer copies may accompany changes to the route inputs. The planner checks
+the old and new blobs and file modes on both branches, then requires a
+successful regeneration step in the PR audit. The master audit regenerates
+them again. All other changes under `ops/serverless/` still force full CI.
+An initial deployment of this policy therefore requires full verification.
+
+## Independent verification
+
+1. Reconcile upstream changes first. Start independent verification on the
+   final candidate while the PR runs. At release time repeat the same
+   command from a clean checkout of the exact attested source. Use a trusted
+   Linux ARM64 image from the Dockerfile's `browser` stage, available locally.
+   Keep a private, owner-only directory outside all checkouts and CI.
+2. During dependency acquisition, use the locked manifests with `npm ci`
+   in a disposable Linux ARM64 workspace and an empty, dedicated npm cache.
+   Save only that cache's content directory as an uncompressed tar. Leave
+   it unchanged between checks. Never use a PR-supplied cache or result.
+
+   ```sh
+   umask 077
+   mkdir -m 700 "$STORE"
+   tar -C "$NPM_CACHE/_cacache" -cf "$STORE/cache.tar" .
+   ```
+
+3. From the repository root on the operator host, run the following with
+   Node 24 or later, Git and Docker. Use a canonical absolute store path.
+
+   ```sh
+   node ops/serverless/verify-local.mjs "$BROWSER_IMAGE" "$STORE"
+   ```
+
+   A fresh run unpacks the Git tree into a disposable network-disabled
+   container, installs offline, verifies tracked files before and after
+   `npm test`, and records the log digest and totals only on success.
+   The JSON result identifies the private log path, tree, image and whether
+   the run was reused. Keep the original completion time. The same tree,
+   image ID, dependency archive and recipe qualify for less than 24 hours.
+   A new merge SHA alone does not invalidate the run. A changed tree,
+   missing report, expired receipt or corrupt log requires a new suite.
+   Append `--fresh` to force it. An unsafe store or dirty checkout stops
+   the command. If interrupted, confirm the old worker is stopped before
+   removing its empty lock directory and rerunning.
+4. Always run the Python SDK tests explicitly and the isolated TLS
+   PostgreSQL checks with `ops/serverless/ci-postgres.mjs` on the same source.
+   Match every skipped root test to a passing PostgreSQL test. Keep both
+   reports and the independent log with the operator evidence. This local
+   receipt grants no deployment authority.
+
+## Connector acceptance before activation
+
+The Docker test stage opens the packaged app in isolated Chromium after
+site assembly. A loopback server serves verified frontend bytes and a
+synthetic author session, withholding both catalog responses until all
+six forms open. The check exercises a failed load, retry, preservation
+of typed input and saved-source selection. It rejects unexpected API calls
+and duplicate lookups. To repeat it offline in the matching test image,
+run `node ops/serverless/connector-preflight.mjs /frontend` before maintenance.
+Keep live authentication, browser checks and source read-back after activation.
+The synthetic check neither exercises a warehouse nor predicts AWS timings.
+
+For #578, the local browser observed one request to each catalog endpoint
+for the Data page and dialog together. Both requests began before either
+completed. The API fixture used three metadata transactions for ordinary
+discovery and one additional build check for personal sources. Release
+measurement should separate fresh local verification, CI, maintenance,
+browser checks and recovery, recording any fallback reason.
 
 ## Promotion and recovery
 
@@ -83,6 +152,12 @@ from queue to attestation, then from approval to verified production. Record
 the selected path, cache hits, longest job and any repeated suites.
 
 ## Visual check
+
+For #578, the rebuilt 1440 × 1000 demo matched the previous release capture
+byte for byte. The connector grid fit 390, 768 and 1280 pixel viewports.
+The hosted fixture matched the existing six setup screenshots after loading.
+The README tour was recaptured. The loading and retry messages are specific
+to hosted setup.
 
 The rebuilt demo screenshot at 1440 × 1000 matched the #481 reference byte
 for byte. Both hosted demo files also matched the prior release digests. The

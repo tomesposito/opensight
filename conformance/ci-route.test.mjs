@@ -68,8 +68,67 @@ test('reuse requires a recent successful run and the same tested merge, parents 
   }
 });
 
+const viewers = ['ops/serverless/edge-viewer.js', 'ops/serverless/modules/edge/edge-viewer.js'];
+const viewerStep = 'Verify generated CloudFront viewer';
+function viewerProof(input = 'runtime-ingress.ts') {
+  const p = proof();
+  const source = 'packages/api/src/' + input;
+  p.changed.push(...viewers, source);
+  const edit = (path, old, next) => `:100644 100644 ${old.repeat(40)} ${next.repeat(40)} M\0${path}\0`;
+  const diff = viewers.map(path => edit(path, '1', '2')).join('') + edit(source, '3', '4');
+  p.viewerDiffs = { landed: diff, proposed: diff };
+  p.jobs[0].steps = [{ name: viewerStep, status: 'completed', conclusion: 'success' }];
+  return p;
+}
+
+test('generated viewer reuse requires matching ordinary edits to both copies and generator inputs', () => {
+  for (const input of ['runtime-ingress.ts', 'v1-route-contract.ts', 'mcp/paths.ts']) {
+    assert.ok(verifiedPR(viewerProof(input)), input);
+  }
+  for (const change of [
+    diff => diff.replace('100644 100644', '000000 100644').replace(' M\0', ' A\0'),
+    diff => diff.replace('100644 100644', '100644 120000').replace(' M\0', ' T\0'),
+    diff => diff.replace('100644 100644', '100644 100755'),
+    diff => diff.replace('1'.repeat(40), '0'.repeat(40)),
+    diff => diff.replace('2'.repeat(40), '5'.repeat(40)),
+    diff => diff.replace('4'.repeat(40), '3'.repeat(40)),
+    diff => diff.replace(viewers[1], viewers[0]),
+    diff => diff.replace('runtime-ingress.ts', 'another.ts'),
+    diff => diff.slice(0, -1),
+  ]) {
+    const p = viewerProof();
+    p.viewerDiffs.landed = p.viewerDiffs.proposed = change(p.viewerDiffs.landed);
+    assert.equal(verifiedPR(p), false, String(change));
+  }
+  for (const mutate of [
+    p => p.changed.pop(), p => p.changed.splice(1, 1), p => delete p.viewerDiffs,
+    p => p.viewerDiffs.proposed = p.viewerDiffs.proposed.replaceAll('2'.repeat(40), '5'.repeat(40)),
+    p => p.viewerDiffs.landed = p.viewerDiffs.landed.replace('4'.repeat(40), '5'.repeat(40)),
+    p => p.tree = p.head, p => p.jobs[0].run_id++, p => p.jobs.push(p.jobs[0]),
+    p => delete p.jobs[0].steps, p => p.jobs[0].steps[0].name = 'Other step',
+    p => p.jobs[0].steps.push(p.jobs[0].steps[0]), p => p.jobs[0].steps[0].status = 'in_progress',
+    p => p.jobs[0].steps[0].conclusion = 'skipped', p => p.jobs[0].steps[0].conclusion = 'failure',
+  ]) {
+    const p = viewerProof(); mutate(p);
+    assert.equal(verifiedPR(p), false, String(mutate));
+  }
+});
+
+test('generated viewer edits never exempt any other verification or infrastructure file', () => {
+  for (const path of ['ops/serverless/build-edge.mjs', 'ops/serverless/ci-route.mjs', 'ops/serverless/edge-static.js',
+    'ops/serverless/modules/edge/main.tf', 'ops/serverless/nested/edge-viewer.js', 'ops/serverless/Dockerfile',
+    '.github/workflows/ci.yml', 'package.json', 'package-lock.json', 'packages/api/package.json', '.dockerignore']) {
+    const p = viewerProof();
+    p.changed.push(path);
+    assert.equal(verifiedPR(p), false, path);
+  }
+});
+
 test('the release gate binds the five jobs, isolated cache and trusted master publication', () => {
   const ci = readFileSync('.github/workflows/ci.yml','utf8');
+  const audit = ci.slice(ci.indexOf('  audit:\n'), ci.indexOf('  marketing:\n'));
+  assert.ok(audit.includes(`- name: ${viewerStep}\n        run: node ops/serverless/build-edge.mjs --check`));
+  assert.doesNotMatch(audit, /\bif:/);
   for (const text of ['group: [api-1, api-2, api-3, api-4, other]', 'name: Suite ${{ matrix.group }}',
     'name: Tested merge ${{ github.sha }}', "needs.suites.result == 'success'", "needs.plan.outputs.reuse == 'true'",
     "needs.audit.result == 'success'", "needs.marketing.result == 'success'", 'trusted-arm64', 'isolated-{0}',

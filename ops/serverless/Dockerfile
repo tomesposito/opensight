@@ -54,6 +54,7 @@ RUN --network=none node ops/serverless/package.mjs frontend /frontend
 RUN --network=none node packages/web/scripts/build-demo.mjs && node packages/web/scripts/build-embed.mjs
 RUN --network=none node site/check.mjs
 RUN --network=none node ops/serverless/package-sites.mjs site packages/web/dist/opensight-demo.html /frontend
+RUN --network=none node ops/serverless/connector-preflight.mjs /frontend
 
 FROM test AS production
 RUN --network=none npm prune --omit=dev --ignore-scripts --offline --no-audit --no-fund

@@ -504,7 +504,8 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const updateInputTableRow = (id: string, rowId: string, values: Record<string, InputCellValue>, expectedVersion: number) => resource<{ row: InputRow; version: number }>(`/api/input-tables/${encodeURIComponent(id)}/rows/${encodeURIComponent(rowId)}`, 'PATCH', { values, expectedVersion });
   const deleteInputTableRow = (id: string, rowId: string) => resource<{ deleted: true; version: number }>(`/api/input-tables/${encodeURIComponent(id)}/rows/${encodeURIComponent(rowId)}`, 'DELETE');
   const getInputTableAudit = (id: string) => resource<{ entries: InputAuditEntry[] }>(`/api/input-tables/${encodeURIComponent(id)}/audit`);
-  const listPrepDatasets = () => resource<PrepDatasetsResponse>('/api/prep-datasets');
+  const listPrepDatasets = (signal?: AbortSignal) => resource<PrepDatasetsResponse>('/api/prep-datasets', 'GET', undefined, signal);
+  const listPrepSourceSummaries = (signal?: AbortSignal) => resource<PrepSourceSummary[]>('/api/prep-sources', 'GET', undefined, signal);
   // Credential-bearing writes must never follow a redirect, retry, or surface a provider response.
   const connections = connectionClient(async (path, method, body, status, signal) => {
     const expected = generation;
@@ -522,7 +523,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const connectSnowflake = (id: string, connection: SnowflakeConnection, consent: boolean, signal?: AbortSignal) =>
     connections.saveConnection(id, 'snowflake', { ...connection }, consent, signal);
   const listPrepSources = async (saved?: PrepDatasetsResponse) => {
-    const [catalog, sources] = await Promise.all([saved ?? listPrepDatasets(), resource<PrepSourceSummary[]>('/api/prep-sources')]);
+    const [catalog, sources] = await Promise.all([saved ?? listPrepDatasets(), listPrepSourceSummaries()]);
     return prepSources(catalog, sources);
   };
   const savePrep = (id: string, name: string, pipeline: PrepPipeline, expectedVersion?: number) => resource<PrepSaveResponse>(`/api/datasets/${encodeURIComponent(id)}/prep`, 'PUT', { name, pipeline, ...(expectedVersion === undefined ? {} : { expectedVersion }) });
@@ -850,7 +851,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, connectSnowflake, ...connections, getAdminHelp, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getQueryTimeoutSettings, saveQueryTimeoutSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
     listNotebooks, getNotebook, createNotebook, updateNotebook, deleteNotebook, runNotebook, notebookDatasets, notebookRuns, snapshotNotebookCell,
     listInputTables, getInputTable, createInputTable, updateInputTable, deleteInputTable, setInputTableEditors, addInputTableRow, updateInputTableRow, deleteInputTableRow, getInputTableAudit,
-    queryDataset,
+    listPrepSourceSummaries, queryDataset,
     getAnalysisDefinition: (id: string, signal?: AbortSignal) => getDefinition('analysis', id, signal),
     getDashboardDefinition: (id: string, signal?: AbortSignal) => getDefinition('dashboard', id, signal),
   };

@@ -97,6 +97,24 @@ for (const connectorId of ids) test('personal ' + connectorId + ' binds an encry
   await assert.rejects(data.execute(c, 'report', 'preview', {}), { code: 'SOURCE_RETIRED' });
 });
 
+test('personal listings share one builder check per discovery and hide all entries after revocation (#578)', async t => {
+  const { data, db, calls, c, metadata, login } = await fixture(t);
+  for (const id of ids) await data.createSource(c, id, request(id));
+  const transactions = t.mock.method(db, 'transaction');
+  const rows = await data.discover(c);
+  assert.ok(transactions.mock.callCount() <= 4, `personal discovery used ${transactions.mock.callCount()} transactions`);
+  assert.deepEqual(rows.map(row => row.id), [...ids].sort());
+  assert.ok(rows.every(row => row.personal && row.available));
+  await metadata.put(c, { kind: 'user', id: c.userId }, { name: c.userId, role: 'reader' }, 1);
+  await assert.rejects(data.discover(c), { code: 'AUTHORIZATION_REVISED' });
+  const reader = await login();
+  transactions.mock.resetCalls();
+  assert.deepEqual(await data.discover(reader), []);
+  assert.ok(transactions.mock.callCount() <= 4);
+  await assert.rejects(data.discover(reader, 'ai'), { code: 'SOURCE_ACCESS_DENIED' });
+  assert.equal(calls.length, ids.length);
+});
+
 test('personal catalog operations require consent and builder access and persist nothing', async t => {
   const { data, calls, c, metadata, login } = await fixture(t);
   const raw = { phase: 'test', connection: {}, allowBillableReads: true };
