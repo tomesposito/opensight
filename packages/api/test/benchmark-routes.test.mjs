@@ -78,6 +78,25 @@ test('#520 hosted CRUD, executed pass and mismatch, replay, before/after history
   assert.deepEqual(good(await api(history)).items, []);
 });
 
+test('#570 a mixed run keeps the verified version and provider source in both histories after deletion', async t => {
+  const { api } = await fixture(t);
+  const registry = '/api/v1/datasets/sales/verified-answers', questionPattern = 'Total revenue';
+  const entry = good(await api(registry, 'POST', { questionPattern, vettedQuery: 'count rows' }), 201);
+  const item = registry + '/' + entry.id;
+  good(await api(item, 'PUT', { questionPattern, vettedQuery: 'sum revenue' }, at(1)));
+  const total = { question: questionPattern, expectedRows: [{ 'O sum revenue': 60 }] };
+  const set = good(await api(base, 'POST', { ...spec, questions: [total, question] }), 201);
+  const runs = base + '/' + set.id + '/runs';
+  const saved = good(await api(runs, 'POST'), 201);
+  assert.deepEqual(saved.outcomes, [
+    { question: questionPattern, passed: true, provenance: { kind: 'verified', verifiedAnswerId: entry.id, version: 2 } },
+    { question: question.question, passed: true, provenance: { kind: 'provider' } },
+  ]);
+  assert.equal(good(await api('/api/o/status')).credits.used, 1);
+  good(await api(item, 'DELETE', undefined, at(2)));
+  for (const path of [runs, history]) assert.deepEqual(good(await api(path)).items, [saved]);
+});
+
 test('#520 HTTP bypass attempts cannot switch dataset or tenant, inject a principal or run after losing access', async t => {
   const { api, seed, request, db } = await fixture(t);
   await seed('two');
