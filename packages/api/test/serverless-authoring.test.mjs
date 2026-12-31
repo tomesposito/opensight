@@ -67,7 +67,7 @@ test('#581 notebook probes reach the authenticated JSON unavailable response', a
   for (const base of ['/api/notebooks', '/api/namespaces/one/notebooks']) {
     for (const path of ['', '/datasets', '/example-1', '/example-1/runs']) {
       const result = await f.call(base + path);
-      assert.equal(result.status, 404);
+      assert.equal(result.status, 404, JSON.stringify(result.body));
       assert.equal(result.body.errorCode, 'RESOURCE_NOT_FOUND');
     }
   }

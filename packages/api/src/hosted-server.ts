@@ -655,8 +655,10 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       // the single-node data/job/embedding plane just because Lambda can invoke it.
       const invitationPath = /^\/api\/(?:namespaces\/[^/]+\/)?invitations(?:\/[A-Za-z0-9_-]+)?$/;
       const memberAction = /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?users\/([A-Za-z0-9_-]+)\/(reinstate|transfer-assets)$/.exec(path);
+      // #581 Read-only capability probes need authentication but no storage adapter.
+      const notebookProbe = request.method === 'GET' && /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?notebooks(?:\/[A-Za-z0-9_-]{1,512}(?:\/runs)?)?$/.test(path);
       if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/auth/link', '/api/auth/merges', '/api/namespaces', '/api/users', '/api/groups'].includes(path)
-        && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config|admin\/(?:query-watch|help)|users\/removed)$/.test(path)
+        && !notebookProbe && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config|admin\/(?:query-watch|help)|users\/removed)$/.test(path)
         && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
       if (await unsubscribeRoute(request, response, path, digests)) return;
       if (await invocation?.embedOperation?.(request, response, path, sessions)) return;
@@ -828,6 +830,11 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         return;
       }
       if (/^\/api\/(namespaces|users|invitations)(?:\/|$)/.test(path)) throw new MetadataError('OPERATOR_REQUIRED', 403);
+      // Notebooks are local/organization-only in v1 (#281, #285): on a hosted
+      // server every notebook path answers 404 RESOURCE_NOT_FOUND — the
+      // contract the web page maps to its designed unavailable notice — rather
+      // than the generic 503 capability fallback, which it shows as an error.
+      if (path === '/api/notebooks' || path.startsWith('/api/notebooks/')) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
       if (path === '/api/query-timeout/config') throw new MetadataError('QUERY_TIMEOUT_UNAVAILABLE', 409);
       if (path === '/api/admin/query-watch') throw new MetadataError('QUERY_WATCH_UNAVAILABLE', 409);
       if (path === '/api/renderer/config') throw new MetadataError('RENDERER_SELF_HOSTED_ONLY', 409);
@@ -864,11 +871,6 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       if (await ai.route(request, response, path, context, recheck)) return;
       if (await data.route(request, response, path, context, recheck)) return;
       if (await v1.route(request, response, path, context, recheck)) return;
-      // Notebooks are local/organization-only in v1 (#281, #285): on a hosted
-      // server every notebook path answers 404 RESOURCE_NOT_FOUND — the
-      // contract the web page maps to its designed unavailable notice — rather
-      // than the generic 503 capability fallback, which it shows as an error.
-      if (path === '/api/notebooks' || path.startsWith('/api/notebooks/')) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
       // Input tables are local-store only in v1 (#161): on a hosted server
       // every input-table path answers the same 404 RESOURCE_NOT_FOUND
       // contract, so the Tables page shows its input-tables unavailable
