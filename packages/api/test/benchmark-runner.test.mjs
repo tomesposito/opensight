@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { scoreBenchmark } from '../dist/benchmark-scoring.js';
 import { HostedAI } from '../dist/hosted-ai.js';
 import { HostedData } from '../dist/hosted-data.js';
 import { HostedDataRoutes } from '../dist/hosted-data-routes.js';
@@ -23,6 +24,28 @@ async function fixture(t) {
   data.begin(context);
   return { ...f, data, routes, context, ai, prompts, callbacks, access: await ai.benchmarks(context, 'sales', async () => {}) };
 }
+test('#570 editing a verified answer between questions affects only the next benchmark run', async t => {
+  const { ai, context, prompts } = await fixture(t);
+  const registry = await ai.verifiedAnswers(context, 'sales', true, async () => {});
+  const question = 'Total sales', definition = { questionPattern: question, vettedQuery: 'sum amount' };
+  const entry = await registry.transaction(s => s.create(definition));
+  const access = await ai.benchmarks(context, 'sales', async () => {});
+  const item = { question, expectedRows: [{ 'O sum amount': 60 }] };
+  const set = await access.transaction(true, s => s.create({ name: 'Totals', questions: [item, item] }));
+  let count = 0;
+  const run = await scoreBenchmark(set, await access.configuration(), async text => {
+    const result = await access.execute(text);
+    if (++count === 1) await registry.transaction(s => s.update(entry.id, entry.version, { ...definition, vettedQuery: 'max amount' }));
+    return result;
+  });
+  assert.equal(run.passed, 2);
+  const next = await ai.benchmarks(context, 'sales', async () => {});
+  const rerun = await scoreBenchmark(set, await next.configuration(), next.execute);
+  assert.equal(rerun.passed, 0);
+  assert.deepEqual(rerun.outcomes[0].actualRows, [{ 'O max amount': 30 }]);
+  assert.equal(prompts.length, 0);
+});
+
 test('#520 runner executes the provider rewrite with the editor query and guarded hosted source', async t => {
   const f = await fixture(t);
   assert.deepEqual(await f.access.configuration(), { mode: 'byo', provider: 'openai', model: 'synthetic-model', version: 2 });

@@ -111,6 +111,16 @@ export class HostedAI {
     const stamp = await this.metadata.revisions(context);
     const source = await this.source(context, { datasetId }, recheck, stamp);
     if (!source.datasetKind || source.datasetId !== datasetId) throw new MetadataError('SECURITY_DATASET_SCOPE', 403);
+    // Pin the first lookup for this run only. Listing sets or reading history
+    // needs no registry read, and each question still checks current access.
+    const loadAnswers = source.verifiedAnswers;
+    if (loadAnswers) {
+      let snapshot: ReturnType<typeof loadAnswers> | undefined;
+      source.verifiedAnswers = async () => {
+        snapshot ??= loadAnswers();
+        return structuredClone(await snapshot);
+      };
+    }
     const dataset = { datasetId, datasetKind: source.datasetKind };
     const checkCancelled = () => { if (this.routes.data.signal(context)?.aborted) throw new MetadataError('EXECUTION_CANCELLED', 409); };
     const check = async () => {
