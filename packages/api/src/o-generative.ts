@@ -24,6 +24,10 @@ export interface GenerativeSchemaSource {
   execute(query: InteractiveQuery): Promise<unknown>;
 }
 export interface DeliveredCompletion { text: string; managed?: boolean; commit(count?: number): Promise<void>; remaining?(): Promise<number> }
+interface GeneratedQuestion extends InterpretationResult {
+  question: string;
+  provenance?: { kind: 'verified'; verifiedAnswerId: string; version: number; owner: string; lastVerifiedAt: string };
+}
 export interface AnswerReceiptHooks {
   pending(answer: unknown, count: number, completion: Pick<DeliveredCompletion, 'managed'>): Promise<void>;
   committed(): Promise<void>;
@@ -115,7 +119,8 @@ async function localAnswer(request: IncomingMessage, response: ServerResponse, p
 }
 /** Both planes share the guard, prompt, grammar and calculation validation. */
 export async function generateAnswer(body: Record<string, unknown>, calculation: boolean, source: GenerativeSchemaSource,
-  complete: (input: Completion) => Promise<DeliveredCompletion>, recheck: () => Promise<void>, onAsked: (count: number) => void = () => {}, checkCancelled: () => void = () => {}, receipt?: AnswerReceiptHooks) {
+  complete: (input: Completion) => Promise<DeliveredCompletion>, recheck: () => Promise<void>, onAsked: (count: number) => void = () => {}, checkCancelled: () => void = () => {}, receipt?: AnswerReceiptHooks):
+  Promise<GeneratedQuestion | { suggestion: Record<string, unknown> }> {
   if (typeof body.question !== 'string' || !body.question.trim() || body.question.length > 2000) invalid('$.question', 'expected 1–2000 characters');
   let before = await guardedSchema(body, source);
   let entries: VerifiedAnswer[] = [];
@@ -138,7 +143,7 @@ export async function generateAnswer(body: Record<string, unknown>, calculation:
         entries = entries.filter(other => other.id !== entry.id);
         break;
       }
-      const answer = { ...result, question, provenance: { kind: 'verified' as const, verifiedAnswerId: entry.id,
+      const answer: GeneratedQuestion = { ...result, question, provenance: { kind: 'verified', verifiedAnswerId: entry.id, version: entry.version,
         owner: entry.owner, lastVerifiedAt: entry.lastVerifiedAt } };
       await receipt?.pending(answer, 0, { managed: false });
       checkCancelled();

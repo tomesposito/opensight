@@ -43,7 +43,7 @@ test('#521 the first created match rechecks the current schema and returns verif
   assert.deepEqual(f.receipts, [[answer, 0, false], 'committed']);
   assert.equal(answer.question, 'sum revenue where region is "North West"');
   assert.equal(answer.interpretations[0].filters[0].value, 'North West');
-  assert.deepEqual(answer.provenance, { kind: 'verified', verifiedAnswerId: entry.id, owner: entry.owner, lastVerifiedAt: at });
+  assert.deepEqual(answer.provenance, { kind: 'verified', verifiedAnswerId: entry.id, version: entry.version, owner: entry.owner, lastVerifiedAt: at });
   const spec = load(readFileSync(new URL('../../../docs/api/openapi-v1.yaml', import.meta.url), 'utf8'));
   const validator = new Validator({ ...spec.components.schemas.QuestionAnswer, components: spec.components });
   assert.equal(validator.validate(answer).valid, true);

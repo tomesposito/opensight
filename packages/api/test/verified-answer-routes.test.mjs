@@ -56,7 +56,7 @@ test('#521 hosted versioned CRUD, pagination, zero-credit receipts and stale fal
   const ask = { datasetId: 'sales', question: spec.questionPattern }, retry = { 'Idempotency-Key': 'verified' };
   const result = good(await api('/api/v1/ai/ask', 'POST', ask, retry));
   assert.equal(result.question, spec.vettedQuery);
-  assert.deepEqual(result.provenance, { kind: 'verified', verifiedAnswerId: created.id, owner: created.owner, lastVerifiedAt: created.lastVerifiedAt });
+  assert.deepEqual(result.provenance, { kind: 'verified', verifiedAnswerId: created.id, version: created.version, owner: created.owner, lastVerifiedAt: created.lastVerifiedAt });
   assert.deepEqual(good(await api('/api/v1/ai/ask', 'POST', ask, retry)), result);
   const receipts = await db.transaction(c => c.query('SELECT state, charged_count, managed FROM ai_answer_receipts'));
   assert.deepEqual(receipts.map(row => ({ ...row })), [{ state: 'committed', charged_count: 0, managed: 0 }]);
