@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
-import ts from 'typescript';
+import * as ts from 'typescript/ast';
+import { API } from 'typescript/sync';
 import { ZIP_LIMITS } from '@opensight/bundle-parser';
 import { PREP_MAX_CONSUMERS, PREP_MAX_IMPORT_INPUTS, PREP_MAX_SPINE_ROWS } from '@opensight/bundle-parser/prep';
 import { MAX_UPLOAD_BYTES } from '../packages/query-engine/dist/upload.js';
@@ -55,9 +56,10 @@ function check(label, value, code) {
 
 // Walk calls rather than comments or text mentioning a provider's 429.
 // MetadataError, OAuthError and v1Fail take code first, AIError takes status first.
-function errors429(file, source) {
+function errors429(compiler, file, source) {
   const codes = new Set();
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  using parsed = compiler.createSourceFile(file, source);
+  const tree = parsed.sourceFile;
   const status429 = arg => arg && ts.isNumericLiteral(arg) && Number(arg.text) === 429;
   function recordBudget(code) {
     try { budgetError(code); } catch (error) {
@@ -65,7 +67,7 @@ function errors429(file, source) {
     }
   }
   function recordCode(value) {
-    if (ts.isStringLiteralLike(value)) codes.add(value.text);
+    if (ts.isStringLiteralLikeNode(value)) codes.add(value.text);
     else if (ts.isConditionalExpression(value)) {
       recordCode(value.whenTrue);
       recordCode(value.whenFalse);
@@ -73,23 +75,24 @@ function errors429(file, source) {
   }
   function visit(node) {
     // The cache also passes its saved refresh error to budgetError(e.error).
-    if (file === 'hosted-cache.ts' && ts.isStringLiteralLike(node) && node.text.startsWith('BLAZE_')) recordBudget(node.text);
+    if (file === 'hosted-cache.ts' && ts.isStringLiteralLikeNode(node) && node.text.startsWith('BLAZE_')) recordBudget(node.text);
     if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && node.arguments?.length) {
       const [first, second] = node.arguments;
       const code = status429(first) ? second : status429(second) ? first : undefined;
       if (code) recordCode(code);
       // These helpers set the status at runtime. In particular, cancellation is 409.
       const name = node.expression.getText(tree);
-      if ((name === 'budgetError' || file === 'budgets.ts' && name === 'reject') && ts.isStringLiteralLike(first)) recordBudget(first.text);
+      if ((name === 'budgetError' || file === 'budgets.ts' && name === 'reject') && ts.isStringLiteralLikeNode(first)) recordBudget(first.text);
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   }
   visit(tree);
   return codes;
 }
 
 test('limits scan distinguishes named 429s from comments, other statuses and provider responses', () => {
-  assert.deepEqual(errors429('example.ts', `
+  using compiler = new API();
+  assert.deepEqual(errors429(compiler, 'example.ts', `
     // throw new MetadataError('COMMENT', 429)
     throw new MetadataError("NEW_LIMIT",
       429, { detail: 1 });
@@ -100,16 +103,18 @@ test('limits scan distinguishes named 429s from comments, other statuses and pro
     budgetError('EXECUTION_CANCELLED');
     throw new AIError(502, status === 429 ? 'PROVIDER_BUSY' : 'FAILED', 'message');
   `), new Set(['NEW_LIMIT', 'ROUTE_LIMIT', 'TRIAL_LIMIT', 'AI_LIMIT', 'temporarily_unavailable', 'WORK_ADMISSION_REQUIRED']));
-  assert.throws(() => errors429('example.ts', 'throw new MetadataError(dynamicCode, 429)'), /Check the 429 error code/);
+  assert.deepEqual(errors429(compiler, 'example.ts', 'v1Fail(`LITERAL`, 429)'), new Set(['LITERAL']));
+  assert.throws(() => errors429(compiler, 'example.ts', 'throw new MetadataError(dynamicCode, 429)'), /Check the 429 error code/);
 });
 
 test('limits contract lists every named HTTP 429 in packages/api/src (#513)', t => {
+  using compiler = new API();
   const codes = new Set();
   for (const file of readdirSync(new URL('../packages/api/src/', import.meta.url), { recursive: true })) {
     if (!file.endsWith('.ts')) continue;
     const source = read(`packages/api/src/${file}`);
     if (!/429|budgetError/.test(source)) continue;
-    for (const code of errors429(file, source)) codes.add(code);
+    for (const code of errors429(compiler, file, source)) codes.add(code);
   }
   assert.ok(codes.size > 0, 'No API 429s found');
   const missing = [...codes].filter(code => !published.has(code)).sort();

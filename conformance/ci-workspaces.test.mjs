@@ -1,7 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { execSync } from 'node:child_process';
+import { globSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
 import { apiGroups, checkPlan } from '../ops/serverless/ci-workspaces.mjs';
+
+test('the edge compiler alias does not shadow the workspace or CI compiler (#563)', () => {
+  // Both packages publish a tsc binary. Check what CI executes after npm links them.
+  const cli = execSync(join('node_modules', '.bin', 'tsc') + ' --version', { encoding: 'utf8' }).trim();
+  assert.match(cli, /^Version 7\./);
+  for (const manifest of globSync('packages/*/package.json')) {
+    const require = createRequire(resolve(manifest));
+    if (!require('./package.json').devDependencies?.typescript) continue;
+    assert.equal(cli, 'Version ' + require('typescript/package.json').version, manifest);
+  }
+});
 
 test('CI accounts for every workspace and runs every API file exactly once', () => {
   checkPlan();
