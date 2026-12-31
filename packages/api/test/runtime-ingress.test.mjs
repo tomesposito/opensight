@@ -34,6 +34,18 @@ test('SR1 authoring and embed routing preserves authorization and trusted normal
   for (const peer of [undefined, '', '192.0.2.1', '192.0.2.1:0', '192.0.2.1:65536', '[192.0.2.1]:10', '2001:db8::1:80', '[fe80::1%eth0]:80', '192.0.2.1:443,192.0.2.2:443']) assert.throws(() => viewerPeer(peer));
 });
 
+test('#581 gateway keeps notebook capability probes read-only and outside the data plane', () => {
+  for (const base of ['/api/api/notebooks', '/api/api/namespaces/one/notebooks']) {
+    const request = adaptGatewayRequest(event(base), runtimeEnv());
+    assert.equal(request.path, base.slice(4));
+    assert.equal(serverlessDataPath(request.path), false);
+    for (const invalid of [event(base, 'POST'), event(base + '/n', 'DELETE'), event(base + '/n/run', 'POST'),
+      event(base + '/n/other'), { ...event(base), rawQueryString: 'limit=1', queryStringParameters: { limit: '1' } }]) {
+      assert.throws(() => adaptGatewayRequest(invalid, runtimeEnv()));
+    }
+  }
+});
+
 test('#573 gateway admits only matching bounded watch parameters and drops them before dispatch', () => {
   const watch = '/api/api/admin/query-watch';
   const valid = { ...event(watch), rawQueryString: 'limit=5&windowHours=24', queryStringParameters: { windowHours: '24', limit: '5' } };

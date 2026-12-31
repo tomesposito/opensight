@@ -36,7 +36,9 @@ export function ingressConfig(env: NodeJS.ProcessEnv): IngressConfig {
   } catch { throw new MetadataError('INGRESS_CONFIG_INVALID', 503); }
 }
 
-function queryAdminMethods(path: string): readonly string[] | undefined {
+function restrictedRouteMethods(path: string): readonly string[] | undefined {
+  // #581 Hosted notebook reads reach the authenticated unsupported response.
+  if (/^\/api\/notebooks(?:\/[A-Za-z0-9_-]{1,512}(?:\/runs)?)?$/.test(path)) return ['GET'];
   if (path === '/api/query-timeout/config') return ['GET', 'PUT'];
   if (path === '/api/admin/help' || path === '/api/admin/query-watch') return ['GET'];
 }
@@ -51,7 +53,7 @@ function checkWatchField(key: string, value: unknown): void {
 function checkQuery(path: string, method: unknown, raw: unknown, viewer: boolean): void {
   const route = path.replace(/^\/api\/namespaces\/[A-Za-z0-9_-]+\//, '/api/');
   if (route.startsWith('/api/connectors/') && route.endsWith('/browse') && method !== 'POST') invalid();
-  const allowed = queryAdminMethods(route);
+  const allowed = restrictedRouteMethods(route);
   if (allowed && (typeof method !== 'string' || !allowed.includes(method))) invalid();
   const fields = record(raw), keys = Object.keys(fields);
   if (!keys.length) return;
@@ -80,7 +82,7 @@ export function publicPath(path: unknown): string {
   const unscoped = internal.replace(/^\/api\/namespaces\/[A-Za-z0-9_-]+\//, '/api/');
   if (internal !== '/api/access-requests'
     && !isMcpPublicPath(internal)
-    && !queryAdminMethods(unscoped)
+    && !restrictedRouteMethods(unscoped)
     && !serverlessV1Methods(unscoped)
     && !/^\/api\/(?:o\/(?:status|generate|calculation|query|plan|revise)|admin\/ai(?:\/(?:key|test))?)$/.test(unscoped)
     && !/^\/api\/invitations(?:\/[A-Za-z0-9_-]+)?$/.test(unscoped)
@@ -100,8 +102,8 @@ export function publicPath(path: unknown): string {
 function routeMethod(path: string, method: string): void {
   const p = path.replace(/^\/api\/namespaces\/[A-Za-z0-9_-]+\//, '/api/');
   let allowed: readonly string[] = ['GET'];
-  const admin = queryAdminMethods(p);
-  if (admin) allowed = admin;
+  const restricted = restrictedRouteMethods(p);
+  if (restricted) allowed = restricted;
   else if (isMcpPublicPath(path)) allowed = path.startsWith('/.well-known/') ? ['GET'] : path.endsWith('/connections') ? ['GET', 'POST'] : path === '/api/mcp' ? ['POST', 'GET', 'DELETE'] : ['POST'];
   else if (/^\/api\/embed\/sessions\/[^/]+\/app\//.test(p)) allowed = fullAppMethods(p);
   else if (/^\/api\/embed\/sessions\/[^/]+\/bookmarks(?:\/|$)/.test(p)) allowed = p.includes('/bookmarks/') ? ['GET', 'DELETE'] : ['GET', 'POST'];

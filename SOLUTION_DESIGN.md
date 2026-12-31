@@ -8,13 +8,14 @@
 >   and serverless readiness) in progress. The phase sections below are the
 >   historical plan as written; current decisions live in `docs/idd/` and
 >   `docs/itd/`, and the hosted contract in `docs/hosted-architecture.md`.
-> - **Last updated:** 2026-12-28
+> - **Last updated:** 2026-12-31
 > - **Name:** OpenSight *(decided 2026-09-26 — see OQ-1)*
 
 ## Changelog
 
 | Date       | Change |
 |------------|--------|
+| 2026-12-31 | Specify hosted notebook capability checks through both ingress boundaries (#581). |
 | 2026-12-28 | Parity priority ruled (December zoom-out): full QuickSight parity is no longer the priority rule. Compatibility work is the measured migration subset (read, preserve, map, export) with a per-feature ledger (read, edit, execute, verified return); AGENTS.md §2 principle 1 amended to match. |
 | 2026-12-26 | [IDD D-108](docs/idd/D-108-help-center.md) and [ITD D-109](docs/itd/D-109-help-delivery.md) define task guides, deployment notes and restricted help (#554, #555). |
 | 2026-12-26 | Clarify the D-107 redirect target and reserved paths (#574) and the D-20 serverless admin routes and query bounds (#573). |
@@ -1413,6 +1414,23 @@ public assets, and exclude embedded surfaces. Test denied access, browser
 navigation, keyboard use, phones and actual task outcomes. See
 [IDD D-108](docs/idd/D-108-help-center.md) and
 [ITD D-109](docs/itd/D-109-help-delivery.md).
+
+**SR4c hosted notebook availability (#581).** The generated viewer and
+gateway accept only query-free GETs for the notebook list, datasets,
+detail and run history under `/api/notebooks`, including scoped reads.
+After normal authentication the hosted API returns the existing JSON
+`RESOURCE_NOT_FOUND` (404) notice contract (#285). No notebook operation
+is enabled. Reject writes, run requests and unrelated paths at ingress.
+During mixed-version rollouts an unreadable 403 on the on-demand list
+probe also shows the unavailable notice. Keep authentication failures,
+structured denials, item errors, outages and local or organization API
+behavior unchanged.
+
+**Notebook cell timing (local verification of #581).** On the local
+and organization API, keep wall-clock timestamps for display. Measure
+cell durations with a monotonic clock in whole milliseconds. A backward
+clock adjustment must preserve successful and denied runs, with no
+negative duration and no change to validation or data permissions.
 
 **SR4c serverless admin routes (#573).** Apply the same route grammar at
 the viewer and gateway, with or without the authenticated namespace prefix.

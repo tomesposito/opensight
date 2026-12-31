@@ -62,6 +62,19 @@ async function fixture(t, overrides = {}) {
   return { ...f, env, call, queries, queued };
 }
 
+test('#581 notebook probes reach the authenticated JSON unavailable response', async t => {
+  const f = await fixture(t);
+  for (const base of ['/api/notebooks', '/api/namespaces/one/notebooks']) {
+    for (const path of ['', '/datasets', '/example-1', '/example-1/runs']) {
+      const result = await f.call(base + path);
+      assert.equal(result.status, 404, JSON.stringify(result.body));
+      assert.equal(result.body.errorCode, 'RESOURCE_NOT_FOUND');
+    }
+  }
+  assert.equal((await f.call('/api/notebooks', 'GET', undefined, { authorization: 'invalid' })).status, 401);
+  assert.equal(f.queued.length, 0);
+});
+
 test('#573 generated viewer and gateway reach the authenticated hosted admin responses', async t => {
   const f = await fixture(t);
   for (const base of ['/api', '/api/namespaces/one']) {
