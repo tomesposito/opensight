@@ -235,6 +235,16 @@
     "changes": [
       {
         "group": "Fixed",
+        "text": "Editing a verified answer during an AI Assistant benchmark no longer changes the score for that run. Each result shows which verified answer and version you used or whether the AI provider handled the question.",
+        "task": "ask"
+      }
+    ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Fixed",
         "text": "When you open **Notebooks** on a hosted workspace, a notice explains where notebooks are available. The empty list and server error are gone."
       }
     ]
