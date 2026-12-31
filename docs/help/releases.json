@@ -229,5 +229,14 @@
         "task": "embed"
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Fixed",
+        "text": "When you open **Notebooks** on a hosted workspace, a notice explains where notebooks are available. The empty list and server error are gone."
+      }
+    ]
   }
 ]

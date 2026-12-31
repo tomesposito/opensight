@@ -60,7 +60,7 @@ export class NotebookRoutes {
     try {
       const run: NotebookRun = { id: randomUUID(), notebookId: n.id, namespaceId: p.namespaceId, executedBy: p.userId, notebookVersion: n.version, executedAt: new Date().toISOString(), accessStamp: this.deps.accessStamp(p), results: [] };
       for (const cell of n.cells.filter(c => raw.cellId === undefined || c.id === raw.cellId)) {
-        const started = Date.now();
+        const started = performance.now();
         const result: NotebookCellResult = { cellId: cell.id, kind: cell.kind, executedAt: new Date().toISOString(), elapsedMs: 0, datasetRefs: cell.kind === 'sql' ? cell.datasetRefs : [] };
         try {
           this.find(this.principal(p), n.id);
@@ -85,7 +85,7 @@ export class NotebookRoutes {
           delete result.data;
           result.error = e instanceof NotebookError || e instanceof NotebookSqlError ? { code: e.code, message: e.message } : { code: 'NOTEBOOK_DATASET_ACCESS_DENIED', message: 'Dataset could not be materialized under the executing identity.' };
         }
-        result.elapsedMs = Date.now() - started; run.results.push(result);
+        result.elapsedMs = Math.round(performance.now() - started); run.results.push(result);
       }
       // Revalidate every successful result at the response/persistence boundary.
       for (const result of run.results) if (!result.error && result.datasetRefs.length) {

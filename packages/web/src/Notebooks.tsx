@@ -3,7 +3,7 @@ import { ApiError, type createApiClient } from './api-client.js';
 import { allowed, useAccess } from './access.js';
 import { VisualCard } from './VisualCard.js';
 import { notebookVisual, type Notebook, type NotebookCell, type NotebookData, type NotebookDataset, type NotebookParameter, type NotebookRun, type NotebookSummary } from './notebooks.js';
-export type NotebookClient = Pick<ReturnType<typeof createApiClient>, 'listNotebooks' | 'getNotebook' | 'createNotebook' | 'updateNotebook' | 'deleteNotebook' | 'runNotebook' | 'notebookDatasets' | 'notebookRuns' | 'snapshotNotebookCell'>;
+export type NotebookClient = Pick<ReturnType<typeof createApiClient>, 'onDemand' | 'listNotebooks' | 'getNotebook' | 'createNotebook' | 'updateNotebook' | 'deleteNotebook' | 'runNotebook' | 'notebookDatasets' | 'notebookRuns' | 'snapshotNotebookCell'>;
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 const content = (n: Notebook) => ({ name: n.name, published: n.published, parameters: n.parameters, cells: n.cells });
 
@@ -26,13 +26,14 @@ export function Notebooks({ client, id, onOpen }: { client?: NotebookClient; id?
         if (!controller.signal.aborted) { setNotebook(n); setDatasets(sources.datasets); setRuns(history.runs); setEditing(n.canEdit && !n.published); setBindings({}); }
       }
     })().catch(e => { if (!controller.signal.aborted) {
-      // Service unavailability is only the hosted unsupported contract
-      // (RESOURCE_NOT_FOUND on any notebook path, #285) or a failed
-      // collection/capability check (the list load 404ing). A detail load's
-      // NOTEBOOK_NOT_FOUND is an item-level failure — that one notebook is
-      // deleted, missing or inaccessible — never proof the server has no
-      // notebook service (#299).
-      if (e instanceof ApiError && e.errorCode !== 'NOTEBOOK_NOT_FOUND' && (e.errorCode === 'RESOURCE_NOT_FOUND' || (!id && e.status === 404))) setUnsupported(true); else setError(message(e));
+      // #581 Older hosted viewers return an empty 403 on the capability probe.
+      // Keep structured denials, outages and missing individual notebooks visible.
+      const unavailable = e instanceof ApiError && e.errorCode !== 'NOTEBOOK_NOT_FOUND' && (
+        e.errorCode === 'RESOURCE_NOT_FOUND' || (!id && (e.status === 404 ||
+          (client.onDemand && e.status === 403 && e.errorCode === 'API_RESPONSE_INVALID')))
+      );
+      if (unavailable) setUnsupported(true);
+      else setError(message(e));
     } }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [client, id]);

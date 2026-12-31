@@ -108,6 +108,21 @@ test('notebooks: every declared dataset is checked before SQL and dependent visu
   assert.equal(denied.results[1].error.code, 'NOTEBOOK_DEPENDENCY_FAILED');
   assert.ok(!(await call('/api/notebooks/datasets', 'GET', undefined, 'reader')).body.datasets.some(d => d.id === ref));
 });
+test('notebooks: a backward wall-clock step preserves cell results and denials', async t => {
+  const call = await api(t);
+  const n = await create(call, { cells: [sql(), sql('SELECT 1; SELECT 2', [], 'denied')] });
+  let wall = Date.now();
+  t.mock.method(Date, 'now', () => wall--);
+  const { results } = await run(call, n);
+  assert.ok(results[0].data.rowCount > 0);
+  assert.equal(results[1].error.code, 'NOTEBOOK_SQL_SINGLE_STATEMENT_REQUIRED');
+  assert.equal(results[1].data, undefined);
+  for (const result of results) {
+    assert.ok(Number.isSafeInteger(result.elapsedMs) && result.elapsedMs >= 0);
+    assert.ok(Number.isFinite(Date.parse(result.executedAt)));
+  }
+});
+
 test('notebooks: shared fixture RLS and CLS narrow the actual materialized tables', async t => {
   const call = await api(t, {}, state => {
     state.datasets = [{ datasetId: 'sales', namespaceId: 'default', dataSetArn: 'arn:aws:quicksight:us-east-1:123456789012:dataset/renderable-sales', rowLevel: true,
