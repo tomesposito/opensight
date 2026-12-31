@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import ts from 'typescript';
+// Only this ES5 transform needs the TypeScript 5 compiler API. Revisit when the TS7 API stabilizes.
+import ts from 'typescript5';
 import { transformSync } from 'esbuild';
 const sourcePath = new URL('../../packages/api/src/runtime-ingress.ts', import.meta.url);
 const outputPaths = ['./edge-viewer.js', './modules/edge/edge-viewer.js'].map(path => new URL(path, import.meta.url));
