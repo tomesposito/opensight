@@ -20,11 +20,11 @@ export function environment() {
     OPENSIGHT_AUTH_ENCRYPTION_KEY: randomBytes(32).toString('base64'), OPENSIGHT_OPERATOR_KEY: randomBytes(32).toString('base64'),
     OPENSIGHT_SESSION_SECONDS: '900', OPENSIGHT_INVITATION_SECONDS: '86400' };
 }
-export async function database(t) {
+export async function database(t, beforeAuth) {
   const directory = await mkdtemp(join(tmpdir(), 'opensight-h2-')), path = join(directory, 'metadata.sqlite');
   const db = new SqliteMetadataDatabase(path);
   t.after(async () => { await db.close(); await rm(directory, { recursive: true, force: true }); });
-  await initializeMetadata(db); await initializeAuth(db); await migrateBudgets(db, budgetConfig, 'frozen');
+  await initializeMetadata(db); await beforeAuth?.(db); await initializeAuth(db); await migrateBudgets(db, budgetConfig, 'frozen');
   // Test databases stand in for migrated deployments: the owner migration has run,
   // so the audit schema exists and runtime paths do no DDL (issue #123).
   await db.transaction(c => initializeAudit(c));
@@ -35,8 +35,8 @@ export function decode32(value) {
   for (const ch of value) { acc = (acc << 5) | 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch); bits += 5; if (bits >= 8) { bits -= 8; bytes.push((acc >>> bits) & 255); } }
   return Buffer.from(bytes);
 }
-export async function authFixture(t) {
-  const f = await database(t), mail = new StubMailTransport();
+export async function authFixture(t, beforeAuth) {
+  const f = await database(t, beforeAuth), mail = new StubMailTransport();
   let now = Math.floor(Date.now() / 30000) * 30000;
   const clock = () => now, advance = (ms = 30000) => { now += ms; };
   const auth = await HostedAuth.create(f.db, f.config, clock), provisioning = new HostedProvisioning(f.db, f.config, mail, clock);

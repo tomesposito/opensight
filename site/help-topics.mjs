@@ -18,7 +18,7 @@ export const topics = [
  ['Match your app’s appearance','embedding/#appearance-and-capability-boundary','theme'],
  ['Learn how embed sessions work','embedding-sessions/','token']]],
 ['Access and sharing','M12 2l9 4v5q0 7-9 11-9-4-9-11V6zM8 12l3 3 5-6',[
- 'sign-in',
+ 'sign-in', 'manage-workspace',
  ['Understand workspace access','permissions/','role'],
  ['See which rows are visible','permissions/#row-level-security','rls'],
  ['Understand column access','permissions/#column-level-security','cls']]],

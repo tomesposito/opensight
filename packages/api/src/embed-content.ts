@@ -1,3 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
+import { dashboardVersion, type DashboardRecord } from './dashboard-model.js';
+import { metricDefinition } from './metric-consumption.js';
+import { HostedPrep, type VisualPeriod } from './hosted-prep.js';
 import { visualBindings } from './visual-bindings.js';
 import { hasCapability, planPreparedVisual, resolveSecurity, type BoundColumn, type RowPredicate, type SecurityContext, type InteractiveQuery, type Role } from '@opensight/query-engine';
 import { compileVisual } from '@opensight/web/compiler';
@@ -60,8 +64,33 @@ export function tagConfiguration(raw: unknown): TagConfiguration {
   return raw as TagConfiguration;
 }
 
-/** Resolve immutable issuance tags using the dataset's configured OR-of-AND rule groups. */
-export function tagSecurity(base: SecurityContext, dataset: JsonObject, tags: Record<string, string>, viewerPolicies?: ReturnType<typeof resolveSecurity>[]): SecurityContext {
+/** Only types with a corresponding row-rule scalar can bind a tag. Boolean
+ * columns have a STRING wire type, so check the scalar type as well. */
+export function tagColumnType(columns: readonly BoundColumn[], name: string) {
+  const column = columns.find(c => c.name === name);
+  if (column?.scalarType === 'number' && (column.type === 'INTEGER' || column.type === 'DECIMAL')
+    || column?.scalarType === 'string' && column.type === 'STRING'
+    || column?.scalarType === 'datetime' && column.type === 'DATETIME') return column.type;
+  return embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+}
+
+function tagValue(type: BoundColumn['type'] | undefined, text: string): string | number {
+  // Keep strings verbatim. validateRowRule checks ISO dates and UTC timestamps.
+  if (type !== 'INTEGER' && type !== 'DECIMAL') return text;
+  // Check the whole spelling before conversion. Number alone accepts empty
+  // fields, whitespace and hex, and can round a fraction to a safe integer.
+  const pattern = type === 'INTEGER' ? /^[+-]?\d+$/ : /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+  if (!pattern.test(text)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  const value = Number(text);
+  // A nonzero mantissa must never underflow into a grant for zero.
+  const underflow = value === 0 && /[1-9]/.test(text.split(/[eE]/)[0]!);
+  if (!Number.isFinite(value) || underflow || type === 'INTEGER' && !Number.isSafeInteger(value)) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+  return value;
+}
+
+/** Resolve immutable issuance tags using the dataset's configured OR-of-AND rule groups.
+ * Prepared reads first check group coverage before the output schema is available. */
+export function tagSecurity(base: SecurityContext, dataset: JsonObject, tags: Record<string, string>, viewerPolicies?: ReturnType<typeof resolveSecurity>[], columns?: readonly BoundColumn[]): SecurityContext {
   const definition = object(dataset.DataSet ?? dataset), raw = definition.RowLevelPermissionTagConfiguration;
   const required = base.policy.rowLevel || Object.keys(tags).length > 0 || raw !== undefined;
   let predicate: RowPredicate | undefined;
@@ -69,11 +98,13 @@ export function tagSecurity(base: SecurityContext, dataset: JsonObject, tags: Re
     const config = tagConfiguration(raw);
     const rules = new Map<string, RowPredicate>();
     for (const r of config.TagRules) {
+      const column = r.ColumnName, type = columns && tagColumnType(columns, column);
       const name = r.TagKey, tag = Object.hasOwn(tags, name) ? tags[name] : undefined;
       if (tag === undefined) continue;
-      const column = r.ColumnName;
+      if (typeof tag !== 'string') embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
       rules.set(name, tag === r.MatchAllValue ? { any: [{ column, operator: 'is-null' }, { column, operator: 'is-not-null' }] }
-        : r.TagMultiValueDelimiter ? { column, operator: 'in', values: tag.split(String(r.TagMultiValueDelimiter)) } : { column, operator: 'eq', value: tag });
+        : r.TagMultiValueDelimiter ? { column, operator: 'in', values: tag.split(r.TagMultiValueDelimiter).map(v => tagValue(type, v)) }
+        : { column, operator: 'eq', value: tagValue(type, tag) });
     }
     if (Object.keys(tags).some(name => !rules.has(name))) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
     const combinations = config.TagRuleConfigurations ?? [config.TagRules.map(r => r.TagKey)];
@@ -102,7 +133,7 @@ export interface DatasetSecurity {
 export function datasetSecurity(base: SecurityContext, columns: BoundColumn[], { definition, policy, grant }: DatasetSecurity): SecurityContext {
   if (grant?.anonymous) {
     const protectedColumns = [...new Set([...base.policy.protectedColumns ?? [], ...(policy?.protectedColumns as string[] | undefined) ?? []])];
-    return tagSecurity({ ...base, policy: { ...base.policy, rowLevel: base.policy.rowLevel || policy?.rowLevel === true, protectedColumns } }, definition, grant.tags);
+    return tagSecurity({ ...base, policy: { ...base.policy, rowLevel: base.policy.rowLevel || policy?.rowLevel === true, protectedColumns } }, definition, grant.tags, undefined, columns);
   }
   const tags = grant?.tags, hasTags = tags !== undefined && Object.keys(tags).length > 0;
   if (!policy && !hasTags) return base;
@@ -111,10 +142,14 @@ export function datasetSecurity(base: SecurityContext, columns: BoundColumn[], {
     const { datasetId: _id, ...datasetPolicy } = policy;
     resolved.push(resolveSecurity({ ...base, policy: { ...datasetPolicy, namespaceId: base.namespaceId, dataSetArn: arn } }, columns, arn));
   }
-  return hasTags ? tagSecurity(base, definition, tags, resolved) : intersectSecurity(base, resolved, 'embed-intersection');
+  return hasTags ? tagSecurity(base, definition, tags, resolved, columns) : intersectSecurity(base, resolved, 'embed-intersection');
 }
+function hasPreparedBinding(asset: MetadataResource) {
+  return Array.isArray(asset.body.datasets) && asset.body.datasets.some(b => object(b).kind === 'prepared-dataset');
+}
+type VisualGrant = Pick<SessionGrant, 'anonymous' | 'tags' | 'experience' | 'interactionFeatures'>;
 export class EmbedContent {
-  constructor(readonly data: HostedData) {}
+  constructor(readonly data: HostedData, readonly prep = new HostedPrep(data)) {}
   get metadata() { return this.data.sources.metadata; }
   async access(context: TenantContext, resource: MetadataResource, write = false): Promise<void> {
     const user = await this.metadata.get(context, { kind: 'user', id: context.userId });
@@ -171,31 +206,65 @@ export class EmbedContent {
   async visuals(context: TenantContext, g: Pick<SessionGrant, 'anonymous' | 'tags' | 'experience'>, asset: MetadataResource) {
     return (await this.renderVisuals(context, g, asset)).visuals;
   }
-  private async prepareVisuals(context: TenantContext, g: Pick<SessionGrant, 'anonymous' | 'tags' | 'experience' | 'interactionFeatures'>, asset: MetadataResource, state: EmbedInteractionState) {
-    const stored = object(asset.body.definition), definition = object(structuredClone(stored.Definition)), e = g.experience;
+  /** Resolve the same authorized schema for interactions, bookmarks and rendering.
+   * Only the legacy branch may use EmbedSources' delegated dataset links. */
+  async visualSource(context: TenantContext, g: VisualGrant, asset: MetadataResource) {
+    const stored = object(asset.body.definition), definition = object(structuredClone(stored.Definition));
+    const declarations = definition.DataSetIdentifierDeclarations, bindings = asset.body.datasets;
+    if (!Array.isArray(declarations) || declarations.length !== 1 || !Array.isArray(bindings) || bindings.length !== 1) embedFailure('EMBED_DATASET_UNSUPPORTED', 422);
+    const binding = object(bindings[0]), datasetId = identifier(binding.id), declaration = object(declarations[0]);
+    const dataSetArn = String(declaration.DataSetArn);
     const analysis = { ResourceType: 'Analysis', AnalysisId: asset.id, Name: String(stored.Name ?? asset.id), Definition: definition };
-    const visuals = embedVisuals(definition).filter(v => e.kind !== 'visual' || v.id === e.visualId && v.sheetId === e.sheetId);
-    if (!visuals.length) {
-      if (Object.values(state).some(values => Object.keys(values).length)) embedFailure('EMBED_STATE_INVALID', 422);
-      return undefined;
+    const version = asset.body.published ? dashboardVersion(asset.body.published as DashboardRecord) : undefined;
+    if (g.anonymous && (version || binding.kind === 'prepared-dataset')) embedFailure('DASHBOARD_ANONYMOUS_UNSUPPORTED', 403);
+    if (version) {
+      const frozen = Object.values(version.datasetBindings);
+      if (frozen.length !== 1 || frozen[0]!.kind !== binding.kind || frozen[0]!.id !== datasetId) embedFailure('DASHBOARD_DATASET_ACCESS_DENIED', 403);
     }
-    if (!Array.isArray(definition.DataSetIdentifierDeclarations) || definition.DataSetIdentifierDeclarations.length !== 1 || !Array.isArray(asset.body.datasets) || asset.body.datasets.length !== 1) embedFailure('EMBED_DATASET_UNSUPPORTED', 422);
-    const binding = object(asset.body.datasets[0]);
-    // A published prepared binding must never alias a same-ID legacy dataset.
+    if (binding.kind === 'prepared-dataset') {
+      const e = g.experience;
+      if (!version || asset.kind !== 'dashboard' || (e.kind !== 'dashboard' && e.kind !== 'visual') || this.prep.data.sources instanceof EmbedSources)
+        embedFailure('EMBED_DATASET_UNSUPPORTED', 422);
+      if (e.dashboardId !== asset.id) embedFailure('EMBED_SCOPE_DENIED', 403);
+      if (Object.keys(g.tags).length) embedFailure('EMBED_TAG_CONFIGURATION_REQUIRED', 403);
+      // An asset passed to visuals() is not authority to run an arbitrary
+      // publisher's recipe. Re-read the grant and version in this tenant.
+      const reviewed = version.definition.dataSetIdentifierDeclarations[0];
+      if (!isDeepStrictEqual(asset, await this.asset(context, 'dashboard', asset.id))
+        || binding.ownerId !== version.bindingOwnerId || !isDeepStrictEqual(definition, version.wireDefinition)
+        || !reviewed || reviewed.identifier !== declaration.Identifier || reviewed.dataSetArn !== dataSetArn)
+        embedFailure('DASHBOARD_DATASET_ACCESS_DENIED', 403);
+      const recipe = this.prep.publishedDashboard(context, asset.id, version, datasetId);
+      const columns = await recipe.columns();
+      const pins = version.revisions?.mode === 'pinned' ? version.revisions : undefined;
+      analysis.Definition = await metricDefinition(definition, { [reviewed.identifier]: {
+        kind: 'prepared-dataset', id: datasetId, ownerId: version.bindingOwnerId,
+      } }, ref => this.metadata.metricExecution(context, ref, pins));
+      return { analysis, dataSetArn, recipe, plan: (id: string, period?: VisualPeriod) => planPreparedVisual(columns, analysis, id, dataSetArn, undefined, period) };
+    }
     if (binding.kind !== 'dataset') embedFailure('EMBED_DATASET_UNSUPPORTED', 422);
-    const datasetId = identifier(binding.id), dataSetArn = String(object(definition.DataSetIdentifierDeclarations[0]).DataSetArn);
-    if (asset.body.published) {
-      if (g.anonymous) embedFailure('DASHBOARD_ANONYMOUS_UNSUPPORTED', 403);
+    if (version) {
       const dataset = await this.metadata.get(context, { kind: 'dataset', id: datasetId });
       const sources = dataset.body.sources;
       if (!Array.isArray(sources) || sources.length !== 1 || object(sources[0]).ownerId !== context.userId) embedFailure('DASHBOARD_DATASET_ACCESS_DENIED', 403);
     }
     const a = await this.admission(context, g, datasetId);
-    const plan = () => visuals.map(v => planPreparedVisual(a.physical.columns, analysis, v.id, dataSetArn, a.security));
+    return { a, analysis, dataSetArn, plan: (id: string, period?: VisualPeriod) => planPreparedVisual(a.physical.columns, analysis, id, dataSetArn, a.security, period) };
+  }
+  private async prepareVisuals(context: TenantContext, g: VisualGrant, asset: MetadataResource, state: EmbedInteractionState) {
+    const e = g.experience, stored = object(asset.body.definition);
+    const visuals = embedVisuals(stored.Definition).filter(v => e.kind !== 'visual' || v.id === e.visualId && v.sheetId === e.sheetId);
+    if (e.kind === 'visual' && !visuals.length) embedFailure('RESOURCE_NOT_FOUND', 404);
+    if (!visuals.length && !hasPreparedBinding(asset)) {
+      if (Object.values(state).some(values => Object.keys(values).length)) embedFailure('EMBED_STATE_INVALID', 422);
+      return undefined;
+    }
+    const source = await this.visualSource(context, g, asset), definition = source.analysis.Definition;
+    const plan = () => visuals.map(v => source.plan(v.id));
     const initialPlans = plan();
     const controls = applyEmbedInteractions(definition, initialPlans, g.interactionFeatures, state, e.kind === 'visual' ? e.sheetId : undefined);
     const plans = Object.keys(state).length ? plan() : initialPlans;
-    return { a, analysis, visuals, dataSetArn, plans, controls };
+    return { source, visuals, plans, controls };
   }
   /** Validate against the same authorized bindings and re-plan as /content.
    * Saving or fetching selections alone never executes the visual queries. */
@@ -214,22 +283,32 @@ export class EmbedContent {
     await this.prepareVisuals(context, g, await this.asset(context, 'dashboard', e.dashboardId), state);
     return state;
   }
-  private async renderVisuals(context: TenantContext, g: Pick<SessionGrant, 'anonymous' | 'tags' | 'experience' | 'interactionFeatures'>, asset: MetadataResource, state: EmbedInteractionState = {}, includeContext = false) {
+  private async renderVisuals(context: TenantContext, g: VisualGrant, asset: MetadataResource, state: EmbedInteractionState = {}, includeContext = false) {
     const prepared = await this.prepareVisuals(context, g, asset, state);
     if (!prepared) return { visuals: [], controls: { filters: [], parameters: [] } as EmbedControls };
-    const { a, analysis, visuals, dataSetArn, plans, controls } = prepared;
+    const { source: { a, recipe, analysis, dataSetArn }, visuals, plans, controls } = prepared;
+    const render = async (query: (id: string) => Promise<QueryResult>) => {
+      const result = [];
+      let bytes = 2;
+      for (const [index, v] of visuals.entries()) {
+        const computed = await query(v.id);
+        const input = { source: 'api' as const, definition: v.definition, rows: computed.rows, ...visualBindings(plans[index]!, includeContext), path: v.path };
+        compileVisual(input);
+        const visual = { ...input, id: v.id, sheet: v.sheet, placement: { column: 0, columns: 36, row: index * 6, rows: 6 } };
+        // Each prepared query has its own work scope. Bound the combined response too.
+        if (recipe) {
+          bytes += Buffer.byteLength(JSON.stringify(visual)) + (index ? 1 : 0);
+          if (bytes > this.prep.data.budgets!.limits(context.tenantId).resultBytes) embedFailure('TENANT_BUDGET_EXCEEDED', 429);
+        }
+        result.push(visual);
+      }
+      return result;
+    };
+    if (recipe) return { visuals: await render(id => recipe.query(analysis, id, dataSetArn)), controls };
     const rendered = await this.data.work(context, false, [a], async () => {
       const table = await this.data.table(context, a, this.data.read(a).columns);
       const wire = await wireTable(this.data.scope(context), table, { ...a.physical, columns: table.columns });
-      const result = [];
-      for (const [index, v] of visuals.entries()) {
-        const computed = await containedWork<QueryResult>(this.data.scope(context), { kind: 'visual', table: wire, analysis, visualId: v.id, dataSetArn }, this.data.limits(context));
-        const plan = plans[index]!;
-        const input = { source: 'api' as const, definition: v.definition, rows: computed.rows, ...visualBindings(plan, includeContext), path: v.path };
-        compileVisual(input);
-        result.push({ ...input, id: v.id, sheet: v.sheet, placement: { column: 0, columns: 36, row: index * 6, rows: 6 } });
-      }
-      return result;
+      return render(visualId => containedWork<QueryResult>(this.data.scope(context), { kind: 'visual', table: wire, analysis, visualId, dataSetArn }, this.data.limits(context)));
     });
     return { visuals: rendered, controls };
   }
@@ -290,7 +369,12 @@ export class EmbedContent {
     const expectedVersion = r.expectedVersion;
     if (!Number.isSafeInteger(expectedVersion) || Number(expectedVersion) < 0) embedFailure();
     const previous = expectedVersion ? await this.asset(context, 'analysis', id) : undefined;
-    if (previous) await this.access(context, previous, true);
+    if (previous) {
+      await this.access(context, previous, true);
+      // A console save only carries a legacy dataset ID. Never turn an
+      // existing recipe binding into a same-ID legacy link.
+      if (hasPreparedBinding(previous)) embedFailure('EMBED_DATASET_UNSUPPORTED', 422);
+    }
     const asset: MetadataResource = { kind: 'analysis', id, version: Number(expectedVersion), body: { ...(previous?.body ?? { folderId: null }), definition, datasets: [{ kind: 'dataset', id: datasetId }] } };
     await this.admission(context, g, datasetId); await this.visuals(context, g, asset);
     const hasVisual = (body: JsonObject | undefined) => {

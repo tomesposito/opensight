@@ -65,9 +65,9 @@ admission and execution. A changed revision prevents reuse of the earlier
 response, including when the new grant still allows a narrower result.
 
 Only hosted file uploads qualify. Live connectors, S3 registrations and local
-workspaces have no promotion path. Fixed embeds and scheduled reports still
-reject prepared bindings with `EMBED_DATASET_UNSUPPORTED` and
-`JOB_DATASET_UNSUPPORTED`.
+workspaces have no promotion path. [Issue #468](issue-468-prepared-embeds-reports.md)
+extends the same version-specific checks to registered fixed embeds, scheduled
+reports and alerts.
 
 ## HQ-4 proof
 

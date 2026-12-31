@@ -26,8 +26,10 @@ session-based `POST /api/invitations/accept` endpoint. The hosted router previou
 matched `accept` as an invitation ID and returned 405; this slice adds the missing
 handler before that route. It verifies the source membership and authorization
 revision, locks both workspaces in stable order, rechecks invitation state, and
-activates only a membership belonging to the same identity. Used, expired,
-revoked, foreign and suspended-workspace invitations are denied. Acceptance
+activates only the invited membership. With the emailed link, an existing
+account can also [verify a new address](h2-tenant-sessions.md#operator-and-invitation-flow)
+if that address has only this pending membership and enrollment has not begun.
+Used, expired, revoked, foreign and suspended-workspace invitations are denied. Acceptance
 neither resets credentials nor issues a session nor switches workspaces.
 
 The QR encoder is dependency-free, in-repository TypeScript. Its parameter tables

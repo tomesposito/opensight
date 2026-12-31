@@ -1,6 +1,6 @@
 import type { PrepColumn } from '@opensight/bundle-parser/prep';
 import { QueryEngineError, resolveSecurity, type SecurityContext } from '@opensight/query-engine';
-import { tagConfiguration, tagSecurity, type TagConfiguration } from './embed-content.js';
+import { tagColumnType, tagConfiguration, tagSecurity, type TagConfiguration } from './embed-content.js';
 import { claimedAppSession } from './embed-sessions.js';
 import type { TenantContext } from './metadata.js';
 import { MetadataError } from './metadata-db.js';
@@ -35,10 +35,11 @@ export function preparedTagConfiguration(resource: JsonObject) {
 }
 
 export function checkTagColumns(config: TagConfiguration, columns: readonly PrepColumn[]): void {
-  if (config.TagRules.some(r => !columns.some(c => c.name === r.ColumnName && c.type !== 'BOOLEAN'))) required();
+  const bound = boundColumns(columns);
+  for (const rule of config.TagRules) tagColumnType(bound, rule.ColumnName);
 }
 
-export interface PreparedTags { config: TagConfiguration; security: SecurityContext }
+export interface PreparedTags { config: TagConfiguration; values: Record<string, string>; security: SecurityContext }
 
 /** Only a read of a saved output can admit its inputs on behalf of a claimed viewer.
  * Physical source and dashboard grant policies are still enforced at the leaves. */
@@ -50,13 +51,17 @@ export function preparedTags(context: TenantContext, resource: JsonObject): Prep
   const base: SecurityContext = { namespaceId, userId, users: [{ namespaceId, id: userId }], groups: [],
     policy: { namespaceId, dataSetArn: 'urn:opensight:prepared', rowLevel: false, rowRules: [] } };
   const security = tagSecurity(base, { RowLevelPermissionTagConfiguration: config }, session.tags, []);
-  return { config, security };
+  return { config, values: session.tags, security };
 }
 
-export function checkPreparedTags(tags: PreparedTags, columns: readonly PrepColumn[]): void {
-  checkTagColumns(tags.config, columns);
+/** Bind from the original claims each time, including when a different
+ * generation is selected between planning and reading the output. */
+export function checkPreparedTags(tags: PreparedTags, columns: readonly PrepColumn[]): PreparedTags {
+  const bound = boundColumns(columns);
+  const security = tagSecurity(tags.security, { RowLevelPermissionTagConfiguration: tags.config }, tags.values, [], bound);
   try {
-    resolveSecurity(tags.security, boundColumns(columns), tags.security.policy.dataSetArn);
+    resolveSecurity(security, bound, security.policy.dataSetArn);
+    return { ...tags, security };
   } catch (error) {
     if (error instanceof QueryEngineError && error.code === 'INVALID_SECURITY_POLICY') required();
     throw error;

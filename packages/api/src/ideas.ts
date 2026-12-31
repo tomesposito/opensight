@@ -53,7 +53,7 @@ async function member(c: SqlConnection, context: TenantContext): Promise<{ name:
   const row = (await c.query(`SELECT u.body, i.email FROM h2_memberships m
     JOIN h2_identities i ON i.subject = m.subject AND i.status = 'active'
     JOIN h1_resources u ON u.tenant_id = m.tenant_id AND u.namespace_id = m.namespace_id AND u.resource_id = m.user_id AND u.kind = 'user' AND u.owner_id = ''
-    WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active'`, [context.tenantId, context.namespaceId, context.userId]))[0];
+    WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active' AND m.reset_pending = 0`, [context.tenantId, context.namespaceId, context.userId]))[0];
   if (!row) throw new MetadataError('PRINCIPAL_REQUIRED', 401);
   const user = JSON.parse(String(row.body)) as { name?: unknown; email?: unknown };
   return { name: typeof user.name === 'string' ? user.name : null, email: typeof user.email === 'string' ? user.email : typeof row.email === 'string' ? row.email : null };

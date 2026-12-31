@@ -657,13 +657,30 @@ test('v1 dashboards: hosted embed/report legacy paths cannot reinterpret a publi
   const f = await hosted(t, {}, true);
   good(await f.request(analyses, { method: 'POST', body: input('analysis', true) }), 201);
   const id = good(await publish(f), 201).body.DashboardId;
-  const prepared = await f.metadata.get(await f.context(), { kind: 'prepared-dataset', id: 'sales', ownerId: f.identity.userId });
-  await put(f, 'dataset', 'sales', { definition: { DataSet: { DataSetId: 'sales' } }, sources: [{ kind: 'source', id: prepared.body.resource.opensightPrep.input, ownerId: f.identity.userId }] }); await f.renew();
+  const { TenantBudgets } = await import('../dist/budgets.js');
+  const { budgetConfig } = await import('./budget-helpers.mjs');
+  const { HostedSources } = await import('../dist/hosted-sources.js');
+  const { HostedPrep } = await import('../dist/hosted-prep.js');
+  const alias = good(await f.request('/api/uploads', { method: 'POST', body: {
+    ...upload(), base64: Buffer.from('region,amount\neast,999\n').toString('base64'),
+  } }), 201).body;
+  await f.renew();
+  await put(f, 'dataset', 'sales', { definition: { DataSet: { DataSetId: 'sales' } }, sources: [{ kind: 'source', id: alias.id, ownerId: f.identity.userId }] }); await f.renew();
   const context = await f.context(), asset = await f.metadata.get(context, { kind: 'dashboard', id });
-  const data = new HostedData(new EmbedSources(f.metadata, f.config.encryptionKey.toString('base64'), []));
-  const content = new EmbedContent(data), jobs = new JobRenderer(data, content);
-  await assert.rejects(content.visuals(context, { anonymous: false, tags: {}, experience: { kind: 'dashboard', dashboardId: id } }, asset), e => e.code === 'EMBED_DATASET_UNSUPPORTED');
-  await assert.rejects(jobs.authorize(context, { kind: 'report', dashboardId: id }), e => e.code === 'JOB_DATASET_UNSUPPORTED');
+  const key = f.config.encryptionKey.toString('base64'), budgets = new TenantBudgets(budgetConfig, c => f.metadata.assertContext(c));
+  t.after(() => budgets.close());
+  const data = new HostedData(new HostedSources(f.metadata, key, []), undefined, budgets);
+  const content = new EmbedContent(new HostedData(new EmbedSources(f.metadata, key, []), undefined, budgets), new HostedPrep(data));
+  const jobs = new JobRenderer(data, content), report = { kind: 'report', dashboardId: id };
+  const grant = { anonymous: false, tags: {}, experience: { kind: 'dashboard', dashboardId: id } };
+  assert.deepEqual((await content.visuals(context, grant, asset))[0].rows, [{ value: 60 }]);
+  const { html } = await jobs.render(context, report, new Date());
+  assert.match(html, />60</); assert.doesNotMatch(html, /999/);
+  const corrupted = { ...asset.body, datasets: [{ kind: 'dataset', id: 'sales' }] };
+  await f.metadata.put(context, { kind: 'dashboard', id }, corrupted, asset.version);
+  const fresh = await f.context();
+  await assert.rejects(content.content(fresh, grant), { code: 'DASHBOARD_DATASET_ACCESS_DENIED' });
+  await assert.rejects(jobs.authorize(fresh, report), { code: 'DASHBOARD_DATASET_ACCESS_DENIED' });
 });
 
 async function inputGrantFixture(t, { ai = false, controlled = false, env = {}, analysis = input('analysis', true) } = {}) {

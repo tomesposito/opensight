@@ -106,6 +106,51 @@ only the invited membership, and does not reset credentials or switch workspaces
 Used, expired and revoked invitations fail closed with named errors. No session
 or credential is issued by acceptance.
 
+Under [D-114](idd/D-114-deployment-person-identity.md), provisioning,
+invitations and login resolve the primary email first, then verified addresses
+in `h2_identity_aliases`. All addresses use the same password and authenticator.
+Mail and pending invitations use `h2_invitations.invited_email`, falling back
+to the primary address for older rows. Tenant admins see only the address
+used for their invitation. A revocation in workspace history identifies
+the invitation and hides the deployment subject, including on older events.
+
+An invitee can link a new address by opening the emailed invitation and
+accepting with an existing MFA session. The address must belong to an
+unclaimed identity with just that invitation and membership, no credentials
+and no sessions. Acceptance preserves the tenant-local user and role. An
+existing membership in that tenant or a separate enrolled account blocks
+linking. The administrator's copyable link and pre-upgrade links cannot
+prove control of a new address.
+
+For two enrolled accounts, **Account → Link another sign-in** uses
+`POST /api/auth/link` with the current browser bearer and the other account’s
+`{email,password,code}`. The code is required when the other account has
+an authenticator. A successful link returns `{merged:true,mergeId}`. The
+current sign-in keeps its credentials and sessions. The other account’s
+addresses become aliases, its credentials are destroyed, and its sessions,
+refresh tokens, workspace choices and MCP grants are invalidated.
+This includes [embedded sessions](embed-sessions.md#register-a-viewer-in-two-products)
+that the retired account issued or received. Workspace history keeps the
+original local issuer and viewer IDs.
+
+Memberships keep their workspace-local users. When two memberships coincide,
+the current account keeps its local profile and receives the other local
+user’s owned resources. The retired user’s group memberships, direct shares
+and data permissions end. Empty access lists and protected columns stay
+restricted. Workspace history shows a local asset transfer and retains the
+original actors, including past metric and template authors.
+In a workspace only the other account belonged to, schedules and job history
+keep the same local user. In a shared workspace, schedules owned by the
+retired user move to the surviving user in a stopped state. Pending work
+started by the retired user and pending deliveries to that user are cancelled.
+Completed runs keep the original owner, initiator and recipient IDs.
+
+Only the signed-in person can read their own
+links via `GET /api/auth/merges`, which returns `merges` with `mergeId`,
+`createdAt` (milliseconds since epoch), `actor` and `reason`. The person sees who linked the
+sign-ins and when. The response always sets `reason` to null. The full
+`h2_identity_merges` record stays on the operator plane.
+
 The API workflow remains available for operators and automation:
 
 1. `POST /api/auth/enroll` with `{invitationToken,password}` returns the TOTP
@@ -121,6 +166,47 @@ The API workflow remains available for operators and automation:
 
 See [browser enrollment (#152)](issue-152-browser-enrollment.md) and
 [the sign-in screen](issue-63-signin-screen.md) for browser behavior and errors.
+
+## Duplicate primary addresses and recovery (#514)
+
+Run the owner migration before admitting traffic. New stores keep their unique
+email constraint. Existing imports with more than one primary row per
+lowercased address need review. The following hosted routes require the
+deployment operator credential and reject browser origins. The public
+serverless gateway excludes all host routes.
+
+1. Use `GET /api/host/identity-collisions` to list `collisions`. Each item
+   contains `email` and `identities` with `subject` and `tenantIds`. The
+   report includes subjects without memberships. It changes no data.
+2. Ask the member to try [linking from Account](help/sign-in.md) first.
+   An ambiguous deployment login returns `AUTHENTICATION_FAILED` (401)
+   without a session, workspace list or selection token. A correct password
+   and code add guidance for signing in with an explicit `tenantId`. The
+   member can then use the same email and the other credential to link.
+   Invitations and provisioning refuse the ambiguous address.
+3. If the other credential is lost, confirm which sign-in the person still
+   controls. Send `POST /api/host/identity-merges` with `survivingSubject`,
+   `retiredSubject` and a nonblank `reason` of up to 1,024 characters.
+   Never include credentials in the reason. Only a current pair with the
+   same primary address qualifies. The response contains `merged` and
+   `mergeId`. The operator record and transfers commit together. Rerun
+   the report to check for remaining duplicates.
+
+The surviving sign-in keeps its existing sessions. Pending workspace choices
+are invalidated. Transferred memberships have `reset_pending` set independently
+of their local status. The next login verifies the surviving credentials
+and returns `resetRequired`, `resetToken`, `secret` and `uri` for a fresh
+authenticator. Send the setup token, a different password and the new code
+as `{resetToken,password,code}` to `POST /api/auth/login/reset` without a
+cookie or bearer. This proof expires after five minutes and is superseded
+by the next successful proof. A successful response of `{reset:true}`
+means both credentials have changed and the holds have cleared. Removed
+memberships stay removed and invitations still need acceptance. Sign in
+again with a fresh code to choose a workspace.
+
+If the original workspace is unavailable, start the reset from deployment
+sign-in without a workspace ID. The reset itself opens no workspace. A
+suspended workspace stays unavailable after the reset.
 
 ## Removed members and asset ownership (#511, #566)
 
@@ -200,8 +286,9 @@ to prevent concurrent replay. Hash/signature/code comparisons use constant-time
 comparison. Invitation bearer tokens are hashed and their retry-delivery copy is
 encrypted with invitation-specific associated data.
 
-Durable rolling-start 15-minute buckets admit at most 10 attempts per email or
-invitation, 50 per socket peer, and 200 globally. They survive process restarts;
+Durable rolling-start 15-minute buckets admit at most 10 attempts per primary
+email (shared across its verified addresses) or invitation token, 50 per
+socket peer, and 200 globally. They survive process restarts;
 forwarded client IPs are not trusted. Deployments behind one proxy share its peer
 bucket. These conservative pilot limits trade availability for bounded guessing.
 

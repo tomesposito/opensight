@@ -1,3 +1,4 @@
+import { checkResetColumns } from './auth-schema.js';
 import { mcpTables } from './mcp/schema.js';
 import { aiReceiptTables } from './hosted-ai-receipts.js';
 import { createHmac } from 'node:crypto';
@@ -33,7 +34,7 @@ export type InitialResult = { state: 'bootstrapped'; epoch: 1; tenants: 2 } | { 
 function fail(code = 'INITIAL_ACTIVATION_INVALID'): never { throw new MetadataError(code, 503); }
 const markers = [['sr_coordination_schema', coordinationChecksum], ['sr_manifest_schema', manifestChecksum], ['sr_dispatch_schema', dispatchChecksum], ['sr_object_schema', objectChecksum], ['sr_operation_schema', operationChecksum], ['sr_execution_schema', executionChecksum], ['sr_v1_schema', v1DurableChecksum]] as const;
 const workTables = serverlessTables.filter(t => t.startsWith('sr_') && !t.endsWith('_schema') && !['sr_control', 'sr_limits'].includes(t));
-const initialEmptyTables = [...mcpTables, ...workTables, ...aiReceiptTables, 'h8_ideas', 'h8_access_requests', 'h1_tenants', 'h1_resources', 'h1_operations', 'h1_outbox', 'h2_identities', 'h2_memberships', 'h2_invitations', 'h2_sessions', 'h2_refresh_tokens', 'h2_login_selections', 'h2_onboarding', 'h2_requests', 'h7_jobs', 'h8_usage', 'h8_compute_receipts', 'h8_egress_reservations', 'h8_monthly_usage', 'h8_usage_events', 'h8_ai_warnings', 'analytics_events', 'analytics_settings', 'h8_recovery'];
+const initialEmptyTables = [...mcpTables, ...workTables, ...aiReceiptTables, 'h8_ideas', 'h8_access_requests', 'h1_tenants', 'h1_resources', 'h1_operations', 'h1_outbox', 'h2_identities', 'h2_memberships', 'h2_invitations', 'h2_sessions', 'h2_refresh_tokens', 'h2_login_selections', 'h2_identity_aliases', 'h2_identity_merges', 'h2_onboarding', 'h2_requests', 'h7_jobs', 'h8_usage', 'h8_compute_receipts', 'h8_egress_reservations', 'h8_monthly_usage', 'h8_usage_events', 'h8_ai_warnings', 'analytics_events', 'analytics_settings', 'h8_recovery'];
 const hmac = (config: HostedConfig, value: unknown) => createHmac('sha256', config.encryptionKey).update(canonical(value)).digest('hex');
 const receipt = async (c: SqlConnection, id: string) => (await c.query('SELECT request_hash FROM h2_requests WHERE operation_id = ?', [id]))[0]?.request_hash;
 const tenantOperation = (deployment: string, operationId: string, index: number) => checksum(['initial-bootstrap-tenant', deployment, operationId, index]);
@@ -96,6 +97,7 @@ async function ownedSchema(c: SqlConnection, dialect: CoordinationDialect): Prom
 async function inspect(c: SqlConnection, env: NodeJS.ProcessEnv, dialect: CoordinationDialect, changingBudgets = false): Promise<string> {
   const deployment = deploymentId(env), lock = dialect === 'postgres' ? ' FOR UPDATE' : '';
   await ownedSchema(c, dialect);
+  await checkResetColumns(c);
   if (dialect === 'postgres') {
     // Empty-database checks must see every tenant, even under FORCE RLS. Schema
     // ownership alone does not imply bypass on managed PostgreSQL.
@@ -137,7 +139,7 @@ async function verifyTesters(c: SqlConnection, deployment: string, operationId: 
   if (allowBusinessResources && Number((await c.query("SELECT COUNT(*) AS count FROM h1_resources WHERE kind = 'user'"))[0]?.count) !== 2) fail('INITIAL_TESTERS_CHANGED');
   for (let index = 0; index < 2; index++) {
     const rows = await c.query(`SELECT o.request_hash, o.action, o.status AS operation_status, o.step, t.state,
-      m.status AS membership_status, i.status AS identity_status, i.password_hash, i.totp_secret, u.body
+      m.status AS membership_status, m.reset_pending, i.reset_id, i.status AS identity_status, i.password_hash, i.totp_secret, u.body
       FROM h1_operations o JOIN h1_tenants t ON t.tenant_id = o.tenant_id
       JOIN h2_memberships m ON m.tenant_id = o.tenant_id AND m.namespace_id = o.namespace_id
       JOIN h2_identities i ON i.subject = m.subject
@@ -145,7 +147,7 @@ async function verifyTesters(c: SqlConnection, deployment: string, operationId: 
       WHERE o.operation_id = ?`, [tenantOperation(deployment, operationId, index)]);
     const t = rows[0];
     if (rows.length !== 1 || t?.request_hash !== requestHash || t.action !== 'provision' || t.operation_status !== 'complete' || t.step !== 'active' || t.state !== 'active'
-      || t.membership_status !== 'active' || t.identity_status !== 'active' || !t.password_hash || !t.totp_secret || JSON.parse(String(t.body)).role !== 'administrator') fail('INITIAL_TESTERS_CHANGED');
+      || t.reset_id !== null || Number(t.reset_pending) !== 0 || t.membership_status !== 'active' || t.identity_status !== 'active' || !t.password_hash || !t.totp_secret || JSON.parse(String(t.body)).role !== 'administrator') fail('INITIAL_TESTERS_CHANGED');
   }
 }
 
@@ -249,7 +251,7 @@ export async function initialAdministration(database: Database, env: NodeJS.Proc
     }
     if (state !== 'maintenance') fail('INITIAL_MAINTENANCE_REQUIRED');
     await verifyTesters(c, deployment, input.operationId, prior);
-    await empty(c, [...workTables, 'h7_jobs', 'h2_sessions', 'h2_refresh_tokens', 'h2_login_selections', 'h8_usage', 'h8_compute_receipts', 'h8_egress_reservations', 'h8_monthly_usage', 'h8_usage_events', 'h8_ai_warnings']);
+    await empty(c, [...workTables, 'h7_jobs', 'h2_sessions', 'h2_refresh_tokens', 'h2_login_selections', 'h2_identity_aliases', 'h2_identity_merges', 'h8_usage', 'h8_compute_receipts', 'h8_egress_reservations', 'h8_monthly_usage', 'h8_usage_events', 'h8_ai_warnings']);
     await c.query("UPDATE sr_control SET state = 'open' WHERE deployment = ? AND epoch = 1 AND state = 'maintenance'", [deployment]);
     await c.query('INSERT INTO h2_requests VALUES (?,?)', [activationId, requestHash]);
     await appendOperatorAudit(c, { action: 'runtime.initial-activated' });
@@ -264,6 +266,7 @@ export async function prepareInitial(database: Database, env: NodeJS.ProcessEnv,
     const nested: Database = { durable: true, transaction: work => work(c), close: async () => {} };
     await migrateServerless(nested, env, dialect);
     await ownedSchema(c, dialect);
+    await checkResetColumns(c);
     const control = (await c.query('SELECT deployment, epoch, state FROM sr_control'))[0];
     if (control?.deployment !== deploymentId(env) || Number(control.epoch) !== 1 || control.state !== 'maintenance'
       || await receipt(c, checksum(['initial-bootstrap-selection', deploymentId(env)])) || await receipt(c, checksum(['activate-initial', deploymentId(env)]))) fail('INITIAL_MAINTENANCE_REQUIRED');

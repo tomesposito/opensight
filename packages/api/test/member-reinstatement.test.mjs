@@ -144,12 +144,12 @@ test('#566 older removals require proof of acceptance for this person in this wo
   // active identity nor acceptance in another workspace proves prior access.
   await f.query("UPDATE h2_memberships SET status = 'removed' WHERE user_id IN ('member', 'peer')");
   await f.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES ('member','tenant-two','two','member','active')");
-  await f.query(`INSERT INTO h2_invitations VALUES ('elsewhere','member','tenant-two','other-hash','',1,1,1),
+  await f.query(`INSERT INTO h2_invitations (invitation_id,subject,tenant_id,token_hash,token_secret,expires_at,accepted,delivered) VALUES ('elsewhere','member','tenant-two','other-hash','',1,1,1),
     ('accepted','peer','tenant-one','peer-hash','',1,1,1)`);
   const admin = await f.context();
   const denied = { code: 'MEMBERSHIP_NOT_PREVIOUSLY_ACTIVE', status: 409 };
   await assert.rejects(f.provisioning.reinstateMember(admin, 'member'), denied);
-  await f.query("INSERT INTO h2_invitations VALUES ('revoked','member','tenant-one','revoked-hash','',0,0,1)");
+  await f.query("INSERT INTO h2_invitations (invitation_id,subject,tenant_id,token_hash,token_secret,expires_at,accepted,delivered) VALUES ('revoked','member','tenant-one','revoked-hash','',0,0,1)");
   await assert.rejects(f.provisioning.reinstateMember(admin, 'member'), denied);
   await f.provisioning.reinstateMember(admin, 'peer');
   assert.deepEqual((await f.provisioning.listRemovedMembers(await f.context())).map(m => m.userId), ['member']);

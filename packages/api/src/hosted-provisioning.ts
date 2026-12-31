@@ -10,7 +10,7 @@ import type { HostedConfig } from './hosted-config.js';
 import type { MailTransport, MailMessage } from './mail.js';
 import { digest, seal, unseal } from './auth-crypto.js';
 import { escapeHtml } from './reports.js';
-import { normalizedEmail } from './hosted-auth.js';
+import { normalizedEmail, resolveIdentityByEmail } from './hosted-auth.js';
 import { appendOperatorAudit } from './operator-audit.js';
 import { applyDisposition, disposition, type JobDisposition, type JobOwnership } from './job-ownership.js';
 import { deriveWorkspaceSlug, parseWorkspaceSlug, workspaceLabel } from './workspace-naming.js';
@@ -64,14 +64,19 @@ export class HostedProvisioning {
     await this.reserve(operationId, checksum({ action, tenantId, expectedVersion }));
     return this.operator.transition(operationId, tenantId, action, expectedVersion);
   }
-  private async invite(c: SqlConnection, operationId: string, tenantId: string, namespaceId: string, userId: string, email: string): Promise<{ id: string; token: string; expiresAt: string }> {
-    await c.query("INSERT INTO h2_identities (subject,email,status) VALUES (?,?,'invited') ON CONFLICT (email) DO NOTHING", [randomUUID(), email]);
-    const subject = String((await c.query('SELECT subject FROM h2_identities WHERE email = ?', [email]))[0]!.subject);
+  private async invite(c: SqlConnection, operationId: string, tenantId: string, namespaceId: string, userId: string, email: string, copyable = false): Promise<{ id: string; token: string; expiresAt: string }> {
+    const identity = await resolveIdentityByEmail(c, email);
+    const subject = identity ? String(identity.subject) : randomUUID();
+    if (!identity) await c.query("INSERT INTO h2_identities (subject,email,status) VALUES (?,?,'invited')", [subject, email]);
     await c.query("INSERT INTO h2_memberships (subject,tenant_id,namespace_id,user_id,status) VALUES (?,?,?,?,'invited')", [subject, tenantId, namespaceId, userId]);
     const token = randomBytes(32).toString('base64url');
+    // An administrator can share an enrollment link, but cannot prove control
+    // of the recipient's mailbox. Only the sealed token goes into email.
+    const copyToken = copyable ? randomBytes(32).toString('base64url') : undefined;
     const expiresAt = this.clock() + this.config.invitationSeconds * 1000;
-    await c.query('INSERT INTO h2_invitations VALUES (?,?,?,?,?,?,0,0)', [operationId, subject, tenantId, digest(token), seal(token, this.config.encryptionKey, `invitation:${operationId}`), expiresAt]);
-    return { id: operationId, token, expiresAt: new Date(expiresAt).toISOString() };
+    await c.query(`INSERT INTO h2_invitations (invitation_id,subject,tenant_id,token_hash,token_secret,expires_at,invited_email,copy_token_hash)
+      VALUES (?,?,?,?,?,?,?,?)`, [operationId, subject, tenantId, digest(token), seal(token, this.config.encryptionKey, `invitation:${operationId}`), expiresAt, email, copyToken ? digest(copyToken) : null]);
+    return { id: operationId, token: copyToken ?? token, expiresAt: new Date(expiresAt).toISOString() };
   }
   provision(key: string, raw: OnboardingInput, lifecycle?: SignupLifecycle): Promise<TenantOperation> {
     return this.onboard(key, raw, lifecycle);
@@ -93,6 +98,11 @@ export class HostedProvisioning {
       // A validation/slug conflict creates nothing and leaves the form session retryable.
       // A committed tenant (including a later mail failure) retains the input checksum.
       await this.reserveIn(c, operationId, hash);
+      // Member invitations and address linking lock existing tenants before
+      // h2_control. A clone will also need the source tenant later in this transaction.
+      if (template && this.database.dialect === 'postgres') {
+        await c.query('SELECT tenant_id FROM h1_tenants WHERE tenant_id = ? FOR UPDATE', [template.sourceTenantId]);
+      }
       await c.query('UPDATE h2_control SET id = id WHERE id = 1');
       const prior = (await c.query('SELECT * FROM h2_onboarding WHERE operation_id = ?', [operationId]))[0];
       if (prior) { if (prior.request_hash !== hash) throw new MetadataError('OPERATION_ID_REUSED'); return; }
@@ -132,7 +142,7 @@ export class HostedProvisioning {
     return completion;
   }
   private async deliver(invitationId: string, tenantMail = false): Promise<void> {
-    const row = (await this.database.transaction(c => c.query(`SELECT v.*, i.email, t.state, t.display_name FROM h2_invitations v
+    const row = (await this.database.transaction(c => c.query(`SELECT v.*, COALESCE(v.invited_email, i.email) AS email, t.state, t.display_name FROM h2_invitations v
       JOIN h2_identities i ON i.subject = v.subject JOIN h1_tenants t ON t.tenant_id = v.tenant_id WHERE invitation_id = ?`, [invitationId])))[0];
     if (!row) missing();
     if (!['provisioning', 'active'].includes(String(row.state))) throw new MetadataError('TENANT_UNAVAILABLE', 403);
@@ -187,13 +197,23 @@ export class HostedProvisioning {
     const hash = checksum({ action: 'invite', tenantId, input });
     const delivery = context ? this.invitationDispatch : undefined;
     if (!(delivery?.configured ?? this.mail.configured)) throw new MetadataError('SMTP_NOT_CONFIGURED', 503);
-    await this.reserve(operationId, hash);
     const work = async (c: SqlConnection) => {
+      // A refused address must leave neither a placeholder nor a reservation.
+      await this.reserveIn(c, operationId, hash);
       const rows = await c.query("UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING tenant_id", [tenantId]);
       if (!rows.length) throw new MetadataError('TENANT_UNAVAILABLE', 403);
       if (context) await this.tenantAdmin(c, context);
-      const existing = (await c.query(`SELECT m.status FROM h2_memberships m JOIN h2_identities i ON i.subject = m.subject
-        WHERE m.tenant_id = ? AND i.email = ?`, [tenantId, input.email]))[0];
+      // As in onboarding, serialize address allocation with placeholder conversion.
+      await c.query('UPDATE h2_control SET id = id WHERE id = 1');
+      const identity = await resolveIdentityByEmail(c, input.email).catch((error: unknown) => {
+        // No sign-in guidance or authentication state on an admin surface.
+        if (context && error instanceof MetadataError && error.code === 'AUTHENTICATION_FAILED') {
+          throw new MetadataError('METADATA_INVALID', 400);
+        }
+        throw error;
+      });
+      const existing = identity && (await c.query('SELECT status FROM h2_memberships WHERE tenant_id = ? AND subject = ?',
+        [tenantId, String(identity.subject)]))[0];
       // Even an operator retry must not deliver a pending invitation after removal.
       if (existing?.status === 'removed') throw new MetadataError('MEMBERSHIP_REMOVED', 409);
       const prior = (await c.query('SELECT * FROM h2_onboarding WHERE operation_id = ?', [operationId]))[0];
@@ -201,7 +221,7 @@ export class HostedProvisioning {
       if (existing) throw new MetadataError('MEMBERSHIP_EXISTS', 409);
       const namespaceId = String((await c.query('SELECT namespace_id FROM h1_namespaces WHERE tenant_id = ?', [tenantId]))[0]!.namespace_id), userId = randomUUID();
       await insertResource(c, { tenantId, namespaceId }, { kind: 'user', id: userId }, { name: input.name, role: input.role });
-      const invitation = await this.invite(c, operationId, tenantId, namespaceId, userId, input.email);
+      const invitation = await this.invite(c, operationId, tenantId, namespaceId, userId, input.email, !!context);
       await c.query('INSERT INTO h2_onboarding VALUES (?,?,?,?)', [operationId, hash, tenantId, operationId]);
       // Pending membership grants no admission and changes no active user's permissions.
       // Preserve tenant sessions for this workflow; operator invalidation stays unchanged.
@@ -223,7 +243,7 @@ export class HostedProvisioning {
     const row = (await c.query(`SELECT u.body, r."authorization" FROM h2_memberships m
       JOIN h1_resources u ON u.tenant_id = m.tenant_id AND u.namespace_id = m.namespace_id AND u.resource_id = m.user_id AND u.kind = 'user' AND u.owner_id = ''
       JOIN h1_revisions r ON r.tenant_id = m.tenant_id AND r.namespace_id = m.namespace_id
-      WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active'`, [context.tenantId, context.namespaceId, context.userId]))[0];
+      WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active' AND m.reset_pending = 0`, [context.tenantId, context.namespaceId, context.userId]))[0];
     if (!row || !hasCapability((JSON.parse(String(row.body)) as { role: Role }).role, 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
     if (Number(row.authorization) !== context.authorizationRevision) throw new MetadataError('AUTHORIZATION_REVISED', 403);
   }
@@ -277,7 +297,7 @@ export class HostedProvisioning {
   async listTenantInvitations(context: TenantContext): Promise<PendingInvitation[]> {
     return this.database.transaction(async c => {
       await this.tenantAdmin(c, context);
-      const rows = await c.query(`SELECT v.invitation_id, v.expires_at, i.email, u.body FROM h2_invitations v
+      const rows = await c.query(`SELECT v.invitation_id, v.expires_at, COALESCE(v.invited_email, i.email) AS email, u.body FROM h2_invitations v
         JOIN h2_identities i ON i.subject = v.subject
         JOIN h2_memberships m ON m.subject = v.subject AND m.tenant_id = v.tenant_id
         JOIN h1_resources u ON u.tenant_id = m.tenant_id AND u.namespace_id = m.namespace_id AND u.resource_id = m.user_id AND u.kind = 'user' AND u.owner_id = ''

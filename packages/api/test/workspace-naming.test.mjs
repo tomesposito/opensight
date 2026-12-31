@@ -15,7 +15,7 @@ async function setup(t) {
 const tenant = (db, id) => db.transaction(c => c.query('SELECT * FROM h1_tenants WHERE tenant_id = ?', [id])).then(rows => rows[0]);
 const counts = db => db.transaction(async c => {
   const result = {};
-  for (const table of ['h1_tenants', 'h1_namespaces', 'h1_revisions', 'h1_resources', 'h1_operations', 'h1_outbox', 'h2_identities', 'h2_memberships', 'h2_invitations', 'h2_onboarding', 'h8_audit']) {
+  for (const table of ['h1_tenants', 'h1_namespaces', 'h1_revisions', 'h1_resources', 'h1_operations', 'h1_outbox', 'h2_identities', 'h2_identity_aliases', 'h2_identity_merges', 'h2_memberships', 'h2_invitations', 'h2_onboarding', 'h8_audit']) {
     result[table] = Number((await c.query(`SELECT COUNT(*) AS n FROM ${table}`))[0].n);
   }
   return result;

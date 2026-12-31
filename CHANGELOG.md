@@ -13,6 +13,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Security
 
+- [Embedded dashboards](docs/help/embed.md) in different products on the same OpenSight site share a viewer’s sign-in while keeping profiles, sessions and history separate. Linking accounts ends embedded sessions tied to the retired sign-in (#514).
+- Hosted sign-in now stops when multiple accounts use the same email address. Members can [sign in by workspace ID and link their accounts](docs/help/sign-in.md). When an operator helps recover a lost sign-in, access to its workspaces requires a new password and authenticator (#514).
 - Remote MySQL and MariaDB connections now verify the server hostname as well as its certificate chain. Use a trusted DNS endpoint for RDS and Aurora (#270).
 
 - Readers can no longer add unreviewed filters to a [verified answer](docs/verified-answers.md) by including double quotes in a question’s filter value (#564).
@@ -36,6 +38,10 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Hosted members can [link two sign-ins](docs/help/sign-in.md) from Account, keep their workspaces and work under one password and authenticator, and review their past links (#514).
+- Hosted members can [accept an invitation](docs/help/sign-in.md) sent to another email address with their existing account and sign in with either confirmed address (#514).
+- The [Manage a workspace guide](docs/help/manage-workspace.md) shows administrators how to invite members, choose roles and revoke pending invitations (#555).
+- Registered dashboard and visual embeds, scheduled reports and alerts now use the same [prepared data](docs/issue-468-prepared-embeds-reports.md) each viewer or recipient can see in OpenSight (#468).
 - Hosted authors can [connect their own tables and views](docs/personal-connections.md) in PostgreSQL, MySQL, MariaDB, Redshift, Athena and Snowflake. Pick a product by its icon, review costs, test access, browse or enter names, preview rows and create a dataset. **Manage** lets you replace expired credentials or remove a connection (#8, #270, #272, #304, follow-up to #576).
 - Authors can prepare approved Snowflake and Athena tables, including existing Athena federated catalogs. Operators can discover provisioned and Serverless Redshift endpoints. Search for RDS and Aurora by service name to find compatible engines (#8, #272, #274, #304).
 
@@ -84,7 +90,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 ### Fixed
 
 - Authors can start any of the six database connections while saved sources load. The Data page and setup dialog share one lookup, and retrying keeps the fields you entered (#578).
-
+- In embedded Native SVG charts, clicking or using the keyboard to select a radar point or a waterfall change now sends the correct row to custom actions. Waterfall totals, subtotals and grouped “Other” bars stay unselectable (#569).
+- Embedded viewers now see the correct rows when a session tag filters a prepared dataset by whole numbers or decimals. Single values and lists work in direct queries, BLAZE and STORED. An invalid number still blocks access (#568).
 - Declining managed AI now sticks: the AI provider settings page shows the recorded decision, saving the settings without changes no longer reverses a decline, and granting or declining managed AI is an explicit action on the page (#567).
 - Workspace admins can now reinstate only former members. People who never joined stay removed whether their invitation is pending, expired or revoked (#566).
 - In vertical and horizontal stacked bar charts with small multiples, each panel now starts its own stack at zero. Totals from earlier panels no longer carry over (#565).

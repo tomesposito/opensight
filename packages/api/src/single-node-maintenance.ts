@@ -1,4 +1,6 @@
+import { validResetSnapshot } from './auth-schema.js';
 import { initializeReaderBookmarks } from './embed-bookmarks.js';
+import { writableSnapshotFields } from './job-schema.js';
 import { initializeComputeReceipts } from './hosted-usage.js';
 import { aiReceiptTables, initializeAiAnswerReceipts } from './hosted-ai-receipts.js';
 import { initializeMcp, mcpTables } from './mcp/schema.js';
@@ -17,7 +19,7 @@ import { hasErasureTable, tenantDeletionInventory, assertReferenceErasureStores,
 
 // Foreign-key order; only application tables, never database roles or environment.
 export const referenceTables = ['h1_tenants', 'h1_namespaces', 'h1_revisions', 'h1_resources', 'h1_links', 'h1_operations', 'h1_outbox', 'h1_migrations',
-  'h2_control', 'h2_identities', 'h2_memberships', 'h2_invitations', 'h2_keys', 'h2_sessions', 'h2_attempts', 'h2_onboarding', 'h2_requests',
+  'h2_control', 'h2_identities', 'h2_identity_aliases', 'h2_identity_merges', 'h2_memberships', 'h2_invitations', 'h2_keys', 'h2_sessions', 'h2_attempts', 'h2_onboarding', 'h2_requests',
   'h4_budget_config', 'h5_embedding_config', 'h6_keys', 'h6_sessions', 'h7_jobs', 'h7_occurrences', 'h7_deliveries', 'h7_migrations',
   'h8_schema', 'h8_usage', 'h8_monthly_usage', 'h8_usage_events', 'h8_audit', 'h8_recovery', 'analytics_events', 'analytics_settings', 'h8_ideas'] as const;
 const optionalReferenceTables = ['h6_reader_bookmarks', 'h1_retained_generations', 'h2_refresh_tokens', ...mcpTables, ...aiReceiptTables, 'h8_compute_receipts', 'h8_egress_reservations', 'h9_billing', 'h9_billing_operations', 'h9_billing_links', 'h9_billing_events', 'h11_paid_requests', 'h10_signups', 'h10_signup_settings', 'h10_mail_usage', 'h10_mail_receipts'];
@@ -100,6 +102,7 @@ export class ReferenceMaintenance {
         snapshot.tables[table] = records;
       }
     });
+    if (!validResetSnapshot(snapshot.tables.h2_identities!, snapshot.tables.h2_memberships!)) failure('BACKUP_INVALID');
     const data = seal(JSON.stringify(snapshot), this.key, `h8-backup:${id}`);
     await privateWrite(join(this.directory, `${id}.backup`), data); await syncDirectory(this.directory);
     registry.backups[id] = digest(data); await this.saveRegistry(registry);
@@ -118,8 +121,11 @@ export class ReferenceMaintenance {
     const sourceTables = Object.keys(snapshot.tables).filter(table => !optionalReferenceTables.includes(table)).sort();
     const compatibleTables = [referenceTables, referenceTables.filter(t => t !== 'h8_monthly_usage')]
       .flatMap(tables => [tables, tables.filter(t => !t.startsWith('analytics_'))])
-      .flatMap(tables => [tables, tables.filter(t => t !== 'h8_ideas')]);
+      .flatMap(tables => [tables, tables.filter(t => t !== 'h8_ideas')])
+      .flatMap(tables => [tables, tables.filter(t => t !== 'h2_identity_merges'),
+        tables.filter(t => t !== 'h2_identity_merges' && t !== 'h2_identity_aliases')]);
     if (snapshot.version !== 1 || !compatibleTables.some(tables => JSON.stringify(sourceTables) === JSON.stringify([...tables].sort()))) failure('BACKUP_INVALID');
+    if (!validResetSnapshot(snapshot.tables.h2_identities!, snapshot.tables.h2_memberships!)) failure('BACKUP_INVALID');
     if (snapshot.tables.h1_tenants!.some(t => registry.deleted.includes(String(t.tenant_id)) && t.state !== 'deleted')) failure('BACKUP_DELETED_TENANT');
     if (snapshot.tables.ai_answer_receipts) await initializeAiAnswerReceipts(this.db);
     if (snapshot.tables.h9_billing) await initializeBilling(this.db);
@@ -132,7 +138,7 @@ export class ReferenceMaintenance {
       if ((await c.query('SELECT tenant_id FROM h1_tenants')).length) failure('RESTORE_TARGET_NOT_EMPTY');
       // Global registrations can exist on a tenant-less target; never wipe them
       // silently. Mirrors the serverless restore guard (#387).
-      for (const table of ['h2_refresh_tokens', ...mcpTables]) if (await hasErasureTable(c, table)
+      for (const table of ['h2_refresh_tokens', 'h2_identity_aliases', 'h2_identity_merges', ...mcpTables]) if (await hasErasureTable(c, table)
         && (await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) failure('RESTORE_TARGET_NOT_EMPTY');
       // Inside the transaction, after the target checks, so a rejected restore
       // leaves the target schema untouched (#387).
@@ -143,14 +149,16 @@ export class ReferenceMaintenance {
       for (const table of optionalReferenceTables) if (await hasErasureTable(c, table)) tables.push(table);
       for (const table of [...tables].reverse()) await c.query(`DELETE FROM ${table}`);
       for (const table of tables) for (const row of (snapshot.tables[table] ?? [])) {
-        const keys = Object.keys(row); if (keys.some(k => !/^[a-z_]+$/.test(k))) failure('BACKUP_INVALID');
-        await c.query(`INSERT INTO ${table} (${keys.map(k => `"${k}"`).join(',')}) VALUES (${keys.map(() => '?').join(',')})`, Object.values(row));
+        const keys = writableSnapshotFields(table, row); if (keys.some(k => !/^[a-z_]+$/.test(k))) failure('BACKUP_INVALID');
+        await c.query(`INSERT INTO ${table} (${keys.map(k => `"${k}"`).join(',')}) VALUES (${keys.map(() => '?').join(',')})`, keys.map(key => row[key]!));
       }
       // Never reissue old authority or notifications. Every surviving membership
       // requires explicit offline operator review, including formerly active ones.
       await c.query("UPDATE h1_tenants SET state = 'suspended', version = version + 1 WHERE state IN ('active','provisioning')");
       await c.query('UPDATE h1_revisions SET "authorization" = "authorization" + 1, policy = policy + 1, configuration = configuration + 1');
       await c.query("UPDATE h2_memberships SET status = 'removed', status_before_removal = NULL, version = version + 1");
+      // A pre-backup reset challenge must not complete against a restored copy.
+      await c.query('UPDATE h2_identities SET reset_id = ? WHERE reset_id IS NOT NULL', [randomUUID()]);
       await c.query('UPDATE h2_sessions SET revoked = 1'); if (await hasErasureTable(c, 'h2_refresh_tokens')) await c.query('UPDATE h2_refresh_tokens SET revoked = 1'); await c.query('UPDATE h6_sessions SET revoked = 1');
       // Mirror the serverless restore fence for connectable MCP (#387): client
       // registrations and connection history survive, restored authority does not.

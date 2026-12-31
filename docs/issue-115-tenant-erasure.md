@@ -47,7 +47,7 @@ omitting options is read-only even if the external-copy assertion is supplied.
 | --- | --- |
 | `h1_resources`, `h1_links` | Delete all tenant rows: datasets, prepared datasets, analyses, dashboards and versions, sources, encrypted upload payloads/credentials, policies, folders, users, AI config and all other kinds |
 | `h2_onboarding`, `h2_invitations`, `h2_sessions`, `h2_memberships` | Delete tenant rows in dependency order |
-| `h2_identities`, `h2_login_selections` | Delete identities exclusively belonging to this tenant and their login selections; preserve shared identities and unrelated orphans |
+| `h2_identities`, `h2_identity_aliases`, `h2_login_selections`, `h2_identity_merges` | Delete selections, aliases and link history (including earlier linked sign-ins) when erasing an identity exclusive to this tenant. Preserve shared identities, their history and aliases, and unrelated orphans. |
 | `h5_embedding_config`, `h6_sessions` | Delete tenant embedding configuration and grants |
 | `h7_jobs`, `h7_occurrences`, `h7_deliveries`, `h7_migrations` | Delete tenant jobs, execution and delivery state |
 | `h8_usage`, `h8_usage_events`, `h8_ai_warnings`, `h8_recovery` | Delete tenant usage, warnings and recovery state |

@@ -228,14 +228,15 @@ function hover({ chart, highlight, onBrush }: PlotProps, index: number, mark?: M
 
 type Series = NativeChart['series'][number];
 
-// A radar vertex is named by its axis but selects its original result row.
+// Resolve transformed marks before offering a click or keyboard selection.
+// Waterfall totals and Other bars have no source row, even at a valid axis index.
 function pointTarget({ chart, select }: Pick<PlotProps, 'chart' | 'select'>, axis: number, series?: Series) {
   const index = series?.rowIndices ? series.rowIndices[axis] : axis;
-  if (!select || index === undefined) return;
-  if (chart.waterfall && typeof chart.waterfall[index]?.sourceRowIndex !== 'number') return;
+  const rowIndex = chart.waterfall ? chart.waterfall[axis]?.sourceRowIndex : index;
+  if (!select || typeof rowIndex !== 'number') return;
   if (chart.model.kind === 'gauge' && chart.series[0]!.values[0] == null) return;
   const j = series?.index ?? 0;
-  return { cursor: 'pointer', 'data-series': j, 'data-point': index, onClick: () => select(index, j) };
+  return { cursor: 'pointer', 'data-series': j, 'data-point': index, onClick: () => select(rowIndex, j) };
 }
 
 function point(props: PlotProps, index: number, series?: Series, tooltipIndex = index) {
@@ -558,7 +559,8 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
   const available = (plot: NativeChart, index: number) => index >= 0 && index < count(plot)
     && (plot.model.kind !== 'pie' || plot.series[0]!.values[index] !== null);
   const active = model.tooltip && selection && available(current, selection.index) ? selection.index : null;
-  const enabled = supportsPointSelection(model.kind) && !!(interaction || onResultSelect);
+  const enabled = supportsPointSelection(model.kind) && !!(interaction || onResultSelect)
+    && (model.kind !== 'waterfall' || chart.waterfall?.some(bar => typeof bar.sourceRowIndex === 'number'));
   function toggle(name: string) {
     setHover(null);
     setHidden(previous => {
@@ -573,13 +575,15 @@ export function NativePlot({ compiled, chart: prepared, width, height, interacti
     // Use the exact ordered cells for this panel. Its local row zero can
     // be anywhere in the full table, including after interleaved facets.
     const source = item ? { ...compiled, table: { ...compiled.table, rows: item.rows } } : compiled;
-    function select(index: number, series: number) {
+    function select(rowIndex: number, series: number) {
       if (onResultSelect) {
-        const row = compiled.resultRow?.(index, panelIndex * model.measures.length + series);
+        // Native vertices and deltas identify ordered table rows directly.
+        // Their compiled series describe polygons and stacked bars instead.
+        const row = plot.radar || plot.waterfall
+          ? compiled.resultRow?.(rowIndex)
+          : compiled.resultRow?.(rowIndex, panelIndex * model.measures.length + series);
         if (row) onResultSelect(row, compiled);
       } else if (interaction) {
-        const rowIndex = plot.waterfall ? plot.waterfall[index]?.sourceRowIndex : index;
-        if (typeof rowIndex !== 'number') return;
         const value = rowSelection(source, rowIndex);
         if (value) interaction.onSelect(value);
       }

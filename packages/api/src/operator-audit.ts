@@ -228,15 +228,14 @@ export async function readWorkspaceAudit(db: Database, tenantId: string, options
     } catch { throw new MetadataError('INVALID_PAGINATION', 400); }
   }
   return db.transaction(c => withoutDdl(async () => {
-    // Only a viewer verified as a directly authenticated, actively admitted
-    // tenant administrator keeps the full operator projection; readers,
-    // delegated (scoped-grant) readers and unknown viewers are member-safe.
+    // Only a directly authenticated, actively admitted tenant administrator
+    // can see invitation addresses and roles.
     let administrator = false;
     const viewer = options.viewer;
     if (viewer && !viewer.delegated && typeof viewer.namespaceId === 'string' && viewer.namespaceId.length <= 512
       && typeof viewer.userId === 'string' && viewer.userId.length <= 512) {
       const rows = await c.query(`SELECT u.body FROM h1_resources u
-        JOIN h2_memberships m ON m.tenant_id = u.tenant_id AND m.namespace_id = u.namespace_id AND m.user_id = u.resource_id AND m.status = 'active'
+        JOIN h2_memberships m ON m.tenant_id = u.tenant_id AND m.namespace_id = u.namespace_id AND m.user_id = u.resource_id AND m.status = 'active' AND m.reset_pending = 0
         WHERE u.tenant_id = ? AND u.namespace_id = ? AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = ?`,
       [tenantId, viewer.namespaceId, viewer.userId]);
       if (rows[0]) {
@@ -248,7 +247,16 @@ export async function readWorkspaceAudit(db: Database, tenantId: string, options
       WHERE tenant_id = ?${before ? ' AND (created_at < ? OR (created_at = ? AND event_id < ?))' : ''}
       ORDER BY created_at DESC, event_id DESC LIMIT ?`,
     [tenantId, ...(before ? [before.createdAt, before.createdAt, before.eventId] : []), limit + 1]);
-    const items = rows.slice(0, limit).map(row => { const entry = stored(row); return administrator ? entry : memberSafe(entry); }), last = items.at(-1);
+    const items = rows.slice(0, limit).map(row => {
+      const entry = stored(row);
+      // A revocation's subject is the deployment identity, even for legacy
+      // events. The local invitation ID in detail identifies the action.
+      if (entry.action === 'membership.invitation-revoked') return memberSafe(entry);
+      // Even workspace administrators see only the local transfer. Its
+      // cause belongs exclusively to the operator's view of this event.
+      if (entry.action === 'identity.merge-assets-transferred') return { ...entry, action: 'membership.assets-transferred' };
+      return administrator ? entry : memberSafe(entry);
+    }), last = items.at(-1);
     return { items, nextCursor: rows.length > limit && last
       ? Buffer.from(JSON.stringify({ createdAt: last.createdAt, eventId: last.eventId })).toString('base64url') : null };
   }));

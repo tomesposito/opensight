@@ -565,3 +565,9 @@
 .app-shell[data-embed-navigation="hidden"] { --app-rail: 0px; }
 .app-shell[data-embed-header="hidden"] { --app-band: 0px; }
 .app-shell[data-embed-navigation] [aria-disabled="true"] { opacity: .65; }
+
+.product-header .account-panel button.account-link-sign-in {
+  display: block; padding: 6px 0; margin-bottom: 8px; border: 0; background: transparent;
+  color: #2352ab; font-size: 13px; text-decoration: underline; text-underline-offset: 3px;
+}
+.product-header .account-menu .account-panel button.account-link-sign-in:hover:not(:disabled) { color: #173d87; background: #eef3fd; }

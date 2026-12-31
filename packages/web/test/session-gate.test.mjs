@@ -360,3 +360,61 @@ test('Issue #282: React StrictMode starts only one rotating restore request', as
   const ui=await mount(t,createElement(StrictMode,null,gate({restoreSession:async()=>{restores++;return {session:registered,expiresAt:Date.now()+900000};},clearSession(){},getSession(){assert.fail('restore supplies session');}})));
   assert.equal(restores,1); assert.equal(ui.renderer.root.findAllByType(Probe).length,1);
 });
+
+test('#514 Account links only with the live bearer, keeps the session on a bad proof and refreshes private history', async t => {
+  const calls = [], history = [{ mergeId: 'prior', createdAt: 1600000000000, actor: 'private-actor', reason: 'private-reason' }];
+  const client = createApiClient('/', async (url, options) => {
+    if (url.endsWith('/startup')) return Response.json({ state: 'ready' });
+    if (url.endsWith('/restore')) return Response.json({ tenantId: 'one', token: 'synthetic', expiresAt: Date.now() + 900000 });
+    if (url.endsWith('/session')) return Response.json({ ...registered, tenantId: 'one' });
+    calls.push({ url, options });
+    if (url === '/api/auth/merges') return Response.json({ merges: history });
+    if (url !== '/api/auth/link') throw Error('Unexpected request');
+    if (history.length === 1 && calls.length === 2) {
+      return Response.json({ Message: 'private credential detail', errorCode: 'AUTHENTICATION_FAILED' }, { status: 401 });
+    }
+    history.unshift({ mergeId: 'new', createdAt: Date.now(), actor: 'private-actor', reason: null });
+    return Response.json({ merged: true, mergeId: 'new' });
+  }, { onDemand: true });
+  const ui = await mount(t, createElement(SessionGate, { client, offline: false },
+    createElement(AppNavigation, { route: { page: 'home' }, navigate() {} })), hint);
+  assert.deepEqual(calls, []);
+  const open = () => act(async () => button(ui, 'Link another sign-in').props.onClick({ currentTarget: { closest: () => null } }));
+  await open();
+  assert.equal(calls[0].url, '/api/auth/merges');
+  assert.equal(calls[0].options.method, 'GET');
+  assert.match(screen(ui), /You linked another sign-in/);
+  assert.doesNotMatch(screen(ui), /private-actor|private-reason/);
+  const form = () => ui.renderer.root.findByType('form');
+  const fields = () => form().findAllByType('input');
+  const input = { email: 'other@example.test', password: 'synthetic test input', code: '123456' };
+  const fill = () => act(async () => fields().forEach((field, i) => field.props.onChange({ target: { value: Object.values(input)[i] } })));
+  const submit = () => act(async () => { form().props.onSubmit({ preventDefault() {} }); });
+  await fill(); await submit();
+  assert.match(screen(ui), /couldn’t link/);
+  assert.doesNotMatch(screen(ui), /private credential|AUTHENTICATION_FAILED|synthetic test input|123456/);
+  assert.equal(fields()[0].props.value, input.email);
+  await fill(); await submit();
+  assert.match(screen(ui), /Sign-ins linked/);
+  assert.equal(ui.renderer.root.findByProps({ 'aria-label': 'Past links' }).findAllByType('li').length, 2);
+  assert.deepEqual(calls.map(c => c.url), ['/api/auth/merges', '/api/auth/link', '/api/auth/link', '/api/auth/merges']);
+  for (const { url, options } of calls) {
+    assert.equal(options.headers.Authorization, 'Bearer synthetic');
+    assert.equal(options.credentials, 'omit'); assert.equal(options.redirect, 'error');
+    if (url.endsWith('/link')) {
+      assert.equal(options.method, 'POST'); assert.deepEqual(JSON.parse(options.body), input);
+    }
+  }
+  await act(async () => button(ui, 'Close').props.onClick());
+  assert.doesNotMatch(screen(ui), /You linked|Sign-ins linked/);
+  await open();
+  assert.equal(fields().every(field => field.props.value === ''), true);
+});
+
+test('#514 no account-link control or history request in the offline sample', async t => {
+  const client = createApiClient('/', () => assert.fail('unexpected request'));
+  const ui = await mount(t, createElement(SessionGate, { client, offline: true },
+    createElement(AppNavigation, { route: { page: 'home' }, navigate() {} })));
+  assert.equal(button(ui, 'Link another sign-in'), undefined);
+  await assert.rejects(client.listOwnMerges(), { status: 401 });
+});

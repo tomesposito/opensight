@@ -154,6 +154,12 @@ export function AppNavigation({ route, navigate, recentPages = [], children }: {
             <a href={`https://getopensight.org/help/${guide}/`} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{task}</a>
           </>}
           {access.mode === 'hosted' && <AppLink to={{ page: 'mcp-connections' }} navigate={navigate} current={route?.page === 'mcp-connections'}>MCP connections</AppLink>}
+          {access.mode === 'hosted' && !access.embed && access.linkSignIn &&
+            <button type="button" className="account-link-sign-in" aria-haspopup="dialog" onClick={event => {
+              const menu = event.currentTarget.closest('details');
+              if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); }
+              access.linkSignIn?.();
+            }}>Link another sign-in</button>}
           {access.mode === 'hosted' && access.signOut && <button type="button" onClick={() => void access.signOut?.()}>Sign out</button>}
         </div>
       </details>}

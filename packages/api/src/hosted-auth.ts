@@ -1,6 +1,7 @@
 import { disabledAnalytics } from './analytics.js';
+import { mergeIdentities, moveMembership } from './identity-merge.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { SecurityOptions, Identity } from './security.js';
 import { MetadataError, type Database, type SqlConnection, type SqlRow } from './metadata-db.js';
@@ -20,6 +21,15 @@ export interface MemberDelegation {
 /** A workspace picker challenge lives at most five minutes and is single-use. */
 export const LOGIN_SELECTION_MS = 5 * 60 * 1000;
 const ACTIVITY_THROTTLE_MS = 5 * 60 * 1000;
+export interface LoginReset {
+  resetRequired: true; resetToken: string; secret: string; uri: string;
+}
+
+function authenticatorSetup(secret: string, email: string) {
+  const encoded = base32(Buffer.from(secret, 'base64'));
+  return { secret: encoded, uri: `otpauth://totp/${encodeURIComponent(`OpenSight:${email}`)}?secret=${encoded}&issuer=OpenSight&algorithm=SHA1&digits=6&period=30` };
+}
+
 export interface LoginSession { token: string; expiresAt: number; tenantId: string }
 export interface BrowserSession extends LoginSession { refreshToken: string }
 export interface LoginWorkspace { tenantId: string; name: string; slug: string | null }
@@ -29,6 +39,7 @@ export interface LoginSelection {
 }
 
 function denied(): never { throw new MetadataError('AUTHENTICATION_FAILED', 401); }
+function mismatch(): never { throw new MetadataError('SECURITY_INVITATION_PRINCIPAL_MISMATCH', 403); }
 
 /** Issue #383: the member a scope denial was decided against, captured at
  * verification time (tenant included, from the delegation binding). It rides
@@ -51,6 +62,33 @@ function scopeDenied(actor: VerifiedScopeActor): MetadataError {
 export function normalizedEmail(value: unknown): string {
   if (!emailAddress(value)) throw new MetadataError('EMAIL_INVALID', 400);
   return value.toLowerCase();
+}
+/** Never let a scalar subquery choose an arbitrary legacy primary. An alias
+ * is eligible only when there are no primary matches anywhere. */
+async function identitiesByEmail(c: SqlConnection, email: string, tenantId?: string): Promise<SqlRow[]> {
+  const address = normalizedEmail(email);
+  return c.query(`WITH primaries AS (SELECT subject FROM h2_identities WHERE lower(email) = ?)
+    SELECT i.*, CASE WHEN EXISTS (SELECT 1 FROM h2_identities peer
+      WHERE lower(peer.email) = lower(i.email) AND peer.subject <> i.subject) THEN 1 ELSE 0 END AS shared_email
+    FROM h2_identities i WHERE i.subject IN (
+      SELECT subject FROM primaries UNION ALL SELECT subject FROM h2_identity_aliases
+      WHERE alias_email = ? AND NOT EXISTS (SELECT 1 FROM primaries))
+    ${tenantId ? "AND ((SELECT COUNT(*) FROM primaries) < 2 OR EXISTS (SELECT 1 FROM h2_memberships m WHERE m.subject = i.subject AND m.tenant_id = ? AND m.status = 'active'))" : ''}`,
+  [address, address, ...(tenantId ? [tenantId] : [])]);
+}
+function principal(row: SqlRow | undefined, email: string): string {
+  if (!row) return email;
+  return Number(row.shared_email) ? `subject:${row.subject}` : String(row.email).toLowerCase();
+}
+export async function resolveIdentityByEmail(c: SqlConnection, email: string): Promise<SqlRow | undefined> {
+  const rows = await identitiesByEmail(c, email);
+  if (rows.length > 1) denied();
+  return rows[0];
+}
+export class DuplicateSignIn extends MetadataError {
+  constructor() {
+    super('AUTHENTICATION_FAILED', 401, 'Duplicate sign-ins exist for your email address. Sign in with a workspace ID, then choose Link another sign-in in Account and prove both sign-ins.');
+  }
 }
 export function tokenInput(value: unknown): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value)) denied();
@@ -98,7 +136,7 @@ export class HostedAuth {
     if (!key || Number(key.active) !== 1 || !equal(String(key.fingerprint), digest(this.config.signingKey))) throw new MetadataError('AUTH_KEY_REVOKED', 401);
   }
   /** Reserve attempts before expensive crypto; durable buckets survive restarts and serialize nodes. */
-  async limit(principal: string, peer: string): Promise<void> {
+  async limit(principal: string, peer: string, target?: string): Promise<void> {
     const now = this.clock(), window = 900000;
     const allowed = await this.database.transaction(async c => {
       await c.query('DELETE FROM h2_attempts WHERE window_start <= ?', [now - window]);
@@ -111,7 +149,7 @@ export class HostedAuth {
       // not consume a peer's or principal's own quota; the denying bucket
       // keeps its increment, which is what holds the cap.
       const charged: string[] = [];
-      for (const [name, maximum] of [[`peer:${peer}`, 50], [`principal:${principal}`, 10], ['global', 200]] as const) {
+      for (const [name, maximum] of [[`peer:${peer}`, 50], [`principal:${principal}`, 10], ...(target ? [[`principal:${target}`, 10] as const] : []), ['global', 200]] as const) {
         const bucket = digest(name);
         const row = (await c.query(`INSERT INTO h2_attempts VALUES (?,?,1)
           ON CONFLICT (bucket) DO UPDATE SET attempts = h2_attempts.attempts + 1 RETURNING attempts`, [bucket, now]))[0]!;
@@ -143,17 +181,22 @@ export class HostedAuth {
     const lock = await c.query(sql, [tenantId]);
     if (!lock.length) denied();
     const row = (await c.query(`${membershipSelect} WHERE m.subject = ? AND m.tenant_id = ?`, [subject, tenantId]))[0];
-    if (!row || row.state !== 'active' || row.status !== 'active' && !(invited && row.status === 'invited')) denied();
+    if (!row || Number(row.reset_pending) !== 0 || row.state !== 'active' || row.status !== 'active' && !(invited && row.status === 'invited')) denied();
     return row;
   }
+  private async findInvitation(c: SqlConnection, token: string): Promise<SqlRow | undefined> {
+    const hash = digest(token);
+    return (await c.query('SELECT * FROM h2_invitations WHERE token_hash = ?', [hash]))[0]
+      ?? (await c.query('SELECT * FROM h2_invitations WHERE copy_token_hash = ?', [hash]))[0];
+  }
   private async invitation(c: SqlConnection, token: string): Promise<SqlRow> {
-    const row = (await c.query('SELECT * FROM h2_invitations WHERE token_hash = ?', [digest(token)]))[0];
-    if (!row || Number(row.expires_at) <= this.clock() || !equal(String(row.token_hash), digest(token))) denied();
+    const row = await this.findInvitation(c, token);
+    if (!row || Number(row.expires_at) <= this.clock()) denied();
     await this.membership(c, String(row.subject), String(row.tenant_id), { invited: true });
     // The lookup above can precede a concurrent revocation's tenant lock. Read
     // again while holding that lock so enrollment/acceptance cannot use stale state.
-    const current = (await c.query('SELECT * FROM h2_invitations WHERE token_hash = ?', [digest(token)]))[0];
-    if (!current || Number(current.expires_at) <= this.clock()) denied();
+    const current = await this.findInvitation(c, token);
+    if (!current || current.subject !== row.subject || Number(current.expires_at) <= this.clock()) denied();
     return current;
   }
   async enroll(tokenValue: unknown, passwordValue: unknown, peer: string): Promise<{ enrollmentRequired: boolean; secret?: string; uri?: string }> {
@@ -162,19 +205,19 @@ export class HostedAuth {
     const invite = await this.database.transaction(c => this.invitation(c, token));
     const subject = String(invite.subject);
     // Do memory-hard work outside the database transaction; compare state again before storing.
-    const existing = (await this.database.transaction(c => c.query('SELECT * FROM h2_identities WHERE subject = ?', [subject])))[0]!;
+    const existing = (await this.database.transaction(c => c.query('SELECT * FROM h2_identities WHERE subject = ?', [subject])))[0];
+    if (!existing) denied();
     if (existing.status === 'active') return { enrollmentRequired: false };
     const passwordHash = existing.password_hash ? String(existing.password_hash) : await hashPassword(password);
     if (existing.password_hash && !await verifyPassword(password, passwordHash)) denied();
     const secret = existing.totp_secret ? unseal(String(existing.totp_secret), this.config.encryptionKey, `totp:${subject}`) : randomBytes(20).toString('base64');
     return this.database.transaction(async c => {
-      await this.invitation(c, token);
+      if ((await this.invitation(c, token)).subject !== subject) denied();
       const changed = await c.query(`UPDATE h2_identities SET password_hash = ?, totp_secret = ?, status = 'enrolling'
         WHERE subject = ? AND status = ? AND COALESCE(password_hash, '') = ? RETURNING subject`,
         [passwordHash, seal(secret, this.config.encryptionKey, `totp:${subject}`), subject, String(existing.status), String(existing.password_hash ?? '')]);
       if (!changed.length) throw new MetadataError('AUTH_ENROLLMENT_CONFLICT', 409);
-      const encoded = base32(Buffer.from(secret, 'base64'));
-      return { enrollmentRequired: true, secret: encoded, uri: `otpauth://totp/${encodeURIComponent(`OpenSight:${existing.email}`)}?secret=${encoded}&issuer=OpenSight&algorithm=SHA1&digits=6&period=30` };
+      return { enrollmentRequired: true, ...authenticatorSetup(secret, String(existing.email)) };
     });
   }
   private async credentials(subject: string, password: string): Promise<SqlRow> {
@@ -182,15 +225,17 @@ export class HostedAuth {
     if (!row?.password_hash || !await verifyPassword(password, String(row.password_hash))) denied();
     return row;
   }
-  private async consumeTotp(c: SqlConnection, credentials: SqlRow, code: string, replay = false): Promise<void> {
+  private async consumeTotp(c: SqlConnection, credentials: SqlRow, code: string, replay = false): Promise<number> {
     const subject = String(credentials.subject), encrypted = String(credentials.totp_secret);
     const secret = Buffer.from(unseal(encrypted, this.config.encryptionKey, `totp:${subject}`), 'base64');
     const step = verifyTotp(secret, code, this.clock(), replay ? -1 : Number(credentials.last_step));
     if (step === undefined) denied();
-    if (replay) return;
-    const rows = await c.query(`UPDATE h2_identities SET last_step = ? WHERE subject = ? AND last_step < ? AND password_hash = ? AND totp_secret = ? RETURNING subject`,
-      [step, subject, step, String(credentials.password_hash), encrypted]);
+    if (replay) return step;
+    const rows = await c.query(`UPDATE h2_identities SET last_step = ? WHERE subject = ? AND last_step < ? AND password_hash = ? AND totp_secret = ?
+        AND COALESCE(reset_id, '') = ? RETURNING subject`,
+      [step, subject, step, String(credentials.password_hash), encrypted, String(credentials.reset_id ?? '')]);
     if (!rows.length) denied();
+    return step;
   }
   async accept(tokenValue: unknown, passwordValue: unknown, code: string, peer: string): Promise<{ accepted: true }> {
     const token = tokenInput(tokenValue), password = passwordInput(passwordValue);
@@ -199,6 +244,7 @@ export class HostedAuth {
     const credentials = await this.credentials(String(invite.subject), password);
     const activated = await this.database.transaction(async c => {
       const current = await this.invitation(c, token);
+      if (current.subject !== credentials.subject || credentials.reset_id !== null) denied();
       // Accepted replays only acknowledge completion. They never issue credentials or reset MFA.
       await this.consumeTotp(c, credentials, code, Number(current.accepted) === 1);
       if (Number(current.accepted) !== 1) {
@@ -213,14 +259,46 @@ export class HostedAuth {
     if (activated) this.analytics.track(activated, { name: 'user_activated' });
     return { accepted: true };
   }
+  /** Called with both tenants locked. An address can move only from an
+   * otherwise unused placeholder, never from another person's account. */
+  private async linkInvitedAddress(c: SqlConnection, subject: string, invite: SqlRow, token: string): Promise<void> {
+    // Before the upgrade the administrator and recipient had the same token.
+    // Neither a legacy link nor an administrator's copy proves mailbox control.
+    if (!invite.invited_email || !equal(String(invite.token_hash), digest(token))) mismatch();
+    await c.query('UPDATE h2_control SET id = id WHERE id = 1');
+    const placeholder = String(invite.subject), tenantId = String(invite.tenant_id);
+    const [eligible] = await c.query(`SELECT p.email FROM h2_identities p
+      JOIN h2_memberships m ON m.subject = p.subject AND m.tenant_id = ? AND m.status = 'invited'
+      JOIN h2_identities person ON person.subject = ? AND person.status = 'active' AND person.reset_id IS NULL
+        AND person.password_hash IS NOT NULL AND person.totp_secret IS NOT NULL
+      WHERE p.subject = ? AND p.email = ? AND p.status = 'invited'
+        AND p.password_hash IS NULL AND p.totp_secret IS NULL
+        AND NOT EXISTS (SELECT 1 FROM h2_identities other WHERE lower(other.email) = lower(p.email) AND other.subject <> p.subject)
+        AND NOT EXISTS (SELECT 1 FROM h2_memberships WHERE subject = p.subject AND tenant_id <> m.tenant_id)
+        AND NOT EXISTS (SELECT 1 FROM h2_memberships WHERE subject = person.subject AND tenant_id = m.tenant_id)
+        AND NOT EXISTS (SELECT 1 FROM h2_invitations WHERE subject = p.subject AND invitation_id <> ?)
+        AND NOT EXISTS (SELECT 1 FROM h2_sessions WHERE subject = p.subject)
+        AND NOT EXISTS (SELECT 1 FROM h2_login_selections WHERE subject = p.subject)
+        AND NOT EXISTS (SELECT 1 FROM h2_mcp_grants WHERE subject = p.subject)
+        AND NOT EXISTS (SELECT 1 FROM h2_identity_aliases WHERE subject = p.subject OR alias_email = p.email)`,
+    [tenantId, subject, placeholder, invite.invited_email, String(invite.invitation_id)]);
+    if (!eligible) mismatch();
+
+    const invited = await this.membership(c, placeholder, tenantId, { invited: true });
+    await moveMembership(c, invited, subject, String(eligible.email));
+    await c.query('DELETE FROM h2_identities WHERE subject = ?', [placeholder]);
+    await c.query('INSERT INTO h2_identity_aliases (alias_email, subject) VALUES (?,?)', [String(eligible.email), subject]);
+  }
   /** Join another workspace using an already verified, MFA-backed session. */
   async acceptInvitation(context: TenantContext, tokenValue: unknown, peer: string): Promise<{ accepted: true }> {
     const token = tokenInput(tokenValue);
     await this.limit(`invite:${digest(token)}`, peer);
     const activated = await this.database.transaction(async c => {
       const source = (await c.query("SELECT subject FROM h2_memberships WHERE tenant_id = ? AND namespace_id = ? AND user_id = ? AND status = 'active'", [context.tenantId, context.namespaceId, context.userId]))[0];
-      const target = (await c.query('SELECT * FROM h2_invitations WHERE token_hash = ?', [digest(token)]))[0];
-      if (!source || !target || source.subject !== target.subject) throw new MetadataError('SECURITY_INVITATION_PRINCIPAL_MISMATCH', 403);
+      const target = await this.findInvitation(c, token);
+      if (!source || !target) mismatch();
+      if (source.subject !== target.subject && (context.delegated || !target.invited_email || target.token_hash !== digest(token)
+        || !(await c.query("SELECT 1 FROM h2_identities WHERE subject = ? AND status = 'invited' AND password_hash IS NULL AND totp_secret IS NULL", [String(target.subject)])).length)) mismatch();
       // Serialize with removal/revocation in both workspaces, in stable order.
       for (const tenantId of [...new Set([context.tenantId, String(target.tenant_id)])].sort()) {
         const rows = await c.query("UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING tenant_id", [tenantId]);
@@ -228,11 +306,13 @@ export class HostedAuth {
       }
       const member = await this.membership(c, String(source.subject), context.tenantId);
       if (Number(member.authorization) !== context.authorizationRevision) throw new MetadataError('AUTHORIZATION_REVISED', 403);
-      const current = (await c.query('SELECT * FROM h2_invitations WHERE token_hash = ?', [digest(token)]))[0];
-      if (!current || current.subject !== source.subject) denied();
+      const current = await this.findInvitation(c, token);
+      if (!current || current.invitation_id !== target.invitation_id || current.tenant_id !== target.tenant_id) denied();
+      if (current.subject !== source.subject && current.subject !== target.subject) mismatch();
       if (Number(current.accepted)) throw new MetadataError('INVITATION_USED', 409);
       if (Number(current.expires_at) === 0) throw new MetadataError('INVITATION_REVOKED', 409);
       if (Number(current.expires_at) <= this.clock()) throw new MetadataError('INVITATION_EXPIRED', 409);
+      if (current.subject !== source.subject) await this.linkInvitedAddress(c, String(source.subject), current, token);
       const invited = await this.membership(c, String(source.subject), String(current.tenant_id), { invited: true });
       const changed = await c.query("UPDATE h2_memberships SET status = 'active', version = version + 1 WHERE subject = ? AND tenant_id = ? AND status = 'invited' RETURNING namespace_id", [String(source.subject), String(current.tenant_id)]);
       if (!changed.length) throw new MetadataError('INVITATION_USED', 409);
@@ -244,36 +324,194 @@ export class HostedAuth {
     this.analytics.track(activated, { name: 'user_activated' });
     return { accepted: true };
   }
-  async login(emailValue: unknown, passwordValue: unknown, code: string, tenantValue: unknown, peer: string, remember = false): Promise<BrowserSession | LoginSelection> {
+  /** Only live hosted bearers prove control of the surviving sign-in. A
+   * failed proof must not even update the caller's workspace activity. */
+  private async linkSession(c: SqlConnection, token: string): Promise<SqlRow> {
+    if (typeof token !== 'string') denied();
+    try { return (await this.session(c, token, true, false)).session; }
+    catch (error) {
+      if (error instanceof MetadataError && error.status === 401) denied();
+      throw error;
+    }
+  }
+  /** Match admission's key -> ordered tenants -> allocation lock order. */
+  private async lockMerge(c: SqlConnection, retired: string, sessionTenant?: string): Promise<Set<string>> {
+    await this.key(c);
+    const tenants = await c.query('SELECT tenant_id FROM h2_memberships WHERE subject = ?', [retired]);
+    const locked = new Set(tenants.map(row => String(row.tenant_id)));
+    if (sessionTenant) locked.add(sessionTenant);
+    for (const tenant of [...locked].sort()) {
+      await c.query('UPDATE h1_tenants SET version = version WHERE tenant_id = ?', [tenant]);
+    }
+    if (!(await c.query('UPDATE h2_control SET id = id WHERE id = 1 RETURNING id')).length) denied();
+    return locked;
+  }
+  /** Trusted operator action. Never select a pair by address or infer the
+   * survivor from query order. Recheck the collision under the write locks. */
+  async mergeCollision(survivingSubject: unknown, retiredSubject: unknown, reason: unknown): Promise<{ merged: true; mergeId: string }> {
+    const survivor = identifier(survivingSubject), retired = identifier(retiredSubject);
+    if (survivor === retired || typeof reason !== 'string' || !reason.trim() || reason.length > 1024
+      || /[\x00-\x1f\x7f-\x9f]/.test(reason)) throw new MetadataError('METADATA_INVALID', 400);
+    return this.database.transaction(async c => {
+      const locked = await this.lockMerge(c, retired);
+      const pair = await c.query('SELECT * FROM h2_identities WHERE subject IN (?,?)', [survivor, retired]);
+      const person = pair.find(row => row.subject === survivor), duplicate = pair.find(row => row.subject === retired);
+      if (!person || !duplicate || person.status !== 'active' || !person.password_hash || !person.totp_secret
+        || String(person.email).toLowerCase() !== String(duplicate.email).toLowerCase()) denied();
+      const mergeId = await mergeIdentities(c, person, duplicate, locked, this.config.encryptionKey.toString('base64'), this.clock(), reason.trim());
+      return { merged: true, mergeId };
+    });
+  }
+  /** A person signed in through a workspace can prove the other credential
+   * at the same address. A third party cannot select between those rows. */
+  private async linkTarget(c: SqlConnection, email: string, survivor: string, code: unknown): Promise<SqlRow | undefined> {
+    const rows = await identitiesByEmail(c, email);
+    if (rows.length <= 1) return rows[0];
+    if (!rows.some(row => row.subject === survivor)) return;
+    const others = rows.filter(row => row.subject !== survivor);
+    if (others.length === 1) return others[0];
+    const matches = others.filter(row => typeof code === 'string' && this.matchesCode(row, code));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+  async linkIdentity(token: string, emailValue: unknown, passwordValue: unknown, code: unknown, peer: string): Promise<{ merged: true; mergeId: string }> {
+    const session = await this.database.transaction(c => this.linkSession(c, token));
+    const survivor = String(session.subject);
+    let email: string, password: string;
+    try { email = normalizedEmail(emailValue); password = passwordInput(passwordValue); }
+    catch { denied(); }
+    const target = await this.database.transaction(c => this.linkTarget(c, email, survivor, code));
+    // Charge the caller and the other credential (including all its aliases)
+    // together, charging the peer and global budgets just once.
+    await this.limit(`link:${survivor}`, peer, `link-email:${principal(target, email)}`);
+    if (!target?.password_hash) { await hashPassword(password); denied(); }
+    const retired = String(target.subject);
+    try {
+      // As in login, keep the memory-hard password check outside the transaction.
+      const proof = await this.credentials(retired, password);
+      if (proof.status !== 'active' || survivor === retired) denied();
+      return await this.database.transaction(async c => {
+        const locked = await this.lockMerge(c, retired, String(session.tenant_id));
+        const current = await this.linkSession(c, token);
+        const [person] = await c.query("SELECT subject, email FROM h2_identities WHERE subject = ? AND status = 'active' AND reset_id IS NULL", [survivor]);
+        const duplicate = await this.linkTarget(c, email, survivor, code);
+        if (!person || current.subject !== survivor || duplicate?.status !== 'active' || duplicate.reset_id !== null || duplicate.subject !== retired
+          || duplicate.subject === person.subject || duplicate.password_hash !== proof.password_hash
+          || duplicate.totp_secret !== proof.totp_secret) denied();
+        if (duplicate.totp_secret !== null) {
+          if (typeof code !== 'string') denied();
+          await this.consumeTotp(c, duplicate, code);
+        }
+        const mergeId = await mergeIdentities(c, person, duplicate, locked, this.config.encryptionKey.toString('base64'), this.clock());
+        return { merged: true, mergeId };
+      });
+    } catch (error) {
+      // Neither credential state nor tenant-local conflicts are a directory.
+      if (error instanceof MetadataError && error.code !== 'AUTH_BUSY') denied();
+      throw error;
+    }
+  }
+  async listOwnMerges(token: string): Promise<{ mergeId: string; createdAt: number; actor: string; reason: string | null }[]> {
+    return this.database.transaction(async c => {
+      const session = await this.linkSession(c, token);
+      const rows = await c.query(`SELECT merge_id, created_at, actor FROM h2_identity_merges
+        WHERE surviving_subject = ? ORDER BY created_at DESC, merge_id`, [String(session.subject)]);
+      return rows.map(row => ({ mergeId: String(row.merge_id), createdAt: Number(row.created_at),
+        actor: String(row.actor), reason: null }));
+    });
+  }
+  private matchesCode(row: SqlRow, code: string): boolean {
+    if (row.status !== 'active' || !row.totp_secret || !row.password_hash) return false;
+    try {
+      const secret = unseal(String(row.totp_secret), this.config.encryptionKey, `totp:${row.subject}`);
+      return verifyTotp(Buffer.from(secret, 'base64'), code, this.clock(), Number(row.last_step)) !== undefined;
+    } catch { return false; }
+  }
+  async login(emailValue: unknown, passwordValue: unknown, code: string, tenantValue: unknown, peer: string, remember = false): Promise<BrowserSession | LoginSelection | LoginReset> {
     const email = normalizedEmail(emailValue), password = passwordInput(passwordValue);
     // An omitted workspace selects the picker flow below; an explicitly
     // supplied workspace keeps the exact historical behavior, including
     // validation order (identifier before the rate-limit reserve).
     const tenantId = tenantValue === undefined || tenantValue === null || tenantValue === '' ? undefined : identifier(tenantValue);
-    await this.limit(email, peer);
-    const identity = (await this.database.transaction(c => c.query('SELECT * FROM h2_identities WHERE email = ?', [email])))[0];
+    const matches = await this.database.transaction(c => identitiesByEmail(c, email, tenantId));
+    let identity = matches.length === 1 ? matches[0] : undefined;
+    // An ambiguous deployment login has no resolved principal. In particular
+    // it cannot exhaust either person's workspace-direct or alias budget.
+    if (matches.length > 1) {
+      // Check a single password even on a miss. Only a proved credential
+      // gets guidance, never an address probe. Do not consume either code.
+      const candidates = matches.filter(row => this.matchesCode(row, code));
+      if (candidates.length === 1) identity = candidates[0];
+    }
+    await this.limit(principal(tenantId === undefined && matches.length > 1 ? undefined : identity, email), peer);
     // Unknown/uninitialized accounts still pay the same scrypt cost and return the same error.
     if (!identity?.password_hash) { await hashPassword(password); denied(); }
     const credentials = await this.credentials(String(identity.subject), password);
     if (credentials.status !== 'active') denied();
-    if (tenantId === undefined) return this.challenge(String(identity.subject), email, credentials, code, remember);
+    if (tenantId === undefined && matches.length > 1) {
+      if (!this.matchesCode(credentials, code)) denied();
+      throw new DuplicateSignIn();
+    }
+    if (tenantId === undefined) return this.challenge(String(identity.subject), String(credentials.email), credentials, code, remember);
     return this.database.transaction(async c => {
       await this.key(c);
       const membership = await this.membership(c, String(identity.subject), tenantId);
-      await this.consumeTotp(c, credentials, code);
+      const step = await this.consumeTotp(c, credentials, code);
+      if (credentials.reset_id !== null) return this.resetChallenge(credentials, step);
       return this.issueBrowserSession(c, membership, this.clock() + (remember ? 36000 : 900) * 1000);
+    });
+  }
+  /** Issued only after the survivor's existing password and TOTP. The sealed
+   * setup expires like a picker and is bound to this reset and proof. A
+   * newer proof, another merge or an already completed reset invalidates it. */
+  private resetChallenge(person: SqlRow, step: number): LoginReset {
+    const secret = randomBytes(20).toString('base64');
+    const resetToken = seal(JSON.stringify({ subject: person.subject, resetId: person.reset_id, step, secret,
+      expiresAt: this.clock() + LOGIN_SELECTION_MS }), this.config.encryptionKey, `login-reset:${this.config.keyId}`);
+    return { resetRequired: true, resetToken, ...authenticatorSetup(secret, String(person.email)) };
+  }
+  async completeReset(token: unknown, passwordValue: unknown, code: string, peer: string): Promise<{ reset: true }> {
+    if (typeof token !== 'string' || token.length > 4096) denied();
+    let proof: { subject: string; resetId: string; step: number; secret: string; expiresAt: number };
+    try {
+      proof = JSON.parse(unseal(token, this.config.encryptionKey, `login-reset:${this.config.keyId}`));
+    } catch { denied(); }
+    const { subject, resetId, step, secret, expiresAt } = proof;
+    await this.limit(`reset:${subject}`, peer);
+    let password: string;
+    try { password = passwordInput(passwordValue); } catch { denied(); }
+    const now = this.clock();
+    if (expiresAt <= now || verifyTotp(Buffer.from(secret, 'base64'), code, now, -1) === undefined) denied();
+    const [person] = await this.database.transaction(c => c.query(`SELECT password_hash FROM h2_identities
+      WHERE subject = ? AND reset_id = ? AND last_step = ? AND status = 'active'`, [subject, resetId, step]));
+    // As for enrollment, do memory-hard work outside the transaction.
+    if (!person?.password_hash || await verifyPassword(password, String(person.password_hash))) denied();
+    const hash = await hashPassword(password);
+    return this.database.transaction(async c => {
+      await this.key(c);
+      const confirmed = verifyTotp(Buffer.from(secret, 'base64'), code, this.clock(), -1);
+      if (confirmed === undefined || expiresAt <= this.clock()) denied();
+      const updated = await c.query(`UPDATE h2_identities SET password_hash = ?, totp_secret = ?, last_step = ?, reset_id = NULL
+        WHERE subject = ? AND reset_id = ? AND last_step = ? AND password_hash = ? AND status = 'active' RETURNING subject`,
+      [hash, seal(secret, this.config.encryptionKey, `totp:${subject}`), confirmed, subject, resetId, step, person.password_hash!]);
+      if (updated.length !== 1) denied();
+      await c.query('UPDATE h2_memberships SET reset_pending = 0 WHERE subject = ? AND reset_pending = 1', [subject]);
+      await appendOperatorAudit(c, { actor: subject, action: 'identity.credentials-reset', subject }, this.clock());
+      return { reset: true };
     });
   }
   /**
    * Identity is already verified (rate limit, password, active status) and
-   * the TOTP is consumed exactly once, in the same transaction that either
-   * issues the session (single membership) or mints the picker challenge.
+   * the TOTP is consumed exactly once, in the same transaction that issues
+   * the reset challenge, session or picker challenge.
    * A rollback leaves neither a session nor a reusable challenge.
    */
-  private async challenge(subject: string, email: string, credentials: SqlRow, code: string, remember: boolean): Promise<BrowserSession | LoginSelection> {
+  private async challenge(subject: string, email: string, credentials: SqlRow, code: string, remember: boolean): Promise<BrowserSession | LoginSelection | LoginReset> {
     return this.database.transaction(async c => {
       await this.key(c);
-      const candidates = await c.query("SELECT tenant_id FROM h2_memberships WHERE subject = ? AND status = 'active' ORDER BY tenant_id", [subject]);
+      // Recovery grants no session. Requiring an admissible workspace here
+      // would lock out a survivor whose only available workspace is on hold.
+      if (credentials.reset_id !== null) return this.resetChallenge(credentials, await this.consumeTotp(c, credentials, code));
+      const candidates = await c.query("SELECT tenant_id FROM h2_memberships WHERE subject = ? AND status = 'active' AND reset_pending = 0 ORDER BY tenant_id", [subject]);
       const admissible: SqlRow[] = [];
       for (const candidate of candidates) {
         // Admission semantics identical to membership(): tenant state
@@ -325,7 +563,7 @@ export class HostedAuth {
       try { await this.key(c); }
       catch (error) { if (error instanceof MetadataError && error.code === 'AUTH_KEY_REVOKED') denied(); throw error; }
       const membership = await this.membership(c, subject, tenantId);
-      if (!(await c.query("SELECT subject FROM h2_identities WHERE subject = ? AND status = 'active'", [subject])).length) denied();
+      if (!(await c.query("SELECT subject FROM h2_identities WHERE subject = ? AND status = 'active' AND reset_id IS NULL", [subject])).length) denied();
       const consumed = await c.query('UPDATE h2_login_selections SET consumed = 1 WHERE selection_id = ? AND consumed = 0 AND expires_at > ? RETURNING selection_id',
         [digest(selectionToken), this.clock()]);
       if (!consumed.length) denied();
@@ -386,7 +624,7 @@ export class HostedAuth {
     const row = (await c.query('SELECT family_id, session_id FROM h2_refresh_tokens WHERE session_id = ?', [sessionId]))[0];
     return row ? this.familyOf(row) : undefined;
   }
-  private async session(c: SqlConnection, token: string, readOnly = false): Promise<{ session: SqlRow; membership: SqlRow }> {
+  private async session(c: SqlConnection, token: string, readOnly = false, activity = true): Promise<{ session: SqlRow; membership: SqlRow }> {
     const parts = token.split('.');
     if (parts.length !== 4 || parts[0] !== 'h2' || parts[1] !== this.config.keyId || !/^[A-Za-z0-9_-]{43}$/.test(parts[2]!) || !equal(parts[3]!, this.signature(parts.slice(0, 3).join('.')))) denied();
     // Concurrent previews and saves verify the same bearer. Shared locks
@@ -395,7 +633,7 @@ export class HostedAuth {
     await this.key(c, shared);
     const session = (await c.query('SELECT * FROM h2_sessions WHERE session_id = ?', [digest(parts[2]!)]))[0];
     const admitted = await this.admitSession(c, session, shared);
-    await this.recordActivity(c, admitted.membership);
+    if (activity) await this.recordActivity(c, admitted.membership);
     return admitted;
   }
   private async recordActivity(c: SqlConnection, membership: SqlRow): Promise<void> {

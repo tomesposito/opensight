@@ -6,6 +6,7 @@ import { create } from 'react-test-renderer';
 import { AuthorCanvas } from '../build/test/Author.js';
 import { authorReducer, emptyDraft } from '../build/test/authoring.js';
 import { EmbedVisualCard } from '../build/test/EmbedVisualCard.js';
+import { VisualActionMenu } from '../build/test/VisualActionMenu.js';
 import { VisualCard } from '../build/test/VisualCard.js';
 import { EChartsVisual } from '../build/test/EChartsVisual.js';
 import { NativePlot, NativeVisual } from '../build/test/native-renderer.js';
@@ -228,6 +229,115 @@ test('#498 a native embed click projects the correct facet to host selection and
     { type: 'selection', visualId: 'line', values: { group: 'D', region: 'East' } },
     { type: 'customAction', visualId: 'line', actionId: 'total', values: { amount: 600 } },
   ]);
+});
+
+async function mountSelectionEmbed(t, source) {
+  const received = [];
+  const events = { emit: event => received.push(event), customActions: [
+    { id: 'amount', label: 'Use amount', columns: ['amount'] },
+  ] };
+  const visual = { ...source, contextColumns: { group: 'group', column: 'column', amount: 'a' } };
+  const root = await mount(t, createElement(EmbedVisualCard, { visual, events }));
+  const plot = root.findByType(NativePlot);
+  const key = key => act(() => plot.findByType('svg').props.onKeyDown({ key }));
+  function expectRow(row) {
+    assert.equal(root.findByType(VisualActionMenu).props.selection, row);
+    const { group, column } = row;
+    assert.deepEqual(received.splice(0), [
+      { type: 'selection', visualId: source.id, values: column === undefined ? { group } : { group, column } },
+    ]);
+  }
+  return { plot, key, expectRow, received };
+}
+
+for (const kind of ['radar', 'waterfall']) {
+  test(`#569 embedded native ${kind} clicks and keyboard selections use the original sorted rows`, async t => {
+    const data = [{ group: 'B', a: 20 }, { group: 'A', a: 10 }];
+    const source = visual(kind, { data });
+    config(source).sortConfiguration = { categorySort: [{ fieldSort: { fieldId: 'group', direction: 'ASC' } }] };
+    const { plot, key, expectRow, received } = await mountSelectionEmbed(t, source);
+    const targets = plot.findAll(node => node.props['data-point'] !== undefined);
+    // Waterfall deltas have a bar and a wider hit band. The total has neither target.
+    const expected = kind === 'radar' ? [1, 0] : [1, 0, 1, 0];
+    assert.equal(targets.length, expected.length);
+    for (const [i, target] of targets.entries()) {
+      await click(target);
+      expectRow(data[expected[i]]);
+    }
+    await key('Home');
+    await key('Enter');
+    expectRow(data[1]);
+    await key('ArrowRight');
+    await key(' ');
+    expectRow(data[0]);
+    if (kind === 'waterfall') {
+      await key('End');
+      assert.doesNotMatch(plot.findByType('desc').children.join(''), /Enter or Space selects/);
+      await key('Enter');
+      await key(' ');
+      assert.deepEqual(received, []);
+      assert.equal(band(plot, 2).props.onClick, undefined);
+    }
+  });
+}
+
+test('#569 embedded radar vertices distinguish color groups sharing an axis', async t => {
+  const data = [
+    { group: 'A', column: 'West', a: 1 }, { group: 'B', column: 'East', a: 2 },
+    { group: 'A', column: 'East', a: 3 },
+  ];
+  const source = visual('radar', { data });
+  Object.values(config(source).fieldWells)[0].color = [dim('column')];
+  const { plot, key, expectRow, received } = await mountSelectionEmbed(t, source);
+  await key('Home');
+  await key('Enter');
+  assert.deepEqual(received, [], 'a shared axis alone is ambiguous');
+  await click(point(plot, 2, 1));
+  expectRow(data[2]);
+  await key('End');
+  await key(' ');
+  expectRow(data[1]);
+});
+
+test('#569 embedded waterfall breakdowns select only deltas, skipping subtotals and Other', async t => {
+  const data = [
+    { group: 'Start', column: 'A', a: 10 }, { group: 'Start', column: 'B', a: 40 },
+    { group: 'Change', column: 'B', a: 20 }, { group: 'Change', column: 'A', a: -5 },
+  ];
+  const source = visual('waterfall', { data });
+  Object.values(config(source).fieldWells)[0].breakdowns = [dim('column')];
+  config(source).sortConfiguration = { breakdownItemsLimit: { itemsLimit: 1, otherCategories: 'INCLUDE' } };
+  config(source).tooltip = { selectedTooltipType: 'DETAILED' };
+  const { plot, key, expectRow, received } = await mountSelectionEmbed(t, source);
+  const bars = plot.findAllByProps({ role: 'img' });
+  assert.equal(bars.length, 4);
+  for (const i of [0, 2, 3]) {
+    for (const target of [bars[i], band(plot, i)]) {
+      assert.equal(target.props.onClick, undefined);
+      assert.equal(target.props['data-point'], undefined);
+      assert.equal(target.props.cursor, undefined);
+    }
+  }
+  await click(bars[1]);
+  expectRow(data[3]);
+  for (const [i, nav] of ['Home', 'ArrowRight', 'ArrowRight', 'End'].entries()) {
+    await key(nav);
+    await key('Enter');
+    if (i === 1) expectRow(data[3]);
+    else assert.deepEqual(received, []);
+  }
+});
+
+test('#569 an embedded waterfall with only a subtotal never offers a selection', async t => {
+  const source = visual('waterfall', { data: [{ group: 'Start', column: 'A', a: 10 }] });
+  Object.values(config(source).fieldWells)[0].breakdowns = [dim('column')];
+  const { plot, key, received } = await mountSelectionEmbed(t, source);
+  assert.equal(plot.findAll(node => node.props['data-point'] !== undefined).length, 0);
+  assert.doesNotMatch(plot.findByType('desc').children.join(''), /Enter or Space selects/);
+  await key('Home');
+  await key('Enter');
+  await key(' ');
+  assert.deepEqual(received, []);
 });
 
 test('#498 transformed data selects real radar vertices and waterfall deltas only', async t => {

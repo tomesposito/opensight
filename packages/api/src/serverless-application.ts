@@ -102,7 +102,7 @@ export function serverlessAdapters(database: Database, metadata: TenantMetadata,
     if (!auth) throw new MetadataError('RESULT_SESSION_REQUIRED', 503); return auth.resultSession(request);
   };
   const data = new HostedDataRoutes(new HostedData(sources, undefined, budgets, work.cache, work, analytics), jobs, serverlessResultPublisher(results, authority));
-  const embedContent = new EmbedContent(new HostedData(embedSources, undefined, budgets, work.cache, work, analytics));
+  const embedContent = new EmbedContent(new HostedData(embedSources, undefined, budgets, work.cache, work, analytics), data.prep);
   const uploadService = new DurableUploads(metadata, dispatch, ledger, new UploadObjects(aws, bucket)), uploads = new DurableUploadRoutes(uploadService);
   const ai = new HostedAI(data, config.encryptionKey.toString('base64'), env, aiMeter, undefined, new HostedAIReceipts(database));
   return { data, ai, embedContent, jobs, mail: serverlessMail(aws, env), allows: serverlessDataPath, capabilities: { directUploads: { version: 1, maxBytes: 8 * 1024 * 1024 }, resultChunks: { version: 1, maxBytes: 1024 * 1024, maxResultBytes: budgets.config.node.resultBytes }, controlJsonBytes: 1024 * 1024 },

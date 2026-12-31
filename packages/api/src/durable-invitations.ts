@@ -35,9 +35,9 @@ export class DurableInvitations implements InvitationDispatch {
     const { tenantId, namespaceId, userId } = event.scope;
     if (!(await c.query("UPDATE h1_tenants SET version = version WHERE tenant_id = ? AND state = 'active' RETURNING version", [tenantId])).length) throw new MetadataError('TENANT_UNAVAILABLE', 403);
     const sender = (await c.query(`SELECT u.body FROM h1_resources u JOIN h2_memberships m ON m.tenant_id = u.tenant_id AND m.namespace_id = u.namespace_id AND m.user_id = u.resource_id
-      JOIN h2_identities i ON i.subject = m.subject WHERE u.tenant_id = ? AND u.namespace_id = ? AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = ? AND m.status = 'active' AND i.status = 'active'`, [tenantId, namespaceId, userId]))[0];
+      JOIN h2_identities i ON i.subject = m.subject WHERE u.tenant_id = ? AND u.namespace_id = ? AND u.kind = 'user' AND u.owner_id = '' AND u.resource_id = ? AND m.status = 'active' AND m.reset_pending = 0 AND i.status = 'active'`, [tenantId, namespaceId, userId]))[0];
     if (!sender || !hasCapability((JSON.parse(String(sender.body)) as { role: Role }).role, 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
-    const row = (await c.query(`SELECT v.*, i.email, t.display_name, m.status AS membership_status FROM h2_invitations v
+    const row = (await c.query(`SELECT v.*, COALESCE(v.invited_email, i.email) AS email, t.display_name, m.status AS membership_status FROM h2_invitations v
       JOIN h2_identities i ON i.subject = v.subject JOIN h1_tenants t ON t.tenant_id = v.tenant_id
       JOIN h2_memberships m ON m.subject = v.subject AND m.tenant_id = v.tenant_id
       WHERE v.invitation_id = ? AND v.tenant_id = ? AND m.namespace_id = ?`, [event.aggregateId, tenantId, namespaceId]))[0];

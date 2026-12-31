@@ -149,6 +149,9 @@ test('Issue 155: unsupported or cyclic stored recipe shapes fail with the dashbo
   for (const pipeline of [simple({ dataset: 'sales' }), { ...simple('regions'), steps: [{ id: 'unknown', kind: 'customSql', config: { sql: 'select * from owner_data' } }] }]) {
     await f.db.transaction(db => db.query("UPDATE h1_resources SET body = ? WHERE tenant_id = ? AND namespace_id = ? AND kind = 'prepared-dataset' AND owner_id = 'admin' AND resource_id = 'right'", [JSON.stringify({ ...original.body, resource: { ...original.body.resource, opensightPrep: pipeline } }), c.tenantId, c.namespaceId]));
     await assert.rejects(f.query(), denied);
+    const context = await f.login('other'), content = new EmbedContent(f.data);
+    await assert.rejects(content.content(context, { anonymous: false, tags: {}, experience: { kind: 'dashboard', dashboardId: 'daily' } }), denied);
+    await assert.rejects(new JobRenderer(f.data, content).render(context, { kind: 'report', dashboardId: 'daily' }, new Date()), denied);
   }
 });
 
@@ -248,8 +251,10 @@ test('Issue 459: tenant, recipe, published version, STORED cache and fixed deliv
   f.data.storedFiles.readCurrent = () => assert.fail('Owner STORED cache I/O');
   assert.deepEqual((await f.query()).rows, [{ value: 1000 }]);
   const context = await f.login('other'), content = new EmbedContent(f.data), asset = await content.asset(context, 'dashboard', 'daily');
-  await assert.rejects(content.visuals(context, { anonymous: false, tags: {}, experience: { kind: 'dashboard', dashboardId: 'daily' } }, asset), { code: 'EMBED_DATASET_UNSUPPORTED' });
-  await assert.rejects(new JobRenderer(f.data, content).authorize(context, { kind: 'report', dashboardId: 'daily' }), { code: 'JOB_DATASET_UNSUPPORTED' });
+  const visuals = await content.visuals(context, { anonymous: false, tags: {}, experience: { kind: 'dashboard', dashboardId: 'daily' } }, asset);
+  assert.deepEqual(visuals[0].rows, [{ value: 1000 }]);
+  const jobs = new JobRenderer(f.data, content), report = { kind: 'report', dashboardId: 'daily' };
+  assert.match((await jobs.render(context, report, new Date())).html, />1,?000</);
   await f.file('admin', 'orders', 'region,amount\neast,900\n', policy, 'two');
   await f.save('sales', simple('orders'), 'admin', 'two');
   await f.publish('two'); await f.role('two');
@@ -258,6 +263,16 @@ test('Issue 459: tenant, recipe, published version, STORED cache and fixed deliv
   await assert.rejects(b.query(v, v.wireDefinition, 'total'), denied);
   await assert.rejects(a.query(structuredClone(v), v.wireDefinition, 'total'), denied);
   await assert.rejects(f.query('other', 'two'), denied);
+  const otherTenant = await f.login('other', 'two');
+  const grant = { anonymous: false, tags: {}, experience: { kind: 'dashboard', dashboardId: 'daily' } };
+  // Both tenants have the same dashboard, publisher and input IDs. Neither
+  // the first tenant's authorized asset nor its promoted upload can be reused.
+  await assert.rejects(content.visuals(otherTenant, grant, asset), denied);
+  await assert.rejects(jobs.render(otherTenant, report, new Date()), denied);
+  await promote(f, [], 'DELETE');
+  await assert.rejects(content.content(await f.login('other'), grant), denied);
+  await assert.rejects(jobs.render(await f.login('other'), report, new Date()), denied);
+  await promote(f, [orders]);
   await f.routes.prep.save(await f.login(), 'sales', { name: 'Replacement', expectedVersion: 2, pipeline: simple('orders') });
   f.sources.dashboardPayload = () => assert.fail('Recipe changed');
   assert.deepEqual(await promote(f, [], 'GET'), { status: 'INPUT_NOT_GRANTED' });

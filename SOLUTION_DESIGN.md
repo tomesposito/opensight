@@ -8,13 +8,14 @@
 >   and serverless readiness) in progress. The phase sections below are the
 >   historical plan as written; current decisions live in `docs/idd/` and
 >   `docs/itd/`, and the hosted contract in `docs/hosted-architecture.md`.
-> - **Last updated:** 2026-12-26
+> - **Last updated:** 2026-12-28
 > - **Name:** OpenSight *(decided 2026-09-26 — see OQ-1)*
 
 ## Changelog
 
 | Date       | Change |
 |------------|--------|
+| 2026-12-28 | Parity priority ruled (December zoom-out): full QuickSight parity is no longer the priority rule. Compatibility work is the measured migration subset (read, preserve, map, export) with a per-feature ledger (read, edit, execute, verified return); AGENTS.md §2 principle 1 amended to match. |
 | 2026-12-26 | [IDD D-108](docs/idd/D-108-help-center.md) and [ITD D-109](docs/itd/D-109-help-delivery.md) define task guides, deployment notes and restricted help (#554, #555). |
 | 2026-12-26 | Clarify the D-107 redirect target and reserved paths (#574) and the D-20 serverless admin routes and query bounds (#573). |
 | 2026-12-22 | [ITD D-107](docs/itd/D-107-marketing-edge.md) specifies the canonical www redirect, branded marketing errors and pageview rollout (#501, #500, #488). |
@@ -105,6 +106,10 @@ be exported from QuickSight and imported here, and vice versa.
 ---
 
 ## 3. Compatibility Contract
+
+Scope ruled 2026-12-28: this contract covers the measured migration subset
+(read, preserve, map, export), tracked in a per-feature ledger (read, edit,
+execute, verified return). It is not a commitment to full QuickSight parity.
 
 This is the heart of the project. Three layers, in priority order:
 

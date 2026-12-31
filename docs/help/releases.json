@@ -159,5 +159,75 @@
         "text": "Links starting with **www.getopensight.org** take you directly to the right page, even if the final slash is missing."
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "New",
+        "text": "Embed a dashboard or a single chart built on a prepared dataset for registered viewers. Scheduled reports and alerts also show only the data each recipient can see in OpenSight.",
+        "task": "embed"
+      }
+    ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "New",
+        "text": "Follow the new workspace guide to invite members, choose roles and revoke pending invitations.",
+        "task": "manage-workspace"
+      }
+    ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Improved",
+        "text": "Accept an invitation sent to another email address with your existing account. Once you confirm the address, you can use either address to sign in.",
+        "task": "sign-in"
+      }
+    ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "New",
+        "text": "Link two sign-ins from **Account**. Keep your work and use one password and authenticator across your workspaces.",
+        "task": "sign-in"
+      }
+    ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Improved",
+        "text": "If two sign-ins use the same email address, you can open your workspace by ID and link them from **Account**. If you’ve lost one sign-in, support can help you recover access with a new password and authenticator.",
+        "task": "sign-in"
+      }
+    ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Improved",
+        "text": "Use one OpenSight sign-in for dashboards in two apps on the same site. Accept each invitation with your main email address or another confirmed address. Each app shows only its own workspace.",
+        "task": "embed"
+      }
+    ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Fixed",
+        "text": "In an embedded dashboard, you can now use the mouse or keyboard to select a point on a radar chart or an increase or decrease on a waterfall chart. Actions use the data you selected.",
+        "task": "embed"
+      }
+    ]
   }
 ]

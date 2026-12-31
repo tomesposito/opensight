@@ -26,7 +26,7 @@ export async function migrateJobs(store: JobStore, executor: JobExecutor, scope:
   const recipientIds = async (emails: string[]) => store.db.transaction(async c => {
     const result: string[] = [];
     for (const email of emails) {
-      const found = await c.query(`SELECT m.user_id FROM h2_memberships m JOIN h2_identities i ON i.subject = m.subject WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.status = 'active' AND i.status = 'active' AND lower(i.email) = ?`, [...scopeArgs(scope), email.toLowerCase()]);
+      const found = await c.query(`SELECT m.user_id FROM h2_memberships m JOIN h2_identities i ON i.subject = m.subject WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.status = 'active' AND m.reset_pending = 0 AND i.status = 'active' AND lower(i.email) = ?`, [...scopeArgs(scope), email.toLowerCase()]);
       if (found.length !== 1) throw new MetadataError('JOB_RECIPIENT_UNRESOLVED', 403);
       result.push(String(found[0]!.user_id));
     }

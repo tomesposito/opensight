@@ -251,9 +251,10 @@ test('Issue 150: tenant administrator creates all five roles, lists metadata onl
     assert.equal(Date.parse(invitation.expiresAt), issuedAt + 7 * 86400000);
     assert.ok(/^[A-Za-z0-9_-]{43}$/.test(token));
     const [stored] = await f.db.transaction(c => c.query('SELECT * FROM h2_invitations WHERE invitation_id = ?', [invitation.id]));
-    assert.equal(stored.token_hash, digest(token)); assert.ok(!JSON.stringify(stored).includes(token));
-    assert.ok(unseal(stored.token_secret, f.config.encryptionKey, `invitation:${invitation.id}`) === token);
-    assert.ok(f.mail.messages.at(-1).html.includes(token));
+    assert.equal(stored.copy_token_hash, digest(token)); assert.ok(!JSON.stringify(stored).includes(token));
+    const mailed = unseal(stored.token_secret, f.config.encryptionKey, `invitation:${invitation.id}`);
+    assert.equal(stored.token_hash, digest(mailed)); assert.notEqual(mailed, token);
+    assert.ok(f.mail.messages.at(-1).html.includes(mailed));
   }
   const pending = await request('/api/invitations', { headers });
   assert.equal(pending.status, 200); assert.equal(pending.body.length, 5);
@@ -493,6 +494,9 @@ test('Issue #152: hosted session acceptance rejects forged identity, another use
   for (const state of ['foreign','expired','revoked','suspended']) {
     const other = await f.provisioning.provision(`accept-${state}`,{name:`Workspace ${state}`, displayName: `Workspace ${state}`,administrator:{email:state==='foreign'?'foreign@example.test':f.email,name:'Admin'}});
     const token=f.mail.messages.at(-1).html.match(/<code>([^<]+)<\/code>/)[1];
+    // A fresh, unclaimed address can now be linked. An identity with its
+    // own credential must still reject another person's signed-in session.
+    if (state === 'foreign') await f.auth.enroll(token, randomBytes(24).toString('base64'), 'local');
     if(state==='expired'||state==='revoked') await f.db.transaction(c=>c.query('UPDATE h2_invitations SET expires_at = ? WHERE tenant_id = ?',[state==='revoked'?0:f.clock()-1,other.tenantId]));
     if(state==='suspended') await f.provisioning.transition('suspend-accept',other.tenantId,'suspend',2);
     const result=await request('/api/invitations/accept',{method:'POST',headers,body:{token}});

@@ -33,7 +33,7 @@ import { BlazeError } from './blaze.js';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { hasCapability } from '@opensight/query-engine';
 import { readRefreshCookie, sessionCookieHeaders } from './session-cookie.js';
-import { HostedAuth, verifiedScopeActor, type BrowserSession } from './hosted-auth.js';
+import { DuplicateSignIn, HostedAuth, verifiedScopeActor, type BrowserSession } from './hosted-auth.js';
 import { initializeAuth } from './auth-schema.js';
 import { equal } from './auth-crypto.js';
 import { hostedConfig } from './hosted-config.js';
@@ -59,6 +59,7 @@ import { hostedReadiness } from './hosted-health.js';
 import { HostedUsage, usageMonth, initializeUsage, entitlementConfig } from './hosted-usage.js';
 import { billingConfig, waitlistBillingConfig, HostedBilling, httpStripeClient, initializeBilling, parseStripeEvent, readRawBody, verifyStripeSignature, type StripeFetcher } from './hosted-billing.js';
 import { initializeTenantMail, TenantMailTransport } from './hosted-mail.js';
+import { identityCollisions } from './identity-operator.js';
 import { SignupOperator } from './hosted-signup-operator.js';
 import { exportWorkspace } from './workspace-export.js';
 import { HostedSignup, initializeSignups, signupConfig, type ChallengeVerifier } from './hosted-signup.js';
@@ -268,7 +269,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
     }
   }
   const ai = invocation?.ai ?? new HostedAI(data, config.encryptionKey.toString('base64'), options.env ?? process.env, usage?.aiMeter(), options.ai, new HostedAIReceipts(options.membershipDatabase));
-  const embedContent = invocation?.embedContent ?? new EmbedContent(new HostedData(new EmbedSources(metadata, config.encryptionKey.toString('base64'), sourceEndpoints(options.env), Date.now, undefined, hostedS3Settings(options.env), new WarehouseSources(options.env)), undefined, budgets, undefined, undefined, analytics));
+  const embedContent = invocation?.embedContent ?? new EmbedContent(new HostedData(new EmbedSources(metadata, config.encryptionKey.toString('base64'), sourceEndpoints(options.env), Date.now, undefined, hostedS3Settings(options.env), new WarehouseSources(options.env)), undefined, budgets, undefined, undefined, analytics), data.prep);
   const mail = invocation?.mail ?? options.mailTransport ?? smtpFromEnvironment(options.env);
   // Billing and waiting-list conversion compose on the single-node hosted server;
   // invocation mode keeps /api/host closed, so billing stays out of it.
@@ -314,7 +315,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
     try {
       const identity = mcpIdentity ?? await authenticate(req);
       if (!identity) return undefined;
-      const rows = await options.membershipDatabase.transaction(c => c.query("SELECT subject FROM h2_memberships WHERE namespace_id = ? AND user_id = ? AND status = 'active'", [identity.namespaceId, identity.userId]));
+      const rows = await options.membershipDatabase.transaction(c => c.query("SELECT subject FROM h2_memberships WHERE namespace_id = ? AND user_id = ? AND status = 'active' AND reset_pending = 0", [identity.namespaceId, identity.userId]));
       if (!rows.length) throw new MetadataError('AUTHENTICATION_FAILED', 401);
       return identity;
     }
@@ -468,6 +469,16 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
           || /^\/api\/host\/tenants\/[A-Za-z0-9_-]+\/billing$/.test(path) && request.method === 'GET'
           || /^\/api\/host\/usage\/[0-9]{4}-(?:0[1-9]|1[0-2])\/tenants\/[A-Za-z0-9_-]+$/.test(path) && request.method === 'GET';
         if (request.headers.origin !== undefined && !browserMembership && !browserIdeas && !browserProvisioning || !authorization?.startsWith('Operator ') || !equal(authorization.slice(9), config.operatorKey.toString('base64url'))) throw new MetadataError('OPERATOR_REQUIRED', 403);
+        if (path === '/api/host/identity-merges') {
+          operator(request); method(request, response, ['POST']);
+          if (!options.builtinAuth) throw new MetadataError('BUILTIN_AUTH_UNAVAILABLE', 503);
+          const input = await body(request, ['survivingSubject', 'retiredSubject', 'reason']);
+          send(response, 200, await options.builtinAuth.mergeCollision(input.survivingSubject, input.retiredSubject, input.reason)); return;
+        }
+        if (path === '/api/host/identity-collisions') {
+          operator(request); method(request, response, ['GET']);
+          send(response, 200, { collisions: await identityCollisions(options.membershipDatabase) }); return;
+        }
         if (path === '/api/host/signups') {
           if (!signupOperator) throw new MetadataError('RESOURCE_NOT_FOUND', 404);
           method(request, response, ['GET', 'PATCH']);
@@ -569,15 +580,18 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         throw new MetadataError('RESOURCE_NOT_FOUND', 404);
       }
       const peer = request.socket.remoteAddress ?? 'unknown';
-      if (['/api/auth/enroll', '/api/auth/accept', '/api/auth/login', '/api/auth/login/select'].includes(path)) {
+      if (['/api/auth/enroll', '/api/auth/accept', '/api/auth/login', '/api/auth/login/select', '/api/auth/login/reset'].includes(path)) {
         if (!options.builtinAuth) throw new MetadataError('BUILTIN_AUTH_UNAVAILABLE', 503);
         method(request, response, ['POST']);
-        if (request.headers.authorization || !path.startsWith('/api/auth/login') && request.headers.cookie) throw new MetadataError('HOSTED_REQUEST_INVALID', 400);
+        if (request.headers.authorization || !['/api/auth/login', '/api/auth/login/select'].includes(path) && request.headers.cookie) throw new MetadataError('HOSTED_REQUEST_INVALID', 400);
         if (path === '/api/auth/login') {
           const input = await body(request, ['email', 'password', 'code', 'tenantId', 'remember']);
           const result = await options.builtinAuth.login(input.email, input.password, code(input.code), input.tenantId, peer, rememberMe(input.remember));
           if ('refreshToken' in result) sendBrowserSession(response, result, config.origin, clock());
           else send(response, 200, result);
+        } else if (path === '/api/auth/login/reset') {
+          const input = await body(request, ['resetToken', 'password', 'code']);
+          send(response, 200, await options.builtinAuth.completeReset(input.resetToken, input.password, code(input.code), peer));
         } else if (path === '/api/auth/login/select') {
           const input = await body(request, ['selectionToken', 'tenantId', 'remember']);
           sendBrowserSession(response, await options.builtinAuth.completeLogin(input.selectionToken, input.tenantId, peer, rememberMe(input.remember)), config.origin, clock());
@@ -617,6 +631,17 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         }
         return;
       }
+      if (path === '/api/auth/link' || path === '/api/auth/merges') {
+        const auth = options.builtinAuth;
+        if (!auth) throw new MetadataError('BUILTIN_AUTH_UNAVAILABLE', 503);
+        method(request, response, [path === '/api/auth/link' ? 'POST' : 'GET']);
+        const token = auth.bearer(request);
+        if (path === '/api/auth/link') {
+          const input = await body(request, ['email', 'password', 'code']);
+          send(response, 200, await auth.linkIdentity(token, input.email, input.password, input.code, peer));
+        } else send(response, 200, { merges: await auth.listOwnMerges(token) });
+        return;
+      }
       if (path === '/api/auth/logout') {
         if (!options.builtinAuth) throw new MetadataError('BUILTIN_AUTH_UNAVAILABLE', 503);
         method(request, response, ['POST']);
@@ -630,7 +655,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       // the single-node data/job/embedding plane just because Lambda can invoke it.
       const invitationPath = /^\/api\/(?:namespaces\/[^/]+\/)?invitations(?:\/[A-Za-z0-9_-]+)?$/;
       const memberAction = /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?users\/([A-Za-z0-9_-]+)\/(reinstate|transfer-assets)$/.exec(path);
-      if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/namespaces', '/api/users', '/api/groups'].includes(path)
+      if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/auth/link', '/api/auth/merges', '/api/namespaces', '/api/users', '/api/groups'].includes(path)
         && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config|admin\/(?:query-watch|help)|users\/removed)$/.test(path)
         && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
       if (await unsubscribeRoute(request, response, path, digests)) return;
@@ -678,7 +703,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       // billing from their existing API/egress limits. Preserve Stripe's
       // established resolution boundary and exempt actual trial/paid records.
       const resolutionPath = !!billingService && (!!billingCfg || billingService.hasRecord(context.tenantId))
-        && ['/api/session', '/api/auth/logout', '/api/auth/switch', '/api/billing', '/api/billing/paid-request', '/api/signup/checkout', '/api/workspace/export', '/api/workspace/close'].includes(path);
+        && ['/api/session', '/api/auth/logout', '/api/auth/switch', '/api/auth/link', '/api/auth/merges', '/api/billing', '/api/billing/paid-request', '/api/signup/checkout', '/api/workspace/export', '/api/workspace/close'].includes(path);
       if (billingService && resolutionPath) {
         const user = await metadata.get(context, { kind: 'user', id: context.userId });
         if (['/api/billing', '/api/billing/paid-request', '/api/signup/checkout', '/api/workspace/export', '/api/workspace/close'].includes(path)) {
@@ -691,7 +716,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
               const input = await body(request, ['tier']);
               await billingService.requestPaidPlan(context.tenantId, input.tier, context.userId, context.namespaceId);
             } else {
-              const member = (await options.membershipDatabase.transaction(c => c.query("SELECT subject FROM h2_memberships WHERE tenant_id = ? AND namespace_id = ? AND user_id = ? AND status = 'active'", [context.tenantId, context.namespaceId, context.userId])))[0];
+              const member = (await options.membershipDatabase.transaction(c => c.query("SELECT subject FROM h2_memberships WHERE tenant_id = ? AND namespace_id = ? AND user_id = ? AND status = 'active' AND reset_pending = 0", [context.tenantId, context.namespaceId, context.userId])))[0];
               if (!member) throw new MetadataError('BILLING_REQUESTER_UNRESOLVED', 403);
               // The mutation rechecks current admin authority inside its own
               // locking boundary (#254); this read only names the audit actor.
@@ -856,7 +881,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       const dataError = error instanceof ConnectorError || error instanceof S3SourceError || error instanceof QueryEngineError || error instanceof PrepError || error instanceof UploadError || error instanceof BlazeError;
       const status = dataError ? 422 : error instanceof MetadataError || error instanceof RequestError || error instanceof SecurityError ? error.status : 500;
       const errorCode = dataError ? error.code : error instanceof MetadataError || error instanceof SecurityError ? error.code : error instanceof RequestError ? 'HOSTED_REQUEST_INVALID' : 'HOSTED_INTERNAL_ERROR';
-      const quotaMessage = error instanceof AIError ? error.message : publicQuotaMessage(error);
+      const quotaMessage = error instanceof DuplicateSignIn ? error.detail : error instanceof AIError ? error.message : publicQuotaMessage(error);
       const field = error instanceof MetadataError && error.code === 'METADATA_INVALID' && error.detail && typeof error.detail === 'object' && 'field' in error.detail
         && typeof error.detail.field === 'string' && ['name', 'displayName', 'slug', 'administrator.name', 'administrator.email', 'hearAbout', 'hearAboutPrompt'].includes(error.detail.field) ? error.detail.field : undefined;
       send(response, status, { errorCode, ...(field ? { field } : {}), ...(quotaMessage === undefined ? {} : { Message: quotaMessage }) });

@@ -12,7 +12,7 @@ export async function currentAuthority(c: SqlConnection, metadata: TenantMetadat
   if (!revision || Number(revision.authorization) !== context.authorizationRevision) throw new MetadataError('AUTHORIZATION_REVISED', 403);
   if ((['authorization', 'policy', 'configuration'] as const).some(k => !Number.isSafeInteger(revisions[k]) || revisions[k] < 1 || Number(revision[k]) !== revisions[k])) throw new MetadataError('METADATA_REVISED', 403);
   const members = await c.query(`SELECT m.user_id FROM h2_memberships m JOIN h2_identities i ON i.subject = m.subject
-    WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active' AND i.status = 'active'`, [context.tenantId, context.namespaceId, context.userId]);
+    WHERE m.tenant_id = ? AND m.namespace_id = ? AND m.user_id = ? AND m.status = 'active' AND m.reset_pending = 0 AND i.status = 'active'`, [context.tenantId, context.namespaceId, context.userId]);
   if (members.length !== 1) throw new MetadataError('UNKNOWN_PRINCIPAL', 403);
   const user = (await c.query("SELECT body FROM h1_resources WHERE tenant_id = ? AND namespace_id = ? AND owner_id = '' AND kind = 'user' AND resource_id = ?", [context.tenantId, context.namespaceId, context.userId]))[0];
   const role: unknown = user ? object(JSON.parse(String(user.body))).role : undefined;

@@ -13,10 +13,14 @@ fail closed. All five existing roles are supported.
 
 Creation uses the built-in authentication membership and invitation tables.
 The response contains `{invitation, token}`; only this creation response exposes
-the fresh token. Lists contain identity, role and expiry metadata, never tokens,
-hashes or sealed copies. Existing invitation email delivery and `/api/auth/enroll`
+the copyable token. Under [D-114](idd/D-114-deployment-person-identity.md),
+the emailed link has a separate token. Both links share one invitation and
+its expiry, revocation and acceptance state. Only the emailed link can verify
+a new address for an existing account. Lists show the invited address, role
+and expiry, never other addresses, tokens, hashes or sealed copies.
+Existing invitation email delivery and `/api/auth/enroll`
 and `/api/auth/accept` remain in use. Expiry follows `OPENSIGHT_INVITATION_SECONDS`
-(default 604800 seconds, seven days). No schema or dependency is added.
+(default 604800 seconds, seven days).
 
 Revocation expires an unaccepted invitation and erases its sealed token in a
 transaction serialized with acceptance. Historical operation references remain.
