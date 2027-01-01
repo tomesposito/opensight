@@ -84,11 +84,11 @@ export class ObjectLedger {
     const limits = entitlementConfig(row ? String(row.entitlements) : undefined), limit = Object.hasOwn(limits.tenants, context.tenantId) ? limits.tenants[context.tenantId] : limits.defaults;
     if (!limit) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
     const gauge = await this.gauge(c, context);
-    const logical = await resourceBytes(c, context);
+    const logical = await resourceBytes(c, context, this.metadata.tenantDialect);
     if (logical + gauge.reserved + gauge.live + bytes > limit.storageBytes) {
       // Explain the condition instead of a generic quota error: a tester needs to see
       // how much of the limit is retained reservations awaiting collector cleanup.
-      const breakdown = await describeStorage(c, { deployment: this.deployment, tenantId: context.tenantId, namespaceId: context.namespaceId, now });
+      const breakdown = await describeStorage(c, { deployment: this.deployment, tenantId: context.tenantId, namespaceId: context.namespaceId, now, dialect: this.metadata.tenantDialect });
       throw storageQuotaError(breakdown, bytes);
     }
     for (const plan of plans) {

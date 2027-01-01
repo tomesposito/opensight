@@ -81,7 +81,7 @@ export class JobStore {
       const args = [...scopeArgs(context), context.userId, identifier(id)], predicate = `${scoped} AND kind = 'prepared-dataset' AND owner_id = ? AND resource_id = ?`;
       const r = (await c.query(`SELECT body, version FROM h1_resources WHERE ${predicate}`, args))[0];
       if (!r) missing(); if (Number(r.version) !== expectedVersion) throw new MetadataError('METADATA_CONFLICT');
-      const before = this.metadata.usage ? await resourceBytes(c, context) : 0;
+      const before = this.metadata.usage ? await resourceBytes(c, context, this.metadata.tenantDialect) : 0;
       const body = object(JSON.parse(String(r.body)));
       await c.query(`UPDATE h1_resources SET body = ?, version = version + 1 WHERE ${predicate}`, [JSON.stringify({ ...body, execution: settings }), ...args]);
       await c.query(`UPDATE h1_revisions SET configuration = configuration + 1 WHERE ${scoped}`, scopeArgs(context));

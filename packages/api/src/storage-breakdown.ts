@@ -43,7 +43,7 @@ export function formatBytes(bytes: number): string {
 }
 
 /** Read-only: never inserts the sr_storage_usage row (a missing row reports 0/0). */
-export async function describeStorage(c: SqlConnection, input: { deployment: string; tenantId: string; namespaceId: string; now?: number }): Promise<StorageBreakdown> {
+export async function describeStorage(c: SqlConnection, input: { deployment: string; tenantId: string; namespaceId: string; now?: number; dialect?: 'sqlite' | 'postgres' }): Promise<StorageBreakdown> {
   const deployment = identifier(input.deployment), tenantId = identifier(input.tenantId), namespaceId = identifier(input.namespaceId);
   const now = input.now ?? Date.now();
   if (!Number.isSafeInteger(now) || now <= 0) throw new MetadataError('OBJECT_INVALID', 400);
@@ -53,7 +53,7 @@ export async function describeStorage(c: SqlConnection, input: { deployment: str
   const gauge = (await c.query('SELECT reserved_bytes, live_bytes FROM sr_storage_usage WHERE deployment = ? AND tenant_id = ? AND namespace_id = ?',
     [deployment, tenantId, namespaceId]))[0];
   const reservedBytes = gauge ? asCount(gauge.reserved_bytes) : 0, liveBytes = gauge ? asCount(gauge.live_bytes) : 0;
-  const metadataBytes = await resourceBytes(c, { tenantId, namespaceId });
+  const metadataBytes = await resourceBytes(c, { tenantId, namespaceId }, input.dialect);
   const pendingCleanup: PendingObject[] = [], protectedObjects: PendingObject[] = [];
   const rows = await c.query(`SELECT * FROM sr_object WHERE deployment = ? AND tenant_id = ? AND namespace_id = ? AND state <> 'deleted' ORDER BY created_at LIMIT 257`, [deployment, tenantId, namespaceId]);
   if (rows.length > 256) throw new MetadataError('STORAGE_INSPECT_LIMIT', 503);

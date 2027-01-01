@@ -8,7 +8,7 @@ export interface StorageScope { deployment: string; tenantId: string; namespaceI
 export function storageScope(input: StorageScope): StorageScope {
   return { deployment: identifier(input.deployment), tenantId: identifier(input.tenantId), namespaceId: identifier(input.namespaceId) };
 }
-export async function inspectStorage(c: SqlConnection, raw: StorageScope) {
+export async function inspectStorage(c: SqlConnection, raw: StorageScope, dialect?: 'sqlite' | 'postgres') {
   const input = storageScope(raw);
   let queries = 0;
   const bounded: SqlConnection = { query: async (sql, values) => {
@@ -17,7 +17,7 @@ export async function inspectStorage(c: SqlConnection, raw: StorageScope) {
     if (rows.length > 1024) throw new MetadataError('STORAGE_INSPECT_LIMIT', 503);
     return rows;
   } };
-  const result = await describeStorage(bounded, input);
+  const result = await describeStorage(bounded, { ...input, dialect });
   const cleanupEvents = await bounded.query(`SELECT event_id, aggregate_id, kind, state, due_at, expires_at, control_epoch
     FROM sr_outbox WHERE deployment = ? AND tenant_id = ? AND namespace_id = ? AND kind IN ('object-cleanup','artifact-cleanup')
     ORDER BY due_at LIMIT 513`, [input.deployment, input.tenantId, input.namespaceId]);
@@ -57,7 +57,7 @@ export async function inspectPostgres(connectionString: string, ca: string, scop
       const result = await inspectStorage({ query: async (sql, values = []) => {
         let position = 0;
         return (await client.query(sql.replace(/\?/g, () => `$${++position}`), [...values])).rows;
-      } }, scope);
+      } }, scope, 'postgres');
       await client.query('ROLLBACK');
       return result;
     } finally { clearTimeout(deadline); client.release(true); }
@@ -70,6 +70,6 @@ export async function inspectSqlite(path: string, scope: StorageScope) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec('PRAGMA query_only = ON; BEGIN');
-    return await inspectStorage({ query: async (sql, values = []) => db.prepare(sql).all(...values) as Awaited<ReturnType<SqlConnection['query']>> }, scope);
+    return await inspectStorage({ query: async (sql, values = []) => db.prepare(sql).all(...values) as Awaited<ReturnType<SqlConnection['query']>> }, scope, 'sqlite');
   } finally { db.close(); }
 }

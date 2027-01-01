@@ -53,6 +53,13 @@ export class TenantMetadata {
     this.retainedGenerations = new RetainedGenerations(tenantDatabase, () => this.usage);
   }
 
+  /** Dialect of the tenant database, for SQL-side byte aggregation in
+   * resourceBytes (issue #571). Undefined when the adapter cannot name one,
+   * which keeps callers on the legacy full-scan path. */
+  get tenantDialect(): 'sqlite' | 'postgres' | undefined {
+    return this.tenantDatabase.dialect;
+  }
+
   async authenticate<T>(credential: T, verify: (credential: T) => Promise<{ namespaceId: string; userId: string; delegated?: boolean } | undefined>): Promise<TenantContext> {
     const identity = await verify(credential);
     if (!identity) throw new MetadataError('PRINCIPAL_REQUIRED', 401);

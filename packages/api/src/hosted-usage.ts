@@ -162,19 +162,30 @@ export async function resourceBytes(c: SqlConnection, scope: Scope, dialect?: 's
     // being selected and byte-length in JS on every metered write. Only
     // prepared-dataset bodies are fetched (their materialization extras and
     // current generation still need JSON parsing). Same dialect split as
-    // hosted-ai-receipts.ts (octet_length / blob cast) for exact UTF-8 bytes.
+    // hosted-ai-receipts.ts (octet_length / blob cast) for exact UTF-8 bytes:
+    // both adapters store bodies as UTF-8 text (node:sqlite's encoding and
+    // the hosted Postgres databases are UTF-8), which is the same definition
+    // the legacy path measures with Buffer.byteLength(..., 'utf8').
+    // One statement, like the legacy path below, so gauge readers still get
+    // a single snapshot across pointer swaps under PostgreSQL READ COMMITTED.
     const byteLength = dialect === 'postgres' ? 'octet_length(body)' : 'length(CAST(body AS BLOB))';
-    const aggregate = (await c.query(`SELECT COALESCE(SUM(${byteLength}), 0) AS bytes FROM h1_resources
-      WHERE tenant_id = ? AND namespace_id = ? AND kind <> 'prepared-dataset'`, args))[0];
-    const opaque = Number(aggregate?.bytes);
-    if (!Number.isSafeInteger(opaque) || opaque < 0) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
-    const prepared = await c.query(`SELECT owner_id, resource_id, body FROM h1_resources
-      WHERE tenant_id = ? AND namespace_id = ? AND kind = 'prepared-dataset'`, args);
-    const retained = await c.query(`SELECT owner_id, resource_id, generation, bytes FROM h1_retained_generations
-      WHERE tenant_id = ? AND namespace_id = ?`, args);
+    const rows = await c.query(`SELECT NULL AS owner_id, NULL AS resource_id, 'opaque-bytes' AS kind, NULL AS body, NULL AS generation,
+        COALESCE(SUM(${byteLength}), 0) AS bytes FROM h1_resources
+        WHERE tenant_id = ? AND namespace_id = ? AND kind <> 'prepared-dataset'
+      UNION ALL SELECT owner_id, resource_id, kind, body, NULL, NULL FROM h1_resources
+        WHERE tenant_id = ? AND namespace_id = ? AND kind = 'prepared-dataset'
+      UNION ALL SELECT owner_id, resource_id, 'retained-generation', NULL, generation, bytes
+        FROM h1_retained_generations WHERE tenant_id = ? AND namespace_id = ?`, [...args, ...args, ...args]);
     const current = new Set<string>();
-    let bytes = opaque;
-    for (const row of prepared) {
+    let bytes = 0;
+    for (const row of rows) {
+      if (row.kind === 'opaque-bytes') {
+        const opaque = Number(row.bytes);
+        if (!Number.isSafeInteger(opaque) || opaque < 0) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
+        bytes += opaque;
+        continue;
+      }
+      if (row.kind !== 'prepared-dataset') continue;
       bytes += Buffer.byteLength(String(row.body), 'utf8');
       try {
         const body = JSON.parse(String(row.body)) as { materialization?: { bytes?: number; generation?: string }; storedReservationBytes?: number };
@@ -184,8 +195,8 @@ export async function resourceBytes(c: SqlConnection, scope: Scope, dialect?: 's
         if (body.materialization?.generation) current.add(JSON.stringify([row.owner_id, row.resource_id, body.materialization.generation]));
       } catch { /* body already counted */ }
     }
-    for (const row of retained) {
-      if (!current.has(JSON.stringify([row.owner_id, row.resource_id, row.generation]))) bytes += Number(row.bytes);
+    for (const row of rows) {
+      if (row.kind === 'retained-generation' && !current.has(JSON.stringify([row.owner_id, row.resource_id, row.generation]))) bytes += Number(row.bytes);
     }
     return bytes;
   }

@@ -329,38 +329,54 @@ test('#571 resourceBytes aggregates opaque bodies in SQL and matches the legacy 
   const f = await setup(t), context = await f.login();
   const benchBody = JSON.stringify({ note: 'é'.repeat(5000), outcomes: ['✓'.repeat(1000)] });
   const preparedBody = JSON.stringify({ materialization: { bytes: 1000, generation: 'gen-current' }, storedReservationBytes: 50 });
+  // Baselines first: the deltas below are observed totals, not just algebra.
+  const [baseLegacy, baseDialect] = await f.db.transaction(async c => [await resourceBytes(c, context), await resourceBytes(c, context, 'sqlite')]);
+  assert.equal(baseDialect, baseLegacy);
   await f.db.transaction(async c => {
     for (let i = 0; i < 25; i++) await c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,1)', [context.tenantId, context.namespaceId, 'benchmark-run', 'admin', `run-${i}`, benchBody]);
     await c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,1)', [context.tenantId, context.namespaceId, 'prepared-dataset', 'admin', 'ds1', preparedBody]);
     await c.query('INSERT INTO h1_retained_generations VALUES (?,?,?,?,?,?)', [context.tenantId, context.namespaceId, 'admin', 'ds1', 'gen-current', 700]);
     await c.query('INSERT INTO h1_retained_generations VALUES (?,?,?,?,?,?)', [context.tenantId, context.namespaceId, 'admin', 'ds1', 'gen-stale', 300]);
   });
+  // The current generation (700) is excluded; the stale one (300) counts.
   const expectedDelta = 25 * Buffer.byteLength(benchBody, 'utf8') + Buffer.byteLength(preparedBody, 'utf8') + 1000 + 50 + 300;
-  const [legacy, dialect, viaUsage] = await f.db.transaction(async c => {
-    const before = await resourceBytes(c, context);
-    return [before, await resourceBytes(c, context, 'sqlite'), await f.usage.storageBytes(c, context)];
-  });
+  const [legacy, dialect, viaUsage] = await f.db.transaction(async c => [await resourceBytes(c, context), await resourceBytes(c, context, 'sqlite'), await f.usage.storageBytes(c, context)]);
+  assert.equal(legacy - baseLegacy, expectedDelta);
+  assert.equal(dialect - baseDialect, expectedDelta);
   assert.equal(dialect, legacy);
   assert.equal(viaUsage, legacy);
-  // Exactness against a hand-computed total is covered by comparing both paths
-  // to the delta the inserts must add on a fresh namespace baseline below.
-  const fresh = await f.login('two');
-  const freshBase = await f.db.transaction(c => resourceBytes(c, fresh, 'sqlite'));
-  await f.db.transaction(async c => {
-    await c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,1)', [fresh.tenantId, fresh.namespaceId, 'benchmark-run', 'admin', 'only', benchBody]);
-  });
-  const freshAfter = await f.db.transaction(c => resourceBytes(c, fresh, 'sqlite'));
-  assert.equal(freshAfter - freshBase, Buffer.byteLength(benchBody, 'utf8'));
   assert.ok(expectedDelta > 25 * benchBody.length, 'multi-byte UTF-8 bodies must count bytes, not characters');
-  // Recording connection: on the dialect path the only body-selecting query is
-  // the prepared-dataset one; opaque bodies are never selected.
-  const seen = [];
+  // Recording connection: the dialect path is a single statement (one snapshot,
+  // as the legacy path guarantees), and the rows it returns carry a body only
+  // for prepared-dataset rows — opaque bodies never leave the database.
+  const seen = [], returned = [];
   await f.db.transaction(async c => {
-    const recording = { query: async (sql, values) => { seen.push(sql); return c.query(sql, values); } };
+    const recording = { query: async (sql, values) => { seen.push(sql); const rows = await c.query(sql, values); returned.push(...rows); return rows; } };
     assert.equal(await resourceBytes(recording, context, 'sqlite'), legacy);
   });
-  const bodySelects = seen.filter(sql => /SELECT[^]*\bbody\b[^]*FROM h1_resources/i.test(sql) && !sql.includes('CAST(body AS BLOB)'));
-  assert.equal(bodySelects.length, 1);
-  assert.ok(bodySelects[0].includes("kind = 'prepared-dataset'"));
-  assert.ok(seen.some(sql => sql.includes('length(CAST(body AS BLOB))') && sql.includes("kind <> 'prepared-dataset'")));
+  assert.equal(seen.length, 1);
+  assert.ok(seen[0].includes('length(CAST(body AS BLOB))') && seen[0].includes("kind <> 'prepared-dataset'"));
+  assert.ok(returned.every(row => row.body === null || row.kind === 'prepared-dataset'), 'no opaque body may be returned');
+  assert.equal(returned.filter(row => row.body !== null).length, 1);
+  // HostedUsage.storageBytes must forward the dialect: run it over a recording
+  // connection and require the SQL aggregate, not the legacy body scan.
+  const viaSeen = [];
+  await f.db.transaction(async c => {
+    const recording = { query: async (sql, values) => { viaSeen.push(sql); return c.query(sql, values); } };
+    assert.equal(await f.usage.storageBytes(recording, context), legacy);
+  });
+  assert.ok(viaSeen.some(sql => sql.includes('length(CAST(body AS BLOB))')), 'storageBytes must forward the tenant dialect');
+  // Postgres SQL selection and string-valued BIGINT results, via a stub
+  // connection (the live-Postgres suite covers the real driver separately).
+  const stubRows = [
+    { owner_id: null, resource_id: null, kind: 'opaque-bytes', body: null, generation: null, bytes: '123' },
+    { owner_id: 'admin', resource_id: 'ds1', kind: 'prepared-dataset', body: preparedBody, generation: null, bytes: null },
+    { owner_id: 'admin', resource_id: 'ds1', kind: 'retained-generation', body: null, generation: 'gen-current', bytes: 700 },
+    { owner_id: 'admin', resource_id: 'ds1', kind: 'retained-generation', body: null, generation: 'gen-stale', bytes: '300' },
+  ];
+  const stubSeen = [];
+  const stub = { query: async sql => { stubSeen.push(sql); return stubRows; } };
+  assert.equal(await resourceBytes(stub, context, 'postgres'), 123 + Buffer.byteLength(preparedBody, 'utf8') + 1000 + 50 + 300);
+  assert.equal(stubSeen.length, 1);
+  assert.ok(stubSeen[0].includes('octet_length(body)'));
 });
