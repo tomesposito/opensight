@@ -89,6 +89,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- Hosted storage metering no longer loads every saved resource into memory on each write: byte totals for opaque resources are aggregated by the database, so workspaces with many large benchmark runs stay fast (#571).
 - [AI Assistant benchmarks](docs/ask-o-benchmarks.md) now use the same verified answers throughout a run. Each result records the verified answer ID and version or shows that the AI provider handled the question (#570).
 - Authors can start any of the six database connections while saved sources load. The Data page and setup dialog share one lookup, and retrying keeps the fields you entered (#578).
 - In embedded Native SVG charts, clicking or using the keyboard to select a radar point or a waterfall change now sends the correct row to custom actions. Waterfall totals, subtotals and grouped “Other” bars stay unselectable (#569).

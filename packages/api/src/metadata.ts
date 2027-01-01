@@ -53,6 +53,13 @@ export class TenantMetadata {
     this.retainedGenerations = new RetainedGenerations(tenantDatabase, () => this.usage);
   }
 
+  /** Dialect of the tenant database, for SQL-side byte aggregation in
+   * resourceBytes (issue #571). Undefined when the adapter cannot name one,
+   * which keeps callers on the legacy full-scan path. */
+  get tenantDialect(): 'sqlite' | 'postgres' | undefined {
+    return this.tenantDatabase.dialect;
+  }
+
   async authenticate<T>(credential: T, verify: (credential: T) => Promise<{ namespaceId: string; userId: string; delegated?: boolean } | undefined>): Promise<TenantContext> {
     const identity = await verify(credential);
     if (!identity) throw new MetadataError('PRINCIPAL_REQUIRED', 401);
@@ -198,7 +205,7 @@ export class TenantMetadata {
       if (update.reserve !== undefined && update.reserve > 0) {
         // Read the same gauge used for reporting, including this transaction's
         // proposed reservation. A refusal rolls back the write before execution.
-        const total = this.usage ? await this.usage.storageBytes(c, context) : await resourceBytes(c, context);
+        const total = this.usage ? await this.usage.storageBytes(c, context) : await resourceBytes(c, context, this.tenantDatabase.dialect);
         checkStoredQuota(this.usage?.entitlement(context).storageBytes ?? Number.MAX_SAFE_INTEGER, total - update.reserve, update.reserve);
       }
       await appendMetadataEvent(c, context, 'prepared.materialization.changed');
