@@ -103,6 +103,36 @@ test('#388 tenant-history index: migrated shape, first/cursor page plans, and de
   assert.equal(after.length, 1);
 });
 
+test('#572 expiry audit index is created on fresh databases and restored on deployed v1 databases', async t => {
+  const { db } = await database(t);
+  const assertIndex = async () => {
+    const columns = await db.transaction(c => c.query('PRAGMA index_info(h8_audit_tenant_action_subject)'));
+    assert.deepEqual(columns.map(row => row.name), ['tenant_id', 'action', 'subject']);
+  };
+  await assertIndex();
+
+  // Pin the deployed v1 marker independently of the current migration's checksum.
+  const [marker] = await db.transaction(c => c.query('SELECT version, checksum FROM h8_audit_schema WHERE id = 1'));
+  assert.equal(marker.version, 1);
+  assert.equal(marker.checksum, '8f4e07a2c3afb0810a674ffe83578d280eb3cdf1c8edb107b2e60e29b9f30f6d');
+  await db.transaction(c => c.query('DROP INDEX h8_audit_tenant_action_subject'));
+  await db.transaction(c => initializeAudit(c));
+  await assertIndex();
+  await db.transaction(c => initializeAudit(c));
+  await assertIndex();
+});
+
+test('#572 expiry deduplication searches by tenant, action and subject together', async t => {
+  const { db } = await database(t);
+  // Match the lookup in EmbedSessions.withExpiryAudit for a first expiry.
+  const plan = await db.transaction(c => c.query(
+    'EXPLAIN QUERY PLAN SELECT event_id FROM h8_audit WHERE tenant_id = ? AND action = ? AND subject = ? LIMIT 1',
+    ['tenant-one', 'embed.session.expired', 'session-one']));
+  const details = plan.map(row => String(row.detail)).join('\n');
+  assert.match(details, /SEARCH h8_audit USING INDEX h8_audit_tenant_action_subject \(tenant_id=\? AND action=\? AND subject=\?\)/, details);
+  assert.doesNotMatch(details, /SCAN h8_audit|h8_audit_tenant_history/, details);
+});
+
 test('every tenant lifecycle mutation appends an attributed audit entry', async t => {
   const f = await fixture(t), op = f.operator;
   const request = { namespaceId: 'ns-one', name: 'Tenant One', administrator: { id: 'admin-1', name: 'Admin' } };
