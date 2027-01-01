@@ -2830,6 +2830,7 @@ components:
           properties:
             kind: { type: string, const: verified }
             verifiedAnswerId: { type: string }
+            version: { type: integer, minimum: 1, description: 'Verified answer version. Older responses replayed on retry may omit it.' }
             owner: { type: string }
             lastVerifiedAt: { type: string, format: date-time }
         interpretations:

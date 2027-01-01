@@ -45,8 +45,13 @@ Keep the returned set `id` and `version`. In the paths below, replace
 Send `POST /api/v1/datasets/{datasetId}/benchmarks/{setId}/runs` with
 an empty JSON object, `{}`. The workspace needs a configured AI provider.
 Each question goes through the AI Assistant with your current permissions.
-The provider receives the usual question and allowed field information.
-Expected rows and notes stay out of the prompt.
+
+Every question uses the [verified answers](verified-answers.md) as they
+were when the run started. If someone edits a verified answer during a
+run, the change takes effect on the next run. A matching verified answer
+that still works uses no AI credits. Otherwise, the AI provider receives
+the question and the fields you can use. Expected rows and notes stay
+out of the prompt.
 
 OpenSight runs the first supported interpretation of each question and
 compares the returned rows. Normal AI credit, usage and query limits apply.
@@ -62,6 +67,11 @@ matched (`passed`) and `accuracy`, calculated as `passed` divided by
 
 - Each entry in `outcomes` identifies the question and whether it passed.
   A mismatch includes both `expectedRows` and `actualRows`.
+- Check `provenance.kind` to see whether the AI Assistant used a verified
+  answer (`verified`) or asked the AI provider (`provider`). For a verified
+  answer, `provenance.verifiedAnswerId` and `provenance.version` tell you
+  exactly which answer and version the run used. Older runs may lack
+  these details.
 - Column names and duplicate counts must match. Column order never matters.
   Row order matters only when you set `orderSignificant` to `true`.
 - Text comparisons ignore surrounding spaces and equivalent Unicode

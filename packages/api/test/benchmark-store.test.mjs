@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { benchmarkInput, benchmarkRecord } from '../dist/benchmark-model.js';
+import { benchmarkInput, benchmarkRecord, benchmarkRunRecord } from '../dist/benchmark-model.js';
 import { BenchmarkStore } from '../dist/benchmark-store.js';
 import { insertResource, resourceLinks } from '../dist/metadata-resources.js';
 import { ensureMetricKind } from '../dist/metadata-schema.js';
@@ -25,6 +25,32 @@ test('#520 benchmark set validation preserves typed values, rejects unknown fiel
   assert.throws(() => resourceLinks({ kind: 'benchmark', id: 'set' }, { ...spec, ...dataset }), { code: 'METADATA_INVALID' });
   assert.deepEqual(resourceLinks({ kind: 'benchmark', id: 'set', ownerId: 'admin' }, { ...spec, ...dataset, datasetKind: 'prepared-dataset' }),
     [{ kind: 'user', id: 'admin' }, { kind: 'prepared-dataset', id: 'sales', ownerId: 'admin' }]);
+});
+
+test('#570 run records accept legacy outcomes or complete, strictly validated answer sources', () => {
+  const verified = { kind: 'verified', verifiedAnswerId: 'total', version: 3 };
+  const provider = { kind: 'provider' };
+  const outcomes = [
+    { question: 'Total', passed: true, provenance: verified },
+    { question: 'Count', passed: false, expectedRows: [], actualRows: [{ count: 1 }], provenance: provider },
+    { question: 'Unknown', passed: false, errorCode: 'O_UNSUPPORTED_QUESTION', provenance: provider },
+  ];
+  const run = { ...dataset, setId: 'daily', setVersion: 1, timestamp: '2026-01-01T00:00:00.000Z', authorization: 1, policy: 1,
+    configuration: { mode: 'managed', provider: 'stub', model: 'synthetic', version: 1 }, passed: 1, total: 3, accuracy: 1 / 3, outcomes };
+  const legacy = { ...run, outcomes: outcomes.map(({ provenance, ...rest }) => rest) };
+  for (const record of [run, legacy]) assert.deepEqual(benchmarkRunRecord(JSON.parse(JSON.stringify(record))), record);
+  const reject = items => assert.throws(() => benchmarkRunRecord({ ...run, outcomes: items }), { status: 400 });
+  reject([legacy.outcomes[0], ...outcomes.slice(1)]);
+  for (const [i, outcome] of outcomes.entries()) {
+    reject(outcomes.with(i, { ...outcome, extra: true }));
+    for (const provenance of [null, [], 'provider', {}, { kind: 'unknown' }, { kind: 'verified' },
+      { kind: 'verified', version: 1 }, { kind: 'verified', verifiedAnswerId: 'total' },
+      { ...verified, verifiedAnswerId: 'bad id' }, { ...verified, owner: 'user' },
+      { ...provider, verifiedAnswerId: 'total' }, { ...provider, version: 1 }, { ...provider, prompt: 'unexpected' },
+      ...[0, -1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1].map(version => ({ ...verified, version }))]) {
+      reject(outcomes.with(i, { ...outcome, provenance }));
+    }
+  }
 });
 
 test('#520 linked metadata store persists sets, isolates owner, tenant and dataset, and checks versions', async t => {

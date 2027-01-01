@@ -92,7 +92,7 @@ usual row and column permissions still apply when you run it. Verification
 covers the query. The data can change between visits.</p>
 <p>You can also send <code>POST /api/v1/ai/ask</code> with <code>datasetId</code> and <code>question</code>.
 A verified response includes <code>provenance.kind</code> set to <code>verified</code>, plus
-<code>verifiedAnswerId</code>, <code>owner</code> and <code>lastVerifiedAt</code> inside <code>provenance</code>.
+<code>verifiedAnswerId</code>, <code>version</code>, <code>owner</code> and <code>lastVerifiedAt</code> inside <code>provenance</code>.
 The API returns the interpreted question. Run it separately to get rows.</p>
 <h2 id="how-matching-works">How matching works</h2>
 <ul>

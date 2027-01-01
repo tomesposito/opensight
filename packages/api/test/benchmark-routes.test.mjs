@@ -55,7 +55,7 @@ test('#520 hosted CRUD, executed pass and mismatch, replay, before/after history
   assert.equal(before.accuracy, 1);
   assert.equal(before.setVersion, 1);
   assert.deepEqual(before.configuration, { mode: 'managed', provider: 'stub', model: 'persona-grounded', version: 1 });
-  assert.deepEqual(before.outcomes, [{ question: question.question, passed: true }]);
+  assert.deepEqual(before.outcomes, [{ question: question.question, passed: true, provenance: { kind: 'provider' } }]);
   const edited = good(await api(item, 'PUT', { ...spec, questions: [{ ...question, orderSignificant: true }, question] }, at(1)));
   assert.equal(edited.version, 2);
   error(await api(item, 'DELETE', undefined, at(1)), 409, 'BENCHMARK_VERSION_CONFLICT');
@@ -76,6 +76,25 @@ test('#520 hosted CRUD, executed pass and mismatch, replay, before/after history
   error(await api(runs, 'POST', {}, retry), 404, 'RESOURCE_NOT_FOUND');
   error(await api(item), 404, 'RESOURCE_NOT_FOUND');
   assert.deepEqual(good(await api(history)).items, []);
+});
+
+test('#570 a mixed run keeps the verified version and provider source in both histories after deletion', async t => {
+  const { api } = await fixture(t);
+  const registry = '/api/v1/datasets/sales/verified-answers', questionPattern = 'Total revenue';
+  const entry = good(await api(registry, 'POST', { questionPattern, vettedQuery: 'count rows' }), 201);
+  const item = registry + '/' + entry.id;
+  good(await api(item, 'PUT', { questionPattern, vettedQuery: 'sum revenue' }, at(1)));
+  const total = { question: questionPattern, expectedRows: [{ 'O sum revenue': 60 }] };
+  const set = good(await api(base, 'POST', { ...spec, questions: [total, question] }), 201);
+  const runs = base + '/' + set.id + '/runs';
+  const saved = good(await api(runs, 'POST'), 201);
+  assert.deepEqual(saved.outcomes, [
+    { question: questionPattern, passed: true, provenance: { kind: 'verified', verifiedAnswerId: entry.id, version: 2 } },
+    { question: question.question, passed: true, provenance: { kind: 'provider' } },
+  ]);
+  assert.equal(good(await api('/api/o/status')).credits.used, 1);
+  good(await api(item, 'DELETE', undefined, at(2)));
+  for (const path of [runs, history]) assert.deepEqual(good(await api(path)).items, [saved]);
 });
 
 test('#520 HTTP bypass attempts cannot switch dataset or tenant, inject a principal or run after losing access', async t => {

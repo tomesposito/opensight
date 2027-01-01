@@ -1,4 +1,4 @@
-import type { BenchmarkResult } from './benchmark-scoring.js';
+import type { BenchmarkEvidence, BenchmarkProvenance, BenchmarkResult } from './benchmark-scoring.js';
 import { MetadataError } from './metadata-db.js';
 import { identifier, object } from './metadata-resources.js';
 
@@ -59,9 +59,21 @@ export function benchmarkRecord(raw: unknown): BenchmarkInput & BenchmarkDataset
   return { datasetKind, datasetId: identifier(datasetId), ...benchmarkInput(input) };
 }
 
-export interface StoredBenchmarkRun extends BenchmarkResult { authorization: number; policy: number }
+export interface StoredBenchmarkRun extends Omit<BenchmarkResult, 'outcomes'> {
+  authorization: number; policy: number;
+  outcomes: (BenchmarkEvidence & { provenance?: BenchmarkProvenance })[];
+}
 function invalidRun(): never { throw new MetadataError('BENCHMARK_RUN_INVALID', 400); }
 function positive(value: unknown) { return Number.isSafeInteger(value) && Number(value) > 0; }
+
+function validateProvenance(raw: unknown) {
+  const source = object(raw, ['kind', 'verifiedAnswerId', 'version']);
+  if (source.kind === 'provider') {
+    object(source, ['kind']);
+  } else if (source.kind === 'verified' && positive(source.version)) {
+    identifier(source.verifiedAnswerId);
+  } else invalidRun();
+}
 
 /** Persist only the public provider identity and result evidence. No provider
  * payload, credentials, prompts, raw errors or server-selected principals. */
@@ -76,19 +88,25 @@ export function benchmarkRunRecord(raw: unknown): StoredBenchmarkRun {
   const config = object(run.configuration, ['mode', 'provider', 'model', 'version']);
   if (config.mode !== 'managed' && config.mode !== 'byo' || !Number.isSafeInteger(config.version) || Number(config.version) < 0) invalidRun();
   text(config.model, 2048); text(config.provider, 64);
-  let passed = 0;
+  let passed = 0, sources = 0;
   for (const item of run.outcomes) {
     const outcome = object(item);
     text(outcome.question, 2000);
-    if (outcome.passed === true) { object(item, ['question', 'passed']); passed++; }
+    if (Object.hasOwn(outcome, 'provenance')) {
+      validateProvenance(outcome.provenance);
+      sources++;
+    }
+    if (outcome.passed === true) { object(item, ['question', 'passed', 'provenance']); passed++; }
     else if (outcome.passed !== false) invalidRun();
     else if (outcome.errorCode !== undefined) {
-      object(item, ['question', 'passed', 'errorCode']); identifier(outcome.errorCode);
+      object(item, ['question', 'passed', 'errorCode', 'provenance']); identifier(outcome.errorCode);
     } else {
-      object(item, ['question', 'passed', 'expectedRows', 'actualRows']);
+      object(item, ['question', 'passed', 'expectedRows', 'actualRows', 'provenance']);
       benchmarkRows(outcome.expectedRows); benchmarkRows(outcome.actualRows);
     }
   }
+  // Legacy runs have no source information on any question.
+  if (sources !== 0 && sources !== run.outcomes.length) invalidRun();
   if (run.passed !== passed || run.accuracy !== passed / run.outcomes.length) invalidRun();
   return raw as StoredBenchmarkRun;
 }

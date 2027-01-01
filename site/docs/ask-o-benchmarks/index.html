@@ -93,9 +93,13 @@ columns. Use JSON strings, numbers, booleans or <code>null</code> for cells. Use
 <h2 id="run-the-questions">Run the questions</h2>
 <p>Send <code>POST /api/v1/datasets/{datasetId}/benchmarks/{setId}/runs</code> with
 an empty JSON object, <code>{}</code>. The workspace needs a configured AI provider.
-Each question goes through the AI Assistant with your current permissions.
-The provider receives the usual question and allowed field information.
-Expected rows and notes stay out of the prompt.</p>
+Each question goes through the AI Assistant with your current permissions.</p>
+<p>Every question uses the <a href="/docs/verified-answers/">verified answers</a> as they
+were when the run started. If someone edits a verified answer during a
+run, the change takes effect on the next run. A matching verified answer
+that still works uses no AI credits. Otherwise, the AI provider receives
+the question and the fields you can use. Expected rows and notes stay
+out of the prompt.</p>
 <p>OpenSight runs the first supported interpretation of each question and
 compares the returned rows. Normal AI credit, usage and query limits apply.
 A valid AI interpretation can use a credit even if the rows differ from
@@ -108,6 +112,11 @@ matched (<code>passed</code>) and <code>accuracy</code>, calculated as <code>pas
 <ul>
 <li>Each entry in <code>outcomes</code> identifies the question and whether it passed.
 A mismatch includes both <code>expectedRows</code> and <code>actualRows</code>.</li>
+<li>Check <code>provenance.kind</code> to see whether the AI Assistant used a verified
+answer (<code>verified</code>) or asked the AI provider (<code>provider</code>). For a verified
+answer, <code>provenance.verifiedAnswerId</code> and <code>provenance.version</code> tell you
+exactly which answer and version the run used. Older runs may lack
+these details.</li>
 <li>Column names and duplicate counts must match. Column order never matters.
 Row order matters only when you set <code>orderSignificant</code> to <code>true</code>.</li>
 <li>Text comparisons ignore surrounding spaces and equivalent Unicode

@@ -45,7 +45,7 @@ covers the query. The data can change between visits.
 
 You can also send `POST /api/v1/ai/ask` with `datasetId` and `question`.
 A verified response includes `provenance.kind` set to `verified`, plus
-`verifiedAnswerId`, `owner` and `lastVerifiedAt` inside `provenance`.
+`verifiedAnswerId`, `version`, `owner` and `lastVerifiedAt` inside `provenance`.
 The API returns the interpreted question. Run it separately to get rows.
 
 ## How matching works

@@ -91,7 +91,7 @@ export interface JobDelivery { delivery_id: string; recipient_id: string; state:
 export interface AICredits { period: string; limit: number | null; used: number; remaining: number; resetsAt: string }
 export interface AIStatus { configured: boolean; state: 'configured' | 'not-configured' | 'needs-approval' | 'credit-limit'; mode?: 'managed' | 'byo' | 'off'; credits?: AICredits | null; managedAvailable?: boolean }
 export interface OAnswer extends InterpretationResult {
-  provenance?: { kind: 'verified'; verifiedAnswerId: string; owner: string; lastVerifiedAt: string };
+  provenance?: { kind: 'verified'; verifiedAnswerId: string; version?: number; owner: string; lastVerifiedAt: string };
 }
 export interface OPlanTile { question: string; status: 'ok' | 'failed' | 'credit-limited'; result?: InterpretationResult; code?: string; message?: string }
 export interface OPlan { sheetTitle: string; tiles: OPlanTile[]; delivered: number }

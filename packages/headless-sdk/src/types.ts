@@ -287,7 +287,7 @@ export interface MetricView {
 /** Existing generative question contract; execute an interpretation separately. */
 export interface AskQuestionBody { question: string; datasetId: string }
 export interface QuestionAnswer {
-  provenance?: { kind: 'verified'; verifiedAnswerId: string; owner: string; lastVerifiedAt: string };
+  provenance?: { kind: 'verified'; verifiedAnswerId: string; version?: number; owner: string; lastVerifiedAt: string };
   interpretations: QuestionInterpretation[];
   errors: { code: string; message: string }[];
   question: string;
