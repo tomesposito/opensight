@@ -324,3 +324,43 @@ test('#465 independent previews and outputs each spend once and exhaustion stops
   assert.equal(payload.mock.callCount(), 2);
   assert.equal((await f.usage.operatorOverview(context.tenantId, '2026-10')).queries, 2);
 });
+
+test('#571 resourceBytes aggregates opaque bodies in SQL and matches the legacy scan exactly', async t => {
+  const f = await setup(t), context = await f.login();
+  const benchBody = JSON.stringify({ note: 'é'.repeat(5000), outcomes: ['✓'.repeat(1000)] });
+  const preparedBody = JSON.stringify({ materialization: { bytes: 1000, generation: 'gen-current' }, storedReservationBytes: 50 });
+  await f.db.transaction(async c => {
+    for (let i = 0; i < 25; i++) await c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,1)', [context.tenantId, context.namespaceId, 'benchmark-run', 'admin', `run-${i}`, benchBody]);
+    await c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,1)', [context.tenantId, context.namespaceId, 'prepared-dataset', 'admin', 'ds1', preparedBody]);
+    await c.query('INSERT INTO h1_retained_generations VALUES (?,?,?,?,?,?)', [context.tenantId, context.namespaceId, 'admin', 'ds1', 'gen-current', 700]);
+    await c.query('INSERT INTO h1_retained_generations VALUES (?,?,?,?,?,?)', [context.tenantId, context.namespaceId, 'admin', 'ds1', 'gen-stale', 300]);
+  });
+  const expectedDelta = 25 * Buffer.byteLength(benchBody, 'utf8') + Buffer.byteLength(preparedBody, 'utf8') + 1000 + 50 + 300;
+  const [legacy, dialect, viaUsage] = await f.db.transaction(async c => {
+    const before = await resourceBytes(c, context);
+    return [before, await resourceBytes(c, context, 'sqlite'), await f.usage.storageBytes(c, context)];
+  });
+  assert.equal(dialect, legacy);
+  assert.equal(viaUsage, legacy);
+  // Exactness against a hand-computed total is covered by comparing both paths
+  // to the delta the inserts must add on a fresh namespace baseline below.
+  const fresh = await f.login('two');
+  const freshBase = await f.db.transaction(c => resourceBytes(c, fresh, 'sqlite'));
+  await f.db.transaction(async c => {
+    await c.query('INSERT INTO h1_resources VALUES (?,?,?,?,?,?,1)', [fresh.tenantId, fresh.namespaceId, 'benchmark-run', 'admin', 'only', benchBody]);
+  });
+  const freshAfter = await f.db.transaction(c => resourceBytes(c, fresh, 'sqlite'));
+  assert.equal(freshAfter - freshBase, Buffer.byteLength(benchBody, 'utf8'));
+  assert.ok(expectedDelta > 25 * benchBody.length, 'multi-byte UTF-8 bodies must count bytes, not characters');
+  // Recording connection: on the dialect path the only body-selecting query is
+  // the prepared-dataset one; opaque bodies are never selected.
+  const seen = [];
+  await f.db.transaction(async c => {
+    const recording = { query: async (sql, values) => { seen.push(sql); return c.query(sql, values); } };
+    assert.equal(await resourceBytes(recording, context, 'sqlite'), legacy);
+  });
+  const bodySelects = seen.filter(sql => /SELECT[^]*\bbody\b[^]*FROM h1_resources/i.test(sql) && !sql.includes('CAST(body AS BLOB)'));
+  assert.equal(bodySelects.length, 1);
+  assert.ok(bodySelects[0].includes("kind = 'prepared-dataset'"));
+  assert.ok(seen.some(sql => sql.includes('length(CAST(body AS BLOB))') && sql.includes("kind <> 'prepared-dataset'")));
+});

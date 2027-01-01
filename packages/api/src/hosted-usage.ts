@@ -155,8 +155,40 @@ export async function initializeUsage(db: Database): Promise<void> {
     await c.query('INSERT INTO h8_schema VALUES (1,1) ON CONFLICT (id) DO NOTHING');
   });
 }
-export async function resourceBytes(c: SqlConnection, scope: Scope): Promise<number> {
+export async function resourceBytes(c: SqlConnection, scope: Scope, dialect?: 'sqlite' | 'postgres'): Promise<number> {
   const args = [scope.tenantId, scope.namespaceId];
+  if (dialect !== undefined) {
+    // Issue #571: opaque bodies are aggregated in the database instead of
+    // being selected and byte-length in JS on every metered write. Only
+    // prepared-dataset bodies are fetched (their materialization extras and
+    // current generation still need JSON parsing). Same dialect split as
+    // hosted-ai-receipts.ts (octet_length / blob cast) for exact UTF-8 bytes.
+    const byteLength = dialect === 'postgres' ? 'octet_length(body)' : 'length(CAST(body AS BLOB))';
+    const aggregate = (await c.query(`SELECT COALESCE(SUM(${byteLength}), 0) AS bytes FROM h1_resources
+      WHERE tenant_id = ? AND namespace_id = ? AND kind <> 'prepared-dataset'`, args))[0];
+    const opaque = Number(aggregate?.bytes);
+    if (!Number.isSafeInteger(opaque) || opaque < 0) throw new MetadataError('ENTITLEMENT_UNRESOLVED', 503);
+    const prepared = await c.query(`SELECT owner_id, resource_id, body FROM h1_resources
+      WHERE tenant_id = ? AND namespace_id = ? AND kind = 'prepared-dataset'`, args);
+    const retained = await c.query(`SELECT owner_id, resource_id, generation, bytes FROM h1_retained_generations
+      WHERE tenant_id = ? AND namespace_id = ?`, args);
+    const current = new Set<string>();
+    let bytes = opaque;
+    for (const row of prepared) {
+      bytes += Buffer.byteLength(String(row.body), 'utf8');
+      try {
+        const body = JSON.parse(String(row.body)) as { materialization?: { bytes?: number; generation?: string }; storedReservationBytes?: number };
+        const stored = body.materialization?.bytes, reserved = body.storedReservationBytes;
+        if (stored !== undefined && Number.isSafeInteger(stored) && stored >= 0) bytes += stored;
+        if (reserved !== undefined && Number.isSafeInteger(reserved) && reserved >= 0) bytes += reserved;
+        if (body.materialization?.generation) current.add(JSON.stringify([row.owner_id, row.resource_id, body.materialization.generation]));
+      } catch { /* body already counted */ }
+    }
+    for (const row of retained) {
+      if (!current.has(JSON.stringify([row.owner_id, row.resource_id, row.generation]))) bytes += Number(row.bytes);
+    }
+    return bytes;
+  }
   // One statement gives gauge readers a single snapshot across pointer swaps,
   // even outside the tenant write lock under PostgreSQL READ COMMITTED.
   const rows = await c.query(`SELECT owner_id, resource_id, kind, body, NULL AS generation, NULL AS bytes
@@ -299,7 +331,7 @@ export class HostedUsage {
     return limit;
   }
   async storageBytes(c: SqlConnection, scope: Scope): Promise<number> {
-    const metadata = await resourceBytes(c, scope);
+    const metadata = await resourceBytes(c, scope, this.db.dialect);
     if (this.objectDeployment === undefined) return metadata;
     const row = (await c.query('SELECT reserved_bytes, live_bytes FROM sr_storage_usage WHERE deployment = ? AND tenant_id = ? AND namespace_id = ?',
       [this.objectDeployment, scope.tenantId, scope.namespaceId]))[0];

@@ -198,7 +198,7 @@ export class TenantMetadata {
       if (update.reserve !== undefined && update.reserve > 0) {
         // Read the same gauge used for reporting, including this transaction's
         // proposed reservation. A refusal rolls back the write before execution.
-        const total = this.usage ? await this.usage.storageBytes(c, context) : await resourceBytes(c, context);
+        const total = this.usage ? await this.usage.storageBytes(c, context) : await resourceBytes(c, context, this.tenantDatabase.dialect);
         checkStoredQuota(this.usage?.entitlement(context).storageBytes ?? Number.MAX_SAFE_INTEGER, total - update.reserve, update.reserve);
       }
       await appendMetadataEvent(c, context, 'prepared.materialization.changed');
