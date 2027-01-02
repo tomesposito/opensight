@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useAccess } from './access.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { interpretMigration, type MigrationSetup, type MigrationGuidance } from '@opensight/o-interpreter';
@@ -44,14 +45,14 @@ export function OMigration({ draft }: { draft: AuthorDraft }) {
       <pre aria-label="Extractor commands">{before.commands.join('\n')}</pre>
       <p>{before.policyExplanation}</p>
       <ul>{before.knownLimits.map(limit => <li key={limit.code}>{limit.message}</li>)}</ul>
-    </> : <p role="alert">Migration guidance could not be built for these settings. Your analysis is unchanged.</p>}
+    </> : <ErrorBanner>Migration guidance could not be built for these settings. Your analysis is unchanged.</ErrorBanner>}
     {access.mode === 'hosted' && readStored && <form onSubmit={e => { e.preventDefault(); void loadStored(); }}>
       <label>Stored import ID <input aria-label="Stored import ID" maxLength={128} value={importId} onChange={e => { epoch.current++; setImportId(e.target.value); setStored(undefined); setBusy(false); setError(''); }} /></label>
       <button type="submit" disabled={busy || !/^[A-Za-z0-9_-]{1,128}$/.test(importId)}>Review stored import</button>
       <p>Continue an import started through CLI, SDK or MCP. Only your own stored report can be read.</p>
-      {error && <p role="alert">{error}</p>}
+      {error && <ErrorBanner>{error}</ErrorBanner>}
     </form>}
-    {local.failed && !after && <p role="alert">Migration guidance could not be built from this draft's import report. Your analysis is unchanged. Re-import the bundle to refresh the report.</p>}
+    {local.failed && !after && <ErrorBanner>Migration guidance could not be built from this draft's import report. Your analysis is unchanged. Re-import the bundle to refresh the report.</ErrorBanner>}
     {after && <section aria-label="Migration remediation checklist"><h3>Review import findings</h3>
       <p>Coverage counts constructs, not numerical or visual parity. Asset numbers are zero-based positions in the imported bundle.</p>
       <ul>{after.coverage?.map(a => <li key={a.asset}>Asset {a.asset}: {a.coverage.clean.count} clean, {a.coverage.convertedDifferently.count} converted differently, {a.coverage.failedClosed.count} failed closed.</li>)}</ul>

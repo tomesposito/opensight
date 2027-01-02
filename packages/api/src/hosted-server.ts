@@ -10,6 +10,8 @@ import { hostedS3Settings } from './source-s3-config.js';
 import { HostedAIReceipts, initializeAiAnswerReceipts } from './hosted-ai-receipts.js';
 import { DigestStore } from './digest-store.js';
 import { unsubscribeRoute } from './digest-routes.js';
+import { ErrorReports, initializeErrorReports, limitErrorReports } from './error-reports.js';
+import { githubIssues, type IssueClient } from './error-issues.js';
 import { initializeIdeas, limitIdeas, listIdeas, myIdeas, submitIdea, transitionIdea } from './ideas.js';
 import { analyticsSettingsRoute } from './analytics-settings.js';
 import { accessRequestNotifyTo, accessRequestRate, initializeAccessRequests, limitAccessRequests, listAccessRequests, notifyAccessRequests, storeAccessRequest } from './access-requests.js';
@@ -117,6 +119,7 @@ export interface HostedServerOptions {
   mailTransport?: MailTransport;
   /** Test seam for the Stripe REST client (issue #194); production uses fetch. */
   stripeFetcher?: StripeFetcher;
+  errorIssueClient?: IssueClient;
   signupChallengeVerifier?: ChallengeVerifier;
   clock?: () => number;
   /** Provider transport seam; tests never call a live model. */
@@ -195,6 +198,9 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
     if (Number(r?.version) !== 1) throw new MetadataError('MIGRATIONS_REQUIRED', 503);
     await appendOperatorAudit(c, { action: 'reference.started' });
   });
+  if (!options.invocation) await initializeErrorReports(options.membershipDatabase);
+  const reports = new ErrorReports(options.membershipDatabase, config.signingKey,
+    options.errorIssueClient ?? githubIssues(options.env ?? process.env), clock);
   if (!options.invocation) await initializeAnalytics(options.membershipDatabase);
   if (!options.invocation) await initializeAccessRequests(options.membershipDatabase);
   if (!options.invocation) await initializeBilling(options.membershipDatabase);
@@ -658,7 +664,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
       // #581 Read-only capability probes need authentication but no storage adapter.
       const notebookProbe = request.method === 'GET' && /^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?notebooks(?:\/[A-Za-z0-9_-]{1,512}(?:\/runs)?)?$/.test(path);
       if (options.invocation && !['/api/session', '/api/auth/switch', '/api/auth/logout', '/api/auth/link', '/api/auth/merges', '/api/namespaces', '/api/users', '/api/groups'].includes(path)
-        && !notebookProbe && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|query-timeout\/config|admin\/(?:query-watch|help)|users\/removed)$/.test(path)
+        && !notebookProbe && !memberAction && !invitationPath.test(path) && !/^\/api\/(?:namespaces\/[A-Za-z0-9_-]+\/)?(?:ideas|(?:admin\/)?error-reports|query-timeout\/config|admin\/(?:query-watch|help)|users\/removed)$/.test(path)
         && !invocation?.allows(path)) throw new MetadataError('SERVERLESS_STORAGE_REQUIRED', 503);
       if (await unsubscribeRoute(request, response, path, digests)) return;
       if (await invocation?.embedOperation?.(request, response, path, sessions)) return;
@@ -749,6 +755,23 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         const user = await metadata.get(context, { kind: 'user', id: context.userId });
         if (!hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
       })) return;
+      if (path === '/api/error-reports') {
+        const verb = method(request, response, ['GET', 'POST']);
+        if (verb === 'GET') { send(response, 200, reports.preview()); return; }
+        await limitErrorReports(options.membershipDatabase, context, clock());
+        // Ignore all unrecognized fields, including claimed principals. Only
+        // the authenticated workspace selects the switch and cap.
+        const input = object(await readBody(request, 16 * 1024));
+        await metadata.revisions(context);
+        send(response, 200, await reports.submit(context.tenantId, input)); return;
+      }
+      if (path === '/api/admin/error-reports') {
+        const verb = method(request, response, ['GET', 'POST']);
+        const input = verb === 'POST' ? await body(request, ['automatic']) : undefined;
+        const user = await metadata.get(context, { kind: 'user', id: context.userId });
+        if (!hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) throw new MetadataError('SECURITY_ADMIN_REQUIRED', 403);
+        send(response, 200, input ? await reports.configure(context.tenantId, input.automatic) : await reports.settings(context.tenantId)); return;
+      }
       if (path === '/api/ideas') {
         method(request, response, ['GET', 'POST']);
         if (request.method === 'GET') { send(response, 200, { ideas: await myIdeas(options.membershipDatabase, context) }); return; }
@@ -766,7 +789,7 @@ export async function createHostedApiServer(options: HostedServerOptions): Promi
         const tenant = (await options.membershipDatabase.transaction(c => c.query('SELECT display_name, slug FROM h1_tenants WHERE tenant_id = ?', [context.tenantId])))[0];
         const workspaceName = workspaceLabel(tenant?.display_name, context.tenantId);
         const workspaceSlug = typeof tenant?.slug === 'string' ? tenant.slug : null;
-        send(response, 200, { id: user.id, namespaceId: context.namespaceId, tenantId: context.tenantId, workspaceName, workspaceSlug, ...user.body, trial: billingService?.trial(context.tenantId) ?? null, billingPaused: billingService?.accessPaused(context.tenantId) ?? false, ...(billingService ? { billing: await billingService.viewState(context.tenantId, hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) } : {}), ...(invocation ? { capabilities: invocation.capabilities } : {}) }); return;
+        send(response, 200, { id: user.id, namespaceId: context.namespaceId, tenantId: context.tenantId, workspaceName, workspaceSlug, ...user.body, errorReporting: await reports.settings(context.tenantId), trial: billingService?.trial(context.tenantId) ?? null, billingPaused: billingService?.accessPaused(context.tenantId) ?? false, ...(billingService ? { billing: await billingService.viewState(context.tenantId, hasCapability(user.body.role as Parameters<typeof hasCapability>[0], 'admin')) } : {}), ...(invocation ? { capabilities: invocation.capabilities } : {}) }); return;
       }
       if (path === '/api/auth/switch') {
         if (!options.builtinAuth) throw new MetadataError('BUILTIN_AUTH_UNAVAILABLE', 503);

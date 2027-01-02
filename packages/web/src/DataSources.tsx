@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { ConnectorIcon } from './ConnectorIcon.js';
 import { useEffect, useRef, useState } from 'react';
 import { connectors, connectorDefinition, connectorState, validateConnectorConfig, type ConnectorState } from '@opensight/query-engine/browser';
@@ -108,7 +109,7 @@ export function ConnectorDetails({ id, client, local, querySource, onPrep, onUpl
       {!direct && <button className="connector-submit" type="submit" disabled={!enabled || busy}>{busy ? 'Processing…' : fileSource ? 'Upload to staging' : 'Validate configuration'}</button>}
     </form>
     {direct && <DirectUpload client={client as DirectUploadClient} file={file} config={config} onUploaded={onUploaded} onPrep={onPrep} />}
-    {error && <p className="connector-error" role="alert">{error}</p>}
+    {error && <ErrorBanner className="connector-error">{error}</ErrorBanner>}
     {upload && <div className="upload-result" role="status"><h3>Upload staged</h3><p>{upload.rowCount.toLocaleString()} rows · {upload.columns.length} columns</p><table><thead><tr><th>Column</th><th>Type</th></tr></thead><tbody>{upload.columns.map(c => <tr key={c.name}><td>{c.name}</td><td>{c.type}</td></tr>)}</tbody></table><p>{local ? 'Local staging on this computer.' : hostedFile ? 'Private to your workspace account.' : 'Private staging for this session.'} Use Data preparation to transform this upload.</p>{upload.expiresAt && <p>{local && 'Local-only · '}Expires <time dateTime={upload.expiresAt}>{upload.expiresAt}</time>. Survives API restarts.</p>}{onPrep && <button onClick={() => onPrep(upload.id)}>Prepare this upload</button>}</div>}
     {fileSource && client && !direct && <p className="connector-help">{local ? 'Local form limit: 8 MiB. Files stay on this computer, survive API restarts and expire after 24 hours. This local workspace is shared by its users.' : hostedFile ? 'Hosted form limit: 640 KiB. Choose when your upload expires in your local time.' : 'Hosted form limit: 640 KiB. Staging is private to your user and namespace and is cleared when the API restarts.'}</p>}
   </aside>;

@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import { ROLES, type Role } from '@opensight/query-engine/browser';
 import { allowed, useAccess, type Session } from './access.js';
@@ -95,7 +96,7 @@ function Users({ client, tenant }: { client: Client; tenant: boolean }) {
     </table>
       : users.map(user => <UserRow key={`${user.id}/${user.role}/${user.name}`} user={user} busy={busy} onSave={value => void run(() => client.saveUser(user.id, value), 'User updated.')} onDelete={() => void run(() => client.deleteUser(user.id), 'User removed.')} />)}
     <h2>Pending invitations</h2>{invitations.length ? <ul>{invitations.map(invite => <li key={invite.id}>{invite.name} ({invite.email ?? invite.id}) · {tenant ? roleLabels[invite.role] : invite.role} · Expires {invite.expiresAt} <button type="button" disabled={busy} onClick={() => void run(async () => { await client.revokeInvitation(invite.id); setLink(''); }, 'Invitation revoked.')}>Revoke {invite.email ?? invite.id}</button></li>)}</ul> : <p>No pending invitations.</p>}
-    {busy && <p role="status">Working…</p>}{message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
+    {busy && <p role="status">Working…</p>}{message && <p role="status">{message}</p>}{error && <ErrorBanner>{error}</ErrorBanner>}
   </section>;
 }
 function UserRow({ user, busy, onSave, onDelete }: { user: Session; busy: boolean; onSave: (value: { name: string; role: Role }) => void; onDelete: () => void }) {
@@ -109,6 +110,6 @@ export function AcceptInvitation({ token, client, onAccepted }: { token: string;
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   return <section className="admin-settings"><h1>Accept invitation</h1><p>Accept this invitation using your signed-in identity. The invitation must belong to your account. Newly joined workspaces appear in the workspace picker on your next sign-in.</p>
     <button type="button" disabled={busy} onClick={() => { setBusy(true); setError(''); void client.acceptInvitation(token).then(onAccepted).catch(e => setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false)); }}>Accept invitation</button>
-    {error && <p role="alert">{error}</p>}
+    {error && <ErrorBanner>{error}</ErrorBanner>}
   </section>;
 }

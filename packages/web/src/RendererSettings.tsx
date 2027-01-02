@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import { RENDERER_LICENSE_NOTICE, type RendererId, type RendererSettings as Settings } from '@opensight/embedding-sdk/renderer';
 import { allowed, useAccess } from './access.js';
@@ -59,6 +60,6 @@ function RendererForm({ client }: { client: Client }) {
       {saved.config.attestation && <p>Attested by {saved.config.attestation.attestedBy} on <time dateTime={saved.config.attestation.attestedAt}>{saved.config.attestation.attestedAt}</time>.</p>}
       <button type="submit" disabled={!canSave}>{busy ? 'Saving…' : 'Save renderer'}</button>
     </form> : !error && <p role="status">Loading renderer settings…</p>}
-    {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    {error && <ErrorBanner>{error}</ErrorBanner>}{message && <p role="status">{message}</p>}
   </section>;
 }

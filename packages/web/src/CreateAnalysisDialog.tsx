@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { AuthorDataset, AuthorDraft } from './authoring.js';
 import { FieldSearchInput } from './FieldSearchInput.js';
@@ -134,7 +135,7 @@ export function CreateAnalysisDialog({ client, sampleAvailable = false, offline 
               <td><span title="Owner is not supplied by the dataset catalog">Not available</span></td><td><span title="Modification date is not supplied by the dataset catalog">Not available</span></td>
             </tr>;})}</tbody>
           </table>
-          {loading ? <DatasetPickerSkeleton /> : current?.error ? <p className="dataset-picker-status" role="alert">Could not load datasets. {current.error}</p> : !rows.length && (query.trim() ? <p className="dataset-picker-status" role="status">No datasets match your search.</p> : <DatasetPickerEmpty onCreateDataset={onCreateDataset} />)}
+          {loading ? <DatasetPickerSkeleton /> : current?.error ? <ErrorBanner className="dataset-picker-status">Could not load datasets. {current.error}</ErrorBanner> : !rows.length && (query.trim() ? <p className="dataset-picker-status" role="status">No datasets match your search.</p> : <DatasetPickerEmpty onCreateDataset={onCreateDataset} />)}
         </div>
         <div className="dataset-picker-pagination">
           {list && <button type="button" className="dataset-picker-refresh" onClick={() => { setRevision(value => value + 1); select(''); }}>Refresh datasets</button>}
@@ -144,7 +145,7 @@ export function CreateAnalysisDialog({ client, sampleAvailable = false, offline 
       </div>
       {selection && <FieldSearchInput key={selection.key} dataset={selection.dataset} value={exploration} onChange={setExploration} />}
       <p id={`${id}-topics`} className="dataset-picker-note">Topics need a hosted API with topic support.{!onCreateDataset && ' Creating datasets needs a local or hosted API.'}</p>
-      {selectionError && <p role="alert">{selectionError}</p>}
+      {selectionError && <ErrorBanner>{selectionError}</ErrorBanner>}
       <footer className="create-analysis-actions"><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="dataset-picker-select" disabled={!selection || (searchDraft !== undefined && !searchDraft.ok)}>{searchDraft ? 'Create analysis' : 'Select'}</button></footer>
     </form>
   </dialog>;

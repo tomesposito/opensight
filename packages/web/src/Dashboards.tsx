@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import { allowed, useAccess } from './access.js';
 import type { createApiClient } from './api-client.js';
@@ -27,7 +28,7 @@ export function HostedDashboards({ navigate, client, home = false }: { navigate:
   }, [client, attempt]);
   return <CollectionPage title={home ? 'Home' : 'Dashboards'} introduction="Published dashboards" description="Open a dashboard available to you in this workspace.">
     {!state && <p role="status">Loading dashboards…</p>}
-    {state?.error && <p role="alert">{state.error}</p>}
+    {state?.error && <ErrorBanner>{state.error}</ErrorBanner>}
     {state?.items?.length === 0 && <EmptyPageState guidance="No published dashboards are available to you yet.">{allowed(access, 'build') ? <AppLink className="primary-button" to={{ page: 'analyses' }} navigate={navigate}>Create an analysis</AppLink> : <p>Ask your workspace administrator for dashboard access.</p>}</EmptyPageState>}
     {!!state?.items?.length && <ul className="dashboard-collection">{state.items.map(item => <li key={item.id}><AppLink to={{ page: 'dashboards', dashboardId: item.id }} navigate={navigate}>{item.name}</AppLink><span> · Version {item.version}</span></li>)}</ul>}
     <button type="button" onClick={() => setAttempt(value => value + 1)}>Refresh dashboards</button>

@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useState } from 'react';
 import type { DraftSummary } from './local-drafts.js';
 import { EmptyPageState } from './LocalEmptyState.js';
@@ -45,7 +46,7 @@ export function LocalDrafts({ entries, activeId, onOpen, onRename, onDelete, onR
     <div className="collection-table-scroll" role="region" aria-label="Saved analyses" tabIndex={0}><table>
       <thead><tr><th scope="col">Name</th><th scope="col">Last updated</th><th scope="col">Actions</th></tr></thead>
       <tbody>{matches.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(entry => <tr key={entry.id}>
-        <td><button type="button" className="draft-name-link" disabled={!!entry.problem} onClick={() => onOpen(entry.id)} aria-label={`Open ${entry.name}`}><strong>{entry.name}</strong>{entry.favorite && <span className="collection-badge">Favorite</span>}</button>{entry.sample && <span className="collection-badge">Sample data</span>}{entry.problem && <p role="alert">{entry.problem}</p>}</td>
+        <td><button type="button" className="draft-name-link" disabled={!!entry.problem} onClick={() => onOpen(entry.id)} aria-label={`Open ${entry.name}`}><strong>{entry.name}</strong>{entry.favorite && <span className="collection-badge">Favorite</span>}</button>{entry.sample && <span className="collection-badge">Sample data</span>}{entry.problem && <ErrorBanner>{entry.problem}</ErrorBanner>}</td>
         <td>{updated(entry)}</td><td><div className="collection-row-actions" aria-label={`Actions for ${entry.name}`}>{actions(entry)}</div></td>
       </tr>)}</tbody>
     </table>{!matches.length && (entries.length || favoritesOnly) && <p className="collection-no-results" role="status">{favoritesOnly ? 'No favorite analyses match.' : 'No analyses match your search.'}</p>}{!matches.length && !entries.length && !favoritesOnly && <DraftsEmpty />}</div>
@@ -61,7 +62,7 @@ export function LocalDrafts({ entries, activeId, onOpen, onRename, onDelete, onR
     {favoriteFilter}
     {favoritesOnly && !matches.length && <p>No favorite analyses yet.</p>}
     <ul>{matches.map(entry => <li key={entry.id}>
-      <div><strong>{entry.name}</strong>{entry.favorite && <span className="collection-badge">Favorite</span>}{entry.sample && <span> · Sample data</span>}{entry.id === activeId && <span> · Open</span>}<small>Updated {entry.updatedAt === new Date(0).toISOString() ? 'before draft history was available' : <time dateTime={entry.updatedAt}>{new Date(entry.updatedAt).toLocaleString()}</time>}</small>{entry.problem && <p role="alert">{entry.problem}</p>}</div>
+      <div><strong>{entry.name}</strong>{entry.favorite && <span className="collection-badge">Favorite</span>}{entry.sample && <span> · Sample data</span>}{entry.id === activeId && <span> · Open</span>}<small>Updated {entry.updatedAt === new Date(0).toISOString() ? 'before draft history was available' : <time dateTime={entry.updatedAt}>{new Date(entry.updatedAt).toLocaleString()}</time>}</small>{entry.problem && <ErrorBanner>{entry.problem}</ErrorBanner>}</div>
       {actions(entry)}
     </li>)}</ul>
     {renameForm}

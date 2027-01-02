@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useAccess, allowed } from './access.js';
 import type { ConnectedTable, ConnectionClient, DatabaseId, TablePreview } from './connection-client.js';
@@ -67,7 +68,7 @@ export function SourcePreview({ source, client }: { source: ConnectedTable; clie
       })}>{busy ? 'Loading preview…' : preview ? 'Refresh preview' : 'Preview data'}</button>
     </div>
     <small>Preview shows up to 10 rows. The provider may scan more data. Preview and data preparation can incur charges.</small>
-    {problem && <p role="alert">{problem}</p>}
+    {problem && <ErrorBanner>{problem}</ErrorBanner>}
     {preview ? <DataTable headings={preview.columns.map(c => c.name)} empty={!preview.rows.length ? 'The table returned no rows.' : undefined}>
       {preview.rows.map((row, index) => <tr key={index}>{preview.columns.map(({ name }) =>
         <td key={name}>{row[name] === null ? <em>NULL</em> : String(row[name])}</td>)}</tr>)}
@@ -108,7 +109,7 @@ export function ManageConnection({ id, source, client, onClose, onChanged, onPre
         <ConnectionForm id={id} busy={busy} formId={formId} update onSubmit={update} />
       </> : <p>Remove <strong>{source.id}</strong> and delete its stored credentials? Datasets that use it will stop working. This cannot be undone.</p>}
       {pending && <p role="status">{pending}</p>}
-      {problem && <p role="alert">{problem}</p>}
+      {problem && <ErrorBanner>{problem}</ErrorBanner>}
     </div>
     <footer>
       {mode === 'summary' ? <><button onClick={onClose}>Done</button><button className="data-primary" onClick={onPrep}>Create dataset</button></> :

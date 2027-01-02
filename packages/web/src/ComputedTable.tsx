@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useRef, useState } from 'react';
 import type { createApiClient, ExecutionStatus, PreparedRows } from './api-client.js';
 import { DataTable } from './DataSectionUI.js';
@@ -44,7 +45,7 @@ export function ComputedTable({ client, datasetId, name, status: initialStatus, 
     <p className="data-note">{status.rowCount ?? 0} rows · {status.bytes ?? 0} bytes{status.lastRefreshedAt && <> · Last refreshed <time dateTime={status.lastRefreshedAt}>{status.lastRefreshedAt}</time></>}{dirty && ' · Save pipeline changes before publishing or refreshing.'}</p>
     {status.state === 'stale' && <p>Inputs changed. Stored rows remain available until you refresh.</p>}
     {status.error && <p role="status">{status.error.code}: {status.error.message}{status.failedAt && <> · Failed <time dateTime={status.failedAt}>{status.failedAt}</time></>}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <ErrorBanner>{error}</ErrorBanner>}
     {!client && <p>Needs a local or hosted API.</p>}
     {showRows && published && (rows ? <><p>{rows.rowCount} stored rows · {rows.rows.length} shown</p><DataTable headings={rows.columns.map(c => c.name)}>{rows.rows.map((row, i) => <tr key={i}>{rows.columns.map(column => <td key={column.name}>{row[column.name] === null ? 'null' : String(row[column.name])}</td>)}</tr>)}</DataTable></> : !error && <p role="status">Loading stored rows…</p>)}
   </section>;

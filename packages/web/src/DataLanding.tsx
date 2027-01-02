@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { SurfaceControl } from './SurfaceControl.js';
 import { Tables } from './Tables.js';
 import { GovernedMetrics } from './GovernedMetrics.js';
@@ -47,7 +48,7 @@ function ExpiredUploadActions({ source, onCreateSource, dismissSource, reload }:
   return <>
     <button onClick={onCreateSource}>Upload again</button>
     {dismissSource && version !== undefined && version > 0 && <button disabled={removing} onClick={remove}>{removing ? 'Removing…' : 'Remove'}</button>}
-    {failed && <span role="alert">Could not remove this upload. Reload data and try again.</span>}
+    {failed && <ErrorBanner as="span">Could not remove this upload. Reload data and try again.</ErrorBanner>}
   </>;
 }
 
@@ -93,7 +94,7 @@ export function DataLanding({ client, catalog: shared, initialTab = 'Datasets', 
         <div className="data-tools"><label><span className="sr-only">{tab === 'Datasets' ? 'Search datasets by name' : 'Search data sources'}</span><input type="search" placeholder={tab === 'Datasets' ? 'Search datasets by name' : 'Search data sources'} value={search} onChange={event => setSearch(event.target.value)} /></label>
           {tab === 'Datasets' ? <select aria-label="Filter datasets" value={filter} onChange={event => setFilter(event.target.value as DatasetFilter)}><option value="all">All datasets</option><option value="mine" disabled={access.mode !== 'hosted'}>Owned by me</option><option value="cached">Cached datasets</option><option value="direct">Direct query datasets</option><option value="rls">RLS enabled</option><option value="rules">Rules datasets</option></select> : <button onClick={onCreateSource}>Create data source</button>}
           {client && <button className="data-reload" onClick={catalog.reload}>Reload data</button>}</div>
-        {catalog.loading ? <DataCatalogSkeleton /> : catalog.error ? <p role="alert">Could not load data. {catalog.error}</p> : tab === 'Datasets' ? <>
+        {catalog.loading ? <DataCatalogSkeleton /> : catalog.error ? <ErrorBanner>Could not load data. {catalog.error}</ErrorBanner> : tab === 'Datasets' ? <>
           <DataTable headings={['Name', 'Owner', 'Last Modified', 'Action']}>{rows.map(dataset => <tr key={dataset.dataSetId}>
             <td><button className="data-name" onClick={() => onOpen(dataset)}>{dataset.name}</button><span className="data-badges">{datasetBadges(dataset, datasetSource(dataset, data.sources)).map(badge => <span className="data-badge" key={badge}>{badge}</span>)}</span></td>
             <td>{access.mode === 'hosted' ? 'Me' : 'Local workspace'}</td><td><span title="Modification time is not supplied by the dataset API">Not available</span></td>

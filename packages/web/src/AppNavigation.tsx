@@ -1,3 +1,4 @@
+import { ReportProblem } from './ErrorBanner.js';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useAccess } from './access.js';
 import { adminPages, dataSectionPages, developerPages, pages, parseRoute, productSections, resetRouteScroll, routeSurface, routeHash, visiblePage, type AppRoute, type Page } from './app-navigation.js';
@@ -152,6 +153,7 @@ export function AppNavigation({ route, navigate, recentPages = [], children }: {
           {!access.embed && <>
             <a href="https://getopensight.org/help/" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Help Center</a>
             <a href={`https://getopensight.org/help/${guide}/`} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{task}</a>
+            <ReportProblem />
           </>}
           {access.mode === 'hosted' && <AppLink to={{ page: 'mcp-connections' }} navigate={navigate} current={route?.page === 'mcp-connections'}>MCP connections</AppLink>}
           {access.mode === 'hosted' && !access.embed && access.linkSignIn &&

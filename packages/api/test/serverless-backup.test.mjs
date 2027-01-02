@@ -602,3 +602,26 @@ for (const legacy of [true, false]) test(`#514 reset requirements survive migrat
   await query('UPDATE h2_memberships SET reset_pending = 1 - reset_pending');
   await assert.rejects(run(), { code: 'MIGRATION_PRESERVATION_FAILED' });
 });
+
+test('#582 anonymous reports, dedupe and switches survive backup, including upgrade from a pre-report deployment', async t => {
+  const { ErrorReports, errorReportTables } = await import('../dist/error-reports.js');
+  for (const legacy of [true, false]) {
+    const f = await fixture(t);
+    if (legacy) await f.db.transaction(async c => { for (const table of errorReportTables) await c.query('DROP TABLE ' + table); });
+    else {
+      const service = new ErrorReports(f.db, Buffer.alloc(32));
+      await service.configure('tenant-one', false);
+      await service.submit('tenant-one', { automatic: false, errorCode: 'MANUAL_REPORT' });
+    }
+    const snapshot = await snapshotServerless(f.db, 'test', randomUUID(), Date.now() + 3600000, ['a'.repeat(32)], 'sqlite');
+    const registry = { ...f.registry, backups: { [snapshot.id]: checksum(snapshot) } };
+    await restoreServerless(f.target, snapshot, registry, 'sqlite');
+    for (const table of errorReportTables)
+      assert.deepEqual(await f.target.transaction(c => c.query('SELECT * FROM ' + table)), snapshot.tables[table] ?? []);
+    if (legacy) {
+      const { migrateRegistered } = await import('../dist/serverless-backup.js');
+      await migrateRegistered(f.db, f.env, snapshot, { ...registry, epoch: 1 }, randomUUID(), 'sqlite');
+      for (const table of errorReportTables) assert.deepEqual(await f.db.transaction(c => c.query('SELECT * FROM ' + table)), []);
+    }
+  }
+});

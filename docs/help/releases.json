@@ -268,5 +268,15 @@
         "task": "connect-data"
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "New",
+        "text": "Choose **Report a problem** from **Account** or an error message to review the public details and send a report. Workspace administrators can turn off automatic reports.",
+        "task": "report-a-problem"
+      }
+    ]
   }
 ]

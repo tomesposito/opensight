@@ -182,6 +182,9 @@ test('request counts, windows and concurrent admissions match the API', () => {
   const [ideaWindow, ideas] = values(api('ideas'), /window_start <= \?", \[now - ([^\]]+)\][\s\S]*?return Number\(row.attempts\) <= ([^;]+);/);
   rate('Idea submissions', ideas, ideaWindow, 'IDEA_RATE_LIMITED');
 
+  const [reportWindow, reports] = values(api('error-reports'), /window_start <= \?", \[now - ([^\]]+)\][\s\S]*?return Number\(row\?\.attempts\) <= ([^;]+);/);
+  rate('Error reports', reports, reportWindow, 'ERROR_REPORT_RATE_LIMITED');
+
   const signup = api('hosted-signup');
   const [form, slug, ip, email] = values(signup, /limits = \{ form: (\d+), slug: (\d+), 'resend-ip': (\d+), 'resend-email': (\d+) \}/);
   const [hour] = values(signup, /window_start <= \?", \[now - ([^\]]+)\]/);

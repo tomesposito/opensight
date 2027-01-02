@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useRef, useState } from 'react';
 import type { createApiClient } from './api-client.js';
 import type { OperationStatus, ReservationStatus, UploadProgress } from './object-transfers.js';
@@ -107,7 +108,7 @@ export function DirectUpload({ client, file, config, onUploaded, onPrep }: { cli
     <label>Data expires<input type="datetime-local" value={expires} onChange={e => setExpires(e.target.value)} required disabled={busy || active} /></label>
     <p className="connector-help">Choose the retention deadline in your local time. This source is private to your user and workspace.</p>
     <button type="button" className="connector-submit" onClick={start} disabled={busy || active || !file || !expires}>{busy && progress ? stages[progress.stage] : operation || reservation ? 'Upload another file' : 'Upload file'}</button>
-    {error && <p className="connector-error" role="alert">{error}</p>}
+    {error && <ErrorBanner className="connector-error">{error}</ErrorBanner>}
     {(operation || reservation || busy) && <div className="upload-result" role="status">
       <h3>{complete ? 'Upload saved' : operation ? `Ingestion ${operation.state}` : reservation ? `Upload ${reservation.state}` : progress ? stages[progress.stage] : 'Preparing upload'}</h3>
       {operation?.errorCode && <p>{operation.errorCode}</p>}

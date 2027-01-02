@@ -8,6 +8,7 @@ export interface Session {
   id: string; namespaceId: string; tenantId?: string; name: string; role: Role;
   /** Workspace display label (display_name with tenant_id fallback) and internal slug. */
   renderer?: import('@opensight/embedding-sdk/renderer').RendererId;
+  errorReporting?: { automatic: boolean };
   billingPaused?: boolean; trial?: TrialInfo | null; billing?: BillingState;
   workspaceName?: string; workspaceSlug?: string | null;
 }

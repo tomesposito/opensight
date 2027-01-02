@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { allowed, useAccess } from './access.js';
 import type { CatalogPage, CatalogPhase, ConnectedTable, ConnectionClient, ConnectionInput, DatabaseId } from './connection-client.js';
@@ -152,7 +153,7 @@ export function DatabaseSetup({ id, name, client, sources, loading, error, reloa
   return <DataDialog title={saved ? name + ' connected' : 'Connect to ' + name} icon={<ConnectorIcon id={id} />} onClose={onClose}>
     <div className="data-dialog-body db-setup">
       {!saved && loading && <p role="status">Checking saved sources…</p>}
-      {!saved && error && <p role="alert">Could not load your saved sources. <button type="button" disabled={busy} onClick={reload}>Retry</button></p>}
+      {!saved && error && <ErrorBanner>Could not load your saved sources. <button type="button" disabled={busy} onClick={reload}>Retry</button></ErrorBanner>}
       {ready && canConnect && sources.length > 0 && !catalog && <div className="db-modes">
         <button type="button" disabled={busy} aria-pressed={useSaved} onClick={() => { setCreate(false); setProblem(''); }}>Saved sources</button>
         <button type="button" disabled={busy} aria-pressed={showForm} onClick={() => setCreate(true)}>New connection</button>
@@ -179,7 +180,7 @@ export function DatabaseSetup({ id, name, client, sources, loading, error, reloa
         </> : catalog ? <TableBrowser id={id} formId={formId} busy={busy} catalog={catalog} onList={list} onSave={save} onEdit={() => setProblem('')} onMissing={() => setProblem('Choose a table or view and enter a unique data source name.')} />
           : <ConnectionForm id={id} formId={formId} busy={busy} onSubmit={testConnection} />}
       {pending && <p role="status">{pending}</p>}
-      {problem && <p role="alert">{problem}</p>}
+      {problem && <ErrorBanner>{problem}</ErrorBanner>}
     </div>
     <footer>
       {!saved && <button disabled={busy} onClick={back}>Back</button>}

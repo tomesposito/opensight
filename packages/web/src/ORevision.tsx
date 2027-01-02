@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useMemo, useRef, useState, type Dispatch } from 'react';
 import type { Interpretation } from '@opensight/o-interpreter';
 import type { AuthorAction, AuthorDraft, AuthorVisual } from './authoring.js';
@@ -64,10 +65,10 @@ export function ORevision({ visual, draft, dispatch, client, ai, onPreview, onUn
   return <section className="o-revision" aria-label="Revise this tile"><h3>Revise this tile</h3><strong>{visual.title}</strong><p>{visual.o.interpretation.explanation}</p>
     <form onSubmit={e => { e.preventDefault(); void submit(); }}><label>Follow-up<input aria-label="Tile follow-up" maxLength={2000} value={question} onChange={e => { epoch.current++; setPending(false); setQuestion(e.target.value); }} /></label><button disabled={pending || !ai.available || !question.trim()}>Propose revision</button></form>
     {ai.mode === 'managed' && <small>Uses 1 credit when a proposal is delivered, whether you replace or discard it.</small>}
-    {pending && <p role="status">Preparing revision…</p>}{error && <p role="alert">{error}</p>}
+    {pending && <p role="status">Preparing revision…</p>}{error && <ErrorBanner>{error}</ErrorBanner>}
     {proposal && <><p role="status">{ai.mode === 'managed' ? 'Revision ready · 1 credit used' : 'Revision ready'}</p><p>Was: {visual.o.interpretation.explanation}<br />Now: {proposal.explanation}</p>
       <OSteps interpretation={proposal} draft={draft} edit={patch => setProposal(editOInterpretation(proposal, patch))} />
-      {prepared?.error && <p role="alert">{prepared.error}</p>}{prepared?.value && <div className="o-result"><LiveAuthorVisual visual={prepared.value.visual} calculations={[...draft.calculatedFields, ...prepared.value.calculatedFields]} client={client} theme={draft.theme} /></div>}
+      {prepared?.error && <ErrorBanner>{prepared.error}</ErrorBanner>}{prepared?.value && <div className="o-result"><LiveAuthorVisual visual={prepared.value.visual} calculations={[...draft.calculatedFields, ...prepared.value.calculatedFields]} client={client} theme={draft.theme} /></div>}
       <button className="primary-button" disabled={!prepared?.value} onClick={() => { if (prepared?.value && !revisionSeedProblem(visual, draft)) { dispatch({ type: 'o-replace', id: visual.id, ...prepared.value }); discard(); } }}>Replace</button><button onClick={discard}>Discard revision</button>
     </>}
   </section>;

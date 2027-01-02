@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useAccess, type Access } from './access.js';
@@ -108,7 +109,7 @@ export function GlobalSearchDialog({ navigate, onClose }: { navigate: Navigate; 
           if (active && !event.repeat) open(active);
         }
       }} />
-    {loaded.error ? <p role="alert">{loaded.error}</p> : loaded.assets.length === 0 ? (
+    {loaded.error ? <ErrorBanner>{loaded.error}</ErrorBanner> : loaded.assets.length === 0 ? (
       <div className="search-empty"><p>No analyses yet.</p><p>Create your first analysis and find it here.</p>
         <button type="button" className="primary-button" onClick={() => { flushSync(onClose); navigate({ page: 'author', newAnalysis: true }); }}>Create analysis</button></div>
     ) : <>

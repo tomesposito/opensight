@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useRef, useState } from 'react';
 import type { createApiClient } from './api-client.js';
 import type { MetricSummary } from './governed-metrics.js';
@@ -31,14 +32,14 @@ export function MetricSubscriptions({ metric, columns = [], client }: { metric: 
   const value = (n: number | null) => formatMetric(n, metric.published?.format) ?? 'No data';
   return <section aria-label="Metric digests" className="metric-definition-form"><h3>Email digests</h3>
     <p>Choose your inbox or an explicit shared member list. Weekly digests arrive Monday at 09:00 UTC and compare the last complete week with the week before. Daily digests arrive at 09:00 UTC.</p>
-    {error && <p role="alert">{error.includes('HOSTED_API_REQUIRED') ? 'Needs hosted API. Email subscriptions are unavailable in the local workspace.' : error}</p>}
+    {error && <ErrorBanner>{error.includes('HOSTED_API_REQUIRED') ? 'Needs hosted API. Email subscriptions are unavailable in the local workspace.' : error}</ErrorBanner>}
     {items && <><form onSubmit={e => { e.preventDefault(); void action(async () => {
       await client.subscribeMetric!(metric.id, { cadence, timeColumn, dimensions: dimensions.split('\n').map(s => s.trim()).filter(Boolean), ...(destination === 'shared' ? { destination: { kind: 'shared' as const, recipientIds } } : {}) }); setRevision(n => n + 1);
     }); }}>
       <label>Destination<select aria-label="Destination" value={destination} disabled={busy} onChange={e => setDestination(e.target.value as typeof destination)}><option value="self">Just me</option><option value="shared">Shared list</option></select></label>
       {destination === 'shared' && <fieldset className="metric-digest-members" disabled={busy}><legend>Workspace members</legend>
         <p>One digest uses only data visible to every recipient. Unsubscribe stops the whole list.</p>
-        {memberError ? <p role="alert">{memberError}</p> : !members ? <p>Loading workspace members…</p> : members.length ? members.map(member => <label key={member.id}><input type="checkbox" checked={recipientIds.includes(member.id)} onChange={e => setRecipientIds(ids => e.target.checked ? [...ids, member.id] : ids.filter(id => id !== member.id))} /><span>{member.name} ({member.email})</span></label>) : <p>No active workspace members.</p>}
+        {memberError ? <ErrorBanner>{memberError}</ErrorBanner> : !members ? <p>Loading workspace members…</p> : members.length ? members.map(member => <label key={member.id}><input type="checkbox" checked={recipientIds.includes(member.id)} onChange={e => setRecipientIds(ids => e.target.checked ? [...ids, member.id] : ids.filter(id => id !== member.id))} /><span>{member.name} ({member.email})</span></label>) : <p>No active workspace members.</p>}
       </fieldset>}
       <label>Digest cadence<select value={cadence} disabled={busy} onChange={e => setCadence(e.target.value as typeof cadence)}><option value="weekly">Weekly</option><option value="daily">Daily</option></select></label>
       <label>Period date field{columns.length ? <select required value={timeColumn} disabled={busy} onChange={e => setTimeColumn(e.target.value)}><option value="">Choose a date field</option>{columns.filter(c => c.type === 'DATETIME').map(c => <option key={c.name}>{c.name}</option>)}</select> : <input required value={timeColumn} disabled={busy} onChange={e => setTimeColumn(e.target.value)} />}</label>
@@ -61,7 +62,7 @@ export function MetricDetail({ id, client }: { id: string; client?: DigestClient
     return () => abort.abort();
   }, [id, client]);
   if (!client) return <section className="data-page"><div className="data-card"><h2>Metric digests</h2><p>Needs hosted API.</p></div></section>;
-  return <section className="data-page metric-detail"><div className="data-card"><h2>{metric?.published?.name ?? 'Governed metric'}</h2>{error && <p role="alert">{error}</p>}
+  return <section className="data-page metric-detail"><div className="data-card"><h2>{metric?.published?.name ?? 'Governed metric'}</h2>{error && <ErrorBanner>{error}</ErrorBanner>}
     {metric?.published && <><p>{metric.published.description}</p><p>Published version {metric.published.version}</p><pre>{metric.published.expression}</pre><MetricSubscriptions metric={metric} client={client} /></>}
   </div></section>;
 }

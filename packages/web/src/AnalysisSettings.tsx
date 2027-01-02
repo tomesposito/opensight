@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useId, useLayoutEffect, useRef, useState, type Dispatch } from 'react';
 import { analysisSettingsError, type AuthorAction, type AuthorDraft } from './authoring.js';
 import { DARK_THEME, LIGHT_THEME } from './themes.js';
@@ -35,7 +36,7 @@ export function AnalysisSettings({ draft, dispatch, onClose }: { draft: AuthorDr
       <p>Name, description and theme are included in definition downloads. Description and theme use OpenSight extensions.</p>
       <AuthorMenuItem label="Locale and date-format defaults" reason="Analysis-wide locale and date-format defaults are not supported yet. Date grouping remains UTC; this dialog does not change date rendering." />
       <AuthorMenuItem label="Sharing and permissions" reason="Sharing and permissions need a saved hosted analysis and hosted API integration. Device-local settings do not grant access." />
-      {error && <p role="alert">{error}</p>}
+      {error && <ErrorBanner>{error}</ErrorBanner>}
       <div className="dialog-actions"><button type="submit" disabled={!title.trim()}>Apply settings</button><button type="button" onClick={onClose}>Cancel</button></div>
     </form>
   </dialog>;

@@ -320,3 +320,15 @@ test('#229 tenant erasure removes optional answer receipts and in-flight reserva
   await f.maintenance.deleteTenant('erase-one', 'none', execute);
   for (const table of aiReceiptTables) assert.deepEqual((await f.db.transaction(c => c.query(`SELECT tenant_id FROM ${table}`))).map(r => r.tenant_id), ['tenant-two']);
 });
+
+test('#582 tenant deletion erases only the selected workspace’s error reporting setting and counter', async t => {
+  const { initializeErrorReports, ErrorReports } = await import('../dist/error-reports.js');
+  const f = await fixture(t);
+  await initializeErrorReports(f.db);
+  const reports = new ErrorReports(f.db, Buffer.alloc(32));
+  for (const tenant of ['tenant-one', 'tenant-two']) await reports.configure(tenant, false);
+  assert.equal(count(await f.maintenance.deleteTenant('erase-one'), 'h8_error_settings'), 1);
+  await f.maintenance.deleteTenant('erase-one', 'none', execute);
+  assert.deepEqual(await reports.settings('tenant-one'), { automatic: true });
+  assert.deepEqual(await reports.settings('tenant-two'), { automatic: false });
+});

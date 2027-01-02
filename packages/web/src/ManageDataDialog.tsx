@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import type { AuthorDataset } from './authoring.js';
 import { SALES_FIELDS, SAMPLE_DATASET_ID } from './authoring.js';
@@ -109,7 +110,7 @@ export function ManageDataDialog({ client, datasets, sampleLoaded, noDataset, on
   };
   return <DataDialog title="Manage data" description="Review the datasets this analysis uses, replace one, or add data." onClose={onClose}>
     <div className="data-dialog-body">
-      {error ? <p role="alert">Could not load data sources. {error} <button type="button" onClick={() => { setSources(undefined); setError(''); const list = client?.listPrepSources; if (!list) setSources([]); else void list().then(value => setSources(value)).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure))); }}>Retry</button></p>
+      {error ? <ErrorBanner>Could not load data sources. {error} <button type="button" onClick={() => { setSources(undefined); setError(''); const list = client?.listPrepSources; if (!list) setSources([]); else void list().then(value => setSources(value)).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure))); }}>Retry</button></ErrorBanner>
         : sources === undefined ? <ManageDataSkeleton />
         : <DataTable headings={['Dataset', 'Type', 'Status', '']} empty={rows.length ? undefined : 'No datasets in this analysis yet.'}>
           {rows.map(dataset => {

@@ -1,3 +1,5 @@
+import { ErrorBanner } from './ErrorBanner.js';
+import { ErrorReportingSettings } from './ErrorReporting.js';
 import { useEffect, useState } from 'react';
 import { QueryTimeoutSettings } from './QueryTimeoutSettings.js';
 import { RendererSettings } from './RendererSettings.js';
@@ -72,10 +74,11 @@ function SettingsForm({ client }: { client: Client }) {
       {dirty && <p>Save provider and model before replacing the key or testing the connection.</p>}
       <button type="button" disabled={busy || dirty || !(config.configured || config.mode === 'managed' && config.managedAvailable)} onClick={() => void run(async () => { await client.testAIConnection(); }, 'Connection succeeded.')}>Test connection</button>
     </>}
+    <ErrorReportingSettings />
     <AnalyticsSettings client={client} />
     <RendererSettings client={client} />
     <QueryTimeoutSettings client={client} />
-    {busy && <p role="status">Working…</p>}{message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
+    {busy && <p role="status">Working…</p>}{message && <p role="status">{message}</p>}{error && <ErrorBanner>{error}</ErrorBanner>}
   </section>;
 }
 
@@ -101,6 +104,6 @@ function AnalyticsSettings({ client }: { client: Client }) {
     <p>Turning this off stops new events in both the OpenSight event log and PostHog. Previously collected events are retained.</p>
     {config && <p role="status">{!config.configured ? 'Collection is off: analytics is not configured on the server.' : config.enabled ? 'Usage tracking is on.' : 'Usage tracking is off.'}</p>}
     {!config && !error && <p role="status">Loading analytics settings…</p>}
-    {busy && <p role="status">Saving analytics setting…</p>}{error && <p role="alert">{error}</p>}
+    {busy && <p role="status">Saving analytics setting…</p>}{error && <ErrorBanner>{error}</ErrorBanner>}
   </section>;
 }

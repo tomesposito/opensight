@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import { useAccess } from './access.js';
 import type { createApiClient } from './api-client.js';
@@ -35,7 +36,7 @@ export function McpConnections({ client }: { client: Client }) {
     {access.mode !== 'hosted' ? <p role="status">Needs hosted API · Sign in to manage your connected apps.</p> : <>
       <p>Apps connected as you in {access.session?.workspaceName ?? 'this workspace'}. Revoking a connection immediately ends its access.</p>
       {!connections && !error && <p role="status">Loading connections…</p>}
-      {error && <p role="alert">{error} {!connections && <button type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button>}</p>}
+      {error && <ErrorBanner>{error} {!connections && <button type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button>}</ErrorBanner>}
       {status && <p role="status">{status}</p>}
       {connections?.length === 0 && <p className="mcp-empty">{page.previous.length > 0 ? 'No connections on this page.' : <>No connected apps yet. Add your workspace’s <code>/api/mcp</code> address in your MCP host, then sign in and choose access.</>}</p>}
       {!!connections?.length && <div className="mcp-table-scroll"><table><caption>Your connections in this workspace</caption><thead><tr><th>App</th><th>Access</th><th>Connected</th><th>Status</th><th>Action</th></tr></thead><tbody>{connections.map(connection => {

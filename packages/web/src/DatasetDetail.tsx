@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { SurfaceControl } from './SurfaceControl.js';
 import { GovernedMetrics } from './GovernedMetrics.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -18,7 +19,7 @@ export function DatasetDetail({ datasetId, client, navigate, onGenerate }: { dat
   const catalog = useDataCatalog(client);
   const dataset = catalog.data?.datasets.find(dataset => dataset.dataSetId === datasetId);
   if (!dataset || !catalog.data) return <section className="data-page"><AppLink to={{ page: 'data' }} navigate={navigate}>‹ Datasets</AppLink>
-    {catalog.loading ? <p role="status">Loading dataset…</p> : <p role="alert">{catalog.error ?? (!client ? 'Needs local or hosted API · Saved datasets are unavailable in the static demo.' : 'PREP_NOT_FOUND: This dataset is unavailable or was deleted.')}</p>}
+    {catalog.loading ? <p role="status">Loading dataset…</p> : <ErrorBanner>{catalog.error ?? (!client ? 'Needs local or hosted API · Saved datasets are unavailable in the static demo.' : 'PREP_NOT_FOUND: This dataset is unavailable or was deleted.')}</ErrorBanner>}
     {client && <button onClick={catalog.reload}>Retry</button>}</section>;
   return <DatasetDetailContent key={dataset.dataSetId} dataset={dataset} data={catalog.data} client={client} navigate={navigate} onGenerate={onGenerate} onChanged={catalog.reload} />;
 }
@@ -69,8 +70,8 @@ function DatasetDetailContent({ dataset, data, client, navigate, onGenerate, onC
       <button className="data-primary" disabled={!client || !dataset.opensightPrep} onClick={() => navigate({ page: 'data-prep', datasetId: dataset.dataSetId })}>Edit dataset</button>
       <DataMenu label="Dataset actions"><button disabled={!source?.available} onClick={() => { if (source?.available) navigate({ page: 'data-prep', baseDatasetId: dataset.dataSetId }); }}>Use in new dataset</button><button disabled={!client || !dataset.opensightPrep || protectedDataset} title={protectedDataset ? 'Protected datasets cannot be duplicated without their security policies.' : undefined} onClick={() => { setName(`${dataset.name} copy`); setError(''); setDialog('duplicate'); }}>Duplicate</button><button disabled title="Needs hosted API support for assigning prepared datasets to folders">Add to folder</button><button disabled={!client} onClick={() => { setError(''); setDialog('delete'); }}>Delete</button></DataMenu>
     </div></SurfaceControl></div>
-    {!source?.available && <p role="alert">{source?.errorCode ?? 'DATASET_UNAVAILABLE'} · This dataset cannot be used for analysis until its sources and cached output are available.</p>}
-    {error && !dialog && <p role="alert">{error}</p>}
+    {!source?.available && <ErrorBanner>{source?.errorCode ?? 'DATASET_UNAVAILABLE'} · This dataset cannot be used for analysis until its sources and cached output are available.</ErrorBanner>}
+    {error && !dialog && <ErrorBanner>{error}</ErrorBanner>}
     <DataTabs label="Dataset details" state={tab => tab === 'Refresh' || tab === 'Metrics' ? authoring : 'visible'} tabs={['Summary', 'Refresh', 'Permissions', 'Usage', 'Metrics']} selected={tab} select={setTab} />
     <section role="tabpanel" aria-label={tab}>
     {tab === 'Summary' && <div className="data-summary"><section className="data-card"><h2>Columns ({columns.length})</h2><div className="data-tools"><input aria-label="Search columns" type="search" placeholder="Search columns" value={query} onChange={event => setQuery(event.target.value)} /></div><DataTable headings={['Name', 'Type', 'Description']} empty={!matches.length ? source?.available ? 'No columns match your search.' : 'Columns unavailable. Resolve the dataset error to load its schema.' : undefined}>
@@ -90,7 +91,7 @@ function DatasetDetailContent({ dataset, data, client, navigate, onGenerate, onC
         {access.mode === 'hosted' && access.session && <tr><td>{access.session.name}</td><td><select aria-label={`Permissions for ${access.session.name}`} value="Owner" disabled title={permissionNote}><option>Owner</option><option>Viewer</option></select></td><td><button disabled title="The dataset owner cannot revoke their own access">Revoke access</button></td></tr>}
       </DataTable><p className="data-note">The dataset API lists only datasets owned by the current principal. It does not expose shared grants.</p>
     </section>}
-    {tab === 'Usage' && <section className="data-card"><h2>Dataset usage</h2><p>Saved analyses on this device and dependent datasets in this catalog. Hosted analysis and dashboard usage needs a hosted usage API.</p>{usage.error && <p role="alert">{usage.error}</p>}
+    {tab === 'Usage' && <section className="data-card"><h2>Dataset usage</h2><p>Saved analyses on this device and dependent datasets in this catalog. Hosted analysis and dashboard usage needs a hosted usage API.</p>{usage.error && <ErrorBanner>{usage.error}</ErrorBanner>}
       <DataTable headings={['Name', 'Type', 'Users', 'Actions']} empty={!usage.analyses.length && !dependents.length ? 'No linked resources found in this catalog or on this device.' : undefined}>
         {usage.analyses.map(entry => <tr key={entry.id}><td><AppLink to={{ page: 'author', draftId: entry.id }} navigate={navigate}>{entry.name}</AppLink></td><td>Analysis · This device</td><td>Not available</td><td><button disabled title={permissionNote}>Revoke access</button></td></tr>)}
         {dependents.map(item => <tr key={item.dataSetId}><td><AppLink to={{ page: 'data', datasetId: item.dataSetId }} navigate={navigate}>{item.name}</AppLink></td><td>Dataset</td><td>Not available</td><td><button disabled title={permissionNote}>Revoke access</button></td></tr>)}
@@ -98,7 +99,7 @@ function DatasetDetailContent({ dataset, data, client, navigate, onGenerate, onC
     </section>}
     </section>
     {dialog && <DataDialog title={dialog === 'delete' ? 'Delete dataset' : 'Duplicate dataset'} onClose={() => { if (!busy) setDialog(undefined); }}><form onSubmit={event => { event.preventDefault(); void mutate(); }}><div className="data-dialog-body">
-      {dialog === 'delete' ? <p>Delete “{dataset.name}”? Its saved pipeline and cached output will be removed. Analyses using it will no longer load its data.</p> : <><label>Dataset name<input aria-label="Dataset name" value={name} required maxLength={128} disabled={busy} onChange={event => setName(event.target.value)} /></label><p>The copy gets a separate pipeline. Source data stays shared; cache settings and refresh schedules are not copied.</p></>}{error && <p role="alert">{error}</p>}
+      {dialog === 'delete' ? <p>Delete “{dataset.name}”? Its saved pipeline and cached output will be removed. Analyses using it will no longer load its data.</p> : <><label>Dataset name<input aria-label="Dataset name" value={name} required maxLength={128} disabled={busy} onChange={event => setName(event.target.value)} /></label><p>The copy gets a separate pipeline. Source data stays shared; cache settings and refresh schedules are not copied.</p></>}{error && <ErrorBanner>{error}</ErrorBanner>}
     </div><footer><button type="button" disabled={busy} onClick={() => setDialog(undefined)}>Cancel</button><button type="submit" className="data-primary" disabled={busy || (dialog === 'duplicate' && (!name.trim() || name.trim().length > 128 || protectedDataset))}>{busy ? 'Working…' : dialog === 'delete' ? 'Delete dataset' : 'Duplicate dataset'}</button></footer></form></DataDialog>}
   </section>;
 }

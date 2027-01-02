@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useId, useRef, useState } from 'react';
 import type { AuthorDataset } from './authoring.js';
 import { closestFields, fieldSearchParts, fieldToken, resolveFieldSearch, searchFields } from './field-search.js';
@@ -44,6 +45,6 @@ export function FieldSearchInput({ dataset, value, onChange }: { dataset?: Autho
     <p id={`${id}-help`}>One numeric measure, optionally by one dimension. ↑↓ Navigate · Enter Pick · Esc Close suggestions. Fields only; no AI.</p>
     {result && (result.ok ? <div className="field-search-result"><p role="status">SUM {result.value.measure.name}{result.value.dimension ? ` by ${result.value.dimension.name} → Bar chart` : ' → KPI'}</p>
       {!result.value.dimension && searchFields(dataset, 'dimension').length > 0 && <button type="button" onClick={() => { change(`${fieldToken(result.value.measure.name)} by `); input.current?.focus(); setFocused(true); }}>Add by dimension</button>}
-    </div> : <p role="alert">{result.message}</p>)}
+    </div> : <ErrorBanner>{result.message}</ErrorBanner>)}
   </section>;
 }

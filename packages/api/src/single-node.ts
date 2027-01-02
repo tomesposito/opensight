@@ -1,3 +1,4 @@
+import { initializeErrorReports } from './error-reports.js';
 import { initializeIdeas } from './ideas.js';
 import { initializeAnalytics } from './analytics-store.js';
 import { Pool, type PoolClient } from 'pg';
@@ -21,7 +22,8 @@ export async function migrateReference(db: Database, env: NodeJS.ProcessEnv, dia
   await migrateBudgets(db, budgetEnvironment(env), 'frozen'); await initializeUsage(db); await initializeAnalytics(db);
   await initializeAccessRequests(db);
   await db.transaction(c => upgradeSignupAnswers(c, dialect));
-    await initializeIdeas(db);
+  await initializeIdeas(db);
+  await initializeErrorReports(db);
   await db.transaction(c => appendOperatorAudit(c, { action: 'reference.migrated' }));
 }
 /** Shared lifetime lock prevents a second scheduler, maintenance while serving,

@@ -1,12 +1,12 @@
 // Public site files are deliberately bounded. Operator inputs never become assets.
 export const helpTasks = Object.freeze([
   'get-access', 'signup', 'first-login', 'sign-in', 'sample', 'connect-data', 'ask', 'build', 'shared-dashboard', 'embed', 'plans',
-  'manage-workspace',
+  'manage-workspace', 'report-a-problem',
 ]);
 export const helpImages = Object.freeze([
   'access', 'signup', 'invite', 'signin', 'picker', 'start', 'question', 'chart', 'totals', 'dataset', 'upload', 'preview', 'save',
   'generate', 'assistant', 'panel', 'answer', 'prompt', 'sheet', 'publish', 'published', 'shared', 'filtered', 'sandbox', 'plans',
-  'users', 'invited',
+  'users', 'invited', 'report-account', 'report-preview',
 ]);
 export const helpPages = Object.freeze(['', 'releases', ...helpTasks].map(slug => 'help/' + (slug ? slug + '/' : '') + 'index.html'));
 export const marketingFiles = Object.freeze([

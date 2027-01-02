@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode } from 'react';
 import { activeSheet, authorReducer, type AuthorAction, type AuthorDraft } from './authoring.js';
 import type { QueryClient } from './author-query.js';
@@ -59,8 +60,8 @@ export function OBuildAround({ draft, dispatch, client, base, definitionWarning,
     <p>{`Proposed scope — review before adding. The reviewed chart is included once, exactly as checked. Maximum additional credit cost: ${proposal.maxAdditionalCredits} credits. Reusing the reviewed chart needs no generation or charge, and these views are derived locally from its definitions, so no AI credits are used.`}</p>
     {definitionWarning && <p role="status">{definitionWarning}</p>}
     {proposal.warnings.map(w => <p key={w} role="status">{w}</p>)}
-    {!reviewedReady && <p role="alert">The reviewed chart no longer prepares, so this proposal cannot be committed. Fix it by hand or discard the proposal — the original answer is unchanged.</p>}
-    {commitError && <p role="alert">{commitError}</p>}
+    {!reviewedReady && <ErrorBanner>The reviewed chart no longer prepares, so this proposal cannot be committed. Fix it by hand or discard the proposal — the original answer is unchanged.</ErrorBanner>}
+    {commitError && <ErrorBanner>{commitError}</ErrorBanner>}
     <ol className="o-plan-list">{plan.tiles.map((t, i) => <li key={i}><button aria-pressed={selected === i} onClick={() => setSelected(i)}>{i === 0 ? `Reviewed chart: ${t.interpretation?.explanation ?? t.question}` : t.interpretation?.explanation ?? t.question}</button>
       {i === 0 ? <span> · Included, no charge</span> : <button aria-label={`${t.kept ? 'Remove' : 'Keep'} tile ${i + 1}`} onClick={() => toggle(i)}>{t.kept ? 'Remove' : 'Keep'}</button>}
       {t.status !== 'ok' && <p role="status">{t.code}: {t.message}</p>}</li>)}</ol>

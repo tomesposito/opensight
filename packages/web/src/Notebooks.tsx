@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import { ApiError, type createApiClient } from './api-client.js';
 import { allowed, useAccess } from './access.js';
@@ -77,7 +78,7 @@ export function Notebooks({ client, id, onOpen }: { client?: NotebookClient; id?
     <header className="notebooks-heading"><div><h1>{notebook?.name ?? 'Notebooks'}</h1><p>SQL, notes and visuals · Published apps run with each viewer’s own data permissions.</p></div>{id && <button disabled={busy || dirty} onClick={() => onOpen()}>All notebooks</button>}</header>
     <p className="data-note">Available on the local and organization API. Hosted notebook support is not available in v1.</p>
     {!client ? <div className="data-card notebooks-notice"><h2>Connect a local or organization API</h2><p>The static demo cannot store or run notebooks. No queries run here.</p></div> : unsupported ? <div className="data-card notebooks-notice"><h2>Notebooks are not available on this server</h2><p>This server does not provide notebooks. Notebooks are available on the local and organization API; hosted notebook support is not available in v1.</p></div> : <>
-      {error && <p className="notebook-error" role="alert">{error}</p>}
+      {error && <ErrorBanner className="notebook-error">{error}</ErrorBanner>}
       {loading && <p role="status">Loading notebooks…</p>}
       {!id && !loading && <div className="data-card notebook-list">
         {canCreate && <form onSubmit={event => { event.preventDefault(); void action(async () => { const n = await client.createNotebook({ name, published: false, parameters: [], cells: [] }); onOpen(n.id); }); }}><label>Notebook name<input required maxLength={120} value={name} onChange={event => setName(event.target.value)} /></label><button disabled={busy || !name.trim()} className="data-primary">Create notebook</button></form>}
@@ -111,7 +112,7 @@ export function Notebooks({ client, id, onOpen }: { client?: NotebookClient; id?
               {editing && <div className="notebook-chart-fields"><label>Source SQL cell<select disabled={busy} value={cell.sourceCellId} onChange={e => updateCell({ ...cell, sourceCellId: e.target.value })}>{notebook.cells.slice(0, index).filter(c => c.kind === 'sql').map(c => <option key={c.id} value={c.id}>SQL cell {notebook.cells.indexOf(c) + 1}</option>)}</select></label><label>Chart<select disabled={busy} value={cell.chart.type} onChange={e => updateCell({ ...cell, chart: { ...cell.chart, type: e.target.value as typeof cell.chart.type } })}>{['bar', 'line', 'pie', 'table'].map(t => <option key={t}>{t}</option>)}</select></label>{(['dimension', 'measure'] as const).map(field => <label key={field}>{field}<input disabled={busy} value={cell.chart[field]} onChange={e => updateCell({ ...cell, chart: { ...cell.chart, [field]: e.target.value } })} /></label>)}<label>Aggregation<select disabled={busy} value={cell.chart.aggregation} onChange={e => updateCell({ ...cell, chart: { ...cell.chart, aggregation: e.target.value as typeof cell.chart.aggregation } })}>{['SUM', 'AVG', 'COUNT', 'MIN', 'MAX'].map(a => <option key={a}>{a}</option>)}</select></label></div>}
               {!result?.error && <NotebookVisual cell={cell} data={run?.results?.find(r => r.cellId === cell.sourceCellId)?.data} />}
             </>}
-            {result?.error && <p className="notebook-error" role="alert">{result.error.code}: {result.error.message}</p>}
+            {result?.error && <ErrorBanner className="notebook-error">{result.error.code}: {result.error.message}</ErrorBanner>}
           </section>;
         })}</div>
         {editing && <div className="notebook-toolbar">{(['markdown', 'sql', 'visual'] as const).map(kind => <button key={kind} disabled={busy || notebook.cells.length >= 100} onClick={() => add(kind)}>Add {kind === 'sql' ? 'SQL' : kind} cell</button>)}</div>}
@@ -131,7 +132,7 @@ function Markdown({ text }: { text: string }) {
 function NotebookVisual({ cell, data }: { cell: Extract<NotebookCell, { kind: 'visual' }>; data?: NotebookData }) {
   if (!data) return <p>Run the source SQL cell to view this chart.</p>;
   try { return <><VisualCard visual={notebookVisual(cell, data)} />{data.truncated && <p>Chart uses the capped SQL result.</p>}</>; }
-  catch (e) { return <p className="notebook-error" role="alert">{message(e)}</p>; }
+  catch (e) { return <ErrorBanner className="notebook-error">{message(e)}</ErrorBanner>; }
 }
 function ResultTable({ data }: { data: NotebookData }) {
   const [page, setPage] = useState(0), pages = Math.max(1, Math.ceil(data.rows.length / 50));

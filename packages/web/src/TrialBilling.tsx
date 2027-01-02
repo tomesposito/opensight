@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import { useAccess, type Session } from './access.js';
 import type { createApiClient } from './api-client.js';
@@ -68,7 +69,7 @@ export function BillingPanel({ session, client, paused = false }: { session: Ses
       {paused && <div className="trial-close"><span>Rather run OpenSight yourself? It's the same product, free and open source.</span><button disabled={busy} onClick={() => setClosing(true)}>Close workspace</button></div>}
       {closing && <div role="dialog" aria-label="Confirm workspace closure"><p>Export your data first. Closing removes access and enters the existing erasure flow.</p><button disabled={busy} onClick={() => void run(async () => { if (!client.closeWorkspace || !session.tenantId) throw new Error('Closure needs hosted API.'); await client.closeWorkspace(session.tenantId); setClosed(true); })}>Confirm closure</button><button onClick={() => setClosing(false)}>Cancel</button></div>}
     </> : <p>Ask your workspace administrator to choose a plan, export data or close the workspace.</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <ErrorBanner>{error}</ErrorBanner>}
   </section>;
 }
 export function BillingPage({ client }: { client: BillingClient }) {

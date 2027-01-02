@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import type { BundleDataSet } from '@opensight/bundle-parser';
 import { ComputedTable, computedStateLabel } from './ComputedTable.js';
@@ -39,7 +40,7 @@ export function Tables({ client, catalog, loading, catalogError, onCreate, onEdi
   const opened = selected?.kind === 'computed' ? computed.find(row => row.dataset.dataSetId === selected.id) : undefined;
   if (selected?.kind === 'input') return <><button onClick={() => setSelected(undefined)}>‹ Tables</button><InputTablesPanel client={client} initialTableId={selected.id} /></>;
   if (opened) return <><div className="data-tools"><button onClick={() => setSelected(undefined)}>‹ Tables</button><button onClick={() => onEdit(opened.dataset)}>Edit pipeline</button></div><ComputedTable key={opened.dataset.dataSetId} client={client} datasetId={opened.dataset.dataSetId} name={opened.dataset.name} status={opened.status} onChanged={onChanged} /></>;
-  if (catalogError || error) return <p role="alert">Could not load tables. {catalogError ?? error}</p>;
+  if (catalogError || error) return <ErrorBanner>Could not load tables. {catalogError ?? error}</ErrorBanner>;
   if (loading || !inputs) return <p role="status">Loading tables…</p>;
   if (!computed.length && !inputs.length) return <div className="data-empty"><h2>No tables yet</h2><p>Create a computed table from a dataset pipeline.</p><button onClick={onCreate}>Create from a dataset</button>{!client && <p>Publishing tables needs a local or hosted API.</p>}{inputsUnavailable && inputUnavailableNotice}</div>;
   return <section aria-label="Tables"><DataTable headings={['Name', 'Kind', 'Rows', 'Size', 'Last refreshed / updated', 'State']}>

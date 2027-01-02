@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { formatMetric } from './governed-metrics.js';
 import { AuthoringContext, useRenderer, type SelectResult } from './renderer.js';
 import { LIGHT_THEME } from './themes.js';
@@ -96,7 +97,7 @@ export function VisualCard({ visual: sourceVisual, dataMessage, loading = false,
       {authoring && compiled && rendererUsed && <span className="renderer-indicator">Renderer: {rendererLabels[rendererUsed]}</span>}
     </header>
     {actionNote && <p className="visual-action-problem" role="status">{actionNote}</p>}
-    {error && <div className="visual-error" role="alert"><strong>Unable to render</strong><p>{error}</p></div>}
+    {error && <ErrorBanner as="div" className="visual-error"><strong>Unable to render</strong><p>{error}</p></ErrorBanner>}
     {compiled && <>
       <div className="visual-content">
         {!loading && compiled.state === 'ready' && ((compiled.model.kind === 'table' || compiled.model.kind === 'pivot') ? <DataTable compiled={compiled} interaction={interaction} onResultSelect={onResultSelect} onRowGroupToggle={onRowGroupToggle} /> : renderChart({ interaction, onResultSelect }))}

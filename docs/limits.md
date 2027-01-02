@@ -36,6 +36,7 @@ Limits marked “default” are operator-configured. The operator can set the v1
 | --- | --- | --- | --- |
 | v1 API | 600 per minute (default) | Workspace, separately per namespace on serverless | `RATE_LIMIT_EXCEEDED` |
 | Access requests | 5 per 10 minutes (default) | IP address | `ACCESS_REQUEST_RATE_LIMITED` |
+| Error reports | 20 per 10 minutes | User in a hosted workspace namespace | `ERROR_REPORT_RATE_LIMITED` |
 | Idea submissions | 5 per 10 minutes | User in a workspace namespace | `IDEA_RATE_LIMITED` |
 | Signup forms | 5 per hour | IP address | `SIGNUP_RATE_LIMITED` |
 | Workspace address checks | 30 per hour | IP address | `SIGNUP_RATE_LIMITED` |

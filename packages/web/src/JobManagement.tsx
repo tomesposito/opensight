@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import { allowed, useAccess } from './access.js';
 import type { createApiClient, TenantJob, JobHistory, JobDelivery } from './api-client.js';
@@ -22,6 +23,6 @@ export function JobManagement({ client }: { client: Client }) {
     {canBuild && <><h2>Tenant recipients</h2><ul>{recipients.map(user => <li key={user.id}>{user.name} · {user.email}</li>)}</ul></>}
     {selected && <><h2>History · {selected}</h2><table><thead><tr><th>Occurrence</th><th>State</th><th>Started</th><th>Finished</th><th>Error</th></tr></thead><tbody>{runs.map(r => <tr key={r.id}><td>{r.id}</td><td>{r.state}</td><td>{r.createdAt}</td><td>{r.finishedAt ?? '—'}</td><td>{r.errorCode ?? '—'}</td></tr>)}</tbody></table>
       <h3>Deliveries</h3><table><thead><tr><th>Recipient</th><th>State</th><th>Attempts</th><th>Error</th><th>Actions</th></tr></thead><tbody>{deliveries.map(d => <tr key={d.delivery_id}><td>{recipients.find(r => r.id === d.recipient_id)?.name ?? d.recipient_id}</td><td>{d.state}</td><td>{d.attempts}</td><td>{d.error_code ?? '—'}</td><td>{d.state === 'dead' && <button disabled={busy} type="button" onClick={() => void run(async () => { await client.retryJobDelivery(selected, d.delivery_id); await inspect(selected); })}>Retry delivery to {recipients.find(r => r.id === d.recipient_id)?.name ?? d.recipient_id}</button>}</td></tr>)}</tbody></table></>}
-    {(loading || busy) && <p role="status">Loading…</p>}{error && <p role="alert">{error}</p>}
+    {(loading || busy) && <p role="status">Loading…</p>}{error && <ErrorBanner>{error}</ErrorBanner>}
   </section>;
 }

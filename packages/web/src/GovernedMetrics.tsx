@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { MetricSubscriptions, type DigestClient } from './MetricSubscriptions.js';
 import { useEffect, useRef, useState } from 'react';
 import { functionCatalog, parseExpression, type MetricDefinition } from '@opensight/query-engine/browser';
@@ -43,10 +44,10 @@ export function GovernedMetrics({ client, datasetId }: { client?: MetricClient; 
     <div className="data-toolbar"><div><h2>Governed metrics</h2><p>Shared definitions for this dataset. Analyses, dashboards and the AI Assistant follow the latest published version.</p></div>
       <button className="data-primary" disabled={!dataset || !!dataset.errorCode || !list?.canCreate || busy} onClick={() => setEditing({})}>Create metric</button></div>
     <label>Dataset<select aria-label="Metric dataset" value={selected} onChange={e => setSelected(e.target.value)} disabled={busy || !datasets?.length}><option value="" disabled>Choose a dataset</option>{datasets?.map(d => <option key={datasetKey(d)} value={datasetKey(d)}>{d.name}{d.owned ? ' · Owned by you' : ' · Workspace dataset'}</option>)}</select></label>
-    {error && <p role="alert">{error}</p>}
+    {error && <ErrorBanner>{error}</ErrorBanner>}
     {!datasets && !error && <p role="status">Loading datasets…</p>}
     {datasets?.length === 0 && <p>No datasets available. Add a dataset before defining a metric.</p>}
-    {dataset?.errorCode && <p role="alert">{dataset.errorCode}: Dataset fields are unavailable. Restore its sources before editing metrics.</p>}
+    {dataset?.errorCode && <ErrorBanner>{dataset.errorCode}: Dataset fields are unavailable. Restore its sources before editing metrics.</ErrorBanner>}
     {dataset && !list && !error && <p role="status">Loading metrics…</p>}
     {list && <><p>{list.canPublish ? 'You can save drafts and publish definitions for this dataset.' : 'You can save a draft for approval. A dataset owner or workspace administrator publishes it.'}</p>
       <DataTable headings={['Name', 'Status', 'Published version', 'Actions']} empty={!list.items.length ? 'No governed metrics for this dataset. Create a definition to get started.' : undefined}>
@@ -107,7 +108,7 @@ export function MetricDefinitionForm({ dataset, metric, initialDefinition, promo
       {definition.format.style === 'currency' && <label>Currency code<input required pattern="[A-Z]{3}" maxLength={3} disabled={busy} value={definition.format.currency} onChange={e => patch({ format: { ...definition.format, currency: e.target.value.toUpperCase() } })} /></label>}
       <label>Description<textarea rows={2} maxLength={4000} disabled={busy} value={definition.description} onChange={e => patch({ description: e.target.value })} /></label>
       <label>Synonyms (one per line)<textarea rows={3} disabled={busy} value={synonyms} onChange={e => setSynonyms(e.target.value)} /></label>
-      {(syntax || error) && <p role="alert">{syntax || error}</p>}
+      {(syntax || error) && <ErrorBanner>{syntax || error}</ErrorBanner>}
     </div><footer><button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="data-primary" disabled={busy || !!syntax || !definition.name.trim() || !definition.expression.trim()}>{busy ? 'Saving…' : 'Save draft'}</button></footer></form>
   </DataDialog>;
 }

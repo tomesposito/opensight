@@ -1,3 +1,4 @@
+import { initializeErrorReports, errorReportTables } from './error-reports.js';
 import { validResetSnapshot } from './auth-schema.js';
 import { initializeReaderBookmarks } from './embed-bookmarks.js';
 import { writableSnapshotFields } from './job-schema.js';
@@ -22,7 +23,7 @@ export const referenceTables = ['h1_tenants', 'h1_namespaces', 'h1_revisions', '
   'h2_control', 'h2_identities', 'h2_identity_aliases', 'h2_identity_merges', 'h2_memberships', 'h2_invitations', 'h2_keys', 'h2_sessions', 'h2_attempts', 'h2_onboarding', 'h2_requests',
   'h4_budget_config', 'h5_embedding_config', 'h6_keys', 'h6_sessions', 'h7_jobs', 'h7_occurrences', 'h7_deliveries', 'h7_migrations',
   'h8_schema', 'h8_usage', 'h8_monthly_usage', 'h8_usage_events', 'h8_audit', 'h8_recovery', 'analytics_events', 'analytics_settings', 'h8_ideas'] as const;
-const optionalReferenceTables = ['h6_reader_bookmarks', 'h1_retained_generations', 'h2_refresh_tokens', ...mcpTables, ...aiReceiptTables, 'h8_compute_receipts', 'h8_egress_reservations', 'h9_billing', 'h9_billing_operations', 'h9_billing_links', 'h9_billing_events', 'h11_paid_requests', 'h10_signups', 'h10_signup_settings', 'h10_mail_usage', 'h10_mail_receipts'];
+const optionalReferenceTables = [...errorReportTables, 'h6_reader_bookmarks', 'h1_retained_generations', 'h2_refresh_tokens', ...mcpTables, ...aiReceiptTables, 'h8_compute_receipts', 'h8_egress_reservations', 'h9_billing', 'h9_billing_operations', 'h9_billing_links', 'h9_billing_events', 'h11_paid_requests', 'h10_signups', 'h10_signup_settings', 'h10_mail_usage', 'h10_mail_receipts'];
 interface Registry { version: 1; backups: Record<string, string>; deleted: string[] }
 interface Snapshot { version: 1; tables: Record<string, SqlRow[]> }
 const maxBytes = 64 * 1024 * 1024;
@@ -127,6 +128,9 @@ export class ReferenceMaintenance {
     if (snapshot.version !== 1 || !compatibleTables.some(tables => JSON.stringify(sourceTables) === JSON.stringify([...tables].sort()))) failure('BACKUP_INVALID');
     if (!validResetSnapshot(snapshot.tables.h2_identities!, snapshot.tables.h2_memberships!)) failure('BACKUP_INVALID');
     if (snapshot.tables.h1_tenants!.some(t => registry.deleted.includes(String(t.tenant_id)) && t.state !== 'deleted')) failure('BACKUP_DELETED_TENANT');
+    const reportTables = errorReportTables.filter(table => Object.hasOwn(snapshot.tables, table));
+    if (reportTables.length && reportTables.length !== errorReportTables.length) failure('BACKUP_INVALID');
+    if (reportTables.length) await initializeErrorReports(this.db);
     if (snapshot.tables.ai_answer_receipts) await initializeAiAnswerReceipts(this.db);
     if (snapshot.tables.h9_billing) await initializeBilling(this.db);
     if (snapshot.tables.h10_signups) await initializeSignups(this.db);
@@ -138,7 +142,7 @@ export class ReferenceMaintenance {
       if ((await c.query('SELECT tenant_id FROM h1_tenants')).length) failure('RESTORE_TARGET_NOT_EMPTY');
       // Global registrations can exist on a tenant-less target; never wipe them
       // silently. Mirrors the serverless restore guard (#387).
-      for (const table of ['h2_refresh_tokens', 'h2_identity_aliases', 'h2_identity_merges', ...mcpTables]) if (await hasErasureTable(c, table)
+      for (const table of ['h2_refresh_tokens', 'h2_identity_aliases', 'h2_identity_merges', ...mcpTables, ...errorReportTables]) if (await hasErasureTable(c, table)
         && (await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) failure('RESTORE_TARGET_NOT_EMPTY');
       // Inside the transaction, after the target checks, so a rejected restore
       // leaves the target schema untouched (#387).

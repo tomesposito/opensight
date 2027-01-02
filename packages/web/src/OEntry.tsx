@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import type { OAnswer } from './api-client.js';
 import { OMigration } from './OMigration.js';
 import { ORevision } from './ORevision.js';
@@ -111,7 +112,7 @@ function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBa
     {mode === 'ask' && !generative && dispatch && allowed(access, 'build') && <OMigration draft={draft} />}
     {mode === 'ask' && dispatch && allowed(access, 'build') && generative && !extensionsUnavailable && (ai.available || ai.state === 'credit-limit') && selectedVisual && <ORevision visual={selectedVisual} draft={draft} dispatch={dispatch} client={previewClient} ai={ai} onPreview={onRevisionPreview} onUnavailable={() => { setExtensionsUnavailable(true); setError('AI Assistant tile revision is not configured on this server.'); }} />}
     {mode === 'build' && dispatch && <ODashboardBuilder draft={draft} dispatch={dispatch} client={previewClient} ai={ai} onCanvasPreview={onCanvasPreview} onUnavailable={() => { setExtensionsUnavailable(true); setMode('ask'); setError('AI Assistant dashboard generation is not configured on this server.'); }} />}
-    {pending && <p role="status">Asking configured provider…</p>}{error && <p role="alert">{error}</p>}
+    {pending && <p role="status">Asking configured provider…</p>}{error && <ErrorBanner>{error}</ErrorBanner>}
     {mode === 'ask' && result && <div className="o-answer">
       <div className="o-answer-actions"><strong>{verified && !edited ? 'Verified answer' : 'Interpreted question'}</strong><button type="button" onClick={() => { setAnswer(undefined); setBuildAround(false); }}>Close answer</button></div>
       {verified && !edited && <p className="o-grounding">Owner {verified.owner} · Last verified <time dateTime={verified.lastVerifiedAt}>{verified.lastVerifiedAt.slice(0, 10)}</time></p>}
@@ -130,7 +131,7 @@ function OEntryContent({ draft, initialQuestion = '', dispatch, client, renderBa
         {interpretation.grounding.synonymsMatched.length > 0 && <p className="o-grounding">Synonyms matched: {interpretation.grounding.synonymsMatched.map(s => `‘${s.term}’ → ${s.field}`).join(', ')}</p>}
         {interpretation.grounding.unmatchedTerms.length > 0 && <p className="o-grounding">Not understood: {interpretation.grounding.unmatchedTerms.join(', ')}</p>}
         <OSteps interpretation={interpretation} draft={draft} edit={edit} />
-        {prepared?.error && <p role="alert">{prepared.error}</p>}
+        {prepared?.error && <ErrorBanner>{prepared.error}</ErrorBanner>}
         {prepared?.value && <OResult key={JSON.stringify([access.mode, answer?.id, selected, interpretation])} prepared={prepared.value}
           interpretation={interpretation} draft={draft} client={previewClient} metrics={executedMetrics} onMetrics={setExecutedMetrics} onExecuted={() => setExecutedKey(JSON.stringify(interpretation))} />}
         {dispatch && allowed(access, 'build') && <button type="button" className="primary-button" disabled={!prepared?.value} onClick={() => {

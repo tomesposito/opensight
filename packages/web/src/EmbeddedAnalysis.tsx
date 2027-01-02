@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useRef, useState } from 'react';
 import type { BundleDefinition } from '@opensight/bundle-parser';
 import { importBundle } from './bundle-authoring.js';
@@ -70,5 +71,5 @@ export function EmbeddedAnalysis({ id, navigate, client }: { id: string; navigat
     }).catch((error: unknown) => { if (active) setError(error instanceof Error ? error.message : 'EMBED_UNAVAILABLE'); });
     return () => { active = false; };
   }, [id, access.embed, client, access.mode]);
-  return <p role={error ? 'alert' : 'status'}>{error ?? 'Opening analysis…'}</p>;
+  return error ? <ErrorBanner>{error}</ErrorBanner> : <p role="status">Opening analysis…</p>;
 }

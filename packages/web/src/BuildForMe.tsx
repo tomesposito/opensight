@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useAI } from './access.js';
 import { useState, useRef, useEffect } from 'react';
 import { suggestCalculation, type CalculationResult } from '@opensight/o-interpreter';
@@ -28,8 +29,8 @@ export function BuildForMe({ dataset, fields, onInsert }: { dataset?: AuthorData
     <OModeNotice available={ai.available} state={ai.state} mode={ai.mode} credits={ai.credits} checked={generative} onChange={value => { revision.current++; setPending(false); setResult(undefined); setGenerative(value); }} />
     <label>Describe a calculated field<input maxLength={2000} value={question} placeholder="Year over year sales growth" onChange={e => { revision.current++; setPending(false); setRequestError(''); setQuestion(e.target.value); setResult(undefined); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void suggest(); } }} /></label>
     <button type="button" disabled={pending} onClick={() => void suggest()}>Suggest expression</button>
-    {pending && <p role="status">Asking configured provider…</p>}{requestError && <p role="alert">{requestError}</p>}
-    {error && <p role="alert">{error}</p>}
+    {pending && <p role="status">Asking configured provider…</p>}{requestError && <ErrorBanner>{requestError}</ErrorBanner>}
+    {error && <ErrorBanner>{error}</ErrorBanner>}
     {suggestion && <><pre aria-label="Suggested expression">{suggestion.expression}</pre><p>{suggestion.explanation}</p>
       <div className="dialog-actions"><button type="button" disabled={!!error} onClick={() => { onInsert({ name: suggestion.name, expression: suggestion.expression, role: suggestion.role }); setResult(undefined); }}>INSERT EXPRESSION</button>
         <button type="button" onClick={() => setResult(undefined)}>DISCARD</button></div>

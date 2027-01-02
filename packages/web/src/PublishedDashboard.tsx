@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { SurfaceControl } from './SurfaceControl.js';
 import { metricFormatting } from './governed-metrics.js';
 import { QSidePanel } from './QSidePanel.js';
@@ -31,7 +32,7 @@ export function PublishedDashboard({ id, client, navigate }: { id: string; clien
   return <section className="published-dashboard">
     <AppLink to={{ page: 'dashboards' }} navigate={navigate}>All dashboards</AppLink>
     {!state && <p role="status">Loading dashboard…</p>}
-    {state?.error && <p role="alert">{state.error}</p>}
+    {state?.error && <ErrorBanner>{state.error}</ErrorBanner>}
     <button type="button" onClick={() => setAttempt(value => value + 1)}>Refresh dashboard</button>
     {state?.value && allowed(access, 'admin') && client.listUsers && client.shareDashboard && <DashboardAccess id={id} client={client} />}
     {state?.value && <PublishedContent key={`${id}:${attempt}`} value={state.value} client={client} />}
@@ -52,7 +53,7 @@ function PublishedContent({ value, client }: { value: Definition; client: Reader
     <QSidePanel draft={questionDraft} client={questionClient} dashboardId={value.id}
       dashboardContext={JSON.stringify([value.version, sheetId, controlValues])} />
     <div className="dashboard-heading"><h1>{value.name}</h1><span className="phase-badge">Published · Version {value.version}</span></div>
-    {value.errors.map((error, i) => <p role="alert" key={i}>{error.errorCode}: {error.message}</p>)}
+    {value.errors.map((error, i) => <ErrorBanner key={i}>{error.errorCode}: {error.message}</ErrorBanner>)}
     <nav className="sheet-tabs" aria-label="Sheets">{preview.sheets.map(s => <button key={s.id} aria-current={s.id === sheetId ? 'page' : undefined} onClick={() => setSheetId(s.id)}>{s.name}</button>)}</nav>
     {!!controls.bindings.length && <SurfaceControl state={parameterControls}><section className="controls-strip" aria-label={`${sheet?.name} controls`}><div className="controls-row">{controls.bindings.map(({ control, parameter, problem }) => <ControlInput key={control.id} control={control} parameter={{ ...parameter, values: controlValues[control.id] ?? parameter.defaultValues }} error={problem} onChange={values => setControlValues(previous => {
       const next = { ...previous };
@@ -63,7 +64,7 @@ function PublishedContent({ value, client }: { value: Definition; client: Reader
       }
       return next;
     })} />)}</div></section></SurfaceControl>}
-    {controls.messages.map(message => <p role="alert" key={message}>{message}</p>)}
+    {controls.messages.map(message => <ErrorBanner key={message}>{message}</ErrorBanner>)}
     {sheet?.visuals.length ? <div className="dashboard-grid" aria-label={sheet.name}>{sheet.visuals.map(visual => <PublishedVisual key={visual.path} visual={visual} value={value} controls={controlValues} client={client} />)}</div> : <p role="status">This published sheet has no visuals.</p>}
   </>;
 }

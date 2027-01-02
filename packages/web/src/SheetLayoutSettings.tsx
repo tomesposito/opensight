@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useId, useLayoutEffect, useRef, useState, type Dispatch } from 'react';
 import { DEFAULT_LAYOUT_SETTINGS, layoutSettingsValid, type AuthorAction, type AuthorSheet } from './authoring.js';
 
@@ -27,7 +28,7 @@ export function SheetLayoutSettings({ sheet, dispatch, onClose }: { sheet: Autho
       <label>Row height (pixels)<input inputMode="numeric" value={rowHeight} onChange={event => setRowHeight(event.target.value)} /></label>
       <label>Spacing between items (pixels)<input inputMode="numeric" value={margin} onChange={event => setMargin(event.target.value)} /></label>
       <p>Row height sets the grid row size; spacing sets the gap between visuals and objects on the canvas.</p>
-      {error && <p role="alert">{error}</p>}
+      {error && <ErrorBanner>{error}</ErrorBanner>}
       <div className="dialog-actions"><button type="submit">Apply settings</button><button type="button" onClick={onClose}>Cancel</button></div>
     </form>
   </dialog>;

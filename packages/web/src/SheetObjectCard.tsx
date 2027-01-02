@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useState, type CSSProperties, type Dispatch } from 'react';
 import { activeSheet, GRID_COLUMNS, sheetParameters, type AuthorAction, type AuthorDraft, type AuthorSheet } from './authoring.js';
 import { linkUrlProblem, resolveTextParameters, type SheetObject, type TextObject, type TextStyle } from './sheet-objects.js';
@@ -73,7 +74,7 @@ function TextLinkControls({ object, dispatch }: { object: TextObject; dispatch: 
     <button type="button" aria-expanded={open} onClick={() => { setInput(object.linkUrl ?? ''); setOpen(!open); }}>{object.linkUrl ? 'Edit hyperlink' : 'Hyperlink'}</button>
     {open && <>
       <label>Link URL<input aria-label="Hyperlink URL" type="url" placeholder="https://" maxLength={2048} value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); apply(); } }} /></label>
-      {problem && input.trim() && <p className="field-error" role="alert">{problem}</p>}
+      {problem && input.trim() && <ErrorBanner className="field-error">{problem}</ErrorBanner>}
       <div><button type="button" disabled={!!problem} onClick={apply}>Apply</button>
         {object.linkUrl && <button type="button" onClick={() => { dispatch({ type: 'object-link', id: object.id, linkUrl: '' }); setInput(''); setOpen(false); }}>Remove link</button>}</div>
       <p className="field-hint">The whole text box becomes a link. Only http:// and https:// URLs are accepted.</p>

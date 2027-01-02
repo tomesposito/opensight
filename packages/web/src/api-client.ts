@@ -1,3 +1,4 @@
+import type { PublicReport, ReportDetails, ReportResult, ReportStamp } from './error-report.js';
 import type { RendererSettings, RendererUpdate } from '@opensight/embedding-sdk/renderer';
 import type { MigrationGuidance } from '@opensight/o-interpreter';
 import type { McpInteraction, McpConnection } from './mcp-oauth.js';
@@ -163,6 +164,15 @@ export type { ConnectedTable } from './connection-client.js';
 export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch = globalThis.fetch, options: { onDemand?: boolean } = {}) {
   const base = (baseUrl.trim() || DEFAULT_API_URL).replace(/\/+$/, '');
   const onDemand = options.onDemand === true, subscribers = new Set<(event: AvailabilityEvent) => void>();
+  const errorListeners = new Set<(code: string) => void>();
+  const subscribeErrors = (listener: (code: string) => void) => {
+    errorListeners.add(listener);
+    return () => { errorListeners.delete(listener); };
+  };
+  function capture(code: string, expected: number, signal?: AbortSignal | null) {
+    if (expected !== generation || signal?.aborted) return;
+    for (const listener of errorListeners) listener(code);
+  }
   let startup: ReturnType<typeof createWorkspaceStartup> | undefined;
   const connect = (signal?: AbortSignal) => (startup ??= createWorkspaceStartup(fetcher)).connect(signal);
   const subscribeAvailability = (listener: (event: AvailabilityEvent) => void) => { subscribers.add(listener); return () => { subscribers.delete(listener); }; };
@@ -189,9 +199,16 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
       notifyAvailability({ kind: 'authentication-required', errorCode: 'SESSION_EXPIRED' });
       throw new ApiError('Your session has expired.', 401, 'SESSION_EXPIRED');
     }
-    const response = await fetcher(url, credential ? { ...options, credentials: 'omit', headers: { ...options.headers, Authorization: `Bearer ${credential.token}` } } : options);
+    const reporting = url === base + '/api/error-reports' || url === base + '/api/admin/error-reports';
+    let response: Response;
+    try {
+      response = await fetcher(url, credential ? { ...options, credentials: 'omit', headers: { ...options.headers, Authorization: `Bearer ${credential.token}` } } : options);
+    } catch (error) {
+      if (!reporting && !(error instanceof Error && error.name === 'AbortError')) capture('NETWORK_ERROR', current, options.signal);
+      throw error;
+    }
     if (current !== generation) throw new ApiError('Session changed during request.', 401, 'AUTH_REQUEST_SUPERSEDED');
-    if (onDemand && (response.status === 401 || [502, 503, 504].includes(response.status))) {
+    if (!reporting && onDemand && (response.status === 401 || [502, 503, 504].includes(response.status))) {
       const body: unknown = await response.clone().json().catch(() => undefined);
       if (current !== generation) throw new ApiError('Session changed during request.', 401, 'AUTH_REQUEST_SUPERSEDED');
       const code = body && typeof body === 'object' && 'errorCode' in body && typeof body.errorCode === 'string' ? body.errorCode : undefined;
@@ -392,6 +409,16 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     // can answer with an empty body. Never let the parser's raw TypeError
     // reach the UI; name the failure like the auth paths already do.
     const value: unknown = await response.json().catch(() => undefined);
+    if (value === undefined || !response.ok) {
+      const code = value === undefined ? 'API_RESPONSE_INVALID'
+        : value && typeof value === 'object' && 'errorCode' in value && typeof value.errorCode === 'string' ? value.errorCode : 'API_REQUEST_FAILED';
+      // Unsupported capability probes render a normal empty state. Never
+      // report a report failure, cancellation or a superseded session.
+      const unsupported = method === 'GET' && (
+        (route.startsWith('/api/notebooks') || route === '/api/input-tables') && response.status === 404 && code === 'RESOURCE_NOT_FOUND'
+        || route === '/api/query-timeout/config' && response.status === 409);
+      if (!unsupported && response.status !== 401 && route !== '/api/error-reports' && route !== '/api/admin/error-reports') capture(code, expected, signal);
+    }
     if (value === undefined) throw new ApiError('The server returned an unreadable response.', response.status, 'API_RESPONSE_INVALID');
     if (!response.ok) {
       const error = object(value, 'API error');
@@ -596,11 +623,15 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     const tenantId = typeof body.tenantId === 'string' ? body.tenantId : undefined;
     if (body.workspaceName !== undefined && typeof body.workspaceName !== 'string'
       || body.workspaceSlug !== undefined && body.workspaceSlug !== null && typeof body.workspaceSlug !== 'string') throw new ApiError('Invalid session.');
+    const reporting = body.errorReporting;
+    const errorReporting = tenantId && reporting && typeof reporting === 'object' && 'automatic' in reporting && typeof reporting.automatic === 'boolean'
+      ? { automatic: reporting.automatic } : undefined;
     const workspaceName = typeof body.workspaceName === 'string' && body.workspaceName ? body.workspaceName : tenantId;
     return {
       id: body.id, namespaceId: body.namespaceId, name: body.name, role: body.role,
       ...(body.renderer === 'echarts' || body.renderer === 'native' || body.renderer === 'external' ? { renderer: body.renderer } : {}),
       ...(tenantId ? { tenantId } : {}), ...(workspaceName ? { workspaceName } : {}),
+      ...(errorReporting ? { errorReporting } : {}),
       billingPaused: body.billingPaused === true,
       trial: body.trial && typeof body.trial === 'object' && typeof (body.trial as Record<string, unknown>).endsAt === 'string' && Number.isInteger((body.trial as Record<string, unknown>).daysRemaining)
         ? body.trial as { endsAt: string; daysRemaining: number } : null,
@@ -661,6 +692,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     if (response.ok) raw = await resolveResult(raw, sessionGeneration, signal);
     currentSession(sessionGeneration, signal);
     const body = object(raw, 'Query response');
+    if (!response.ok) capture(typeof body.errorCode === 'string' ? body.errorCode : 'QUERY_FAILED', sessionGeneration, signal);
     if (response.status === 422 && typeof body.errorCode === 'string' && typeof body.message === 'string' && typeof body.path === 'string') {
       throw new QueryError(body.message, body.errorCode, body.path);
     }
@@ -832,6 +864,26 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   };
   const revokeMcpConnection = (id: string) => resource<{ revoked: boolean }>('/api/mcp/connections', 'POST', { id });
   return {
+    subscribeErrors,
+    previewErrorReport: async (signal?: AbortSignal): Promise<ReportStamp> => {
+      const stamp = object(await rawResource('/api/error-reports', 'GET', undefined, signal), 'Report preview');
+      if (typeof stamp.appVersion !== 'string' || typeof stamp.reportId !== 'string' || !/^[a-f0-9]{56}$/.test(stamp.reportId)
+        || typeof stamp.timestamp !== 'string' || !Number.isFinite(Date.parse(stamp.timestamp))) throw new ApiError('Invalid report preview.');
+      return { appVersion: stamp.appVersion, timestamp: stamp.timestamp, reportId: stamp.reportId };
+    },
+    sendErrorReport: async (report: ReportDetails | PublicReport, automatic: boolean): Promise<ReportResult> => {
+      const result = object(await rawResource('/api/error-reports', 'POST', { ...report, automatic }), 'Error report');
+      const { status, issueNumber } = result;
+      if (status === 'stored' || status === 'disabled') return { status };
+      if ((status === 'filed' || status === 'commented') && typeof issueNumber === 'number' && Number.isSafeInteger(issueNumber) && issueNumber > 0)
+        return { status, issueNumber };
+      throw new ApiError('Invalid error report response.');
+    },
+    saveErrorReporting: async (automatic: boolean) => {
+      const result = object(await rawResource('/api/admin/error-reports', 'POST', { automatic }), 'Error reporting');
+      if (result.automatic !== automatic) throw new ApiError('Could not save error reporting settings.');
+      return automatic;
+    },
     listMyIdeas: (signal?: AbortSignal) => rawResource('/api/ideas', 'GET', undefined, signal) as Promise<{ ideas: Idea[] }>,
     submitIdea: (input: { title: string; description: string; surface: string }) => rawResource('/api/ideas', 'POST', input) as Promise<Idea>,
     shareDashboard: async (id: string, userId: string) => {

@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { hostedAnalysisInput, saveHostedDraft, publishHostedDraft, type PublishingClient, type HostedDraftLink } from './hosted-publish.js';
 import { INSIGHT_OUTPUTS, type InsightKind } from './insight-configuration.js';
 import { unresolvedFieldDiagnostics, unresolvedFieldMessage } from './unresolved-fields.js';
@@ -224,7 +225,7 @@ function AuthorWorkspace({ initialDraft, renderIdentity, sampleLoaded = false, o
     onBundle={() => { if (!busy) void downloadQs(); }} onImport={() => fileInput.current?.click()}
     onPrint={printCurrentSheet} onSaveCopy={() => setSaveCopyOpen(true)} favorite={drafts.favorite} onFavorite={() => { if (drafts.toggleFavorite()) notify(drafts.favorite ? 'Removed from Favorites' : 'Added to Favorites on this device'); }}
     busy={busy} jsonDisabled={!!exported.error} autosaveError={drafts.autoError ?? undefined} />;
-  if (drafts.openingError) return <>{renderIdentity?.(null)}<section><h1>Unable to open analysis</h1><p role="alert">{drafts.openingError}</p><p>Return to My analyses to refresh the list or choose another draft.</p></section></>;
+  if (drafts.openingError) return <>{renderIdentity?.(null)}<section><h1>Unable to open analysis</h1><ErrorBanner>{drafts.openingError}</ErrorBanner><p>Return to My analyses to refresh the list or choose another draft.</p></section></>;
   const titleControl = <label className="analysis-title"><span className="sr-only">Analysis title</span><input value={draft.title} onChange={e => dispatch({ type: 'analysis-title', title: e.target.value })} /></label>;
   return <><div ref={workspace} className="author-workspace" data-chrome={draft.chrome ?? 'light'}>
     <AuthorShortcuts workspace={workspace} onSave={saveDraft} onUndo={() => dispatch({ type: 'undo' })} onRedo={() => dispatch({ type: 'redo' })} />
@@ -247,14 +248,14 @@ function AuthorWorkspace({ initialDraft, renderIdentity, sampleLoaded = false, o
         <button type="button" onClick={drafts.dismissRecovery}>Dismiss</button>
       </div>}
       {inApp && <p id={copyHelpId} className="draft-link-help">Draft links open only in this browser on this device; they do not share the analysis. Save changes before copying.</p>}
-      {copyError && <p role="alert">{copyError}</p>}
+      {copyError && <ErrorBanner>{copyError}</ErrorBanner>}
       <LocalDrafts entries={drafts.entries} activeId={drafts.id} onRefresh={drafts.refresh} onOpen={id => { if (drafts.open(id)) source.retry(); }} onRename={drafts.rename} onDelete={drafts.remove} />
       <div className="bundle-import" onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }} onDrop={e => { e.preventDefault(); if (e.dataTransfer.files.length !== 1) setImportStatus('Drop one .qs ZIP or one bundle .json member.'); else void importFile(e.dataTransfer.files[0]); }} aria-label="Bundle drop zone">
         <details><summary>Import bundle</summary>
         <label>Import .qs or bundle JSON<input ref={fileInput} type="file" accept=".qs,.json,application/zip,application/json" disabled={busy} onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void importFile(file); }} /></label>
         <p>Drop one .qs ZIP or JSON member here. Import opens a new draft and saves existing edits first.</p>
         </details>
-        {importStatus && <p role={importStatus.startsWith('Import failed') ? 'alert' : 'status'}>{importStatus}</p>}
+        {importStatus && (importStatus.startsWith('Import failed') ? <ErrorBanner>{importStatus}</ErrorBanner> : <p role="status">{importStatus}</p>)}
         {draft.bundle && <button type="button" onClick={() => setReportOpen(true)}>View import report</button>}
       </div>
     </div>
@@ -264,7 +265,7 @@ function AuthorWorkspace({ initialDraft, renderIdentity, sampleLoaded = false, o
       <p id="export-help">{exported.error ?? (client ? 'Downloads analysis definitions and sheet layouts; query results are not included.' : 'Downloads analysis definitions and sheet layouts without sample rows.')}</p>
       {exportStatus && <p role="status">{exportStatus}</p>}
     </div>
-    {metricError && <p role="alert">Governed metrics unavailable: {metricError}</p>}
+    {metricError && <ErrorBanner>Governed metrics unavailable: {metricError}</ErrorBanner>}
     {source.problem && <DraftSourceRecovery draft={draft} sources={source.sources} problem={source.problem} onRetry={source.retry} onSources={onSources ? () => { if (drafts.keepCurrent()) onSources(); } : undefined} onReconnect={next => { dispatch({ type: 'import', draft: next }); }} />}
     {noData ? <div className="author-layout author-layout-empty">
       <Panel title="Data" className="fields-panel"><p>No dataset selected.</p>{onSources && <button type="button" onClick={() => { if (drafts.keepCurrent()) onSources(); }}>Add data</button>}</Panel>
@@ -323,7 +324,7 @@ function LocalDatasetPicker({ sampleLoaded, noDataset, client, dataset, onSelect
     const selected = sources.find(s => s.id === e.target.value);
     if (e.target.value === 'sales' && sampleLoaded) onSelect();
     else if (selected?.available) onSelect({ id: selected.id, name: selected.name ?? selected.id, columns: selected.columns });
-  }}><option value="" disabled>Choose prepared data…</option>{sampleLoaded && <option value="sales">Sample sales data</option>}{dataset && !sources.some(s => s.id === dataset.id) && <option value={dataset.id}>{dataset.name} (unavailable)</option>}{sources.map(s => <option key={s.id} value={s.id} disabled={!s.available}>{s.name ?? s.id}{!s.available ? ` · ${s.errorCode ?? 'Unavailable'}` : ''}</option>)}</select></label><button onClick={() => setReload(n => n + 1)}>Refresh datasets</button><span>Choosing a dataset starts a new analysis draft.</span>{error && <p role="alert">{error}</p>}</div>;
+  }}><option value="" disabled>Choose prepared data…</option>{sampleLoaded && <option value="sales">Sample sales data</option>}{dataset && !sources.some(s => s.id === dataset.id) && <option value={dataset.id}>{dataset.name} (unavailable)</option>}{sources.map(s => <option key={s.id} value={s.id} disabled={!s.available}>{s.name ?? s.id}{!s.available ? ` · ${s.errorCode ?? 'Unavailable'}` : ''}</option>)}</select></label><button onClick={() => setReload(n => n + 1)}>Refresh datasets</button><span>Choosing a dataset starts a new analysis draft.</span>{error && <ErrorBanner>{error}</ErrorBanner>}</div>;
 }
 
 function Panel({ title, className, children }: { title: string; className: string; children: ReactNode }) {
@@ -711,7 +712,7 @@ export function CalculationDialog({ dataset, fields, onSave, onClose }: { datase
       <label>Function reference<select value={functionName} onChange={e => setFunctionName(e.target.value)}>{[...new Set(functionCatalog.map(f => f.category))].map(category => <optgroup key={category} label={category}>{functionCatalog.filter(f => f.category === category).map(f => <option key={f.name} value={f.name}>{f.name}</option>)}</optgroup>)}</select></label>
       <div className="function-reference"><code>{reference.signature}</code><p>Example: <code>{reference.example}</code></p><button type="button" onClick={() => { setField({ ...field, expression: reference.example }); setError(''); }}>Use example</button></div>
       <p className="field-hint">Use braces to reference fields and {'${Name}'} to reference a single-value parameter. Choose a function to see its signature and example. Table calculations use the grouping and sort fields in the visual.</p>
-      {(syntaxError || error) && <p role="alert">{syntaxError || error}</p>}
+      {(syntaxError || error) && <ErrorBanner>{syntaxError || error}</ErrorBanner>}
       <div className="dialog-actions"><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="primary-button">Create field</button></div>
     </form>
   </dialog>;

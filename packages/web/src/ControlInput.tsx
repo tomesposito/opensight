@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useState } from 'react';
 import type { AuthorControl } from './controls.js';
 import { parameterValueError, type AuthorParameter, type ParameterValue } from './parameters.js';
@@ -19,7 +20,7 @@ export function ControlInput({ control, parameter, options = control.options ?? 
       </select> : control.kind === 'slider' ? <><input aria-label={control.label} type="range" min={control.min} max={control.max} step={control.step} value={value ?? control.min} onChange={e => change([Number(e.target.value)])} /><output>{value ?? 'No value'}</output></>
         : <input aria-label={control.label} type={control.kind === 'date' ? 'date' : 'text'} value={control.kind === 'date' ? String(value ?? '').slice(0, 10) : value ?? ''} onChange={e => change(control.kind === 'date' ? e.target.value ? [`${e.target.value}T00:00:00Z`] : [] : [e.target.value])} />}
     </label>
-    {pending && <span role="status">Loading options…</span>}{(error || invalid) && <span role="alert">{error || invalid}</span>}
+    {pending && <span role="status">Loading options…</span>}{(error || invalid) && <ErrorBanner as="span">{error || invalid}</ErrorBanner>}
     <button type="button" onClick={() => change(parameter.defaultValues)}>Reset {control.label}</button>
     {parameter.multiple && <button type="button" onClick={() => change([])}>Clear {control.label}</button>}
   </div>;

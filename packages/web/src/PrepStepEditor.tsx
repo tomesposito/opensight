@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { PrepJoinDiagnostics, type JoinDiagnosticsClient } from './PrepJoinDiagnostics.js';
 import { useState, type ReactNode } from 'react';
 import { PrepJoinEditor } from './PrepJoinEditor.js';
@@ -106,5 +107,5 @@ export function PrepStepEditor({ diagnosticsClient, datasetId, step, columns: in
     if (e.target.value === '') delete next.name;
     else next.name = e.target.value;
     setEdited(next);
-  }} /></label>{edited.kind !== 'join' && leftInput}{fields}{edited.kind === 'join' && pipeline && <PrepJoinDiagnostics pipeline={pipeline} step={configured()} sources={sources} context={schemaContext} client={diagnosticsClient} datasetId={datasetId} />}{problem && <p className="prep-error" role="alert">{problem}</p>}{pipeline && <PrepSqlView pipeline={pipeline} step={configured()} sources={sources} context={schemaContext} />}<div className="prep-actions"><button type="submit" disabled={!!problem}>Apply step</button><button type="button" onClick={cancel}>Cancel</button></div></form>;
+  }} /></label>{edited.kind !== 'join' && leftInput}{fields}{edited.kind === 'join' && pipeline && <PrepJoinDiagnostics pipeline={pipeline} step={configured()} sources={sources} context={schemaContext} client={diagnosticsClient} datasetId={datasetId} />}{problem && <ErrorBanner className="prep-error">{problem}</ErrorBanner>}{pipeline && <PrepSqlView pipeline={pipeline} step={configured()} sources={sources} context={schemaContext} />}<div className="prep-actions"><button type="submit" disabled={!!problem}>Apply step</button><button type="button" onClick={cancel}>Cancel</button></div></form>;
 }

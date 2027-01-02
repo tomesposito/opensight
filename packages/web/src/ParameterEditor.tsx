@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useState, type Dispatch } from 'react';
 import { activeSheet, sheetParameters, type AuthorAction, type AuthorDraft } from './authoring.js';
 import { parameterError, type AuthorParameter, type ParameterValue } from './parameters.js';
@@ -21,7 +22,7 @@ export function ParameterEditor({ draft, dispatch }: { draft: AuthorDraft; dispa
       {type !== 'datetime' && <label><input type="checkbox" checked={multiple} onChange={e => setMultiple(e.target.checked)} />Multiple values</label>}
       {type === 'number' && <label><input type="checkbox" checked={integer} onChange={e => setInteger(e.target.checked)} />Integer</label>}
       <label>Default values{multiple ? ' (one per line)' : ''}<textarea value={defaults} onChange={e => setDefaults(e.target.value)} /></label>
-      {error && <p role="alert">{error}</p>}<button type="submit">Create parameter</button><button type="button" onClick={() => setOpen(false)}>Cancel parameter</button>
+      {error && <ErrorBanner>{error}</ErrorBanner>}<button type="submit">Create parameter</button><button type="button" onClick={() => setOpen(false)}>Cancel parameter</button>
     </form>}
   </details>;
 }

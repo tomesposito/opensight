@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import type { PrepPipeline, PrepStep } from '@opensight/bundle-parser/prep';
 import { prepMessage, prepStepPlan, type PrepSourceSummary, type PrepSchemaContext } from './data-prep.js';
 
@@ -12,6 +13,6 @@ export function PrepSqlView({ pipeline, step, sources, context }: {
     {plan ? <><p>Read-only · {plan.dialect} · Generated from canvas source bindings. The API resolves physical table bindings when executing. Preview output limit: {plan.limit} rows plus one truncation check.</p>
       <pre aria-label="Generated step SQL"><code>{plan.sql}</code></pre>
       {plan.parameters.length > 0 && <><p>Bound parameters (in order)</p><pre aria-label="SQL parameters">{JSON.stringify(plan.parameters, null, 2)}</pre></>}
-    </> : <p className="prep-error" role="alert">{error}</p>}
+    </> : <ErrorBanner className="prep-error">{error}</ErrorBanner>}
   </details>;
 }

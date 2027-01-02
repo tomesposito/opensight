@@ -38,6 +38,8 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Added
 
+- Hosted workspace members can [report a problem](docs/help/report-a-problem.md) from Account or an error message and review the public details before sending. Administrators can turn off automatic error reports (#582).
+
 - Hosted members can [link two sign-ins](docs/help/sign-in.md) from Account, keep their workspaces and work under one password and authenticator, and review their past links (#514).
 - Hosted members can [accept an invitation](docs/help/sign-in.md) sent to another email address with their existing account and sign in with either confirmed address (#514).
 - The [Manage a workspace guide](docs/help/manage-workspace.md) shows administrators how to invite members, choose roles and revoke pending invitations (#555).

@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import { allowed, useAccess } from './access.js';
 import { ApiError, type createApiClient, type QueryTimeoutConfig } from './api-client.js';
@@ -86,7 +87,7 @@ function TimeoutForm({ client }: { client: Client }) {
           : over ? <p role="alert">Choose a timeout at or below the maximum of {duration(saved.deploymentMaximumMs)}.</p>
           : seconds && !valid && <p role="alert">Enter a whole number of seconds, starting at 1.</p>}
       </> : !error && <p role="status">Loading query timeout…</p>}
-      {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+      {error && <ErrorBanner>{error}</ErrorBanner>}{message && <p role="status">{message}</p>}
     </>}
   </section>;
 }

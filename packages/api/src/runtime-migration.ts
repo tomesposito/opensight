@@ -1,3 +1,4 @@
+import { initializeErrorReports } from './error-reports.js';
 import { initializeIdeas } from './ideas.js';
 import { initializeAnalytics } from './analytics-store.js';
 import { MetadataError, type Database } from './metadata-db.js';
@@ -39,6 +40,7 @@ export async function migrateRuntime(db: Database, env: NodeJS.ProcessEnv, diale
     await migrateBudgets(transaction, budgets, 'frozen'); await initializeUsage(transaction); await initializeAnalytics(transaction);
     await initializeAccessRequests(transaction);
     await initializeIdeas(transaction);
+    await initializeErrorReports(transaction);
     await appendOperatorAudit(c, { action: 'runtime.migrated' });
     await c.query('UPDATE sr_control SET schema_min = ?, schema_max = ?, protocol_min = ?, protocol_max = ? WHERE deployment = ?', [runtimeProtocol, runtimeProtocol, runtimeProtocol, runtimeProtocol, deployment]);
   });

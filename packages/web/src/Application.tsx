@@ -1,3 +1,5 @@
+import { ErrorBanner } from './ErrorBanner.js';
+import { ErrorReporting } from './ErrorReporting.js';
 import { EmbeddedAnalysis } from './EmbeddedAnalysis.js';
 import { AskOPage } from './AskOPage.js';
 import { McpConnections } from './McpConnections.js';
@@ -44,12 +46,12 @@ import { FolderEmptyState, MyStuff } from './NavigationPages.js';
 /** Access-gated route notice: a centered card, not a bare paragraph, so a blocked
  *  page still feels finished (issue #108 polish). */
 export function RouteNotice({ problem }: { problem: string }) {
-  return <div className="route-notice" role="alert"><span aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M12 11v5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /><circle cx="12" cy="7.5" r="1.2" fill="currentColor" /></svg></span><p>{problem}</p></div>;
+  return <ErrorBanner as="div" className="route-notice"><span aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M12 11v5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /><circle cx="12" cy="7.5" r="1.2" fill="currentColor" /></svg></span><p>{problem}</p></ErrorBanner>;
 }
 
 export function Application(props: { api: ReturnType<typeof createApiClient>; fixtures: Fixture[] }) {
   const access = useAccess();
-  return <ToastProvider key={draftStorageKey(access)}><ApplicationWorkspace {...props} /></ToastProvider>;
+  return <ToastProvider key={draftStorageKey(access)}><ErrorReporting api={props.api}><ApplicationWorkspace {...props} /></ErrorReporting></ToastProvider>;
 }
 
 function ApplicationWorkspace({ api, fixtures }: { api: ReturnType<typeof createApiClient>; fixtures: Fixture[] }) {
@@ -162,7 +164,7 @@ function ApiExplorer({ example, api, fixtures }: { example?: Fixture; api: Retur
     </form>
     <p className="fixture-notice">Dashboard charts use fixed, precomputed fixture results. AI Assistant answer previews query the hosted API with your data permissions.</p>
     {!current && <p role="status">Loading definition…</p>}
-    {current?.error && <div className="visual-error" role="alert"><strong>Unable to load definition</strong><p>{current.error}</p><p>Check that the API is running, then use Load definition to retry.</p></div>}
+    {current?.error && <ErrorBanner as="div" className="visual-error"><strong>Unable to load definition</strong><p>{current.error}</p><p>Check that the API is running, then use Load definition to retry.</p></ErrorBanner>}
     {current?.fixture && <Dashboard key={`${request.kind}/${request.id}`} fixture={current.fixture} hosted client={api} dashboardId={request.kind === 'dashboard' ? request.id : undefined} />}
   </>;
 }

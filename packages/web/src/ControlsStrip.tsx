@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useMemo, useState, type Dispatch } from 'react';
 import { activeSheet, dataFields, sheetParameters, type AuthorAction, type AuthorDraft } from './authoring.js';
 import { controlError, type AuthorControl, type ControlKind } from './controls.js';
@@ -22,7 +23,7 @@ export function ControlsStrip({ draft, dispatch, client }: { draft: AuthorDraft;
     <div className="controls-row">{sheet.controls.map((c, i) => {
       const p = parameters.find(p => p.id === c.parameterId);
       return <div className="control-container" key={c.id}>
-        {p ? <BoundControl control={c} controls={sheet.controls} parameters={parameters} parameter={p} client={client} onChange={values => dispatch({ type: 'parameter-value', id: p.id, values })} /> : <p role="alert">Unresolved parameter</p>}
+        {p ? <BoundControl control={c} controls={sheet.controls} parameters={parameters} parameter={p} client={client} onChange={values => dispatch({ type: 'parameter-value', id: p.id, values })} /> : <ErrorBanner>Unresolved parameter</ErrorBanner>}
         <details className="control-settings"><summary>Edit {c.label}</summary>
           <label>Bound parameter<select aria-label={`Bind ${c.label}`} value={c.parameterId} onChange={e => dispatch({ type: 'control-bind', id: c.id, parameterId: e.target.value })}>{parameters.filter(p => !controlError({ ...c, parameterId: p.id }, parameters)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
           <button type="button" aria-label={`Move ${c.label} left`} disabled={!i} onClick={() => dispatch({ type: 'control-move', id: c.id, offset: -1 })}>←</button>
@@ -51,7 +52,7 @@ export function ControlsStrip({ draft, dispatch, client }: { draft: AuthorDraft;
         </>}
       </>}
       {kind === 'slider' && <><label>Minimum<input type="number" step="any" value={min} onChange={e => setMin(e.target.value)} /></label><label>Maximum<input type="number" step="any" value={max} onChange={e => setMax(e.target.value)} /></label><label>Step<input type="number" step="any" value={step} onChange={e => setStep(e.target.value)} /></label></>}
-      {error && <p role="alert">{error}</p>}<button type="submit">Create control</button>
+      {error && <ErrorBanner>{error}</ErrorBanner>}<button type="submit">Create control</button>
     </form>}
   </section>;
 }

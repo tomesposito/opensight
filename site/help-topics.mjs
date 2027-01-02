@@ -1,7 +1,7 @@
 // Task slugs and curated technical references, ordered for browsing.
 export const topics = [
 ['Getting started','M4 19 9 14M4 15 2 22l7-2M6 11l7 7 6-6q4-5 3-10-6-1-10 3zM6 11l-4-1 4-4h5M13 18l1 4 4-4v-5M15 9l1-1',[
- 'get-access', 'first-login', 'sample',
+ 'get-access', 'first-login', 'sample', 'report-a-problem',
  ['Run OpenSight locally','getting-started/#run-locally','first setup install'],
 ]],
 ['Connect data','M3 6c0-5 18-5 18 0s-18 5-18 0V18c0 5 18 5 18 0V6M3 12c0 5 18 5 18 0',[

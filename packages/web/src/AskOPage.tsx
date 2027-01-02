@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import { OEntry } from './OEntry.js';
 import { emptyDraft, type AuthorDataset } from './authoring.js';
@@ -30,7 +31,7 @@ export function AskOPage({ client }: { client: ReturnType<typeof createApiClient
   }, [client, dashboardId]);
   const dataset = datasets.find(d => d.id === selected);
   const question = dashboard && dashboard.id === dashboardId ? publishedQuestionDraft(dashboard) : undefined;
-  return <section className="data-page"><h1>AI Assistant</h1>{error && <p role="alert">{error}</p>}
+  return <section className="data-page"><h1>AI Assistant</h1>{error && <ErrorBanner>{error}</ErrorBanner>}
     <label>Dashboard<select value={dashboardId} onChange={e => { setDashboardId(e.target.value); setSelected(''); setError(undefined); }}><option value="">Select a dashboard</option>{dashboards.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
     {canBuild && <label>Dataset<select value={selected} onChange={e => { setSelected(e.target.value); setDashboardId(''); setError(undefined); }}><option value="">Select a dataset</option>{datasets.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
     {dataset && <OEntry key={dataset.id} draft={{ ...emptyDraft(), dataset }} client={{ ...client, dataset }} />}

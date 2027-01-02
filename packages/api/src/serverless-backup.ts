@@ -1,3 +1,4 @@
+import { errorReportTables } from './error-reports.js';
 import { mcpTables } from './mcp/schema.js';
 import { writableSnapshotFields } from './job-schema.js';
 import { aiReceiptTables } from './hosted-ai-receipts.js';
@@ -6,7 +7,7 @@ import { MetadataError, type Database, type SqlConnection, type SqlRow } from '.
 import { checksum } from './metadata-operator.js';
 import { coordinationNow, type CoordinationDialect } from './coordination-schema.js';
 import { appendOperatorAudit } from './operator-audit.js';
-import { databaseInventory, inventoryTables, snapshotInventory, upgradedAudit, currentInventory, namedWorkspaces, aiWarnings, usageTracking, monthlyBilling, durableAuthoring, accessRequestCapture, ideaCapture, egressReservations, aiReceipts, connectableMcp, refreshSessions, retainedGenerations, computeReceipts, embedUrls, readerBookmarks, identityAliases, identityMerges } from './serverless-backup-schema.js';
+import { databaseInventory, inventoryTables, snapshotInventory, upgradedAudit, currentInventory, namedWorkspaces, aiWarnings, usageTracking, monthlyBilling, durableAuthoring, accessRequestCapture, errorCapture, ideaCapture, egressReservations, aiReceipts, connectableMcp, refreshSessions, retainedGenerations, computeReceipts, embedUrls, readerBookmarks, identityAliases, identityMerges } from './serverless-backup-schema.js';
 
 export interface CloudSnapshot {
   version: 1; id: string; deployment: string; epoch: number; createdAt: number; expiresAt: number;
@@ -93,7 +94,7 @@ export async function restoreServerless(db: Database, snapshot: CloudSnapshot, r
   return db.transaction(async c => {
     if (await locked(c, dialect) !== currentInventory) denied('BACKUP_SCHEMA_INVALID');
     if ((await c.query('SELECT 1 FROM h8_ideas LIMIT 1')).length || (await c.query('SELECT 1 FROM h8_access_requests LIMIT 1')).length || (await c.query('SELECT 1 FROM h1_tenants LIMIT 1')).length || (await c.query('SELECT 1 FROM h8_ai_warnings LIMIT 1')).length) denied('RESTORE_TARGET_NOT_EMPTY');
-    for (const table of ['h2_refresh_tokens', 'h2_identity_aliases', 'h2_identity_merges', 'h6_embed_urls', ...mcpTables]) if ((await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) denied('RESTORE_TARGET_NOT_EMPTY');
+    for (const table of ['h2_refresh_tokens', 'h2_identity_aliases', 'h2_identity_merges', 'h6_embed_urls', ...mcpTables, ...errorReportTables]) if ((await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) denied('RESTORE_TARGET_NOT_EMPTY');
     const control = await c.query('SELECT * FROM sr_control');
     if (control.length !== 1 || control[0]?.state !== 'maintenance' || control[0]?.deployment !== snapshot.deployment) denied('RESTORE_TARGET_INVALID');
     for (const table of sourceTables.filter(t => t.endsWith('_schema'))) {
@@ -243,6 +244,9 @@ export async function migrateRegistered(db: Database, env: NodeJS.ProcessEnv, sn
         if ((await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) denied('MIGRATION_PRESERVATION_FAILED');
       }
       if (upgraded && !aiReceipts(sourceInventory)) for (const table of aiReceiptTables) {
+        if ((await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) denied('MIGRATION_PRESERVATION_FAILED');
+      }
+      if (upgraded && !errorCapture(sourceInventory)) for (const table of errorReportTables) {
         if ((await c.query(`SELECT 1 FROM ${table} LIMIT 1`)).length) denied('MIGRATION_PRESERVATION_FAILED');
       }
       if (upgraded && !ideaCapture(sourceInventory) && (await c.query('SELECT 1 FROM h8_ideas LIMIT 1')).length) denied('MIGRATION_PRESERVATION_FAILED');

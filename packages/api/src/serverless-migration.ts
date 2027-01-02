@@ -1,3 +1,4 @@
+import { initializeErrorReports, errorReportTables } from './error-reports.js';
 import { mcpTables } from './mcp/schema.js';
 import { aiReceiptTables, initializeAiAnswerReceipts } from './hosted-ai-receipts.js';
 import { initializeIdeas } from './ideas.js';
@@ -30,7 +31,7 @@ const durableTables = [...coordinationTables, ...manifestTables, ...dispatchTabl
 // h8_audit_schema rides along for ownership/backup/restore inventory, but stays out of
 // baseTables on purpose: the existing-database foreign check must accept deployed
 // databases that predate the marker (the owner migration adds it).
-const additiveTables = ['h1_retained_generations', 'h2_refresh_tokens', ...mcpTables, ...aiReceiptTables, 'h6_embed_urls', 'h6_reader_bookmarks', 'h8_compute_receipts', 'h8_egress_reservations', 'h8_monthly_usage', 'h2_login_selections', 'h2_identity_aliases', 'h2_identity_merges', 'h8_ai_warnings', 'analytics_events', 'analytics_settings', 'h8_access_requests', 'h8_ideas'];
+const additiveTables = [...errorReportTables, 'h1_retained_generations', 'h2_refresh_tokens', ...mcpTables, ...aiReceiptTables, 'h6_embed_urls', 'h6_reader_bookmarks', 'h8_compute_receipts', 'h8_egress_reservations', 'h8_monthly_usage', 'h2_login_selections', 'h2_identity_aliases', 'h2_identity_merges', 'h8_ai_warnings', 'analytics_events', 'analytics_settings', 'h8_access_requests', 'h8_ideas'];
 export const serverlessTables = [...baseTables, ...additiveTables, 'h8_audit_schema', ...durableTables];
 export async function grantServerlessRuntime(c: SqlConnection, env: NodeJS.ProcessEnv): Promise<void> {
   const schema = String((await c.query('SELECT current_schema() AS schema'))[0]?.schema);
@@ -109,6 +110,7 @@ export async function migrateServerless(database: Database, env: NodeJS.ProcessE
     await initializeUsage(nested); await initializeAnalytics(nested);
     await initializeAccessRequests(nested);
     await initializeIdeas(nested);
+    await initializeErrorReports(nested);
     await initializeAiAnswerReceipts(nested);
     if (dialect === 'postgres') await grantServerlessRuntime(c, env);
     await appendOperatorAudit(c, { action: 'serverless.migrated' });

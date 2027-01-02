@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useRef, useState } from 'react';
 import { useAccess } from './access.js';
 import { declineLabels, ideaLabels, ideaReferenceUrl, type Idea, type IdeasClient } from './ideas.js';
@@ -45,8 +46,8 @@ function HostedIdeas({ client, surface }: { client: IdeasClient; surface: string
     <label>Title<input required maxLength={160} value={title} disabled={busy} onChange={event => setTitle(event.target.value)} /></label>
     <label>Description<textarea required maxLength={10000} rows={6} value={description} disabled={busy} onChange={event => setDescription(event.target.value)} /></label>
     <button className="data-primary" disabled={busy || !title.trim() || !description.trim()} type="submit">{busy ? 'Submitting…' : 'Submit idea'}</button>
-    {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    {error && <ErrorBanner>{error}</ErrorBanner>}{message && <p role="status">{message}</p>}
   </form><section className="data-card idea-list" aria-labelledby="my-ideas-title"><div className="data-toolbar"><h2 id="my-ideas-title">My ideas</h2><button disabled={loading || busy} onClick={() => setRevision(value => value + 1)}>Refresh ideas</button></div>
-    {loading ? <p role="status">Loading ideas…</p> : loadError ? <p role="alert">{loadError}</p> : !items.length ? <p>No ideas submitted yet.</p> : <ul>{items.map(idea => <li key={idea.id}><h3>{idea.title}</h3><IdeaDetails idea={idea} /></li>)}</ul>}
+    {loading ? <p role="status">Loading ideas…</p> : loadError ? <ErrorBanner>{loadError}</ErrorBanner> : !items.length ? <p>No ideas submitted yet.</p> : <ul>{items.map(idea => <li key={idea.id}><h3>{idea.title}</h3><IdeaDetails idea={idea} /></li>)}</ul>}
   </section></>;
 }

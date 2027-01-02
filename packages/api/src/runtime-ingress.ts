@@ -39,6 +39,7 @@ export function ingressConfig(env: NodeJS.ProcessEnv): IngressConfig {
 function restrictedRouteMethods(path: string): readonly string[] | undefined {
   // #581 Hosted notebook reads reach the authenticated unsupported response.
   if (/^\/api\/notebooks(?:\/[A-Za-z0-9_-]{1,512}(?:\/runs)?)?$/.test(path)) return ['GET'];
+  if (path === '/api/error-reports' || path === '/api/admin/error-reports') return ['GET', 'POST'];
   if (path === '/api/query-timeout/config') return ['GET', 'PUT'];
   if (path === '/api/admin/help' || path === '/api/admin/query-watch') return ['GET'];
 }

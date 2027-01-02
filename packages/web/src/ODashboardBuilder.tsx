@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useRef, useState, type Dispatch, type ReactNode } from 'react';
 import { activeSheet, type AuthorAction, type AuthorDraft } from './authoring.js';
 import type { QueryClient } from './author-query.js';
@@ -54,7 +55,7 @@ export function ODashboardBuilder({ draft, dispatch, client, ai, onCanvasPreview
   return <section aria-label="Build a dashboard">
     {ai.mode === 'managed' && <p>Uses 1 credit per tile built, up to 8 tiles. Removed tiles were delivered and charged; removing or discarding them does not refund credits. Failed and credit-limited tiles cost 0.</p>}
     <form onSubmit={e => { e.preventDefault(); void request(); }}><label>Dashboard prompt<input type="search" aria-label="Dashboard prompt" maxLength={2000} value={question} onChange={e => { epoch.current++; setPending(false); setQuestion(e.target.value); }} /></label><button disabled={pending || !ai.available || !question.trim()}>Build dashboard</button></form>
-    {pending && <p role="status">Preparing proposal…</p>}{error && <p role="alert">{error}</p>}
+    {pending && <p role="status">Preparing proposal…</p>}{error && <ErrorBanner>{error}</ErrorBanner>}
     {plan && <><p>{plan.delivered} tiles delivered · Review before adding.</p><ol className="o-plan-list">{plan.tiles.map((t, i) => <li key={i}><button aria-pressed={selected === i} onClick={() => { setSelected(i); setReask(t.question); }}>{t.interpretation?.explanation ?? t.question}</button><button aria-label={`${t.kept ? 'Remove' : 'Keep'} tile ${i + 1}`} onClick={() => toggle(i)}>{t.kept ? 'Remove' : 'Keep'}</button>{t.status !== 'ok' && <p role="status">{t.code}: {t.message}</p>}</li>)}</ol>
       {tile && <><h3>Fix by hand</h3>{tile.interpretation && <OSteps interpretation={tile.interpretation} draft={draft} edit={patch => update({ ...plan, tiles: plan.tiles.map((t, i) => i === selected ? { ...t, interpretation: editOInterpretation(tile.interpretation!, patch) } : t) })} />}
         <label>Re-ask tile<input aria-label="Re-ask tile" value={reask} maxLength={2000} onChange={e => { epoch.current++; setPending(false); setReask(e.target.value); }} /></label><button disabled={pending || !ai.available || !reask.trim()} onClick={() => void request(selected)}>Re-ask</button>{ai.mode === 'managed' && <small>Re-ask uses 1 credit when a new answer is delivered.</small>}</>}

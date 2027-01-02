@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useRef, useState } from 'react';
 import type { createApiClient } from './api-client.js';
 import type { InputAuditEntry, InputCellValue, InputColumn, InputColumnType, InputTableFull, InputTableSummary } from './input-tables.js';
@@ -52,7 +53,7 @@ export function InputTablesPanel({ client, initialTableId }: { client?: InputTab
   return <section className="input-tables" aria-label="Input tables">
     <div className="data-toolbar"><div><h2>Input tables</h2><p>Tables this workspace owns and edits in place. Connected sources are never changed. Every edit is recorded in the table's audit trail.</p></div>
       <button className="data-primary" disabled={busy} onClick={() => setCreating(current => !current)}>{creating ? 'Close' : 'Create input table'}</button></div>
-    {error && <p role="alert">{error}</p>}
+    {error && <ErrorBanner>{error}</ErrorBanner>}
     {creating && <CreateInputTable busy={busy} onCreate={async (name, boundDatasetId, columns) => {
       await action(async () => { const created = await client!.createInputTable!({ name, boundDatasetId, columns }); setCreating(false); setRevision(n => n + 1); await open(created.id); });
     }} />}

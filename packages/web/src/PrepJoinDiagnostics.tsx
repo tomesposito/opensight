@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import type { PrepPipeline, PrepStep } from '@opensight/bundle-parser/prep';
 import type { PrepJoinDiagnostics as Diagnostics } from '@opensight/query-engine/browser';
@@ -27,9 +28,9 @@ export function PrepJoinDiagnostics({ pipeline, step, sources, context, client, 
   if (step.kind !== 'join') return null;
   const current = state?.key === key ? state : undefined, result = current?.result;
   return <section className="prep-join-diagnostics" aria-label="Join match diagnostics"><h4>Join match diagnostics · Preview-based</h4>
-    {problem ? <p className="prep-error" role="alert">{problem}</p>
+    {problem ? <ErrorBanner className="prep-error">{problem}</ErrorBanner>
       : !client || !datasetId ? <p>Unavailable · Needs local or hosted API. The static demo has sample schema only.</p>
-      : current?.error ? <p className="prep-error" role="alert">{current.error}</p>
+      : current?.error ? <ErrorBanner className="prep-error">{current.error}</ErrorBanner>
       : !result ? <p role="status">Loading bounded join diagnostics…</p>
       : <><p>Preview-based — computed on a bounded sample: {result.leftRowsSampled.toLocaleString('en-US')} left rows, {result.rightRowsSampled.toLocaleString('en-US')} right rows. Limit: {result.sampleLimit.toLocaleString('en-US')} rows per input.</p>
         <dl><div><dt>Matched output rows</dt><dd>{result.matchedRows.toLocaleString('en-US')}</dd></div><div><dt>Unmatched left rows</dt><dd>{result.unmatchedLeft.toLocaleString('en-US')}</dd></div><div><dt>Unmatched right rows</dt><dd>{result.unmatchedRight.toLocaleString('en-US')}</dd></div></dl>

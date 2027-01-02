@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useState } from 'react';
 import type { QueryClient } from './author-query.js';
 import type { AuthorDataset, AuthorDraft } from './authoring.js';
@@ -27,7 +28,7 @@ export function DraftSourceRecovery({ draft, sources, problem, onRetry, onSource
   const [error, setError] = useState('');
   const choices = sources.filter(s => s.available && typeof s.ref === 'object' && 'dataset' in s.ref && s.ref.dataset !== draft.dataset?.id && draft.dataset && compatibleDataset(draft.dataset, s));
   return <aside className="draft-source-recovery" aria-label="Draft source data">
-    <p role={problem === 'Checking source data…' ? 'status' : 'alert'}>{problem}</p>
+    {problem === 'Checking source data…' ? <p role="status">{problem}</p> : <ErrorBanner>{problem}</ErrorBanner>}
     {problem !== 'Checking source data…' && <>
       <p>Re-upload and prepare the file, reopen this saved draft, then reconnect it below. Keep the original column names and types. Visuals and formatting stay in the draft.</p>
       {onSources && <button type="button" onClick={onSources}>Re-upload file</button>}
@@ -37,7 +38,7 @@ export function DraftSourceRecovery({ draft, sources, problem, onRetry, onSource
         try { const source = choices.find(s => s.id === selected); if (source) { onReconnect(reconnectDraft(draft, source)); setError(''); } }
         catch (error) { setError(error instanceof Error ? error.message : String(error)); }
       }}>Reconnect draft</button>
-      {error && <p role="alert">{error}</p>}
+      {error && <ErrorBanner>{error}</ErrorBanner>}
     </>}
   </aside>;
 }

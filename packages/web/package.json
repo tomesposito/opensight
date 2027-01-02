@@ -37,6 +37,10 @@
     "vite": "^8.4.3"
   },
   "exports": {
+    "./error-report": {
+      "types": "./build/server/error-report.d.ts",
+      "import": "./build/server/error-report.js"
+    },
     "./compiler": {
       "types": "./build/server/compiler.d.ts",
       "import": "./build/server/compiler.js"

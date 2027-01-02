@@ -571,3 +571,36 @@
   color: #2352ab; font-size: 13px; text-decoration: underline; text-underline-offset: 3px;
 }
 .product-header .account-menu .account-panel button.account-link-sign-in:hover:not(:disabled) { color: #173d87; background: #eef3fd; }
+
+.product-header .account-panel button.report-problem,
+.app-shell [role="alert"] button.report-problem {
+  display: inline-block; color: #2352ab; font: inherit; text-decoration: underline;
+  text-underline-offset: 3px; border: 0; background: transparent; padding: 4px; margin-inline-start: 8px;
+  min-height: 24px; cursor: pointer;
+}
+.product-header .account-panel button.report-problem { display: block; font-size: 13px; margin: 0; padding: 7px 0; }
+.product-header .account-menu .account-panel button.report-problem:hover:not(:disabled),
+.app-shell [role="alert"] button.report-problem:hover { background: #eef3fd; color: #173d87; }
+.report-dialog {
+  width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+  padding: 24px; border: 1px solid #c3cfe0; border-radius: 8px; background: white; color: #1b2740;
+  font: 14px/1.5 Arial, "Helvetica Neue", Helvetica, sans-serif; box-shadow: 0 16px 48px #10234233;
+}
+.report-dialog::backdrop { background: #0e1a3388; }
+.report-dialog h2 { margin: 0; font-size: 20px; }
+.report-dialog p { margin: 8px 0 16px; }
+.report-dialog dl {
+  display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px 16px;
+  padding: 16px; border-radius: 6px; background: #f3f6fa; font-size: 13px;
+}
+.report-dialog dt { color: #425572; font-weight: bold; }
+.report-dialog dd { margin: 0; overflow-wrap: anywhere; }
+.report-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.report-dialog button { padding: 8px 16px; border-radius: 4px; border: 1px solid #a3b3ca; background: white; color: #1b2740; cursor: pointer; }
+.report-dialog button:last-child { background: #2352ab; color: #fff; border-color: #2352ab; }
+.report-dialog button:hover { filter: brightness(.94); }
+.report-dialog button:disabled { opacity: .6; cursor: default; }
+@media (max-width: 420px) {
+  .report-dialog { padding: 16px; }
+  .report-dialog dl { padding: 12px; gap: 8px; }
+}

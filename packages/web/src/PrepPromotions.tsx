@@ -1,3 +1,4 @@
+import { ErrorBanner } from './ErrorBanner.js';
 import { useEffect, useRef, useState } from 'react';
 import type { BundleDataSet } from '@opensight/bundle-parser';
 import type { PrepInput } from '@opensight/bundle-parser/prep';
@@ -25,7 +26,7 @@ export function CalculationPromotion({ client, datasetId, calculationId, onClose
   if (dataset && calc) return <MetricDefinitionForm dataset={dataset} initialDefinition={calc.definition} promotionName={calc.name} onClose={onClose} onSave={async definition => {
     await client!.promoteCalculation!(`metric-${globalThis.crypto.randomUUID()}`, dataset.dataset, calculationId, definition); onClose();
   }} />;
-  return <DataDialog title="Promote calculation" onClose={onClose}><div className="data-dialog-body"><p role={error ? 'alert' : 'status'}>{error || 'Loading saved calculation…'}</p></div><footer><button onClick={onClose}>Close</button></footer></DataDialog>;
+  return <DataDialog title="Promote calculation" onClose={onClose}><div className="data-dialog-body">{error ? <ErrorBanner>{error}</ErrorBanner> : <p role="status">Loading saved calculation…</p>}</div><footer><button onClick={onClose}>Close</button></footer></DataDialog>;
 }
 export function PrepPromotions({ client, dataset, sources, propose, onCreated, onClose }: { client?: PromotionClient; dataset: BundleDataSet; sources: PrepSourceSummary[]; propose: boolean; onCreated: (resource: BundleDataSet) => void; onClose: () => void }) {
   const [items, setItems] = useState<PrepTemplate[]>([]), [revision, setRevision] = useState(0), [error, setError] = useState(''), [message, setMessage] = useState('');
@@ -43,7 +44,7 @@ export function PrepPromotions({ client, dataset, sources, propose, onCreated, o
     <div className="data-dialog-body prep-promotions">
       {!available ? <p>Needs a local or hosted API. Recipe templates are shared workspace assets; this static demo has no template store.</p> : <>
         <p>Editors propose drafts. The recipe owner or a workspace administrator publishes them for shared use.</p>
-        {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+        {error && <ErrorBanner>{error}</ErrorBanner>}{message && <p role="status">{message}</p>}
         {proposing ? <form onSubmit={e => { e.preventDefault(); void action(async () => {
           await client!.proposePrepTemplate!(`template-${globalThis.crypto.randomUUID()}`, dataset.dataSetId, name.trim()); setProposing(false); setMessage('Template draft proposed. Review its steps before publishing.'); setRevision(n => n + 1);
         }); }}><label>Template name<input required maxLength={128} disabled={busy} value={name} onChange={e => setName(e.target.value)} /></label><p>The saved recipe is copied. Its connected sources become input slots for each new dataset.</p><button className="data-primary" disabled={busy || !name.trim()}>Save template draft</button></form> : <>
