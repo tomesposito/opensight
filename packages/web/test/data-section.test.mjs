@@ -120,7 +120,8 @@ test('failed or late catalog requests cannot reveal stale datasets and reload re
 test('sources tab lists only real raw sources and refuses unavailable sources', async t => {
   const raw = { id: 'upload-1', connectorId: 'file', available: false, columns: [] };
   const ui = await mount(t, { client: { ...client, listPrepSources: async () => [source, raw] }, initialTab: 'Data sources' });
-  assert.match(ui.text(), /SOURCE_UNAVAILABLE/);
+  assert.match(ui.text(), /Unavailable/);
+  assert.doesNotMatch(ui.text(), /SOURCE_UNAVAILABLE/);
   const rows = ui.root.findByType('tbody').findAllByType('tr'); assert.equal(rows.length, 1);
   assert.equal(rows[0].findByType('button').props.disabled, true);
 });

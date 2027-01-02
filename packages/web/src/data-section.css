@@ -352,7 +352,9 @@ details[open] .data-menu-items { animation: menu-open 150ms ease-out; }
 .db-catalog-heading, .db-preview-heading, .db-manage { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
 .db-catalog-heading { margin-bottom: 12px; }
 .db-manage { margin-top: 16px; justify-content: start; }
-.db-manage-button { margin-left: 8px; }
+.data-source-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.data-source-actions button { white-space: nowrap; }
+.data-source-actions [role=alert] { flex-basis: 100%; color: #a52a21; }
 .db-objects { margin-top: 12px; border: 1px solid #c8d5df; border-radius: 4px; }
 .db-objects [role=radiogroup] { overflow: auto; max-height: min(200px, 28vh); }
 .db-objects p { padding: 12px; }
