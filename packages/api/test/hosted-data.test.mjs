@@ -39,7 +39,7 @@ test('hosted discovery bounds metadata work while applying each source policy an
       // One principal snapshot, one owner list and one final revision check.
       assert.ok(transactions.mock.callCount() <= 3, `${path} used ${transactions.mock.callCount()} transactions`);
       assert.equal(rows.length, size + 2);
-      assert.deepEqual(rows[0], { id: 'denied', available: false, columns: [], errorCode: 'ROW_ACCESS_DENIED' });
+      assert.deepEqual(rows[0], { id: 'denied', connectorId: 'postgresql', version: 1, available: false, columns: [], errorCode: 'ROW_ACCESS_DENIED' });
       assert.equal(rows[1].id, 'restricted');
       assert.deepEqual(rows[1].columns.map(column => column.name), ['region', 'amount']);
       assert.ok(rows.slice(2).every(row => row.available && row.id.startsWith('source-') && row.columns.length === 3));
