@@ -4,9 +4,61 @@ import { sourceFixture, registration, upload, policy } from './source-helpers.mj
 import { EmbedSources } from '../dist/embed-sources.js';
 import { HostedData } from '../dist/hosted-data.js';
 import { HostedPrep } from '../dist/hosted-prep.js';
+import { expireUploads } from '../dist/source-maintenance.js';
 const protectedPolicy = { rowLevel: true, rowRules: [{ id: 'east', principals: [{ type: 'user', id: 'admin' }], predicate: { column: 'region', operator: 'eq', value: 'east' } }], protectedColumns: ['private'], columnGrants: [] };
 const query = { dimensions: [], measures: [{ fieldId: 'total', columnName: 'amount', aggregation: 'SUM' }], filters: [] };
 const pipe = input => ({ version: 1, input, steps: [] });
+
+test('#580 discovery retains the file name and expiry without admitting expired data, then dismissal removes both payloads', async t => {
+  const f = await sourceFixture(t), c = await f.login(), data = new HostedData(f.sources, undefined, f.budgets);
+  const name = 'Order totals.csv', expiresAt = new Date(f.clock() + 60000).toISOString();
+  const saved = await f.sources.upload(c, { ...upload(policy, expiresAt), name });
+  const { id, version } = saved;
+  assert.equal(saved.name, name);
+  assert.equal((await data.discover(c))[0].name, name);
+  await assert.rejects(f.sources.dismissExpired(c, id, version), { code: 'SOURCE_NOT_EXPIRED', status: 409 });
+  f.advance(60001);
+  assert.deepEqual(await data.discover(c), [{ id, name, version, connectorId: 'file', expiresAt,
+    available: false, columns: [], errorCode: 'UPLOAD_EXPIRED' }]);
+  await assert.rejects(data.execute(c, id, 'output', {}), { code: 'UPLOAD_EXPIRED' });
+  await assert.rejects(new HostedPrep(data).save(c, 'orders', { name: 'Orders', pipeline: pipe(id), expectedVersion: 0 }), { code: 'UPLOAD_EXPIRED' });
+  await assert.rejects(f.sources.dismissExpired(await f.login('one', 'other'), id, version), { code: 'RESOURCE_NOT_FOUND' });
+  await assert.rejects(f.sources.dismissExpired(c, id, version + 1), { code: 'METADATA_CONFLICT' });
+  const { secretId } = await f.sources.stored(c, id);
+  assert.deepEqual((await f.metadata.list(c, 'secret')).map(s => s.id).sort(), [secretId, secretId + '_sample']);
+  await f.sources.dismissExpired(c, id, version);
+  assert.deepEqual(await data.discover(c), []);
+  assert.deepEqual(await f.metadata.list(c, 'secret'), []);
+  await assert.rejects(f.sources.stored(c, id), { code: 'RESOURCE_NOT_FOUND' });
+});
+
+test('#580 an upload already cleaned by the expiry sweep can be dismissed with its new version', async t => {
+  const f = await sourceFixture(t), c = await f.login(), data = new HostedData(f.sources, undefined, f.budgets);
+  const { id } = await f.sources.upload(c, { ...upload(policy, new Date(f.clock() + 1000).toISOString()), name: 'sales.csv' });
+  await expireUploads(f.db, f.clock() + 1000);
+  assert.deepEqual(await f.metadata.list(c, 'secret'), []);
+  const [row] = await data.discover(c);
+  assert.equal(row.name, 'sales.csv');
+  assert.equal(row.version, 2);
+  assert.equal(row.errorCode, 'UPLOAD_EXPIRED');
+  await f.sources.dismissExpired(c, id, row.version);
+  assert.deepEqual(await data.discover(c), []);
+});
+
+test('#580 failed display metadata lookup preserves the original discovery error and the rest of the list', async t => {
+  const f = await sourceFixture(t), c = await f.login(), data = new HostedData(f.sources, undefined, f.budgets);
+  await f.sources.create(c, 'ready', registration());
+  const entries = await f.sources.catalog(c);
+  let loads = 0;
+  t.mock.method(f.sources, 'catalog', async () => [{ id: 'legacy', personal: false, load: async () => {
+    if (++loads === 1) throw Object.assign(new Error(), { code: 'SOURCE_MIGRATION_REQUIRED' });
+    throw new Error('Could not load the source');
+  } }, ...entries]);
+  const [legacy, ready] = await data.discover(c);
+  assert.equal(loads, 2);
+  assert.deepEqual(legacy, { id: 'legacy', available: false, columns: [], errorCode: 'SOURCE_MIGRATION_REQUIRED' });
+  assert.equal(ready.available, true);
+});
 
 test('hosted previews and saves bound metadata transactions for source admission and publication (#446)', async t => {
   const f = await sourceFixture(t), context = await f.login();
@@ -39,7 +91,7 @@ test('hosted discovery bounds metadata work while applying each source policy an
       // One principal snapshot, one owner list and one final revision check.
       assert.ok(transactions.mock.callCount() <= 3, `${path} used ${transactions.mock.callCount()} transactions`);
       assert.equal(rows.length, size + 2);
-      assert.deepEqual(rows[0], { id: 'denied', available: false, columns: [], errorCode: 'ROW_ACCESS_DENIED' });
+      assert.deepEqual(rows[0], { id: 'denied', connectorId: 'postgresql', version: 1, available: false, columns: [], errorCode: 'ROW_ACCESS_DENIED' });
       assert.equal(rows[1].id, 'restricted');
       assert.deepEqual(rows[1].columns.map(column => column.name), ['region', 'amount']);
       assert.ok(rows.slice(2).every(row => row.available && row.id.startsWith('source-') && row.columns.length === 3));

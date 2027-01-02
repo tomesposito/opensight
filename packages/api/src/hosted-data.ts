@@ -27,6 +27,9 @@ import type { ManifestDefinition } from './manifests.js';
 
 export type DataPath = 'discovery' | 'query' | 'preview' | 'output' | 'ai' | 'prep';
 type SourcePrincipals = Awaited<ReturnType<HostedSources['metadata']['sourcePrincipals']>>;
+function catalogFields({ version, binding: { connectorId, name, expiresAt } }: HostedSource) {
+  return { version, connectorId, ...(name ? { name } : {}), ...(expiresAt ? { expiresAt } : {}) };
+}
 export interface Admission {
   promoted?: { use: DashboardUse; stamp: string };
   source: HostedSource; security: SecurityContext; physical: PrepSource;
@@ -257,14 +260,18 @@ export class HostedData {
       try {
         const a = await this.resolveAdmission(context, id, path, principals, load);
         admissions.push(a);
-        results.push({ id, version: a.source.version, connectorId: a.source.binding.connectorId, available: true, ...(personal ? { personal: true } : {}),
-          columns: a.physical.columns.filter(c => !a.deniedColumns.includes(c.name)), ...(a.source.binding.expiresAt ? { expiresAt: a.source.binding.expiresAt } : {}) });
+        results.push({ id, ...catalogFields(a.source), available: true, ...(personal ? { personal: true } : {}),
+          columns: a.physical.columns.filter(c => !a.deniedColumns.includes(c.name)) });
       } catch (error) {
         if (!(error instanceof MetadataError) && !(error instanceof Error && 'code' in error)) throw error;
         const code = String((error as { code: unknown }).code);
         if (personal && code === 'SOURCE_ACCESS_DENIED') continue;
         if (!['SOURCE_RETIRED', 'UPLOAD_EXPIRED', 'ROW_ACCESS_DENIED', 'SOURCE_POLICY_REQUIRED', 'EMBED_TAG_CONFIGURATION_REQUIRED', 'SOURCE_ENDPOINT_DENIED', 'SOURCE_MIGRATION_REQUIRED'].includes(code)) throw error;
-        results.push({ id, available: false, columns: [], errorCode: code });
+        // Reuse the owner-scoped listing. A legacy or unreadable binding may
+        // have caused the denial itself, so preserve the original error.
+        let source: HostedSource | undefined;
+        try { source = await load(); } catch { /* No display metadata available. */ }
+        results.push({ id, ...(source ? catalogFields(source) : {}), available: false, columns: [], errorCode: code });
       }
     }
     // Recheck the snapshot even when every source was hidden or unavailable.

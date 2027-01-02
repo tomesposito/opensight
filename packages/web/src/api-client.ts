@@ -506,6 +506,8 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const getInputTableAudit = (id: string) => resource<{ entries: InputAuditEntry[] }>(`/api/input-tables/${encodeURIComponent(id)}/audit`);
   const listPrepDatasets = (signal?: AbortSignal) => resource<PrepDatasetsResponse>('/api/prep-datasets', 'GET', undefined, signal);
   const listPrepSourceSummaries = (signal?: AbortSignal) => resource<PrepSourceSummary[]>('/api/prep-sources', 'GET', undefined, signal);
+  const dismissSource = (id: string, expectedVersion: number) =>
+    resource<{ dismissed: true }>(`/api/sources/${encodeURIComponent(id)}/dismiss`, 'POST', { expectedVersion });
   // Credential-bearing writes must never follow a redirect, retry, or surface a provider response.
   const connections = connectionClient(async (path, method, body, status, signal) => {
     const expected = generation;
@@ -530,7 +532,8 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const deletePrep = (id: string, expectedVersion?: number) => resource<{ deleted: true } | { removed: true }>(`/api/datasets/${encodeURIComponent(id)}/prep`, 'DELETE', expectedVersion === undefined ? undefined : { expectedVersion });
   const joinDiagnostics = (id: string, pipeline: PrepPipeline, through: string) => resource<PrepJoinDiagnostics>(`/api/datasets/${encodeURIComponent(id)}/prep/join-diagnostics`, 'POST', { pipeline, through });
   const previewPrep = (id: string, pipeline: PrepPipeline, through: string | null, limit = 100) => resource<PrepPreview>(`/api/datasets/${encodeURIComponent(id)}/prep/preview`, 'POST', { pipeline, through, limit });
-  const uploadFile = (body: { config: Readonly<Record<string, string>>; base64: string }) => resource<UploadSummary>('/api/uploads', 'POST', body);
+  const uploadFile = (body: { config: Readonly<Record<string, string>>; base64: string; name?: string; expiresAt?: string;
+    policy?: { rowLevel: false; rowRules: [] } }) => resource<UploadSummary & { name?: string }>('/api/uploads', 'POST', body);
   const validateConnector = (id: string, config: Readonly<Record<string, string>>) => resource<ConnectorState>(`/api/connectors/${encodeURIComponent(id)}/connect`, 'POST', { config });
   const getAdminHelp = (signal: AbortSignal) => resource<{
     title: string; intro: string; steps: string[]; image: string; alt: string; recovery: string; updated: string | null;
@@ -851,7 +854,7 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
     listPrepTemplates, proposePrepTemplate, publishPrepTemplate, createFromPrepTemplate, promoteCalculation, metricDatasets, listMetrics, saveMetric, publishMetric, metricHistory, getLocalData, publishStoredTable, downloadStoredTable, getDatasetExecution, setDatasetExecution, refreshBlaze, getPreparedRows, listPrepSources, listPrepDatasets, savePrep, deletePrep, previewPrep, joinDiagnostics, uploadFile, validateConnector, connectSnowflake, ...connections, getAdminHelp, listUsers, saveUser, deleteUser, listInvitations, inviteUser, revokeInvitation, acceptInvitation, getAIStatus, migrationGuidance, generateO, planO, reviseO, generateCalculation, getRendererSettings, saveRendererSettings, getQueryTimeoutSettings, saveQueryTimeoutSettings, getAnalyticsConfig, saveAnalyticsConfig, getAIConfig, saveAIConfig, saveAIKey, testAIConnection, getSession, queryO, getDatasetRefreshStatus,
     listNotebooks, getNotebook, createNotebook, updateNotebook, deleteNotebook, runNotebook, notebookDatasets, notebookRuns, snapshotNotebookCell,
     listInputTables, getInputTable, createInputTable, updateInputTable, deleteInputTable, setInputTableEditors, addInputTableRow, updateInputTableRow, deleteInputTableRow, getInputTableAudit,
-    listPrepSourceSummaries, queryDataset,
+    listPrepSourceSummaries, dismissSource, queryDataset,
     getAnalysisDefinition: (id: string, signal?: AbortSignal) => getDefinition('analysis', id, signal),
     getDashboardDefinition: (id: string, signal?: AbortSignal) => getDefinition('dashboard', id, signal),
   };

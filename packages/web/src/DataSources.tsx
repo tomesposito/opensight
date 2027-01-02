@@ -6,6 +6,7 @@ import type { UploadSummary } from '@opensight/query-engine';
 import { DirectUpload, type DirectUploadClient } from './DirectUpload.js';
 import { databaseOffering, queryConnector } from './query-connectors.js';
 import { useToast } from './Toasts.js';
+import { useAccess } from './access.js';
 
 type Client = Pick<ReturnType<typeof createApiClient>, 'uploadFile' | 'validateConnector' | 'listPrepSources'> & Partial<DirectUploadClient & Pick<ReturnType<typeof createApiClient>, 'getTransportCapabilities'>>;
 export function DataSources({ client, local = false, onPrep }: { client?: Client; local?: boolean; onPrep?: (source?: string) => void }) {
@@ -55,6 +56,10 @@ export function ConnectorDetails({ id, client, local, querySource, onPrep, onUpl
   const connector = connectorDefinition(id), fileSource = id === 'file';
   const enabled = !!client && fileSource;
   const direct = fileSource && !local && !!client?.getTransportCapabilities?.()?.directUploads && !!client.uploadDirectFile && !!client.getOperation && !!client.getUploadReservation && !!client.cancelOperation && !!client.cancelUploadReservation;
+  // Only tenant uploads use durable bindings. Local and session staging reject extra fields.
+  const access = useAccess();
+  const hostedFile = fileSource && !local && !direct && !!access.session?.tenantId;
+  const [expires, setExpires] = useState('');
   const [config, setConfig] = useState<Record<string, string>>(fileSource ? { format: 'csv' } : {});
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
@@ -71,13 +76,15 @@ export function ConnectorDetails({ id, client, local, querySource, onPrep, onUpl
       const validated = validateConnectorConfig(id, config);
       if (fileSource) {
         if (!file) throw new Error('Choose a file to upload.');
+        if (hostedFile && !(Date.parse(expires) > Date.now())) throw new Error('Choose a future expiry for this data.');
         const limit = local ? 8 * 1024 * 1024 : 640 * 1024;
         if (file.size > limit) throw new Error(`This upload form accepts files up to ${local ? '8 MiB' : '640 KiB'}.`);
         const bytes = new Uint8Array(await file.arrayBuffer());
         const chunks: string[] = [];
         for (let offset = 0; offset < bytes.length; offset += 8192) chunks.push(String.fromCharCode(...bytes.subarray(offset, offset + 8192)));
         const binary = chunks.join('');
-        const uploaded = await client.uploadFile({ config: validated, base64: btoa(binary) });
+        const uploaded = await client.uploadFile({ config: validated, base64: btoa(binary),
+          ...(hostedFile ? { name: file.name, expiresAt: new Date(expires).toISOString(), policy: { rowLevel: false, rowRules: [] } } : {}) });
         if (mounted.current) {
           setUpload(uploaded);
           if (notifiedUpload.current !== uploaded.id) {
@@ -97,11 +104,12 @@ export function ConnectorDetails({ id, client, local, querySource, onPrep, onUpl
     <form onSubmit={event => { event.preventDefault(); if (!direct) void submit(); }}>
       {fileSource && <label>File<input type="file" accept=".csv,.tsv,.json,.xls,.xlsx" disabled={!enabled || busy} onChange={e => { const next = e.target.files?.[0]; setFile(next); setUpload(undefined); setError(''); if (next) { const format = next.name.split('.').at(-1)?.toLowerCase(); if (format && ['csv', 'tsv', 'json', 'xls', 'xlsx'].includes(format)) setConfig({ format }); } }} /></label>}
       {Object.entries(connector.schema).filter(([key]) => key !== 'delimiter' || ['csv', 'tsv'].includes(config.format ?? '')).filter(([key]) => key !== 'sheet' || ['xls', 'xlsx'].includes(config.format ?? '')).map(([key, field]) => <label key={key}>{field.label}{field.required ? ' *' : ' (optional)'}{field.kind === 'choice' ? <select value={config[key] ?? ''} disabled={!enabled || busy} required={field.required} onChange={e => update(key, e.target.value)}>{!field.required && <option value="">Automatic</option>}{field.values.map(v => <option key={v} value={v}>{v === '\t' ? 'Tab' : v === ',' ? 'Comma' : v === ';' ? 'Semicolon' : v === '|' ? 'Pipe' : v.toUpperCase()}</option>)}</select> : <input value={config[key] ?? ''} disabled={!enabled || busy} required={field.required} maxLength={256} placeholder={field.kind === 'environment' ? `OPENSIGHT_${key.replace(/Env$/, '').toUpperCase()}` : 'Worksheet name'} onChange={e => update(key, e.target.value)} />}</label>)}
+      {hostedFile && <label>Data expires<input type="datetime-local" value={expires} onChange={e => setExpires(e.target.value)} required disabled={!enabled || busy} /></label>}
       {!direct && <button className="connector-submit" type="submit" disabled={!enabled || busy}>{busy ? 'Processing…' : fileSource ? 'Upload to staging' : 'Validate configuration'}</button>}
     </form>
     {direct && <DirectUpload client={client as DirectUploadClient} file={file} config={config} onUploaded={onUploaded} onPrep={onPrep} />}
     {error && <p className="connector-error" role="alert">{error}</p>}
-    {upload && <div className="upload-result" role="status"><h3>Upload staged</h3><p>{upload.rowCount.toLocaleString()} rows · {upload.columns.length} columns</p><table><thead><tr><th>Column</th><th>Type</th></tr></thead><tbody>{upload.columns.map(c => <tr key={c.name}><td>{c.name}</td><td>{c.type}</td></tr>)}</tbody></table><p>{local ? 'Local staging on this computer.' : 'Private staging for this session.'} Use Data preparation to transform this upload.</p>{upload.expiresAt && <p>Local-only · Expires <time dateTime={upload.expiresAt}>{upload.expiresAt}</time>. Survives API restarts.</p>}{onPrep && <button onClick={() => onPrep(upload.id)}>Prepare this upload</button>}</div>}
-    {fileSource && client && !direct && <p className="connector-help">{local ? 'Local form limit: 8 MiB. Files stay on this computer, survive API restarts and expire after 24 hours. This local workspace is shared by its users.' : 'Hosted form limit: 640 KiB. Staging is private to your user and namespace and is cleared when the API restarts.'}</p>}
+    {upload && <div className="upload-result" role="status"><h3>Upload staged</h3><p>{upload.rowCount.toLocaleString()} rows · {upload.columns.length} columns</p><table><thead><tr><th>Column</th><th>Type</th></tr></thead><tbody>{upload.columns.map(c => <tr key={c.name}><td>{c.name}</td><td>{c.type}</td></tr>)}</tbody></table><p>{local ? 'Local staging on this computer.' : hostedFile ? 'Private to your workspace account.' : 'Private staging for this session.'} Use Data preparation to transform this upload.</p>{upload.expiresAt && <p>{local && 'Local-only · '}Expires <time dateTime={upload.expiresAt}>{upload.expiresAt}</time>. Survives API restarts.</p>}{onPrep && <button onClick={() => onPrep(upload.id)}>Prepare this upload</button>}</div>}
+    {fileSource && client && !direct && <p className="connector-help">{local ? 'Local form limit: 8 MiB. Files stay on this computer, survive API restarts and expire after 24 hours. This local workspace is shared by its users.' : hostedFile ? 'Hosted form limit: 640 KiB. Choose when your upload expires in your local time.' : 'Hosted form limit: 640 KiB. Staging is private to your user and namespace and is cleared when the API restarts.'}</p>}
   </aside>;
 }

@@ -4,13 +4,13 @@ import { PREP_JOIN_SAMPLE_LIMIT } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
 import { randomUUID } from 'node:crypto';
 import { parseUpload, readS3Upload, listS3Objects, type UploadColumn, type UploadRequest } from '@opensight/query-engine';
-import { TenantMetadata, type TenantContext, type Revisions } from './metadata.js';
+import { TenantMetadata, type TenantContext, type MetadataEdit, type Revisions } from './metadata.js';
 import { MetadataError } from './metadata-db.js';
 import { isEmbedContext } from './embed-sessions.js';
 import { bindingTarget, connectionSettings, PersonalSources, replacementSettings, type Probe } from './personal-sources.js';
 import { object, identifier, type MetadataResource, type Scope } from './metadata-resources.js';
 import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets.js';
-import { sourceBody, isPersonalVersion, isQueryConnectorId, isWarehouse, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
+import { sourceBody, expiredUpload, isPersonalVersion, isQueryConnectorId, isWarehouse, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
 import { hostedS3Settings, permittedS3Config, type HostedS3Settings, type S3GrantScope } from './source-s3-config.js';
 import type { JsonObject } from './mapping.js';
 import type { RetryCommit } from './retry-store.js';
@@ -24,10 +24,11 @@ const json = (value: unknown): JsonObject => object(value);
 /** Compose a file and its two owner-scoped payloads for one atomic write.
  * Provisioning can seed an empty schema without opening the template's payload. */
 export function fileUploadResources(scope: Scope & { userId: string }, encryptionKey: string,
-  parsed: ReturnType<typeof parseUpload>, expiresAt: unknown, policy: unknown) {
+  parsed: ReturnType<typeof parseUpload>, expiresAt: unknown, policy: unknown, name?: unknown) {
   const id = `upload_${randomUUID().replaceAll('-', '')}`, secretId = randomUUID();
   const { columns, rows } = parsed, rowCount = rows.length;
-  const body = sourceBody({ binding: { version: 3, connectorId: 'file', state: 'active', columns, rowCount, expiresAt }, secretId, policy });
+  const body = sourceBody({ binding: { version: 3, connectorId: 'file', state: 'active', columns, rowCount, expiresAt,
+    ...(name === undefined ? {} : { name }) }, secretId, policy });
   const payload = (id: string, value: JsonObject) => {
     const key = { kind: 'secret' as const, id, ownerId: scope.userId };
     return { key, body: encryptMetadataSecret(JSON.stringify(value), encryptionKey, scope, key), expectedVersion: 0 };
@@ -97,8 +98,8 @@ export class HostedSources {
     const source = await this.stored(context, id); this.active(source, context); return source;
   }
   summary(source: HostedSource) {
-    const { columns, connectorId, state, expiresAt, rowCount } = source.binding;
-    return { id: source.id, version: source.version, connectorId, state, columns, ...(expiresAt ? { expiresAt, rowCount } : {}) };
+    const { columns, connectorId, state, name, expiresAt, rowCount } = source.binding;
+    return { id: source.id, version: source.version, connectorId, state, columns, ...(name ? { name } : {}), ...(expiresAt ? { expiresAt, rowCount } : {}) };
   }
   private seal(context: TenantContext, secretId: string, payload: unknown) {
     return encryptMetadataSecret(JSON.stringify(payload), this.encryptionKey, context, this.key(context, 'secret', secretId));
@@ -248,11 +249,11 @@ export class HostedSources {
   }
   async upload(context: TenantContext, raw: unknown, parse: UploadParser = parseUpload): Promise<ReturnType<HostedSources['summary']>> {
     await this.capability(context, 'build');
-    const r = object(structuredClone(raw), ['config', 'base64', 'columns', 'expiresAt', 'policy']);
+    const r = object(structuredClone(raw), ['config', 'base64', 'columns', 'expiresAt', 'policy', 'name']);
     if (typeof r.expiresAt !== 'string' || !Number.isFinite(Date.parse(r.expiresAt)) || Date.parse(r.expiresAt) <= this.clock()) sourceError('UPLOAD_EXPIRY_REQUIRED');
     if (typeof r.base64 !== 'string' || !r.base64 || r.base64.length > 12 * 1024 * 1024 || Buffer.from(r.base64, 'base64').toString('base64') !== r.base64) sourceError('INVALID_UPLOAD');
     const parsed = await parse({ config: r.config, data: Buffer.from(r.base64, 'base64'), ...(r.columns === undefined ? {} : { columns: r.columns as UploadColumn[] }) });
-    const { source, edits } = fileUploadResources(context, this.encryptionKey, parsed, r.expiresAt, r.policy);
+    const { source, edits } = fileUploadResources(context, this.encryptionKey, parsed, r.expiresAt, r.policy, r.name);
     await this.metadata.batch(context, edits);
     return this.summary(source);
   }
@@ -301,20 +302,43 @@ export class HostedSources {
       { key: this.key(context, 'source', id), body: json({ binding: source.binding, policy: source.policy, secretId: source.secretId }), expectedVersion: r.expectedVersion as number },
     ]);
   }
+  private async secretRemovals(context: TenantContext, source: HostedSource): Promise<MetadataEdit[]> {
+    if (!source.secretId) return [];
+    const key = this.key(context, 'secret', source.secretId);
+    const secret = await this.metadata.get(context, key);
+    const edits: MetadataEdit[] = [{ key, expectedVersion: secret.version, body: null }];
+    if (source.binding.connectorId === 'file' || source.binding.connectorId === 's3') {
+      const sampleKey = this.key(context, 'secret', source.secretId + '_sample');
+      try {
+        const sample = await this.metadata.get(context, sampleKey);
+        edits.push({ key: sampleKey, expectedVersion: sample.version, body: null });
+      } catch (error) {
+        // Older uploads have no separate sample.
+        if (!(error instanceof MetadataError && error.code === 'RESOURCE_NOT_FOUND')) throw error;
+      }
+    }
+    return edits;
+  }
+  async dismissExpired(context: TenantContext, id: string, expectedVersion: number): Promise<void> {
+    await this.capability(context, 'build');
+    const source = await this.stored(context, id);
+    if (!expiredUpload(source.binding, this.clock())) sourceError('SOURCE_NOT_EXPIRED', 409);
+    if (expectedVersion !== source.version) sourceError('METADATA_CONFLICT', 409);
+    await this.metadata.batch(context, [
+      { key: this.key(context, 'source', id), expectedVersion, body: null },
+      ...await this.secretRemovals(context, source),
+    ]);
+  }
   async retire(context: TenantContext, id: string, expectedVersion: number, expectedRevisions?: Revisions, receipt?: RetryCommit): Promise<void> {
     await this.capability(context, 'build');
-    const source = await this.stored(context, id), edits = [{ key: this.key(context, 'source', id), expectedVersion,
-      body: json({ binding: { ...source.binding, state: 'retired' }, policy: source.policy }) }];
-    const secret: MetadataResource | undefined = source.secretId ? await this.metadata.get(context, this.key(context, 'secret', source.secretId)) : undefined;
-    let sample: MetadataResource | undefined;
-    if (source.secretId && (source.binding.connectorId === 'file' || source.binding.connectorId === 's3')) {
-      try { sample = await this.metadata.get(context, this.key(context, 'secret', source.secretId + '_sample')); }
-      catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'RESOURCE_NOT_FOUND')) throw error; }
-    }
+    const source = await this.stored(context, id);
     // The caller's checked revisions and idempotency receipt ride the same
     // batch transaction (#462, following the #430 pattern): a concurrent
     // change or a receipt-capacity failure aborts the retirement instead of
     // committing a destructive write whose caller is told it failed.
-    await this.metadata.batch(context, [...edits, ...(sample ? [{ key: this.key(context, 'secret', sample.id), expectedVersion: sample.version, body: null }] : []), ...(secret ? [{ key: this.key(context, 'secret', secret.id), expectedVersion: secret.version, body: null }] : [])], expectedRevisions, receipt);
+    await this.metadata.batch(context, [
+      { key: this.key(context, 'source', id), expectedVersion, body: json({ binding: { ...source.binding, state: 'retired' }, policy: source.policy }) },
+      ...await this.secretRemovals(context, source),
+    ], expectedRevisions, receipt);
   }
 }
