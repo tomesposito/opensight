@@ -126,6 +126,68 @@ test('sources tab lists only real raw sources and refuses unavailable sources', 
   assert.equal(rows[0].findByType('button').props.disabled, true);
 });
 
+test('#580 Data sources shows Upload expired and the stored file name, offers Upload again and removes by version before reloading', async t => {
+  const expired = { id: 'upload_old', name: 'Orders.csv', connectorId: 'file', version: 3,
+    available: false, columns: [], errorCode: 'UPLOAD_EXPIRED' };
+  const calls = [];
+  let removed = false;
+  const ui = await mount(t, { initialTab: 'Data sources', onCreateSource: () => calls.push('upload'), client: {
+    ...client,
+    listPrepSources: async () => { calls.push('list'); return removed ? [] : [expired]; },
+    dismissSource: async (...args) => { calls.push(args); removed = true; return { dismissed: true }; },
+  } });
+  assert.match(ui.text(), /Upload expired/);
+  assert.match(ui.text(), /Orders\.csv/);
+  assert.doesNotMatch(ui.text(), /UPLOAD_EXPIRED|upload_old/);
+  const row = ui.root.findByType('tbody').findByType('tr');
+  assert.equal(row.findAllByType('td')[1].children.join(''), 'File');
+  assert.equal(button({ root: row }, 'Create dataset').props.disabled, true);
+  await act(() => button(ui, 'Upload again').props.onClick());
+  await act(() => button(ui, 'Remove').props.onClick());
+  assert.deepEqual(calls, ['list', 'upload', ['upload_old', 3], 'list']);
+  assert.match(ui.text(), /No data sources yet/);
+  assert.doesNotMatch(ui.text(), /Orders\.csv/);
+});
+
+test('#580 unavailable sources use readable reasons, including for unknown codes, and only expired uploads get recovery actions', async t => {
+  const reasons = [
+    ['SOURCE_RETIRED', 'Removed'], ['ROW_ACCESS_DENIED', 'Access denied'],
+    ['SOURCE_POLICY_REQUIRED', 'Needs a security policy'], ['SOURCE_ENDPOINT_DENIED', 'Connection not allowed'],
+    ['SOURCE_MIGRATION_REQUIRED', 'Needs an update'], ['EMBED_TAG_CONFIGURATION_REQUIRED', 'Needs embed setup'],
+    ['UNKNOWN_CODE', 'Unavailable'], ['UPLOAD_EXPIRED', 'Upload expired'],
+  ];
+  const sources = reasons.map(([errorCode], i) => ({ id: 'database-' + i, connectorId: 'postgresql', version: 1,
+    available: false, columns: [], errorCode }));
+  const ui = await mount(t, { initialTab: 'Data sources', client: { ...client, listPrepSources: async () => sources, dismissSource: assert.fail } });
+  const rows = ui.root.findByType('tbody').findAllByType('tr');
+  for (const [i, [code, message]] of reasons.entries()) {
+    assert.equal(rows[i].findByType('span').children.join(''), message);
+    assert.ok(!ui.text().includes(code));
+    assert.equal(rows[i].findByType('button').props.disabled, true);
+  }
+});
+
+test('#580 unnamed uploads and S3 expiry handle missing removal support and show a readable failure without reloading', async t => {
+  const expired = { id: 'upload_opaque', connectorId: 'file', available: false, columns: [], errorCode: 'UPLOAD_EXPIRED' };
+  let reloads = 0;
+  const props = (source, dismissSource) => ({ initialTab: 'Data sources', client: { ...client, dismissSource },
+    catalog: { data: { datasets: [], sources: [source] }, loading: false, reload: () => reloads++ } });
+  const ui = await mount(t, props({ ...expired, version: 1 }));
+  assert.match(ui.text(), /Uploaded file/);
+  assert.doesNotMatch(ui.text(), /upload_opaque/);
+  assert.ok(button(ui, 'Upload again'));
+  assert.equal(button(ui, 'Remove'), undefined);
+  await ui.update(props(expired, assert.fail));
+  assert.equal(button(ui, 'Remove'), undefined);
+  await ui.update(props({ ...expired, id: 'sales', connectorId: 's3', version: 2 }, async () => { throw new Error('METADATA_CONFLICT'); }));
+  assert.ok(button(ui, 'Upload again'));
+  await act(() => button(ui, 'Remove').props.onClick());
+  assert.match(ui.root.findByProps({ role: 'alert' }).children.join(''), /Could not remove this upload/);
+  assert.doesNotMatch(ui.text(), /METADATA_CONFLICT|UPLOAD_EXPIRED/);
+  assert.equal(reloads, 0);
+  assert.equal(button(ui, 'Remove').props.disabled, false);
+});
+
 test('landing icons are font-independent vector graphics', async t => {
   const ui = await mount(t, {});
   assert.doesNotMatch(ui.text(), /[◈⌄▤☰›]/);

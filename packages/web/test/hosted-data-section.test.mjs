@@ -4,6 +4,7 @@ import { act, createElement } from 'react';
 import { create } from 'react-test-renderer';
 import { AccessProvider } from '../build/test/access.js';
 import { DataLanding } from '../build/test/DataLanding.js';
+import { CreateDatasetDialog } from '../build/test/CreateDatasetDialog.js';
 import { DatasetDetail } from '../build/test/DatasetDetail.js';
 import { DatasetRefresh } from '../build/test/DatasetRefresh.js';
 import { DataPrep } from '../build/test/DataPrep.js';
@@ -28,6 +29,33 @@ async function settled(check) {
   for (let i = 0; i < 300 && !check(); i++) await act(() => new Promise(resolve => setTimeout(resolve, 10)));
   assert.ok(check(), 'UI operation completed');
 }
+
+test('#580 hosted file form, source catalog and dismiss route preserve the name through expiry and remove the row', async t => {
+  const f = await hostedDataFixture(t);
+  let id;
+  const form = await mount(t, CreateDatasetDialog, { client: f.client, start: 'file', onClose() {}, onPrep: value => { id = value; } });
+  await act(() => form.root.findByProps({ type: 'file' }).props.onChange({ target: { files: [new File(['amount\n20\n'], 'Totals.csv')] } }));
+  const expires = '2090-01-01T12:00';
+  await change(form.root.findByProps({ type: 'datetime-local' }), expires);
+  await submit(form);
+  await settled(() => !!id);
+  const source = await f.sources.stored(await f.login(), id);
+  assert.equal(source.binding.name, 'Totals.csv');
+  assert.equal(source.binding.expiresAt, new Date(expires).toISOString());
+  await assert.rejects(f.client.dismissSource(id, source.version), { status: 409, errorCode: 'SOURCE_NOT_EXPIRED' });
+  f.advance(Date.parse(expires) - f.clock());
+  const ui = await mount(t, DataLanding, { initialTab: 'Data sources', client: f.client, onCreateSource() {} });
+  assert.match(ui.text(), /Totals\.csv/);
+  assert.match(ui.text(), /Upload expired/);
+  assert.doesNotMatch(ui.text(), /UPLOAD_EXPIRED/);
+  f.calls.length = 0;
+  await click(ui, 'Remove');
+  assert.deepEqual(f.calls[0], { path: '/api/sources/' + id + '/dismiss', method: 'POST', body: { expectedVersion: source.version } });
+  assert.ok(f.calls.some(call => call.path === '/api/prep-sources'));
+  assert.doesNotMatch(ui.text(), /Totals\.csv|Upload expired/);
+  assert.match(ui.text(), /Uploaded file/);
+  await assert.rejects(f.sources.stored(await f.login(), id), { code: 'RESOURCE_NOT_FOUND' });
+});
 
 test('hosted nonempty catalog unwraps resources, versions, execution and transformed schemas', async t => {
   const f = await hostedDataFixture(t), saved = await f.client.listPrepDatasets();
