@@ -7,11 +7,11 @@ import { ROLES, hasCapability } from '@opensight/query-engine/browser';
 import { AccessProvider, demoAccess } from '../build/test/access.js';
 import { Application } from '../build/test/Application.js';
 import { AppNavigation, useAppRoute } from '../build/test/AppNavigation.js';
-import { pages, parseRoute, recordRecentPage, resetRouteScroll, routeHash } from '../build/test/app-navigation.js';
+import { dataPages, dataSectionPages, pages, parseRoute, recordRecentPage, resetRouteScroll, routeHash, visiblePage } from '../build/test/app-navigation.js';
 import { AuthorCanvas } from '../build/test/Author.js';
 import { LocalDrafts } from '../build/test/LocalDrafts.js';
 import { DataPrep } from '../build/test/DataPrep.js';
-import { DataSources } from '../build/test/DataSources.js';
+import { DataLanding } from '../build/test/DataLanding.js';
 import { AISettings } from '../build/test/AISettings.js';
 import { UserManagement } from '../build/test/UserManagement.js';
 import { createDraftStore } from '../build/test/local-drafts.js';
@@ -25,6 +25,7 @@ for (const access of accesses) test(`product and secondary navigation preserve g
   const home = shell(access, 'home');
   const product = home.match(/<nav class="app-nav"[\s\S]*?<\/nav>/)[0];
   const canBuild = access.mode === 'local' || hasCapability(access.session?.role, 'build');
+  for (const page of dataPages) assert.equal(visiblePage(access, page), page === 'notebooks' || canBuild, page);
   assert.match(product, />My stuff<\/a>/); assert.doesNotMatch(product, />Home<\/a>|>Admin<\/a>/);
   assert.match(home, /aria-controls="more-navigation"/);
   for (const label of ['Analyses', 'Data']) assert.equal(product.includes(`>${label}</a>`), canBuild);
@@ -38,6 +39,29 @@ for (const access of accesses) test(`product and secondary navigation preserve g
   assert.equal(admin.includes('href="#/admin/developer/api"'), access.mode !== 'demo');
   if (access.mode === 'demo') assert.match(admin, /aria-disabled="true">API definition preview · Needs hosted API/);
   for (const page of Object.keys(pages)) assert.doesNotMatch(shell(access, page), /Definition explorer|source-picker/);
+});
+
+test('Issue #579: the Data strip omits destinations covered by product navigation and landing tabs', () => {
+  assert.deepEqual(dataPages, ['data', 'data-prep', 'data-sources', 'notebooks']);
+  assert.deepEqual(dataSectionPages, ['data-prep', 'notebooks']);
+  assert.deepEqual(dataSectionPages.map(page => pages[page].title), ['Data preparation', 'Notebooks']);
+  assert.equal(routeHash({ page: 'data-sources' }), '#/data/sources');
+  assert.deepEqual(parseRoute('#/data/sources'), { page: 'data-sources' });
+});
+
+test('Issue #579: embedded navigation can hide or disable the reduced Data strip', () => {
+  for (const navigation of ['hidden', 'disabled', 'visible']) {
+    const surface = { menus: { navigation, account: 'hidden' }, actions: { authoring: 'visible', filtering: 'visible', parameterControls: 'visible', question: 'hidden' }, chrome: { header: 'visible' } };
+    const html = shell({ ...hosted('author'), embed: { surface } }, 'data-prep');
+    const strip = html.match(/<nav [^>]*aria-label="Data"[^>]*>.*?<\/nav>/)?.[0];
+    if (navigation === 'hidden') { assert.equal(strip, undefined); continue; }
+    assert.ok(strip);
+    assert.equal(strip.includes('inert=""'), navigation === 'disabled');
+    assert.equal(strip.includes('aria-disabled="true"'), navigation === 'disabled');
+    assert.match(strip, /href="#\/data\/preparation" aria-current="page">Data preparation<\/a>/);
+    assert.match(strip, /href="#\/notebooks">Notebooks<\/a>/);
+    assert.doesNotMatch(strip, />Data( sources)?<\/a>/);
+  }
 });
 
 test('routes round-trip explicit draft URLs and reject malformed or unknown links', () => {
@@ -89,6 +113,25 @@ async function mount(t, access = demoAccess, hash = '#/home', seed) {
   };
 }
 const authored = title => authorReducer({ ...emptyDraft(), title }, { type: 'add', kind: 'bar' });
+
+test('Issue #579: Data sources has one control across the strip and tabs, selected on direct entry or in one click', async t => {
+  const ui = await mount(t, demoAccess, '#/data/sources');
+  const strip = ui.root.findByType(AppNavigation).findByProps({ 'aria-label': 'Data' });
+  const links = strip.findAllByType('a');
+  assert.deepEqual(links.map(link => link.props.href), ['#/data/preparation', '#/notebooks']);
+  assert.ok(links.every(link => !link.props['aria-current']));
+  const tabs = () => ui.root.findByType(DataLanding).findAllByProps({ role: 'tab' });
+  const labels = [...links, ...tabs()].map(control => control.children[0]);
+  assert.equal(labels.filter(label => label === 'Data sources').length, 1);
+  assert.equal(new Set(labels).size, labels.length);
+  const sources = () => tabs().find(tab => tab.children[0] === 'Data sources');
+  assert.equal(sources().props['aria-selected'], true);
+  await ui.link('Data');
+  assert.equal(ui.location.hash, '#/data');
+  assert.equal(ui.root.findByProps({ role: 'tabpanel' }).props['aria-label'], 'Datasets');
+  await act(() => sources().props.onClick());
+  assert.equal(ui.root.findByProps({ role: 'tabpanel' }).props['aria-label'], 'Data sources');
+});
 
 for (const access of [{ mode: 'local' }, demoAccess, hosted('reader'), hosted('admin')]) test(`folder entry routes are honest and do not request data in ${access.mode}/${access.session?.role}`, async t => {
   const ui = await mount(t, access, '#/folders/mine');
@@ -221,10 +264,10 @@ test('Analyses reads only its mode/identity collection and reports corrupt stora
 
 for (const role of ['reader', 'reader_ai', undefined]) test(`direct URLs cannot bypass hosted role gates: ${role}`, async t => {
   const ui = await mount(t, role ? hosted(role) : { mode: 'hosted' });
-  for (const page of ['analyses', 'author', 'data-prep', 'data-sources', 'fixtures', 'ai-settings', 'users']) {
+  for (const page of ['analyses', 'author', 'data', 'data-prep', 'data-sources', 'fixtures', 'ai-settings', 'users']) {
     await ui.navigate({ page });
     assert.match(ui.text(), /SECURITY_(BUILD|ADMIN)_REQUIRED/);
-    for (const Component of [AuthorCanvas, LocalDrafts, DataPrep, DataSources, AISettings, UserManagement]) assert.equal(ui.root.findAllByType(Component).length, 0);
+    for (const Component of [AuthorCanvas, LocalDrafts, DataPrep, DataLanding, AISettings, UserManagement]) assert.equal(ui.root.findAllByType(Component).length, 0);
   }
   await ui.link('Home'); assert.doesNotMatch(ui.text(), /SECURITY_(BUILD|ADMIN)_REQUIRED/);
 });

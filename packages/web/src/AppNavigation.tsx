@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useAccess } from './access.js';
-import { adminPages, dataPages, developerPages, pages, parseRoute, productSections, resetRouteScroll, routeSurface, routeHash, visiblePage, type AppRoute, type Page } from './app-navigation.js';
+import { adminPages, dataSectionPages, developerPages, pages, parseRoute, productSections, resetRouteScroll, routeSurface, routeHash, visiblePage, type AppRoute, type Page } from './app-navigation.js';
 import { useCommandPalette } from './CommandPalette.js';
 import { useGlobalSearch } from './GlobalSearch.js';
 import { BrandMark } from './BrandMark.js';
@@ -183,6 +183,6 @@ export function AppNavigation({ route, navigate, recentPages = [], children }: {
         {recentPages.length ? <nav aria-label="Recent pages">{recentPages.map(link)}</nav> : <p className="recents-empty">No recent pages yet.</p>}
       </section>
     </div>}
-    {navigation !== 'hidden' && section === 'Data' && <nav inert={navigation === 'disabled'} aria-disabled={navigation === 'disabled' || undefined} className="section-nav" aria-label="Data">{dataPages.filter(page => visiblePage(access, page)).map(link)}</nav>}
+    {navigation !== 'hidden' && section === 'Data' && <nav inert={navigation === 'disabled'} aria-disabled={navigation === 'disabled' || undefined} className="section-nav" aria-label="Data">{dataSectionPages.filter(page => visiblePage(access, page)).map(link)}</nav>}
   </>;
 }

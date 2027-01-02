@@ -6,7 +6,7 @@
   "mode": "Local workspace",
   "prerequisites": "Start a [local workspace](/docs/getting-started/#run-locally) with the local API. Use a small CSV with headings. The public demo cannot import files. Local uploads expire after 24 hours.",
   "keywords": "connect data file import upload source spreadsheet database postgres mysql mariadb RDS Aurora Redshift Serverless Athena Snowflake prepare",
-  "revision": "v4",
+  "revision": "v5",
   "related": [
     "sample",
     "ask",
@@ -21,7 +21,7 @@
 Open **Data** in the navigation.
 
 ## Choose the dataset list
-Select **Datasets** under **Data sources**.
+Select the **Datasets** tab.
 
 ## Start a dataset
 Select **Create dataset**.

@@ -248,5 +248,15 @@
         "text": "When you open **Notebooks** on a hosted workspace, a notice explains where notebooks are available. The empty list and server error are gone."
       }
     ]
+  },
+  {
+    "pending": true,
+    "changes": [
+      {
+        "group": "Fixed",
+        "text": "The **Data** page no longer shows **Data sources** in two tab bars. Select the **Data sources** tab next to **Topics** to open it.",
+        "task": "connect-data"
+      }
+    ]
   }
 ]

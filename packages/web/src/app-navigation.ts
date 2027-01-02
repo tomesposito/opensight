@@ -34,6 +34,9 @@ export const productSections = [
   { title: 'My folders', page: 'my-folders' }, { title: 'Shared folders', page: 'shared-folders' },
 ] as const;
 export const dataPages: Page[] = ['data', 'data-prep', 'data-sources', 'notebooks'];
+// Keep all four pages in dataPages for access checks. The strip omits Data
+// (in product navigation) and Data sources (a tab on the Data landing page).
+export const dataSectionPages: Page[] = ['data-prep', 'notebooks'];
 export const adminPages: Page[] = ['security', 'organization', 'automation', 'ai-settings', 'users', 'billing'];
 export const developerPages: Page[] = ['fixtures', 'api'];
 

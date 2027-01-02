@@ -1,5 +1,5 @@
 // Shared browser navigation for acceptance/capture scripts. Click the same
-// product and secondary links a user follows; no private component state.
+// product links, section links and tabs a user follows.
 export async function navigate(page, mode) {
   const target = {
     sample: ['Home'], 'my-stuff': ['My stuff'], 'my-folders': ['My folders'], 'shared-folders': ['Shared folders'], analyses: ['Analyses'], author: ['Analyses', 'Author'],
@@ -20,7 +20,8 @@ export async function navigate(page, mode) {
     await page.getByRole('navigation', { name: 'Product', exact: true }).getByRole('link', { name: target[0], exact: true }).click();
     if (target[0] === 'Analyses' && target[1]) await ensureRail();
   }
-  if (target[1]) await page.locator('.section-nav').getByRole('link', { name: target[1], exact: true }).click();
+  if (mode === 'data-sources') await page.getByRole('tab', { name: target[1], exact: true }).click();
+  else if (target[1]) await page.locator('.section-nav').getByRole('link', { name: target[1], exact: true }).click();
 }
 
 export async function openPropertySection(page, name) {
