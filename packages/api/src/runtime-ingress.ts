@@ -90,7 +90,7 @@ export function publicPath(path: unknown): string {
     && !/^\/api\/(?:startup|session|ideas|namespaces|users|groups|connectors|sources|prep-sources|uploads|prep-datasets|automation-status|job-recipients|jobs)$/.test(unscoped)
     && !/^\/api\/auth\/(?:enroll|accept|login(?:\/(?:select|reset))?|switch|logout|restore|link|merges)$/.test(unscoped)
     && !/^\/api\/connectors\/(?:s3|postgresql|mysql|mariadb|redshift-manual|snowflake|athena)\/browse$/.test(unscoped)
-    && !/^\/api\/sources\/[A-Za-z0-9_-]+(?:\/(?:bind|rotate|preview|rows|output|query|refresh|policy))?$/.test(unscoped)
+    && !/^\/api\/sources\/[A-Za-z0-9_-]+(?:\/(?:bind|rotate|dismiss|preview|rows|output|query|refresh|policy))?$/.test(unscoped)
     && !/^\/api\/(?:uploads\/[A-Za-z0-9_-]+|ai\/sources(?:\/[A-Za-z0-9_-]+\/schema)?|prep-datasets\/import)$/.test(unscoped)
     && !/^\/api\/(?:uploads\/reservations(?:\/[A-Za-z0-9_-]+(?:\/complete)?)?|operations\/[A-Za-z0-9_-]+(?:\/result\/(?:0|[1-9]\d{0,5}))?)$/.test(unscoped)
     && !/^\/api\/datasets\/[A-Za-z0-9_-]+\/(?:prep(?:\/(?:preview|join-diagnostics))?|execution|refresh|rows|query|share|permissions|embed)$/.test(unscoped)

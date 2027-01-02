@@ -4,7 +4,7 @@ import { PREP_JOIN_SAMPLE_LIMIT } from '@opensight/query-engine';
 import { prepFail } from '@opensight/bundle-parser/prep';
 import { randomUUID } from 'node:crypto';
 import { parseUpload, readS3Upload, listS3Objects, type UploadColumn, type UploadRequest } from '@opensight/query-engine';
-import { TenantMetadata, type TenantContext, type Revisions } from './metadata.js';
+import { TenantMetadata, type TenantContext, type MetadataEdit, type Revisions } from './metadata.js';
 import { MetadataError } from './metadata-db.js';
 import { isEmbedContext } from './embed-sessions.js';
 import { bindingTarget, connectionSettings, PersonalSources, replacementSettings, type Probe } from './personal-sources.js';
@@ -302,20 +302,45 @@ export class HostedSources {
       { key: this.key(context, 'source', id), body: json({ binding: source.binding, policy: source.policy, secretId: source.secretId }), expectedVersion: r.expectedVersion as number },
     ]);
   }
+  private async secretRemovals(context: TenantContext, source: HostedSource): Promise<MetadataEdit[]> {
+    if (!source.secretId) return [];
+    const key = this.key(context, 'secret', source.secretId);
+    const secret = await this.metadata.get(context, key);
+    const edits: MetadataEdit[] = [{ key, expectedVersion: secret.version, body: null }];
+    if (source.binding.connectorId === 'file' || source.binding.connectorId === 's3') {
+      const sampleKey = this.key(context, 'secret', source.secretId + '_sample');
+      try {
+        const sample = await this.metadata.get(context, sampleKey);
+        edits.push({ key: sampleKey, expectedVersion: sample.version, body: null });
+      } catch (error) {
+        // Older uploads have no separate sample.
+        if (!(error instanceof MetadataError && error.code === 'RESOURCE_NOT_FOUND')) throw error;
+      }
+    }
+    return edits;
+  }
+  async dismissExpired(context: TenantContext, id: string, expectedVersion: number): Promise<void> {
+    await this.capability(context, 'build');
+    const source = await this.stored(context, id);
+    const { connectorId, state, expiresAt } = source.binding;
+    if ((connectorId !== 'file' && connectorId !== 's3') ||
+        (state !== 'expired' && !(expiresAt && Date.parse(expiresAt) <= this.clock()))) sourceError('SOURCE_NOT_EXPIRED', 409);
+    if (expectedVersion !== source.version) sourceError('METADATA_CONFLICT', 409);
+    await this.metadata.batch(context, [
+      { key: this.key(context, 'source', id), expectedVersion, body: null },
+      ...await this.secretRemovals(context, source),
+    ]);
+  }
   async retire(context: TenantContext, id: string, expectedVersion: number, expectedRevisions?: Revisions, receipt?: RetryCommit): Promise<void> {
     await this.capability(context, 'build');
-    const source = await this.stored(context, id), edits = [{ key: this.key(context, 'source', id), expectedVersion,
-      body: json({ binding: { ...source.binding, state: 'retired' }, policy: source.policy }) }];
-    const secret: MetadataResource | undefined = source.secretId ? await this.metadata.get(context, this.key(context, 'secret', source.secretId)) : undefined;
-    let sample: MetadataResource | undefined;
-    if (source.secretId && (source.binding.connectorId === 'file' || source.binding.connectorId === 's3')) {
-      try { sample = await this.metadata.get(context, this.key(context, 'secret', source.secretId + '_sample')); }
-      catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'RESOURCE_NOT_FOUND')) throw error; }
-    }
+    const source = await this.stored(context, id);
     // The caller's checked revisions and idempotency receipt ride the same
     // batch transaction (#462, following the #430 pattern): a concurrent
     // change or a receipt-capacity failure aborts the retirement instead of
     // committing a destructive write whose caller is told it failed.
-    await this.metadata.batch(context, [...edits, ...(sample ? [{ key: this.key(context, 'secret', sample.id), expectedVersion: sample.version, body: null }] : []), ...(secret ? [{ key: this.key(context, 'secret', secret.id), expectedVersion: secret.version, body: null }] : [])], expectedRevisions, receipt);
+    await this.metadata.batch(context, [
+      { key: this.key(context, 'source', id), expectedVersion, body: json({ binding: { ...source.binding, state: 'retired' }, policy: source.policy }) },
+      ...await this.secretRemovals(context, source),
+    ], expectedRevisions, receipt);
   }
 }

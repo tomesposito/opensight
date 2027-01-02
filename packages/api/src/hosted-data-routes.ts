@@ -66,7 +66,7 @@ export class HostedDataRoutes {
     if (path === '/api/uploads') {
       method(request, response, ['POST']); await publish(201, await this.data.upload(context, await input())); return true;
     }
-    const source = /^\/api\/sources\/([A-Za-z0-9_-]{1,512})(?:\/(bind|rotate|preview|rows|output|query|refresh|policy))?$/.exec(path);
+    const source = /^\/api\/sources\/([A-Za-z0-9_-]{1,512})(?:\/(bind|rotate|dismiss|preview|rows|output|query|refresh|policy))?$/.exec(path);
     if (source) {
       const id = source[1]!, action = source[2];
       if (!action) {
@@ -74,6 +74,12 @@ export class HostedDataRoutes {
         if (request.method === 'GET') await publish(200, await this.data.schema(context, id));
         else if (request.method === 'PUT') await publish(201, await this.data.createSource(context, id, await input()));
         else { const raw = object(await input(), ['expectedVersion']); await this.data.sources.retire(context, id, raw.expectedVersion as number); await publish(200, { retired: true }); }
+      } else if (action === 'dismiss') {
+        method(request, response, ['POST']);
+        const { expectedVersion } = object(await input(), ['expectedVersion']);
+        if (typeof expectedVersion !== 'number' || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1) sourceError('METADATA_INVALID');
+        await this.data.sources.dismissExpired(context, id, expectedVersion);
+        await publish(200, { dismissed: true });
       } else if (action === 'rotate') {
         method(request, response, ['POST']); await publish(200, await this.data.rotateSource(context, id, await input()));
       } else if (action === 'bind') {

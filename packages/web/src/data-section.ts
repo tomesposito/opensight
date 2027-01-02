@@ -7,7 +7,7 @@ import { prepMessage, type PrepSourceSummary } from './data-prep.js';
 import { prepResources, prepSources } from './prep-contracts.js';
 
 type CatalogApi = ReturnType<typeof createApiClient>;
-export type DataCatalogClient = Partial<ConnectionClient> & Pick<CatalogApi, 'listPrepDatasets' | 'listPrepSources'> & Partial<Pick<CatalogApi, 'listPrepSourceSummaries'>> & import('./GovernedMetrics.js').MetricClient & import('./InputTables.js').InputTableClient & import('./ComputedTable.js').ComputedClient;
+export type DataCatalogClient = Partial<ConnectionClient> & Pick<CatalogApi, 'listPrepDatasets' | 'listPrepSources'> & Partial<Pick<CatalogApi, 'listPrepSourceSummaries' | 'dismissSource'>> & import('./GovernedMetrics.js').MetricClient & import('./InputTables.js').InputTableClient & import('./ComputedTable.js').ComputedClient;
 export interface DataCatalog { datasets: BundleDataSet[]; sources: PrepSourceSummary[]; versions?: Record<string, number>; persistence?: 'file' | 'ephemeral' | 'durable' }
 export async function loadDataCatalog(client: DataCatalogClient, signal?: AbortSignal): Promise<DataCatalog> {
   // Read both authorized lists together and compose prepared schemas only once.
