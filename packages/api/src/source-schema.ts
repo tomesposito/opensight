@@ -16,6 +16,10 @@ export interface SourceBinding {
   name?: string; expiresAt?: string; rowCount?: number; objectId?: string; s3Config?: ConnectorConfig;
 }
 export interface SourceBody { binding: SourceBinding; secretId?: string; policy: SourcePolicy }
+export function expiredUpload({ connectorId, state, expiresAt }: SourceBinding, now: number): boolean {
+  return (connectorId === 'file' || connectorId === 's3') &&
+    (state === 'expired' || (expiresAt !== undefined && Date.parse(expiresAt) <= now));
+}
 export function sourceError(code = 'SOURCE_INVALID', status = 400): never { throw new MetadataError(code, status); }
 export function boundColumns(columns: readonly UploadColumn[]): BoundColumn[] {
   return columns.map(c => ({ name: c.name, type: c.type === 'BOOLEAN' ? 'STRING' : c.type,

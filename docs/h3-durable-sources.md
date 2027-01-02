@@ -59,8 +59,10 @@ Version 3 file and S3 bindings accept a display name of 1–255 characters
 without control characters. Owner discovery includes the name when known,
 even after expiry. Unavailable sources expose no columns. Dismissing an
 expired upload removes its entry and any remaining encrypted rows and sample
-in one transaction. A stale version or a reference from a saved dataset
-prevents removal. Retiring a source leaves its entry in the catalog.
+in one transaction. Like the expiry sweep, dismissal advances the configuration
+revision so the current session can reload the catalog. A stale version or a
+reference from a saved dataset prevents removal. Retiring a source leaves its
+entry in the catalog.
 
 Uploads become unusable exactly at expiry, including cached reads and prepared
 dependencies. Startup and a minute timer remove expired encrypted payload records

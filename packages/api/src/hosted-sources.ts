@@ -10,7 +10,7 @@ import { isEmbedContext } from './embed-sessions.js';
 import { bindingTarget, connectionSettings, PersonalSources, replacementSettings, type Probe } from './personal-sources.js';
 import { object, identifier, type MetadataResource, type Scope } from './metadata-resources.js';
 import { encryptMetadataSecret, decryptMetadataSecret } from './metadata-secrets.js';
-import { sourceBody, isPersonalVersion, isQueryConnectorId, isWarehouse, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
+import { sourceBody, expiredUpload, isPersonalVersion, isQueryConnectorId, isWarehouse, sourceCredentials, sourcePolicy, sourceError, type SourceBody, type SourceEndpoint } from './source-schema.js';
 import { hostedS3Settings, permittedS3Config, type HostedS3Settings, type S3GrantScope } from './source-s3-config.js';
 import type { JsonObject } from './mapping.js';
 import type { RetryCommit } from './retry-store.js';
@@ -322,9 +322,7 @@ export class HostedSources {
   async dismissExpired(context: TenantContext, id: string, expectedVersion: number): Promise<void> {
     await this.capability(context, 'build');
     const source = await this.stored(context, id);
-    const { connectorId, state, expiresAt } = source.binding;
-    if ((connectorId !== 'file' && connectorId !== 's3') ||
-        (state !== 'expired' && !(expiresAt && Date.parse(expiresAt) <= this.clock()))) sourceError('SOURCE_NOT_EXPIRED', 409);
+    if (!expiredUpload(source.binding, this.clock())) sourceError('SOURCE_NOT_EXPIRED', 409);
     if (expectedVersion !== source.version) sourceError('METADATA_CONFLICT', 409);
     await this.metadata.batch(context, [
       { key: this.key(context, 'source', id), expectedVersion, body: null },

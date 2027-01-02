@@ -26,6 +26,22 @@ test('#580 upload names are optional, bounded, control-free and specific to vers
   await assert.rejects(f.sources.dismissExpired(c, 'database', 1), { code: 'SOURCE_NOT_EXPIRED' });
 });
 
+test('#580 only an expired upload deletion preserves the policy revision, including before the sweep', async t => {
+  const f = await sourceFixture(t), c = await f.login();
+  const key = f.sources.key(c, 'source', 'artifact');
+  const body = { binding: { version: 4, connectorId: 'file', state: 'active', objectId: 'object', rowCount: 0,
+    columns: [{ name: 'amount', type: 'INTEGER' }], expiresAt: '2099-01-01T00:00:00.000Z' }, policy: { rowLevel: false, rowRules: [] } };
+  await f.metadata.put(c, key, body);
+  const active = await f.metadata.revisions(c);
+  await f.metadata.remove(c, key, 1);
+  assert.equal((await f.metadata.revisions(c)).policy, active.policy + 1);
+  body.binding.expiresAt = '2000-01-01T00:00:00.000Z';
+  await f.metadata.put(c, key, body);
+  const expired = await f.metadata.revisions(c);
+  await f.sources.dismissExpired(c, key.id, 1);
+  assert.deepEqual(await f.metadata.revisions(c), { ...expired, configuration: expired.configuration + 1 });
+});
+
 test('#580 a concurrent sample update rolls back the entire dismissal', async t => {
   const f = await sourceFixture(t), c = await f.login();
   const { id, version } = await f.sources.upload(c, upload(undefined, new Date(f.clock() + 1000).toISOString()));

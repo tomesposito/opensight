@@ -9,6 +9,7 @@ import { HostedData } from '../dist/hosted-data.js';
 import { HostedDataRoutes } from '../dist/hosted-data-routes.js';
 import { HostedPrep } from '../dist/hosted-prep.js';
 import { sourceFixture } from './source-helpers.mjs';
+import { expireUploads } from '../dist/source-maintenance.js';
 async function serving(t, f, overrides = {}) {
   const c = f.config, env = { OPENSIGHT_PUBLIC_ORIGIN: c.origin, OPENSIGHT_AUTH_ISSUER: c.issuer, OPENSIGHT_AUTH_AUDIENCE: c.audience,
     OPENSIGHT_AUTH_KEY_ID: c.keyId, OPENSIGHT_AUTH_SIGNING_KEY: c.signingKey.toString('base64'), OPENSIGHT_AUTH_ENCRYPTION_KEY: c.encryptionKey.toString('base64'),
@@ -66,6 +67,26 @@ test('H3 HTTP durable source lifecycle, policy gates, uploads, owner prep and un
     r = await call('/api/sources/invalid', 'PUT', { ...raw, ...changes }, token); assert.ok(r.status >= 400); assert.equal(JSON.stringify(r.body).includes(raw.credentials.password), false);
   }
 });
+test('#580 HTTP dismissal lets the current session reload the catalog after expiry cleanup', async t => {
+  const f = await authFixture(t), call = await serving(t, f);
+  const uploaded = await call('/api/uploads', 'POST', { ...upload(), name: 'Totals.csv' }, (await f.login()).token);
+  assert.equal(uploaded.status, 201);
+  const token = (await f.login()).token;
+  await expireUploads(f.db, Date.parse(uploaded.body.expiresAt));
+  const [row] = (await call('/api/prep-sources', 'GET', undefined, token)).body;
+  assert.equal(row.name, 'Totals.csv');
+  assert.equal(row.errorCode, 'UPLOAD_EXPIRED');
+  const path = '/api/sources/' + row.id + '/dismiss';
+  assert.equal((await call(path, 'POST', {}, token)).status, 400);
+  assert.equal((await call(path, 'POST', { expectedVersion: row.version - 1 }, token)).status, 409);
+  const result = await call(path, 'POST', { expectedVersion: row.version }, token);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { dismissed: true });
+  const reloaded = await call('/api/prep-sources', 'GET', undefined, token);
+  assert.equal(reloaded.status, 200);
+  assert.deepEqual(reloaded.body, []);
+});
+
 test('H3 HTTP checks the verified session again immediately before publishing data', async t => {
   const f = await authFixture(t), token = (await f.login()).token; let calls = 0;
   const call = await serving(t, f, { security: { authenticate: async req => { calls++; if (calls > 1) return undefined; return f.auth.authenticate(req); } } });

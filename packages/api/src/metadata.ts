@@ -20,7 +20,7 @@ import { identifier, insertLinks, insertResource, metadataGroups, object, resour
 import type { JsonObject } from './mapping.js';
 import { appendMetadataEvent } from './metadata-outbox.js';
 import { resourceBytes, type HostedUsage } from './hosted-usage.js';
-import { isPersonalVersion, sourceBody } from './source-schema.js';
+import { expiredUpload, isPersonalVersion, sourceBody } from './source-schema.js';
 import type { RetryCommit } from './retry-store.js';
 
 export interface TenantContext extends Scope { readonly userId: string; readonly authorizationRevision: number; readonly delegated?: boolean }
@@ -853,16 +853,24 @@ export class TenantMetadata {
         // credential rotation or retirement invalidates results through the
         // configuration revision. Policy changes still revoke sessions.
         const personal = key.kind === 'source' && key.ownerId === context.userId && edit.body && isPersonalVersion(object(edit.body.binding).version);
-        if (key.kind === 'source' && !personal) sourcePolicyChanged = true;
+        const removingSource = key.kind === 'source' && key.ownerId === context.userId && edit.body === null;
+        if (key.kind === 'source' && !personal && !removingSource) sourcePolicyChanged = true;
         if (edit.expectedVersion === 0 && edit.body !== null) await insertResource(c, context, key, edit.body);
         else {
-          const columns = key.kind === 'prepared-dataset' || personal ? 'version, body' : 'version';
+          const columns = key.kind === 'prepared-dataset' || personal || removingSource ? 'version, body' : 'version';
           const [existing] = await c.query(`SELECT ${columns} FROM h1_resources WHERE ${predicates}`, keyValues(context, key));
           if (!existing) missing();
           if (Number(existing.version) !== edit.expectedVersion) throw new MetadataError('METADATA_CONFLICT');
           if (personal) {
             const old = object(JSON.parse(String(existing.body)));
             if (!isPersonalVersion(object(old.binding).version) || !isDeepStrictEqual(old.policy, edit.body?.policy)) sourcePolicyChanged = true;
+          }
+          if (removingSource) {
+            // Like the expiry sweep, removing an already unusable upload only
+            // advances configuration. Check the stored binding under the lock.
+            const old = object(JSON.parse(String(existing.body)));
+            const version = object(old.binding).version;
+            if ((version !== 3 && version !== 4) || !expiredUpload(sourceBody(old).binding, Date.now())) sourcePolicyChanged = true;
           }
           await c.query(`DELETE FROM h1_links WHERE ${predicates}`, keyValues(context, key));
           if (edit.body === null) {
