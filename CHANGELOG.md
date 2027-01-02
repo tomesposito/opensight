@@ -89,6 +89,7 @@ Unreleased entries into a new version section (see AGENTS.md §1).
 
 ### Fixed
 
+- **Data sources** now shows the original file name when available and labels expired uploads **Upload expired**. Choose **Upload again** to start a new upload or **Remove** to clear the old entry (#580).
 - The Data page now shows **Data sources** only once, in the tab row with **Datasets**. The top bar keeps **Data preparation** and **Notebooks** (#579).
 - Hosted storage metering no longer loads every saved resource into memory on each write: byte totals for opaque resources are aggregated by the database, so workspaces with many large benchmark runs stay fast (#571).
 - [AI Assistant benchmarks](docs/ask-o-benchmarks.md) now use the same verified answers throughout a run. Each result records the verified answer ID and version or shows that the AI provider handled the question (#570).

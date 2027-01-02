@@ -31,9 +31,10 @@ credentials, secret IDs and connector diagnostics. Errors return named codes.
 | `POST /api/sources/:id/bind` | Change binding or policy with `expectedVersion` |
 | `POST /api/sources/:id/rotate` | Replace encrypted credentials with `expectedVersion`; invalidate derived admissions and caches |
 | `DELETE /api/sources/:id` | Retire with `expectedVersion`; remove its encrypted payload |
+| `POST /api/sources/:id/dismiss` | Remove an expired file or S3 source with `expectedVersion` and return `{ "dismissed": true }` |
 | `GET /api/sources/:id` | Authorized schema |
 | `GET /api/sources/:id/policy` | Owner/build policy inspection |
-| `POST /api/uploads` | Existing upload `config`, canonical `base64`, optional `columns`, explicit `policy` and future UTC ISO `expiresAt` |
+| `POST /api/uploads` | Upload `config`, canonical `base64`, optional `columns` and file `name`, explicit `policy` and future UTC ISO `expiresAt` |
 | `GET /api/uploads/:id` | Authorized preview |
 | `POST /api/sources/:id/query` | Interactive `query`, optional `mode` |
 | `POST /api/sources/:id/preview`, `/output`, `/rows` | Authorized rows; optional `columns`, `limit`, `mode` |
@@ -53,6 +54,13 @@ authorization or policy still require fresh authentication. Mutations acknowledg
 the committed write and reverify after body intake, before writing. Reads reverify
 the session, all content revisions (including configuration) and upload expiry
 immediately before sending a response.
+
+Version 3 file and S3 bindings accept a display name of 1–255 characters
+without control characters. Owner discovery includes the name when known,
+even after expiry. Unavailable sources expose no columns. Dismissing an
+expired upload removes its entry and any remaining encrypted rows and sample
+in one transaction. A stale version or a reference from a saved dataset
+prevents removal. Retiring a source leaves its entry in the catalog.
 
 Uploads become unusable exactly at expiry, including cached reads and prepared
 dependencies. Startup and a minute timer remove expired encrypted payload records

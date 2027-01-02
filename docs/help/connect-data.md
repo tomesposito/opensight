@@ -6,7 +6,7 @@
   "mode": "Local workspace",
   "prerequisites": "Start a [local workspace](/docs/getting-started/#run-locally) with the local API. Use a small CSV with headings. The public demo cannot import files. Local uploads expire after 24 hours.",
   "keywords": "connect data file import upload source spreadsheet database postgres mysql mariadb RDS Aurora Redshift Serverless Athena Snowflake prepare",
-  "revision": "v5",
+  "revision": "v6",
   "related": [
     "sample",
     "ask",
@@ -47,3 +47,6 @@ Enter a recognizable name in **Dataset name**.
 ## Save the result
 Select **Save pipeline**. The dataset details should open with your chosen name.
 ![Save pipeline is in the toolbar beside Export bundle.](save.png)
+
+## If your upload expires
+When a hosted upload expires, the **Data sources** tab shows **Upload expired** beside the file. Choose **Upload again** to pick a file or **Remove** to clear the expired entry.
