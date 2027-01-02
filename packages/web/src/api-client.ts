@@ -530,7 +530,8 @@ export function createApiClient(baseUrl = DEFAULT_API_URL, fetcher: typeof fetch
   const deletePrep = (id: string, expectedVersion?: number) => resource<{ deleted: true } | { removed: true }>(`/api/datasets/${encodeURIComponent(id)}/prep`, 'DELETE', expectedVersion === undefined ? undefined : { expectedVersion });
   const joinDiagnostics = (id: string, pipeline: PrepPipeline, through: string) => resource<PrepJoinDiagnostics>(`/api/datasets/${encodeURIComponent(id)}/prep/join-diagnostics`, 'POST', { pipeline, through });
   const previewPrep = (id: string, pipeline: PrepPipeline, through: string | null, limit = 100) => resource<PrepPreview>(`/api/datasets/${encodeURIComponent(id)}/prep/preview`, 'POST', { pipeline, through, limit });
-  const uploadFile = (body: { config: Readonly<Record<string, string>>; base64: string }) => resource<UploadSummary>('/api/uploads', 'POST', body);
+  const uploadFile = (body: { config: Readonly<Record<string, string>>; base64: string; name?: string; expiresAt?: string;
+    policy?: { rowLevel: false; rowRules: [] } }) => resource<UploadSummary & { name?: string }>('/api/uploads', 'POST', body);
   const validateConnector = (id: string, config: Readonly<Record<string, string>>) => resource<ConnectorState>(`/api/connectors/${encodeURIComponent(id)}/connect`, 'POST', { config });
   const getAdminHelp = (signal: AbortSignal) => resource<{
     title: string; intro: string; steps: string[]; image: string; alt: string; recovery: string; updated: string | null;

@@ -24,10 +24,11 @@ const json = (value: unknown): JsonObject => object(value);
 /** Compose a file and its two owner-scoped payloads for one atomic write.
  * Provisioning can seed an empty schema without opening the template's payload. */
 export function fileUploadResources(scope: Scope & { userId: string }, encryptionKey: string,
-  parsed: ReturnType<typeof parseUpload>, expiresAt: unknown, policy: unknown) {
+  parsed: ReturnType<typeof parseUpload>, expiresAt: unknown, policy: unknown, name?: unknown) {
   const id = `upload_${randomUUID().replaceAll('-', '')}`, secretId = randomUUID();
   const { columns, rows } = parsed, rowCount = rows.length;
-  const body = sourceBody({ binding: { version: 3, connectorId: 'file', state: 'active', columns, rowCount, expiresAt }, secretId, policy });
+  const body = sourceBody({ binding: { version: 3, connectorId: 'file', state: 'active', columns, rowCount, expiresAt,
+    ...(name === undefined ? {} : { name }) }, secretId, policy });
   const payload = (id: string, value: JsonObject) => {
     const key = { kind: 'secret' as const, id, ownerId: scope.userId };
     return { key, body: encryptMetadataSecret(JSON.stringify(value), encryptionKey, scope, key), expectedVersion: 0 };
@@ -97,8 +98,8 @@ export class HostedSources {
     const source = await this.stored(context, id); this.active(source, context); return source;
   }
   summary(source: HostedSource) {
-    const { columns, connectorId, state, expiresAt, rowCount } = source.binding;
-    return { id: source.id, version: source.version, connectorId, state, columns, ...(expiresAt ? { expiresAt, rowCount } : {}) };
+    const { columns, connectorId, state, name, expiresAt, rowCount } = source.binding;
+    return { id: source.id, version: source.version, connectorId, state, columns, ...(name ? { name } : {}), ...(expiresAt ? { expiresAt, rowCount } : {}) };
   }
   private seal(context: TenantContext, secretId: string, payload: unknown) {
     return encryptMetadataSecret(JSON.stringify(payload), this.encryptionKey, context, this.key(context, 'secret', secretId));
@@ -248,11 +249,11 @@ export class HostedSources {
   }
   async upload(context: TenantContext, raw: unknown, parse: UploadParser = parseUpload): Promise<ReturnType<HostedSources['summary']>> {
     await this.capability(context, 'build');
-    const r = object(structuredClone(raw), ['config', 'base64', 'columns', 'expiresAt', 'policy']);
+    const r = object(structuredClone(raw), ['config', 'base64', 'columns', 'expiresAt', 'policy', 'name']);
     if (typeof r.expiresAt !== 'string' || !Number.isFinite(Date.parse(r.expiresAt)) || Date.parse(r.expiresAt) <= this.clock()) sourceError('UPLOAD_EXPIRY_REQUIRED');
     if (typeof r.base64 !== 'string' || !r.base64 || r.base64.length > 12 * 1024 * 1024 || Buffer.from(r.base64, 'base64').toString('base64') !== r.base64) sourceError('INVALID_UPLOAD');
     const parsed = await parse({ config: r.config, data: Buffer.from(r.base64, 'base64'), ...(r.columns === undefined ? {} : { columns: r.columns as UploadColumn[] }) });
-    const { source, edits } = fileUploadResources(context, this.encryptionKey, parsed, r.expiresAt, r.policy);
+    const { source, edits } = fileUploadResources(context, this.encryptionKey, parsed, r.expiresAt, r.policy, r.name);
     await this.metadata.batch(context, edits);
     return this.summary(source);
   }
